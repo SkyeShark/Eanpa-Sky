@@ -250,11 +250,17 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             cloudShadowStrength: uniform(1),
             projInv: uniform(new T3.Matrix4()),
             camWorld: uniform(new T3.Matrix4()),
+            // SKYGATE (docs/rendering/clouds.md): per-render march phase offset
+            // for a temporally resolved spatial pass. 0 = the stock phase. It is
+            // render-scoped like the camera matrices: the temporal pass sets it
+            // around its own cloud render only, so reflections / env bakes that
+            // render the same dome later in the frame keep phase 0.
+            temporalPhase: uniform(0),
         };
         // Shared atmospheric state is identical for every material in a frame.
         // Camera matrices remain render-scoped because sky captures change view.
         if (T3.frameGroup) for (const [name, node] of Object.entries(u)) {
-            if (name !== 'projInv' && name !== 'camWorld') node.setGroup(T3.frameGroup);
+            if (name !== 'projInv' && name !== 'camWorld' && name !== 'temporalPhase') node.setGroup(T3.frameGroup);
         }
 
         // ---------------- shared noise (donor pattern: data-texture value noise) ----------------
@@ -1220,7 +1226,12 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                     ? fract(T3.texture(opts.blueNoise, screenCoordinate.xy.div(64)).level(0).r.add(u.frameJit))
                     : (opts.dirJitter
                         ? hash11(dot(dir, vec3(12.256, 2.646, 6.356)))
-                        : hashScreen(screenCoordinate.xy))));
+                        // SKYGATE (docs/rendering/clouds.md): + temporalPhase
+                        // lets a temporally resolved spatial pass (cloudspatial
+                        // .js enableTemporal) rotate every pixel's phase by a
+                        // golden-ratio step per frame. It is 0 in every other
+                        // pass, so fract(h + 0) == h: unchanged output there.
+                        : fract(hashScreen(screenCoordinate.xy).add(u.temporalPhase)))));
             const colSum = vec3(0).toVar();
             const trSum = float(0).toVar();
             // Only the cached Performance capture builds these moments. Live
