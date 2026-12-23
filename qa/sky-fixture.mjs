@@ -57,7 +57,7 @@ const loadEngine=name=>import('/engine/'+name);
 const factory={earth:makeWeatherSky,ringworld:makeRingworld,shieldworld:makeShieldworld}[kind];
 const impacts=[];
 const active=await factory({THREE:T,scene,camera,renderer,sun,hemi,loadEngine,quality,
-    hours:Number(search.get('tod')??11),worldRayDir:true,cloudPreset:'cumulus',weatherState:'none',
+    hours:Number(search.get('tod')??11),cloudPreset:'cumulus',weatherState:'none',
     weatherOptions:{strikeTargets:()=>[host],strikeHeightAt:null,onLocalStrike:impact=>impacts.push(impact)}});
 await active.preloadWeather();const sky=active.sky,weather=__eanpaWeatherByScene.get(scene);
 weather.wrapScene();for(let i=0;i<30;i++)weather.update(i*.01,camera);

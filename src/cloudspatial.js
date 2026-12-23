@@ -5,7 +5,9 @@ import { makeCachedCloudDisplay } from '../engine/cached_cloud_display.js';
 // Balanced/High render the world cloud dome for the current camera at reduced
 // resolution. Performance uses completed world-direction cloud panoramas with
 // wind/translation correction; neither path accumulates screen-space history.
-// The
+// A panorama is seconds old, so whatever moves faster than the clouds would show
+// twice in it: while a tornado or a storm line is near, Performance draws the
+// clouds live as well and fades over to them. The
 // background and cloud volume use separate targets so authored layers can
 // remain between them (Ringworld background -100, structure -99, cloud -98,
 // curved high cloud -97) instead of being flattened into the wrong order.
@@ -57,15 +59,35 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         blendDstAlpha: T3.OneMinusSrcAlphaFactor,
     });
     // The source dome writes linear HDR into this target and the proxy is
-    // tone-mapped once with the rest of the scene. Hardware linear sampling
-    // already performs a four-texel reconstruction. The earlier five-sample
-    // tent added four full-screen texture reads to every main pass; after the
-    // correlated jitter hash was fixed it no longer removed any artifact and
-    // consumed most of Performance's remaining 8.33 ms budget.
+    // tone-mapped once with the rest of the scene. A reduced target is enlarged
+    // along a Catmull-Rom curve (five bilinear reads): plain bilinear filtering
+    // makes half-resolution cloud edges soft and stepped.
     proxyMaterial.toneMapped = true;
     const source = T3.texture(cloudTarget.texture);
-    const center = source.sample(T3.screenUV);
-    const current = center;
+    const targetSize = T3.uniform(new T3.Vector2(width(), height()));
+    const reduced = T3.uniform(divisor > 1 ? 1 : 0);
+    const livePicture = T3.Fn(() => {
+        const uv = T3.screenUV, value = T3.vec4(0).toVar();
+        T3.If(reduced.lessThan(0.5), () => { value.assign(source.sample(uv).level(0)); }).Else(() => {
+            const p = uv.mul(targetSize).sub(0.5), i = p.floor().add(0.5).toVar(), f = p.fract().toVar();
+            const w0 = f.mul(f.mul(f.mul(-0.5).add(1)).sub(0.5)).toVar();
+            const w1 = f.mul(f).mul(f.mul(1.5).sub(2.5)).add(1);
+            const w2 = f.mul(f.mul(f.mul(-1.5).add(2)).add(0.5));
+            const w3 = f.mul(f).mul(f.mul(0.5).sub(0.5)).toVar();
+            const w12 = w1.add(w2).toVar();
+            const at = (offset) => i.add(offset).div(targetSize);
+            const a = at(T3.vec2(-1)).toVar(), b = at(w2.div(w12)).toVar(), c = at(T3.vec2(2)).toVar();
+            const tap = (x, y, w) => source.sample(T3.vec2(x, y)).level(0).mul(w);
+            const wn = w12.x.mul(w0.y).toVar(), ww = w0.x.mul(w12.y).toVar(), wm = w12.x.mul(w12.y).toVar();
+            const we = w3.x.mul(w12.y).toVar(), ws = w12.x.mul(w3.y).toVar();
+            value.assign(tap(b.x, a.y, wn).add(tap(a.x, b.y, ww)).add(tap(b.x, b.y, wm))
+                .add(tap(c.x, b.y, we)).add(tap(b.x, c.y, ws)).div(wn.add(ww).add(wm).add(we).add(ws)));
+            // the curve may dip below zero beside a bright rim
+            value.assign(T3.vec4(value.rgb.max(0), value.a.clamp(0, 1)));
+        });
+        return value;
+    });
+    const current = livePicture().toVar();
     proxyMaterial.colorNode = current.rgb;
     proxyMaterial.opacityNode = current.a;
 
@@ -93,6 +115,32 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     let originalCloudToneMapped = null;
     let disposed = false;
     let cachedClouds = null;
+    // Performance only: share of the live picture, and how far its pipeline is.
+    const live = T3.uniform(0);
+    let livePipeline = null, liveReady = false, lastTime = null, calmSince = null;
+    const compileLive = async () => {
+        const state = T3.RendererUtils.saveRendererState(renderer), visible = cloudDome.visible;
+        try {
+            cloudDome.visible = true; renderer.setMRT(null); renderer.setRenderTarget(cloudTarget);
+            const building = renderer.compileAsync(cloudScene, camera);
+            cloudDome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
+            await building;
+            liveReady = !disposed;
+        } catch (error) { console.error('[clouds] live pass', error); cloudDome.visible = visible; }
+    };
+    /** Decides which picture shows; true while the live one has to be drawn. */
+    const chooseLive = () => {
+        const time = sky.uniforms.time.value, dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, time - lastTime));
+        lastTime = time;
+        const needed = sky.needsLiveClouds;
+        if (needed) { calmSince = null; livePipeline ??= compileLive(); }
+        else if (live.value > 0) calmSince ??= time;
+        // back to the panorama only when one from after the storm is fully up
+        const stats = cachedClouds.stats, fresh = !needed && (stats.publishedTime ?? -1) > (calmSince ?? 0) && stats.blend >= 1;
+        if (needed && liveReady) live.value = Math.min(1, live.value + dt / 1.5);
+        else if (fresh) live.value = Math.max(0, live.value - dt / 1.5);
+        return live.value > 0;
+    };
 
     return {
         proxy,
@@ -115,8 +163,22 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 cachedClouds = makeCachedCloudDisplay(T3,renderer,sky,camera,sky.cloudCaptureOptions);
                 sky.setCachedCloudDisplay(cachedClouds);
                 const dir = T3.positionWorld.sub(T3.cameraPosition).normalize();
-                const rgba = T3.Fn(() => cachedClouds.sample(dir,T3.cameraPosition))();
+                const rgba = T3.Fn(() => {
+                    const shown = T3.vec4(0).toVar();
+                    T3.If(live.lessThan(1), () => { shown.assign(sky.tslUnderMist(cachedClouds.sample(dir,T3.cameraPosition),dir,T3.cameraPosition)); });
+                    T3.If(live.greaterThan(0), () => { shown.assign(T3.mix(shown, livePicture(), live)); });
+                    return shown;
+                })().toVar();
                 proxyMaterial.colorNode = rgba.rgb;proxyMaterial.opacityNode = rgba.a;
+            }
+            if (sky.tslIce) {
+                // The ice trails are finer than a reduced pixel and cost one texture look:
+                // they are drawn for every pixel and laid behind the low clouds.
+                sky.uniforms.iceInDome.value = 0;
+                const low = T3.vec4(proxyMaterial.colorNode, proxyMaterial.opacityNode).toVar();
+                const ice = sky.tslIce(T3.positionWorld.sub(T3.cameraPosition).normalize(), T3.cameraPosition).toVar();
+                proxyMaterial.colorNode = low.rgb.add(ice.rgb.mul(low.a.oneMinus()));
+                proxyMaterial.opacityNode = low.a.add(ice.a.mul(low.a.oneMinus()));
             }
             // MeshBasicNodeMaterial normally tone-maps its output. Doing that
             // in this HDR target and again in the main scene made the high/2D
@@ -134,7 +196,6 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             backgroundScene.add(backgroundDome);
             cloudScene.add(cloudDome);
             scene.add(backgroundProxy, proxy);
-            if (sky.uniforms?.frameJit) sky.uniforms.frameJit.value = 0;
             return true;
         },
         async compileAsync() {
@@ -145,7 +206,6 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 // compile before play, or the first cloudy preset pays for
                 // the entire volume shader on the interaction thread.
                 if(cachedClouds)await cachedClouds.ensureReady();
-                else await sky.prepareOptimizedCaches?.(renderer,camera,true);
                 cloudDome.visible=true;renderer.setMRT(null);
                 renderer.setRenderTarget(backgroundTarget);
                 await renderer.compileAsync(backgroundScene,camera);
@@ -162,13 +222,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         },
         async render() {
             if (disposed || !backgroundDome || !cloudDome) return;
-            if(cachedClouds)await cachedClouds.update();
-            else await sky.prepareOptimizedCaches?.(renderer, camera);
+            const drawLive = cachedClouds ? chooseLive() : true;
+            if(cachedClouds && live.value < 1 || cachedClouds && calmSince !== null)await cachedClouds.update();
             // Center the shells on the observer. Their content uses either
             // current screen UV or a world ray, independently of shell position.
             backgroundProxy.position.copy(camera.position);
             proxy.position.copy(camera.position);
-            if (sky.uniforms?.frameJit) sky.uniforms.frameJit.value = 0;
             const previousTarget = renderer.getRenderTarget();
             renderer.getClearColor(savedClearColor);
             const previousAlpha = renderer.getClearAlpha();
@@ -176,7 +235,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 renderer.setRenderTarget(backgroundTarget);
                 renderer.setClearColor(0x000000, 1);
                 await renderer.renderAsync(backgroundScene, camera);
-                if(!cachedClouds){renderer.setRenderTarget(cloudTarget);
+                if(drawLive){renderer.setRenderTarget(cloudTarget);
                 renderer.setClearColor(0x000000, 0);
                 await renderer.renderAsync(cloudScene, camera);}
             } finally {
@@ -188,6 +247,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             if (!disposed) {
                 backgroundTarget.setSize(width(), height());
                 cloudTarget.setSize(width(), height());
+                targetSize.value.set(width(), height());
             }
         },
         getDivisor() { return divisor; },
@@ -198,12 +258,15 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             divisor = resolved;
             backgroundTarget.setSize(width(), height());
             cloudTarget.setSize(width(), height());
+            targetSize.value.set(width(), height());
+            reduced.value = divisor > 1 ? 1 : 0;
             return true;
         },
         getResolution() { return { width: width(), height: height(), divisor }; },
         dispose() {
             if (disposed) return;
             disposed = true;
+            if (sky?.uniforms?.iceInDome) sky.uniforms.iceInDome.value = 1;
             if(cachedClouds && sky?.cachedCloudDisplay===cachedClouds)sky.setCachedCloudDisplay(null);
             cachedClouds?.dispose();cachedClouds=null;
             backgroundScene.remove(backgroundDome);

@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as WebGPU from '../vendor/three/three.webgpu.js';
+
+// The whole sky and weather, built without a renderer: every state must apply,
+// blend into every kind of neighbour and leave only finite numbers behind.
+const THREE = globalThis.THREE = {...WebGPU, ...WebGPU.TSL};
+globalThis.EANPA_NO_MRT = true;
+await import('../engine/sky_system.js');
+await import('../engine/weather_system.js');
+const quiet = console.log; console.log = () => {};
+const cirrus = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+async function world() {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1.6, .18, 60000);
+    camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardNodeMaterial());
+    scene.add(ground);
+    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32, lightSamples:4}});
+    const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:200, splashCount:20, strikeHeightAt:()=>3}});
+    weather.wrapScene({budget:Infinity});
+    return {scene, camera, sky, weather, ground};
+}
+const values = uniforms => Object.entries(uniforms).flatMap(([name, node]) => {
+    const v = node.value;
+    if (typeof v === 'number') return [[name, v]];
+    if (v?.toArray && !v.isTexture) return v.toArray().map((n, i) => [`${name}[${i}]`, n]);
+    return [];
+});
+const check = (w, where) => {
+    for (const [group, uniforms] of [['sky', w.sky.uniforms], ['weather', w.weather.uniforms], ['mist', w.weather.mist.uniforms]])
+        for (const [name, n] of values(uniforms)) assert.ok(Number.isFinite(n), `${where}: ${group}.${name} is ${n}`);
+};
+
+test('every weather applies, and every change between two of them stays finite', async () => {
+    const w = await world(), names = Object.keys(w.weather.WEATHER);
+    assert.ok(names.length >= 13);
+    let t = 0;
+    for (const [i, name] of names.entries()) {
+        w.sky.setTime((i * 5) % 24);
+        w.weather.transitionTo(name, 1, 4);
+        for (let k = 0; k < 24; k++) { t += .2; w.sky.update(t, w.camera); w.weather.update(t, w.camera); check(w, `to ${name}`); }
+        assert.equal(w.weather.state.name, name);
+        const settled = values(w.sky.uniforms).filter(([n]) => ['cellK','largeT','cloudHeight','foldK','edge','relief','cloudSunK'].includes(n));
+        w.weather.setWeather(name, 1);
+        const direct = values(w.sky.uniforms).filter(([n]) => ['cellK','largeT','cloudHeight','foldK','edge','relief','cloudSunK'].includes(n));
+        settled.forEach(([n, v], j) => assert.ok(Math.abs(v - direct[j][1]) < 1e-9, `${name}: ${n} did not finish its change`));
+    }
+    w.weather.dispose(); w.sky.dispose();
+});
+
+test('mist follows the weather and leaves with it', async () => {
+    const w = await world();
+    w.weather.setWeather('fog', 1); w.sky.update(1, w.camera); w.weather.update(1, w.camera);
+    assert.ok(Math.abs(w.weather.mist.visibility - 150) < 1);
+    w.weather.setWeather('clear', 1); w.weather.update(2, w.camera);
+    assert.equal(w.weather.mist.visibility, Infinity);
+    w.weather.setWeather('rain', .5); w.weather.update(3, w.camera);
+    assert.ok(w.weather.mist.visibility > 3200, 'half the rain hides less');
+    w.weather.dispose(); assert.equal(w.weather.mist.visibility, Infinity); w.sky.dispose();
+});
+
+test('a tornado forms under its weather, travels, and ropes out when the weather leaves', async () => {
+    const w = await world(); let t = 0;
+    const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; w.sky.update(t, w.camera); w.weather.update(t, w.camera); } };
+    w.weather.setWeather('tornado', 1); run(1);
+    const first = {...w.weather.tornado.position}; assert.ok(first.strength < .1, 'it does not pop into being');
+    run(40);
+    const later = w.weather.tornado.position;
+    assert.ok(later.strength > .9); const f = w.sky.cloudVolume.funnel.uniforms; assert.ok(f.wall.value > .9 && f.drop.value > 150, 'the cloud base hangs over it');
+    assert.ok(w.sky.uniforms.cloudFloor.value < f.foot.value.y + f.height.value - 100, 'the sky draws the funnel from below the cloud base on');
+    const moved = Math.hypot(later.x - first.x, later.z - first.z);
+    assert.ok(moved > 150 && moved < 600, `it moved ${moved} m in 40 s`);
+    assert.ok(Math.hypot(later.x, later.z) > 300, 'it does not run over the viewer');
+    assert.equal(w.weather.tornado.active, true); assert.equal(w.weather.tornadoMesh?.visible ?? true, true);
+    w.weather.setWeather('clear', 1); run(30);
+    assert.equal(w.weather.tornado.active, false); assert.equal(f.wall.value, 0); assert.equal(f.strength.value, 0);
+    w.weather.dispose(); w.sky.dispose();
+});
+
+test('a storm rolls in from the horizon, brings its rain after its wind, and becomes the storm', async () => {
+    const w = await world(), u = w.sky.uniforms, x = w.weather.uniforms; let t = 0;
+    const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; w.sky.update(t, w.camera); w.weather.update(t, w.camera); check(w, `${w.weather.stormFront.distance | 0} m before the line`); } };
+    w.weather.setWeather('stormfront', 1); run(1);
+    const front = w.weather.stormFront;
+    assert.ok(front.active && front.distance > 15000 && u.front.value.w === 1); assert.ok(x.rainK.value === 0 && x.wetTarget.value === 0);
+    let last = front.distance, gustAt = null, rainAt = null, seconds = 0;
+    while (w.weather.state.name === 'stormfront' && seconds++ < 600) {
+        run(1);
+        if (w.weather.state.name !== 'stormfront') break;
+        assert.ok(front.distance < last, 'it only comes closer'); assert.ok(last - front.distance < 420, 'and never leaps'); last = front.distance;
+        if (gustAt === null && x.windVec.value.length() > 8) gustAt = front.distance;
+        if (rainAt === null && x.rainK.value > .05) rainAt = front.distance;
+    }
+    assert.ok(seconds > 120 && seconds < 420, `it takes ${seconds} s`);
+    assert.ok(gustAt > 300 && gustAt < 3000, `gust front at ${gustAt} m`); assert.ok(rainAt < 0 && rainAt > -1500, `rain at ${rainAt} m`);
+    assert.equal(w.weather.state.name, 'storm'); run(60);
+    assert.equal(front.active, false); assert.equal(u.front.value.w, 0); assert.equal(u.frontCalm.value, 0);
+    assert.ok(Math.abs(x.rainK.value - w.weather.WEATHER.storm.rain) < 1e-6);
+    // called off half way, it fades and leaves nothing behind
+    w.weather.setWeather('stormfront', 1); run(20); w.weather.transitionTo('fair', 1, 10); run(50);
+    assert.equal(front.active, false); assert.equal(u.front.value.w, 0); assert.equal(x.rainK.value, 0);
+    w.weather.dispose(); w.sky.dispose();
+});
+
+test('a sandstorm arrives behind a moving front and stands evenly afterwards', async () => {
+    const w = await world(), front = () => w.weather.mist.uniforms.front.value; let t = 0;
+    w.weather.transitionTo('sandstorm', 1, 45);
+    const ahead = [];
+    for (let k = 0; k < 480; k++) {
+        t += .1; w.sky.update(t, w.camera); w.weather.update(t, w.camera);
+        if (front().w > 0) ahead.push(-front().y);
+    }
+    assert.ok(ahead[0] > 2000); assert.ok(ahead.every((v, i) => !i || v <= ahead[i-1] + 1e-6), 'the wall only comes closer');
+    assert.ok(ahead.at(-1) < 0, 'it passes the viewer'); assert.equal(front().w, 0, 'then the dust stands everywhere');
+    assert.ok(w.weather.mist.visibility < 110); assert.equal(w.weather.dustFront.mesh.visible, false);
+    w.weather.dispose(); w.sky.dispose();
+});
+
+test('snow gathers while it falls and melts later than it came', async () => {
+    const w = await world(); let t = 0;
+    const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; w.sky.update(t, w.camera); w.weather.update(t, w.camera); } };
+    w.weather.setWeather('snow', 1); run(60);
+    const deep = w.weather.uniforms.snowCover.value; assert.ok(deep > .7);
+    w.weather.setWeather('clear', 1); run(20); const left = w.weather.uniforms.snowCover.value;
+    assert.ok(left > .4 && left < deep); w.weather.dispose(); w.sky.dispose();
+});
+test('dust devils rise only on hot dry days, wander, and fall apart', async () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(); camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);
+    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32, lightSamples:4}});
+    const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, dustDevils:true}});
+    let t = 0, seen = 0, apart = 0, was = false;
+    const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; sky.update(t, camera); weather.update(t, camera);
+        const now = weather.dustDevils.active; if (now) seen++; if (was && !now) apart++; was = now; } };
+    sky.setTime(12); weather.setWeather('clear', 1); run(240);
+    assert.ok(seen > 200 && apart >= 1, `${seen} steps with one, ${apart} fell apart`);
+    weather.setWeather('rain', 1); run(8); seen = 0; run(150); assert.equal(seen, 0, 'none in the rain');
+    weather.dispose(); sky.dispose();
+});
+test.after(() => { console.log = quiet; });

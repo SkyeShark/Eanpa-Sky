@@ -924,9 +924,61 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
         return body;
     };
 
+    // A tornado's roar has no recording here: it is made from noise, low and
+    // uneven, and placed where the funnel stands.
+    let roar = null;
+    const beginRoar = () => {
+        const rate = context.sampleRate, seconds = 7, tail = Math.round(rate * 0.8);
+        const buffer = context.createBuffer(1, Math.round(rate * seconds), rate), data = buffer.getChannelData(0);
+        const raw = new Float32Array(data.length + tail);
+        let low = 0, seed = 7;
+        for (let i = 0; i < raw.length; i++) {
+            seed = (seed * 16807) % 2147483647;
+            low = low * 0.996 + (seed / 2147483647 - 0.5) * 0.09;
+            raw[i] = low * (0.78 + 0.22 * Math.sin(i / rate * 2.7) * Math.sin(i / rate * 0.9 + 1));
+        }
+        // the end fades into the start, so the loop has no seam
+        for (let i = 0; i < data.length; i++) {
+            const k = Math.min(1, i / tail);
+            data[i] = raw[i] * Math.sqrt(k) + (i < tail ? raw[data.length + i] * Math.sqrt(1 - k) : 0);
+        }
+        const source = context.createBufferSource(), filter = context.createBiquadFilter();
+        const gain = context.createGain(), place = context.createPanner();
+        source.buffer = buffer; source.loop = true;
+        filter.type = 'lowpass'; filter.frequency.value = 420;
+        gain.gain.value = 0;
+        Object.assign(place, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 260, rolloffFactor: 0.9 });
+        source.connect(filter).connect(gain).connect(place).connect(master);
+        source.start();
+        return { source, filter, gain, place };
+    };
+    const updateRoar = (weather) => {
+        const at = weather?.tornadoPosition ?? null, strength = at ? clamp(at.strength, 0, 1) : 0;
+        if (!context || !master || (!roar && strength < 0.02)) return;
+        roar ??= beginRoar();
+        const now = context.currentTime;
+        setParam(roar.gain.gain, strength * 1.5, now, 0.6);
+        if (!at) return;
+        const far = Math.hypot(at.x - Number(camera?.position?.x ?? 0), at.z - Number(camera?.position?.z ?? 0));
+        // distance takes the rush first and leaves the rumble
+        setParam(roar.filter.frequency, 130 + 900 * Math.exp(-far / 380), now, 0.4);
+        setParam(roar.place.positionX, at.x, now, 0.1);
+        setParam(roar.place.positionY, 60, now, 0.1);
+        setParam(roar.place.positionZ, at.z, now, 0.1);
+    };
+
     const updateWeather = (nowSeconds) => {
         const weather = globalThis._weather;
-        const rain = clamp(Number(weather?.uniforms?.rainK?.value ?? 0), 0, 1);
+        // Flakes and sand fall without the sound of water.
+        const flakes = Math.max(Number(weather?.uniforms?.snowK?.value ?? 0), Number(weather?.uniforms?.sandK?.value ?? 0));
+        const rain = clamp(Number(weather?.uniforms?.rainK?.value ?? 0) * (1 - flakes), 0, 1);
+        const wind = weather?.uniforms?.windVec?.value;
+        if (context && windGain && windSource && wind) {
+            const blow = clamp(Math.hypot(Number(wind.x) || 0, Number(wind.z) || 0) / 18, 0, 1);
+            setParam(windGain.gain, DESERT_WIND_LEVEL * (1 + 3.2 * blow), context.currentTime, 1.2);
+            stats.wind = blow;
+        }
+        updateRoar(weather);
         const listener=weather?.diagnostics?.listener;
         const exposure=listener?.ready?clamp(listener.exposure,0,1):1;
         const localRain=rain*(listener?.ready?clamp(listener.cell,0,1):1);
@@ -1008,6 +1060,8 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
             stats.thunder.activeCracks = 0;
             try { rainSource?.stop(); } catch { /* already stopped */ }
             try { windSource?.stop(); } catch { /* already stopped */ }
+            try { roar?.source.stop(); } catch { /* already stopped */ }
+            roar = null;
             windSource = null;
             birdNextAt = Infinity;
             buffers.clear();

@@ -1,3 +1,5 @@
+import { panoramaUV } from './cloud_panorama_map.js';
+
 // Performance display only. World density, rain and cloud-shadow maps continue
 // to update independently. Completed panoramas publish atomically; an unfinished
 // scissor band never becomes visible or enters a reflection bake.
@@ -8,8 +10,8 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
             throw new RangeError(`Invalid cloud capture ${name}: ${value}`);
         return value;
     };
-    const width = bounded('width',2048,16,4096,true), height = bounded('height',1024,16,2048,true);
-    const bands = bounded('bands',Math.min(height,32),1,height,true);
+    const width = bounded('width',4096,16,8192,true), height = bounded('height',640,16,2048,true);
+    const bands = bounded('bands',Math.min(height,40),1,height,true);
     const refreshSeconds = bounded('refreshSeconds',9,.1,60);
     const blendSeconds = bounded('blendSeconds',9,.05,60);
     const u = sky.uniforms;
@@ -36,7 +38,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     const oldView = makeView(previous), newView = makeView(current), blend = shared(1);
     for (const view of [oldView,newView]) view.texture.updateMatrix = view.distance.updateMatrix = false;
     const captureOrigin = shared(new T.Vector3());
-    const capture = sky.createCloudCaptureMaterial(captureOrigin);
+    const capture = sky.createCloudCaptureMaterial(captureOrigin, {width, height});
     const quad = new T.QuadMesh(capture.material);
     // Use exactly the same vertex graph for warmup and draws. QuadMesh.render
     // temporarily replaces it, which would create a second pipeline at startup.
@@ -67,23 +69,15 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
         view.time.value=Number.isFinite(record.time)?record.time:u.time.value;
     };
     const begin = async () => {
-        await sky.prepareOptimizedCaches?.(renderer,camera,true);
-        if(disposed)return false;
         camera.getWorldPosition(observer);observerNode.value.copy(observer);staging.origin.copy(observer);
         staging.wind.copy(u.cloudDisplacement.value);staging.sun.copy(u.cloudLightDir.value);
         staging.time = u.time.value;staging.signature = signatureNames.map(name => u[name].value);
         staging.stretch.copy(u.stretch.value);
-        // Match the density-domain drift: the main erosion field travels in
-        // addition to the weather map. Cirrus has only wind advection; the
-        // storm volume has its own slower drift. Keep these per capture so
-        // a weather transition never changes an old image's motion model.
-        const smooth = (a,b,v) => {const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
-        const underlayerFront = smooth(.96,.995,u.stormCanopy.value)
-            *(1-smooth(.005,.08,u.celestialVisibility.value));
-        const stormWeight = u.stormCanopy.value*(1-underlayerFront);
-        staging.flow.set(u.finalMul.value>.0001 ? 1-stormWeight : 0,stormWeight);
-        staging.altitude = u.stormCanopy.value > .1 ? 1275
-            : u.finalMul.value > .001 ? u.cloudStart.value + u.cloudHeight.value*.5
+        // The low clouds drift with the wind in their stretched space, the high
+        // sheet with the wind itself. Kept per capture, so a weather change
+        // never alters the motion of an older picture.
+        staging.flow.set(u.finalMul.value>.0001 ? 1 : 0,0);
+        staging.altitude = u.finalMul.value > .001 ? u.cloudStart.value + u.cloudHeight.value*.3
             : u.cloudStart.value + u.cloudHeight.value + 1000;
         lightValue(staging.light);captureOrigin.value.copy(observer);capture.snapshot.capture();
         band = 0;stats.captureTime = staging.time;stats.band = band;
@@ -129,15 +123,13 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
         for(const record of records)record.target.dispose();
         capture.material.dispose();capture.snapshot.dispose();
     };
-    const directionUV = ray => T.vec2(T.atan(ray.z,ray.x).div(Math.PI*2).add(.5),
-        T.acos(ray.y.clamp(-1,1)).div(Math.PI).clamp(.5/height,1-.5/height));
+    const directionUV = ray => {
+        const uv = panoramaUV(T,ray);
+        return T.vec2(uv.x,uv.y.clamp(.5/height,1-.5/height));
+    };
     const sampleView = (view, dir, origin) => {
-        const delta = u.cloudDisplacement.sub(view.wind), elapsed = u.time.sub(view.time);
-        const ordinary = T.vec3(delta.x.add(delta.z.mul(.4)).sub(elapsed.mul(12.3)),0,
-            delta.z.sub(delta.x.mul(.4))).div(view.stretch.max(.01));
-        const storm = T.vec3(delta.x.mul(.62),elapsed.mul(-1.15),delta.z.mul(.62));
-        const advection = delta.mul(T.float(1).sub(view.flow.x).sub(view.flow.y))
-            .add(ordinary.mul(view.flow.x)).add(storm.mul(view.flow.y));
+        const delta = u.cloudDisplacement.sub(view.wind);
+        const advection = T.mix(delta,T.vec3(delta.x,0,delta.z).div(view.stretch.max(.01)),view.flow.x);
         const distance = view.altitude.sub(origin.y).max(1).div(dir.y.max(.04)).min(u.fadeDist);
         const firstRay = origin.add(dir.mul(distance)).sub(view.origin).sub(advection).normalize();
         const firstUV=directionUV(firstRay),firstColor=view.texture.sample(firstUV);
@@ -175,9 +167,12 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                 const distance = u.cloudStart.add(u.cloudHeight.mul(.5)).max(1100)
                     .sub(origin.y).max(1).div(dir.y.max(.04)).min(u.fadeDist);
                 const hit = origin.add(dir.mul(distance));
-                const reach = hit.xz.sub(u.lightningStrike.xz).length().mul(-.00082).exp().mul(.94).add(.025);
+                // the same falloff as in cloud_volume.js: light of a channel, not of the whole sky
+                const away = hit.xz.sub(u.lightningStrike.xz).length(), q = away.mul(away).add(3600);
+                const line = T.float(1).div(q.sqrt()).sub(T.float(1).div(q.add(u.lightningStrike.y.mul(u.lightningStrike.y)).sqrt()));
+                const reach = line.mul(46).add(away.mul(-.0008).exp().mul(.13));
                 radiance = radiance.add(u.lightningFlashColor.mul(u.lightningStrike.w.clamp(0,1.15))
-                    .mul(reach).mul(rgba.a).mul(.55));
+                    .mul(reach).mul(rgba.a));
             }
             return T.vec4(radiance.mul(u.solarSkyVisibility),rgba.a);
         },

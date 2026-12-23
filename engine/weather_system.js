@@ -23,7 +23,9 @@
 // States (these are whole dialed-in looks — pick one, don't rebuild it):
 //   clear · fair · sunshower · overcast · rain · storm (great-plains
 //   towering deck + lightning) · cyclone (sealed canopy sheet) ·
-//   darkstorm (near-black green-cast sky, heavy lightning).
+//   darkstorm (near-black green-cast sky, heavy lightning) · tornado (a
+//   supercell's turning base with a funnel under it) · fog · snow · blizzard ·
+//   sandstorm.
 // Retired: 'drizzle' and 'hurricane' (pre-Eanpa stubs) and 'noreaster'
 // (renamed) — all still accepted as legacy aliases, see LEGACY_STATES.
 //
@@ -38,6 +40,12 @@ import { makeRainSurfaceField } from './rain_surface_field.js';
 import { makeWeatherListener } from './weather_listener.js';
 import { makeRainAccumulationField } from './rain_accumulation_field.js';
 import { makeImpactSmoke } from './impact_smoke.js';
+import { sharedGroundMist } from './ground_mist.js';
+import { makeDustPass, makeTornadoPass } from './column_pass.js';
+import { makeFunnel, makeFunnelUniforms } from './funnel.js';
+import { makeStormFront } from './storm_front.js';
+import { makeDustDevils, makeTornadoKeeper } from './vortex_keeper.js';
+import { makeDustFront } from './dust_front.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -252,21 +260,21 @@ import { makeImpactSmoke } from './impact_smoke.js';
     };
 
     const WEATHER = {
-        clear:     { clouds: 'clear',   over: {},                                                 sunDim: 1.00, grey: 0.00, dark: 1.00, greyTint: [1, 1, 1],        rain: 0.00, wet: 0.00, windK: 0.0, len: 0.30, fall: 1.0, dash: 0.0, lightning: 0.00 },
+        clear:     { clouds: 'clear',   over: {},                                                 sunDim: 1.00, grey: 0.00, dark: 1.00, greyTint: [1, 1, 1],        visibility: Infinity, mistTop: 400, hazeDist: 38000, rain: 0.00, wet: 0.00, windK: 0.0, len: 0.30, fall: 1.0, dash: 0.0, lightning: 0.00 },
         // High/2D clouds are authored with each weather state too.  They are
         // no longer one generic grey sheet sitting above otherwise-different
         // volumetric bodies: fair skies get sparse warm veils, stratiform
         // weather gets broad cool sheets, and severe storms get fast sheared
         // slate filaments.  All of these fields lerp with the volume below.
-        sunshower: { clouds: 'cumulus', over: { largeT: 0.50, weatherT: 0.34, wispOn: 0.16, wispThreshold: 0.58, wispStrength: 0.42, wispOpacity: 1.10, wispFilament: 0.20, wispStretch: [0.70, 0.32, 1.72], wispTint: [1.04, 0.99, 0.91] }, sunDim: 0.92, grey: 0.05, dark: 1.00, greyTint: [1, 1, 1], rain: 0.45, wet: 0.55, windK: 0.5, len: 0.2, fall: 0.9, dash: 0.0, lightning: 0.00, cellLo: 0.85, cellHi: 1.25 },
-        fair:      { clouds: 'cumulus', over: { largeT: 0.58, largeA: 3.2, weatherT: 0.26, finalMul: 0.24, wispOn: 0.13, wispThreshold: 0.62, wispStrength: 0.38, wispOpacity: 1.06, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.99, 0.94] }, sunDim: 0.88, grey: 0.15, dark: 1.00, greyTint: [1, 1, 1], rain: 0.00, wet: 0.00, windK: 0.5, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00 },
-        overcast:  { clouds: 'stratus', over: { largeT: 0.05, finalMul: 0.20, wispOn: 0.90, wispThreshold: 0.30, wispStrength: 0.90, wispOpacity: 0.96, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.66, 0.74, 0.84] }, sunDim: 0.45, cloudRadiance: 0.80, grey: 0.60, dark: 0.75, greyTint: [1, 1, 1], rain: 0.00, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 0.85, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
-        rain:      { clouds: 'stratus', over: { largeT: 0.02, finalMul: 0.26, height: 320, wispOn: 0.94, wispScale: 0.00092, wispThreshold: 0.27, wispStrength: 0.96, wispOpacity: 1.00, wispFilament: 0.12, wispStretch: [0.66, 0.22, 1.65], wispTint: [0.57, 0.66, 0.78] }, sunDim: 0.30, cloudRadiance: 0.65, grey: 0.75, dark: 0.55, greyTint: [1, 1, 1], rain: 0.70, wet: 0.85, windK: 1.0, len: 0.22, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 0.75, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
-        storm:     { clouds: 'cumulus', over: { largeT: 0.12, largeA: 4.0, finalMul: 0.34, start: 550, height: 950, wispOn: 0.52, wispScale: 0.00096, wispThreshold: 0.36, wispStrength: 0.88, wispOpacity: 1.05, wispFilament: 0.32, wispStretch: [0.40, 0.20, 2.18], wispTint: [0.53, 0.60, 0.70] }, sunDim: 0.18, cloudRadiance: 0.45, grey: 0.80, dark: 0.42, greyTint: [1, 1, 1], rain: 1.00, wet: 1.00, windK: 2.2, len: 0.3, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 0.6, cellLo: 1.0, cellHi: 1.45, distant: 0.5, celestialVisibility: 0.10 },
+        sunshower: { clouds: 'cumulus', over: { largeT: 0.34, largeA: 3.0, finalMul: 0.24, start: 1050, height: 1250, cellScale: 0.55, relief: 40, wispOn: 0.16, wispThreshold: 0.58, wispStrength: 0.42, wispOpacity: 1.10, wispFilament: 0.20, wispStretch: [0.70, 0.32, 1.72], wispTint: [1.04, 0.99, 0.91] }, sunDim: 0.92, grey: 0.05, dark: 1.00, greyTint: [1, 1, 1], visibility: 40000, mistTop: 260, hazeDist: 30000, rain: 0.45, wet: 0.55, windK: 0.5, len: 0.42, fall: 0.9, dash: 0.0, lightning: 0.00, cellLo: 0.85, cellHi: 1.25 },
+        fair:      { clouds: 'cumulus', over: { largeT: 0.44, largeA: 3.4, finalMul: 0.24, start: 1250, height: 620, wispOn: 0.13, wispThreshold: 0.62, wispStrength: 0.38, wispOpacity: 1.06, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.99, 0.94] }, sunDim: 0.88, grey: 0.15, dark: 1.00, greyTint: [1, 1, 1], visibility: Infinity, mistTop: 400, hazeDist: 38000, rain: 0.00, wet: 0.00, windK: 0.5, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00 },
+        overcast:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.10, finalMul: 0.16, start: 950, height: 620, wScale: 0.8, relief: 170, wispOn: 0.90, wispThreshold: 0.30, wispStrength: 0.90, wispOpacity: 0.96, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.66, 0.74, 0.84] }, sunDim: 0.45, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1], visibility: 20000, mistTop: 200, hazeDist: 26000, rain: 0.00, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
+        rain:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.8, weatherT: 0.05, finalMul: 0.16, start: 650, height: 1000, wScale: 0.7, relief: 190, edge: 38, foldK: 0.70, scudK: 0.70, wispOn: 0.94, wispScale: 0.00092, wispThreshold: 0.27, wispStrength: 0.96, wispOpacity: 1.00, wispFilament: 0.12, wispStretch: [0.66, 0.22, 1.65], wispTint: [0.57, 0.66, 0.78] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.70, dark: 0.95, greyTint: [1, 1, 1], visibility: 4300, mistTop: 130, hazeDist: 15000, rain: 0.70, wet: 0.85, windK: 1.0, len: 0.5, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
+        storm:     { clouds: 'cumulus', over: { largeT: 0.12, largeA: 3.0, weatherT: 0.10, finalMul: 0.22, start: 780, height: 2600, cellK: 0, relief: 260, edge: 38, foldK: 0.70, scudK: 0.90, wispOn: 0.52, wispScale: 0.00096, wispThreshold: 0.36, wispStrength: 0.88, wispOpacity: 1.05, wispFilament: 0.32, wispStretch: [0.40, 0.20, 2.18], wispTint: [0.53, 0.60, 0.70] }, sunDim: 0.18, cloudRadiance: 1.00, grey: 0.50, dark: 0.90, greyTint: [1, 1, 1], visibility: 9800, mistTop: 120, mistShade: 3000, mistShadeLight: 0.45, hazeDist: 20000, rain: 1.00, wet: 1.00, windK: 2.2, len: 0.62, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 1.00, cellLo: 1.0, cellHi: 1.45, distant: 0.5, celestialVisibility: 0.10 },
         // Cyclone's upper sheet uses moderate anisotropy: the old
         // [0.14, 0.15, 3.30] stretch drew 20:1 straight streaks instead of
         // wind-torn cloud masses.
-        cyclone:   { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.2, finalMul: 0.50, start: 240, height: 400, wispOn: 1.00, wispScale: 0.00100, wispThreshold: 0.22, wispStrength: 1.00, wispOpacity: 1.12, wispFilament: 0.22, wispStretch: [0.46, 0.24, 1.95], wispTint: [0.45, 0.56, 0.72] }, sunDim: 0.10, cloudRadiance: 0.32, grey: 0.95, dark: 0.26, greyTint: [0.92, 0.97, 1.06], rain: 1.00, wet: 1.00, windK: 6.5, len: 0.60, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.5, cellLo: 0.10, cellHi: 0.35, dense: 1.9, distant: 0.15, celestialVisibility: 0.06 },
+        cyclone:   { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.20, start: 420, height: 1600, wScale: 0.8, relief: 220, edge: 44, foldK: 0.70, scudK: 1.00, wispOn: 1.00, wispScale: 0.00100, wispThreshold: 0.22, wispStrength: 1.00, wispOpacity: 1.12, wispFilament: 0.22, wispStretch: [0.46, 0.24, 1.95], wispTint: [0.45, 0.56, 0.72] }, sunDim: 0.10, cloudRadiance: 1.00, grey: 0.85, dark: 0.75, greyTint: [0.92, 0.97, 1.06], visibility: 1100, mistTop: 120, hazeDist: 6000, rain: 1.00, wet: 1.00, windK: 6.5, len: 0.8, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.90, cellLo: 0.10, cellHi: 0.35, dense: 1.9, distant: 0.15, celestialVisibility: 0.06 },
         // ~19.3 km cumulonimbus system represented by its only visible part:
         // a shallow sealed 3D underside plus a running ordinary volumetric
         // underlayer, with the dark-tinted canopy sheet as the textured cloud
@@ -278,7 +286,19 @@ import { makeImpactSmoke } from './impact_smoke.js';
         // blots out the sky while the 3D cumulus mass gives the underside its
         // visible layering (the look of the mid Nor'easter transition, before
         // clear holes open between the volume clouds).
-        darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 2.2, weatherT: 0.00, finalMul: 0.34, start: 500, height: 650, lightCacheDirect: 0, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.14, grey: 0.97, dark: 0.14, greyTint: [0.90, 0.95, 1.00], rain: 1.00, wet: 1.00, windK: 1.6, len: 0.40, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.22, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8 },
+        // A supercell: one dark, turning base with the funnel under it, and
+        // broken cloud beyond, so bright sky stands behind the tornado.
+        tornado:   { clouds: 'cumulus', over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00, wispOn: 0.40, wispScale: 0.00096, wispThreshold: 0.40, wispStrength: 0.80, wispOpacity: 1.00, wispFilament: 0.30, wispStretch: [0.45, 0.22, 2.00], wispTint: [0.62, 0.67, 0.74] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.30, dark: 0.95, greyTint: [0.92, 0.99, 1.08], visibility: 15000, mistTop: 160, mistShade: 2500, mistShadeLight: 0.35, hazeDist: 30000, rain: 0.18, wet: 0.45, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.0, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
+        // A storm on the horizon, coming closer: fair weather in front of its line. It
+        // brings the storm's own weather with it and becomes `storm` (storm_front.js).
+        stormfront: { clouds: 'cumulus', over: { largeT: 0.38, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700, wispOn: 0.30, wispThreshold: 0.50, wispStrength: 0.55, wispOpacity: 1.05, wispFilament: 0.30, wispStretch: [0.60, 0.30, 1.80], wispTint: [0.98, 0.98, 1.00] }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
+        // Ground fog under a thin deck; the sun is a pale patch in it.
+        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 150, mistTop: 70, mistBanks: 0.8, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
+        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.8, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.0, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
+        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 75, mistTop: 140, mistBanks: 0.9, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
+        // Blown sand. No water anywhere: the streaks are grains near the ground.
+        sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500, wispOn: 0.40, wispThreshold: 0.44, wispStrength: 0.60, wispOpacity: 1.0, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.95, 0.85] }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 95, mistTop: 620, mistBanks: 1.0, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
+        darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.45, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
     };
 
     globalThis.makeWeatherSystem = async function makeWeatherSystem({ scene, sky, opts = {} } = {}) {
@@ -339,6 +359,9 @@ import { makeImpactSmoke } from './impact_smoke.js';
             wetness: uniform(0),
             wetTarget: uniform(0),
             surfaceWater: uniform(0),
+            snowK: uniform(0),          // share of the precipitation that falls as flakes
+            snowCover: uniform(0),      // snow lying on open surfaces, 0..1
+            sandK: uniform(0),          // share that is blown sand instead of water
             pixelWorldScale: uniform(0.001),
             wetTint: uniform(V(1, 1, 1)),
             puddleK: uniform(opts.puddles ?? 1),
@@ -394,16 +417,20 @@ import { makeImpactSmoke } from './impact_smoke.js';
             // rendered in the tile containing the camera
             const wtX = u.windOffset.x;
             const wtZ = u.windOffset.z;
-            // Spend most samples in the near volume. A uniform 90 m square
-            // left ordinary rain almost invisible around the player. Nested
-            // world tiles retain distant depth without increasing draw count.
-            const nearLayer=hashI(instanceIndex,5).lessThan(.72);
-            const layerRadius=nearLayer.select(RAD/3,RAD),period=layerRadius.mul(2);
+            // Three nested world tiles: rain has depth because there is far more
+            // of it far away than close by, each streak fainter than the last.
+            const layer = hashI(instanceIndex, 5);
+            const layerRadius = layer.lessThan(0.30).select(7, layer.lessThan(0.68).select(18, RAD)), period = layerRadius.mul(2);
             const px = u.camPos.x.add(fract(h1.add(wtX.sub(u.camPos.x).div(period))).sub(0.5).mul(period));
             const pz = u.camPos.z.add(fract(h2.add(wtZ.sub(u.camPos.z).div(period))).sub(0.5).mul(period));
             const fallPhase = small.select(u.fallPhaseSmall, u.fallPhase);
             const py = u.camPos.y.add(fract(h3.sub(fallPhase.div(HGT)).sub(u.camPos.y.div(HGT))).sub(0.35).mul(HGT));
-            const base = vec3(px, py, pz);
+            // Flakes wander; their quads face the viewer instead of the fall line.
+            const flutter = u.snowK.mul(0.16);
+            const base = vec3(
+                px.add(sin(u.time.mul(h1.mul(0.9).add(0.9)).add(h2.mul(41))).mul(flutter)), py,
+                pz.add(cos(u.time.mul(h2.mul(0.8).add(0.8)).add(h1.mul(37))).mul(flutter)),
+            );
             // streak axis = velocity direction (wind shear tilts it)
             const streakDir = normalize(vec3(u.windVec.x, fall.negate(), u.windVec.z));
             // distance shaping: fade the nearest ~2 m (no lens-sized blobs) and
@@ -420,17 +447,24 @@ import { makeImpactSmoke } from './impact_smoke.js';
             // every backend produces the same circular, block-free boundary.
             const fieldFade = float(1).sub(smoothstep(layerRadius.mul(.70), layerRadius, fieldDistance));
             const lenI = u.streakLen.mul(h1.mul(0.35).add(0.65)).mul(small.select(0.72, 1));
-            // Millimetre drops leave long exposure streaks, not centimetre-wide
-            // glass needles. A subpixel footprint keeps distant rain stable.
-            const diameter = h2.mul(h2).mul(0.0035).add(0.002);
-            const wThick = max(diameter, dist.mul(u.pixelWorldScale).mul(1.7));
+            // A drop is millimetres wide. Below a pixel it keeps a pixel's width
+            // and pays for it in opacity, so far rain is a fine grey texture.
+            const diameter = h2.mul(h2).mul(0.0030).add(0.0016);
+            const wThick = max(diameter, dist.mul(u.pixelWorldScale).mul(1.4));
+            const slender = clamp(diameter.div(wThick), 0.28, 1).pow(0.38);
             const viewDir = normalize(base.sub(cameraPosition));
             const crossRight = T3.cross(streakDir, viewDir);
             const streakRight = normalize(mix(u.camRight, crossRight,
                 smoothstep(0.001, 0.02, dot(crossRight, crossRight))));
-            const wp = base
-                .add(streakRight.mul(positionLocal.x.mul(wThick)))
+            const streak = streakRight.mul(positionLocal.x.mul(wThick))
                 .add(streakDir.mul(positionLocal.y.mul(lenI)));
+            const flakeSize = max(h2.mul(0.009).add(0.006), dist.mul(u.pixelWorldScale).mul(2.0));
+            const flake = u.camRight.mul(positionLocal.x.mul(flakeSize))
+                .add(u.camUp.mul(positionLocal.y.sub(0.5).mul(flakeSize)));
+            // Sleet while one turns into the other. A number and no branch: what both
+            // sides share would be computed in one of them only.
+            const flaky = T3.step(h4.mul(0.98).add(0.01), u.snowK);
+            const wp = base.add(mix(streak, flake, flaky));
             rainMat.positionNode = wp;
             // WATER DROP texture (user-supplied): glassy teardrop with trailing
             // tail — alpha is the streak shape, RGB carries the glass highlights.
@@ -444,13 +478,16 @@ import { makeImpactSmoke } from './impact_smoke.js';
             // Integrate a narrow drop through the exposure rather than
             // stretching its entire teardrop silhouette into a glass needle.
             const highlight=texC?mix(float(.72),texC.a,.28):float(1);
-            const shapeA = xProf.mul(endFade).mul(highlight)
-                .mul(mix(.42,1,smoothstep(.08,.80,uv().y)));
+            const streakA = xProf.mul(endFade).mul(highlight)
+                .mul(mix(.42,1,smoothstep(.08,.80,uv().y))).mul(T3.varying(slender));
+            const flakeA = smoothstep(0.35, 1, uv().sub(0.5).length().mul(2)).oneMinus().mul(1.7)
+                .mul(T3.varying(clamp(h2.mul(0.009).add(0.006).div(flakeSize), 0.34, 1)));
+            const shapeA = mix(streakA, flakeA, T3.varying(flaky));
             const stormRainCover = sky
                 ? clamp(sky.uniforms.stormCanopy, 0, 1)
                 : float(0);
             const rawSunGlint = sky
-                ? pow(max(dot(viewDir, sky.uniforms.cloudLightDir ?? sky.uniforms.sunDir), 0), 6).mul(1.6).add(0.6)
+                ? pow(max(dot(viewDir, sky.uniforms.cloudLightDir ?? sky.uniforms.sunDir), 0), 6).mul(2.2).add(1)
                 : float(1);
             // A sealed canopy has no direct sun glint. Lightning/TOD still
             // reaches the drops through the bounded rainLight uniform.
@@ -465,18 +502,22 @@ import { makeImpactSmoke } from './impact_smoke.js';
             const countGate = smoothstep(population, population.add(0.001), u.rainK);
             // texture ALPHA is the shape; RGB under transparent pixels is black
             // (premultiplied-style) and drags dark fringes in if multiplied —
-            // color comes from the lit rainColor alone
-            // per-drop brightness: catchlights vary drop to drop (big slow
-            // drops flare, fine drizzle nearly vanishes) — h4 spans 0.5-1.5×
-            rainMat.colorNode = u.rainColor.mul(u.rainLight).mul(sunGlint).mul(h4.add(0.5)).mul(2.0);
+            // color comes from the lit rainColor alone. A drop bends the sky
+            // behind and above it toward the viewer: it gathers the brightest part of
+            // a dark sky, so rain shows as pale lines against land and storm alike.
+            // Flakes are lit from above and seen from below: darker than the sky.
+            const against = smoothstep(-0.10, 0.16, viewDir.y);
+            const contrast = mix(float(1.8), mix(float(1.32), float(0.60), u.snowK), against);
+            // One value per drop: worked out for its corners, not for its pixels.
+            rainMat.colorNode = T3.varying(u.rainColor.mul(u.rainLight).mul(mix(sunGlint, float(1), u.snowK)).mul(h4.mul(0.5).add(0.8)).mul(contrast));
             const stormRainVisibility = sky
                 ? clamp(sky.uniforms.stormCanopy, 0, 1).mul(clamp(u.rainK, 0, 1))
                 : float(0);
             const stormOpacityBoost = mix(float(1), float(1.28), stormRainVisibility);
-            rainMat.opacityNode = clamp(shapeA.mul(nearFade).mul(fieldFade).mul(cellGate)
-                .mul(float(0.46).add(h3.mul(0.38)).mul(u.denseA))
-                .mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1))
-                .mul(stormOpacityBoost).mul(surfaceField.visibilityAt(positionWorld, float(0.025))), 0, 0.85);
+            const perDrop = T3.varying(nearFade.mul(fieldFade).mul(cellGate)
+                .mul(float(0.56).add(h3.mul(0.42)).mul(u.denseA))
+                .mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1)).mul(stormOpacityBoost));
+            rainMat.opacityNode = clamp(shapeA.mul(perDrop).mul(surfaceField.visibilityAt(positionWorld, float(0.025))), 0, 0.85);
         }
         const rainInst = new T3.InstancedMesh(rainGeo, rainMat, N_RAIN);
         rainInst.frustumCulled = false;
@@ -573,9 +614,9 @@ import { makeImpactSmoke } from './impact_smoke.js';
                 .mul(clamp(diameter.div(beadSize),.12,1))
                 .mul(hashI(beadSeed,24).lessThan(.74).select(1,0));
             const contactAlpha=footprint.mul(float(1).sub(smoothstep(.010,.038,age))).mul(.32);
-            splashMat.colorNode = u.rainColor.mul(u.rainLight).mul(2.6);
+            splashMat.colorNode = u.rainColor.mul(u.rainLight).mul(1.7);
             const shape=part.greaterThan(.5).select(beadAlpha,contactAlpha);
-            splashMat.opacityNode = shape.mul(.70)
+            splashMat.opacityNode = shape.mul(.70).mul(u.snowK.max(u.sandK).oneMinus())
                 .mul(fieldFade).mul(cellGateS).mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1))
                 .mul(hit.w).mul(clamp(hitNormal.y, 0, 1));
         }
@@ -590,7 +631,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
         // A finite local flash must illuminate without turning wet dielectric
         // terrain into a clipped white sheet. The sky-volume flash remains
         // separately visible over distance.
-        const LIGHTNING_LIGHT_PEAK = 12000;
+        const LIGHTNING_LIGHT_PEAK = 16000;
         const LIGHTNING_LIGHT_RANGE = 900;
         const LOCAL_STRIKE_COOLDOWN = 45;
         const LOCAL_STRIKE_PLAYER_GUARD = 28;
@@ -659,12 +700,10 @@ import { makeImpactSmoke } from './impact_smoke.js';
         // attributes that are still attached at final disposal, so every
         // superseded attribute could leave its GPU buffer behind. Keep one
         // bounded dynamic allocation for the lifetime of the weather system.
-        // Maximum topology: 177-point fractal trunk (12 anchors, four
-        // midpoint-displacement passes) + four 5-point branches + four
-        // 3-point sub-branches = 418 ribbon vertices / 1200 indices, budgeted
-        // with headroom.
-        const BOLT_MAX_VERTICES = 448;
-        const BOLT_MAX_INDICES = 1280;
+        // A strike beside the viewer needs up to 6,500 vertices at 1080 rows and
+        // 13,000 at 2160; a ribbon that would not fit is left out.
+        const BOLT_MAX_VERTICES = 16384;
+        const BOLT_MAX_INDICES = 49152;
         const boltPositionAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES * 3), 3);
         const boltUvAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES * 2), 2);
         const boltEnergyAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES), 1);
@@ -708,21 +747,22 @@ import { makeImpactSmoke } from './impact_smoke.js';
         const rebuildBolt = (I, camera, gx, gz, bottomY = 2) => {
             const rng = (i) => jsHash(I * 131.7 + i * 17.3);
             // start slightly INSIDE the deck — bolts come from the clouds
-            const topY = (sky ? sky.uniforms.cloudStart.value : 500) * 1.04;
+            const topY = (sky?.cloudBaseAt?.(gx, gz) ?? 500) + 40;
             const pos = [], uvs = [], energies = [], idx = [];
             const addRibbon = (pts, w0, w1, trunkChannel = false) => {
-                const b0 = pos.length / 3;
-                for (let i = 0; i < pts.length; i++) {
-                    const t = i / (pts.length - 1);
-                    const dirSeg = (i < pts.length - 1)
-                        ? V(...pts[i + 1]).sub(V(...pts[i])).normalize()
-                        : V(...pts[i]).sub(V(...pts[i - 1])).normalize();
-                    const toCam=V().copy(camera.position).sub(V(...pts[i])).normalize();
-                    const right = dirSeg.clone().cross(toCam);
-                    if(right.lengthSq()<1e-8)right.set(1,0,0);else right.normalize();
+                const b0 = pos.length / 3, last = pts.length - 1, eye = camera.position, right = { x: 1, y: 0, z: 0 };
+                if (b0 + pts.length * 2 > BOLT_MAX_VERTICES) return;
+                for (let i = 0; i <= last; i++) {
+                    // Across the channel and across the view. The direction comes from both
+                    // neighbours, so corners keep their width. Plain numbers: a near strike
+                    // has thousands of points and must fit into one frame.
+                    const t = i / last, at = pts[i], q = pts[Math.min(i + 1, last)], o = pts[Math.max(i - 1, 0)];
+                    const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2], ex = eye.x - at[0], ey = eye.y - at[1], ez = eye.z - at[2];
+                    const cx = dy * ez - dz * ey, cy = dz * ex - dx * ez, cz = dx * ey - dy * ex, size = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
+                    right.x = cx / size; right.y = cy / size; right.z = cz / size;
                     // Preserve a sub-metre close channel; distant strikes keep
                     // a bounded pixel footprint instead of becoming a fat rod.
-                    const pixelWidth=camera.position.distanceTo(V(...pts[i]))*u.pixelWorldScale.value*2.8;
+                    const pixelWidth=Math.sqrt(ex*ex+ey*ey+ez*ez)*u.pixelWorldScale.value*(trunkChannel?3.4:2.2);
                     const w = Math.max(w0 + (w1 - w0) * t,pixelWidth) / 2;
                     const p = pts[i];
                     pos.push(p[0] - right.x * w, p[1] - right.y * w, p[2] - right.z * w);
@@ -736,61 +776,40 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     }
                 }
             };
-            // main channel: multi-scale fractal trunk. A single random walk
-            // has one feature size, and its straight inter-point segments read
-            // as a laser at close range. Coarse anchors set the overall drift;
-            // four midpoint-displacement passes then kink every segment at
-            // half the previous scale — organic direction changes from ~60 m
-            // wander down to metre-scale jitter, with both endpoints preserved so the
-            // channel still leaves the deck and lands exactly on the impact.
-            let trunk = [];
-            const N0 = 12;
-            let x = gx + (rng(2) - 0.5) * 70, z = gz + (rng(4) - 0.5) * 70;
-            for (let i = 0; i < N0; i++) {
-                const t = i / (N0 - 1);
-                const y = topY * (1 - t) + bottomY * t;
-                if (i > 0) {
-                    const amp = 34 * (1 - t * 0.35);
-                    x += (rng(10 + i) - 0.5) * amp + (gx - x) * 0.22;
-                    z += (rng(30 + i) - 0.5) * amp + (gz - z) * 0.22;
-                }
-                if (i === N0 - 1) { x = gx; z = gz; }
-                trunk.push([x, y, z]);
-            }
-            let displacementSeed = 500;
-            for (let level = 0; level < 4; level++) {
-                const refined = [trunk[0]];
-                for (let i = 1; i < trunk.length; i++) {
-                    const a = trunk[i - 1], b = trunk[i];
-                    const span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-                    const kink = span * 0.16;
-                    refined.push([
-                        (a[0] + b[0]) / 2 + (rng(displacementSeed + i * 3) - 0.5) * 2 * kink,
-                        (a[1] + b[1]) / 2 + (rng(displacementSeed + i * 3 + 1) - 0.5) * 0.6 * kink,
-                        (a[2] + b[2]) / 2 + (rng(displacementSeed + i * 3 + 2) - 0.5) * 2 * kink,
-                    ], b);
-                }
-                trunk = refined;
-                displacementSeed += 137;
-            }
-            const spine = trunk;
-            addRibbon(spine, .65, .28, true);
-            // recursive branching: forks off the trunk, sub-forks off forks
-            const branchFrom = (parent, seed, w0, depth) => {
-                const k = 3 + Math.floor(rng(seed) * (parent.length - 6));
-                const bp = [];
-                let bx = parent[k][0], bz = parent[k][2];
-                const n = 7 - depth * 2;
-                for (let i = 0; i < n; i++) {
-                    const t = i / (n - 1);
-                    bp.push([bx, parent[k][1] * (1 - t * (0.45 + rng(seed + 1) * 0.25)), bz]);
-                    bx += (rng(seed + 10 + i) - 0.25) * 30; bz += (rng(seed + 40 + i) - 0.5) * 30;
-                }
-                addRibbon(bp, w0, w0 * 0.2);
-                if (depth < 2 && rng(seed + 5) > 0.4) branchFrom(bp, seed * 3 + 7, w0 * 0.5, depth + 1);
+            // The channel feels its way down in steps, so it wanders at every scale:
+            // a few long leans, each broken into shorter and sharper ones. Halving
+            // each stretch and pushing its middle aside by a share of its length
+            // gives that, and keeps both ends where they belong.
+            // A piece is split until it covers about seven pixels (at least 0.3 m), so a
+            // strike beside the viewer is as crooked as one a kilometre away.
+            const wander = (points, seed, share, finest = 7) => {
+                const line = [points[0]];
+                const split = (a, b, s, level) => {
+                    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, mz = (a[2] + b[2]) / 2, len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+                    const away = Math.max(4, Math.hypot(mx - camera.position.x, my - camera.position.y, mz - camera.position.z) - len / 2);
+                    if (level > 13 || len < Math.max(0.3, away * u.pixelWorldScale.value * finest)) { line.push(b); return; }
+                    const push = len * share * (level < 3 ? 1.35 : 1);   // the long leans swing wider than the small kinks
+                    const m = [mx + (rng(s) - 0.5) * 2 * push, my + (rng(s + 0.31) - 0.5) * 0.5 * push, mz + (rng(s + 0.67) - 0.5) * 2 * push];
+                    split(a, m, s * 2 + 1, level + 1); split(m, b, s * 2 + 2, level + 1);
+                };
+                for (let i = 1; i < points.length; i++) split(points[i - 1], points[i], seed + i * 7.3, 0);
+                return line;
             };
-            const nBranch = 2 + Math.floor(rng(50) * 3);
-            for (let b = 0; b < nBranch; b++) branchFrom(spine, 60 + b * 23, .28, 1);
+            const high = topY - bottomY;
+            const spine = wander([[gx + (rng(2) - 0.5) * high * 0.55, topY, gz + (rng(4) - 0.5) * high * 0.55],
+                [gx + (rng(6) - 0.5) * high * 0.22, bottomY + high * 0.42, gz + (rng(8) - 0.5) * high * 0.22], [gx, bottomY, gz]], 500, 0.135);
+            addRibbon(spine, .30, .22, true);
+            // Forks leave the upper channel downward and outward, and most end in the air.
+            const fork = (parent, seed, width, reach, depth) => {
+                const at = Math.floor((0.06 + rng(seed) * 0.62) * (parent.length - 2)), from = parent[at];
+                const turn = rng(seed + 1) * Math.PI * 2, drop = reach * (0.45 + rng(seed + 2) * 0.55), out = reach * (0.35 + rng(seed + 3) * 0.6);
+                const end = [from[0] + Math.cos(turn) * out, Math.max(bottomY + high * 0.05, from[1] - drop), from[2] + Math.sin(turn) * out];
+                const line = wander([from, end], 900 + seed * 7, 0.15, 12);
+                addRibbon(line, width, width * 0.25);
+                if (depth < 2) for (let n = 0; n < 2; n++) if (rng(seed + 5 + n) > 0.35) fork(line, seed * 3 + 7 + n * 31, width * 0.5, reach * 0.5, depth + 1);
+            };
+            const forks = 4 + Math.floor(rng(50) * 4);
+            for (let n = 0; n < forks; n++) fork(spine, 60 + n * 23, .14, high * (0.22 + rng(70 + n) * 0.34), 1);
             if (pos.length > boltPositionAttribute.array.length
                 || uvs.length > boltUvAttribute.array.length
                 || idx.length > boltIndexAttribute.array.length) {
@@ -1031,7 +1050,8 @@ import { makeImpactSmoke } from './impact_smoke.js';
         const updateImpactPool = (time, camera) => {
             for (const slot of impactSlots) {
                 if (!slot.active) continue;
-                const age = Math.max(0, time - slot.birth);
+                if (time < slot.birth) { slot.active = slot.sparks.visible = slot.puffs.visible = false; continue; }
+                const age = time - slot.birth;
                 const sparkLife = 0.82;
                 if (age < sparkLife) {
                     slot.sparks.visible = true;
@@ -1107,7 +1127,8 @@ import { makeImpactSmoke } from './impact_smoke.js';
             }
             for (const scorch of scorchSlots) {
                 if (!scorch.active) continue;
-                const age = Math.max(0, time - scorch.birth);
+                if (time < scorch.birth) { scorch.active = scorch.mesh.visible = false; continue; }
+                const age = time - scorch.birth;
                 if (age >= SCORCH_LIFETIME) {
                     scorch.active = false;
                     scorch.mesh.visible = false;
@@ -1387,12 +1408,24 @@ import { makeImpactSmoke } from './impact_smoke.js';
             // Weather color must not replace the alpha channel used by
             // foliage/decals for cutout silhouettes. Losing it turns distant
             // crossed cards into solid rectangular planes.
-            mat.colorNode = vec4(finalWetRgb, baseColor4.a);
-            mat.roughnessNode = mix(mix(baseRough, max(float(0.045), baseRough.mul(0.48)), upMask),
-                float(0.045).add(u.rainK.mul(0.025)), puddle);
+            // Snow lies on open, fairly level surfaces: first in patches, then
+            // everywhere. Like the water masks it costs nothing while there is none.
+            const snow = Fn(() => {
+                const lying = float(0).toVar(), up = normalWorldGeometry.y.toVar();
+                T3.If(u.snowCover.greaterThan(0.002), () => {
+                    const patches = vnoise2(positionWorld.xz.mul(0.42)).mul(0.55)
+                        .add(vnoise2(positionWorld.xz.mul(2.9)).mul(0.28)).add(vnoise2(positionWorld.xz.mul(17)).mul(0.17));
+                    lying.assign(smoothstep(patches.mul(0.92), patches.mul(0.92).add(0.20), u.snowCover.mul(1.15))
+                        .mul(smoothstep(0.40, 0.80, up)).mul(exposure).mul(wetGate));
+                });
+                return lying;
+            })().toVar();
+            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.74, 0.78, 0.84).mul(vnoise2(positionWorld.xz.mul(0.13)).mul(0.18).add(0.90)), snow), baseColor4.a);
+            mat.roughnessNode = mix(mix(mix(baseRough, max(float(0.045), baseRough.mul(0.48)), upMask),
+                float(0.045).add(u.rainK.mul(0.025)), puddle), float(0.72), snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
-            mat.metalnessNode = mix(baseMetal, float(0), puddle);
+            mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
             // Sparse expanding capillary rings perturb the water normal, so
             // the reflected scene breaks up naturally without white painted
             // rings. Fade subpixel ripples before they can shimmer at distance.
@@ -1420,7 +1453,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
             })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, pDist)));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
-            mat.normalNode = normalize(mix(baseNormal, waterViewNormal, puddle));
+            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), T3.normalViewGeometry, snow.mul(0.65)));
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.
@@ -1586,14 +1619,16 @@ import { makeImpactSmoke } from './impact_smoke.js';
         // plus a BLENDED live state.def, so per-frame readers (palette greying,
         // lightning probability, ring-cloud coverage) ease instead of popping
         const _transScalars = () => {
-            const s = [u.rainK, u.wetTarget, u.denseA, u.streakLen, u.fallMul, u.dashK, u.cellLo, u.cellHi];
+            const s = [u.rainK, u.wetTarget, u.denseA, u.streakLen, u.fallMul, u.dashK, u.cellLo, u.cellHi, u.snowK, u.sandK];
             if (sky) s.push(sky.uniforms.cloudDim, sky.uniforms.cloudRadiance, sky.uniforms.sunDiscI, sky.uniforms.precipK, sky.uniforms.precipLo, sky.uniforms.precipHi,
                 sky.uniforms.largeT, sky.uniforms.largeA, sky.uniforms.weatherT, sky.uniforms.finalMul,
                 sky.uniforms.wScale, sky.uniforms.dScale, sky.uniforms.cloudStart, sky.uniforms.cloudHeight, sky.uniforms.lightK,
                 sky.uniforms.wispOn, sky.uniforms.wispScale, sky.uniforms.wispThreshold,
                 sky.uniforms.wispStrength, sky.uniforms.wispOpacity, sky.uniforms.wispFloor,
-                sky.uniforms.wispFilament, sky.uniforms.lightCacheDirect, sky.uniforms.stormCanopy,
-                sky.uniforms.celestialVisibility,sky.uniforms.cloudWeatherGrey);
+                sky.uniforms.wispFilament, sky.uniforms.stormCanopy,
+                sky.uniforms.celestialVisibility,sky.uniforms.cloudWeatherGrey,
+                sky.uniforms.cellK, sky.uniforms.cellScale, sky.uniforms.lumpK, sky.uniforms.fineK, sky.uniforms.edge,
+                sky.uniforms.foldK, sky.uniforms.scudK, sky.uniforms.relief, sky.uniforms.cloudSunK);
             return s;
         };
         const _transVecs = () => {
@@ -1612,7 +1647,8 @@ import { makeImpactSmoke } from './impact_smoke.js';
             _transScalars().forEach((x, i) => { x.value = a.s[i] + (b.s[i] - a.s[i]) * k; });
             _transVecs().forEach((x, i) => { x.value.lerpVectors(a.v[i], b.v[i], k); });
         };
-        const DEF_DEFAULTS = { horMul: 1, dense: 1, distant: 0, localStrikeChance: 0, cellLo: 0.9, cellHi: 1.45 };
+        const DEF_DEFAULTS = { horMul: 1, dense: 1, distant: 0, localStrikeChance: 0, cellLo: 0.9, cellHi: 1.45, tornado: 0, front: 0, cloudSun: 1, visibility: Infinity, mistTop: 400, hazeDist: 38000,
+            snow: 0, sand: 0, mistBanks: 0, mistLift: 0.25, mistTint: [1, 1, 1], mistShade: 0, mistShadeLight: 1 };
         const _lerpDef = (a, b, k) => {
             const out = {};
             // Use the union: target presets often omit optional storm fields.
@@ -1628,10 +1664,12 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     const bb = typeof bv === 'number' ? bv
                         : key === 'hemiDim' ? 0.5 + (b.sunDim ?? 1) * 0.5
                             : (fallback ?? av);
-                    out[key] = aa + (bb - aa) * k;
+                    // visibility blends as haze does: by what each metre of air hides
+                    if (key === 'visibility') out[key] = 1 / Math.max(1e-12, 1 / aa + (1 / bb - 1 / aa) * k);
+                    else out[key] = aa + (bb - aa) * k;
                 } else if (Array.isArray(av) || Array.isArray(bv)) {
-                    const aa = Array.isArray(av) ? av : bv;
-                    const bb = Array.isArray(bv) ? bv : av;
+                    const aa = Array.isArray(av) ? av : (DEF_DEFAULTS[key] ?? bv);
+                    const bb = Array.isArray(bv) ? bv : (DEF_DEFAULTS[key] ?? av);
                     out[key] = bb.map((c, i) => aa[i] + (c - aa[i]) * k);
                 } else {
                     out[key] = k < 0.5 ? (av ?? bv) : (bv ?? av);
@@ -1639,7 +1677,25 @@ import { makeImpactSmoke } from './impact_smoke.js';
             }
             return out;
         };
+        const mist = sharedGroundMist(T3);
+        const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
+        const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
+        if (tornado) scene.add(tornado.mesh);
+        const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt }) : null;
+        // Only where the host asks for them: they belong to dry open land.
+        const devil = sky && opts.dustDevils ? makeDustPass(T3, { sky, mist, funnel: makeFunnel(T3, {
+            f: makeFunnelUniforms(T3), billows: T3.texture3D(sky.cloudVolume.shapes.billows), detail: T3.texture3D(sky.cloudVolume.shapes.detail),
+        }) }) : null;
+        if (devil) scene.add(devil.mesh);
+        const dustDevils = devil ? makeDustDevils(T3, { pass: devil, groundAt }) : null;
+        if (devil && opts.dustColor) devil.uniforms.dustColor.value.set(...opts.dustColor);
+        const stormFront = sky ? makeStormFront(T3, { sky, along: opts.frontAlong ? V(...opts.frontAlong) : null }) : null;
+        const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
+        if (dustFront) scene.add(dustFront.mesh);
+        const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0);
+        let lastCamera = null;
         const sys = {
+            mist, tornado: vortices, stormFront, dustFront, dustDevils,
             uniforms: u, state, rain: rainInst, splashes:splashInst, bolt, WEATHER, diagnostics,
             rainCellAt,
             getSurfaceNodes(material){return wrappedRoots.get(material)?.response??null;},
@@ -1745,13 +1801,23 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     const authoredCloudRadiance = w.cloudRadiance ?? w.sunDim;
                     sky.uniforms.cloudRadiance.value = Math.max(0.1, 1 - (1 - authoredCloudRadiance) * k);
                     if(sky.uniforms.cloudWeatherGrey)sky.uniforms.cloudWeatherGrey.value=w.grey*k;
+                    sky.uniforms.cloudSunK.value = 1 - (1 - (w.cloudSun ?? 1)) * k;
                     sky.uniforms.sunDiscI.value = 48 * Math.max(0.02, 1 - w.grey * k * 0.98);
                     sky.uniforms.celestialVisibility.value = 1 - (1 - (w.celestialVisibility ?? 1)) * k;
                     sky.uniforms.precipK.value = w.rain * k * (w.dense ?? 1);   // world rain curtains under dense cells
                 }
                 u.rainK.value = w.rain * k;
                 u.wetTarget.value = w.wet * k;
-                u.windVec.value.set(1.0, 0, 0.22).normalize().multiplyScalar(w.windK * 3.2);
+                u.windVec.value.set(1.0, 0, 0.22).normalize();
+                // A sandstorm comes from where the viewer is looking, a little to
+                // one side, so nobody misses the wall.
+                if (w.sand && lastCamera) {
+                    lastCamera.getWorldDirection(frontWay);
+                    const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
+                    u.windVec.value.set(-Math.cos(from), 0, -Math.sin(from));
+                    sandWay.copy(u.windVec.value);
+                }
+                u.windVec.value.multiplyScalar(w.windK * 3.2);
                 u.denseA.value = w.dense ?? 1;
                 if (sky && sky.uniforms.skyWind) {
                     // ONE wind: clouds aloft move with the surface wind (faster),
@@ -1761,6 +1827,8 @@ import { makeImpactSmoke } from './impact_smoke.js';
                 u.streakLen.value = w.len;
                 u.fallMul.value = w.fall;
                 u.dashK.value = w.dash;
+                u.snowK.value = w.snow ?? 0;
+                u.sandK.value = w.sand ?? 0;
                 u.cellLo.value = w.cellLo ?? 0.9;
                 u.cellHi.value = w.cellHi ?? 1.45;
                 if (sky && sky.uniforms.precipLo) { sky.uniforms.precipLo.value = (w.cellLo ?? 0.9) + 0.05; sky.uniforms.precipHi.value = (w.cellHi ?? 1.45) + 0.1; }
@@ -1809,9 +1877,11 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     : (camera.top - camera.bottom) / Math.max(1, drawingBufferSize.y);
                 const updated=await surfaceField.prepareFrame(renderer, camera, {
                     time: u.time.value,
-                    active: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06,
+                    active: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06 || u.snowCover.value > 0.002,
                     wind: u.windVec.value,
-                    fallSpeed: u.fallSpeed.value * u.fallMul.value,
+                    // Flakes and sand drift almost level. Shelter is judged from at
+                    // most 40 degrees off the vertical, or flat ground would hide itself.
+                    fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * 1.2),
                     ...captureOptions,
                 });
                 await accumulation.prepare(renderer,camera,u.time.value,{
@@ -1830,7 +1900,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
             // and restores.
             pipelineWarmupObjects() {
                 return [
-                    rainInst, splashInst, boltMesh,
+                    rainInst, splashInst, boltMesh, ...(tornado ? [tornado.mesh, dustFront.mesh] : []), ...(devil ? [devil.mesh] : []),
                     ...impactObjects,
                     ...scorchSlots.map((slot) => slot.mesh),
                 ];
@@ -1841,6 +1911,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
                 // A disposed/non-owning system must never keep advancing its
                 // scheduler or writing flash values into the shared sky.
                 if (disposed || weatherRegistry.get(scene) !== sys) return false;
+                if (camera) lastCamera = camera;
                 // Pay off a slice of the wetness wrap, if any is outstanding. Doing
                 // it here rather than all inside wrapScene() is what keeps the first
                 // weather activation from stalling the app while every wrapped
@@ -1866,7 +1937,6 @@ import { makeImpactSmoke } from './impact_smoke.js';
                         const cloudDome = sky?.domes?.[1] ?? null;
                         if (sky?.state) sky.state.preset = tr.toPreset;
                         if (cloudDome) cloudDome.visible = tr.toCloudVisible;
-                        sky?.invalidateOptimizedCaches?.();
                         rainInst.visible = (state.def.rain * state.k) > 0.001;
                         splashInst.visible = rainInst.visible && N_SPLASH > 0;
                         sys._trans = null;
@@ -1881,6 +1951,26 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     ? 0
                     : Math.max(0, Math.min(finiteT - lastMotionT, 0.1));
                 lastMotionT = finiteT;
+                // A storm line brings its weather with it: as it passes, the numbers of the
+                // storm take over from those of the air in front of it.
+                const coming = stormFront?.update(motionDt, camera, (state.def.front ?? 0) * state.k, !sys._trans) ?? null;
+                if (coming && !sys._trans) {
+                    const storm = WEATHER.storm, calm = WEATHER.stormfront, s = coming.share, blend = (a, b) => a + (b - a) * s;
+                    state.def = { ..._lerpDef(calm, storm, s), front: 1, lightning: Math.max(calm.lightning, storm.lightning), clouds: calm.clouds, over: calm.over };
+                    u.rainK.value = storm.rain * coming.rain;
+                    u.wetTarget.value = storm.wet * coming.rain;
+                    u.streakLen.value = blend(calm.len, storm.len); u.fallMul.value = blend(calm.fall, storm.fall);
+                    u.denseA.value = blend(1, storm.dense ?? 1);
+                    // everywhere, not only under the cells of the fair weather's map
+                    u.cellLo.value = blend(0.9, -0.2); u.cellHi.value = blend(1.45, 0.1);
+                    sky.uniforms.cloudDim.value = blend(calm.sunDim, storm.sunDim);
+                    sky.uniforms.celestialVisibility.value = blend(1, storm.celestialVisibility);
+                    const blow = 3.2 * (calm.windK * (1 - coming.gust) + storm.windK * 1.7 * coming.gust);
+                    u.windVec.value.copy(stormFront.way).multiplyScalar(blow);
+                    rainInst.visible = u.rainK.value > 0.001;
+                    splashInst.visible = rainInst.visible && N_SPLASH > 0;
+                    if (coming.over) sys.transitionTo('storm', 1, 26);
+                }
                 // A weather front changes the supply of water. Thin wetness
                 // arrives first; puddles fill later and outlast the rain.
                 const wetTau = u.wetTarget.value > u.wetness.value ? 7 : 70;
@@ -1888,6 +1978,9 @@ import { makeImpactSmoke } from './impact_smoke.js';
                 const waterTarget = Math.pow(Math.max(0, u.wetTarget.value), 1.8);
                 const waterTau = waterTarget > u.surfaceWater.value ? 32 : 150;
                 u.surfaceWater.value += (waterTarget - u.surfaceWater.value) * -Math.expm1(-motionDt / waterTau);
+                // Snow gathers over about a minute of steady fall and melts more slowly.
+                const snowing = Math.min(1, (state.def.snow ?? 0) * state.def.rain * state.k * 1.3);
+                u.snowCover.value += (snowing - u.snowCover.value) * -Math.expm1(-motionDt / (snowing > u.snowCover.value ? 34 : 80));
                 const fallVelocity = Math.max(
                     0.05,
                     Number(u.fallSpeed.value) * Math.max(0.05, Number(u.fallMul.value)),
@@ -2033,6 +2126,12 @@ import { makeImpactSmoke } from './impact_smoke.js';
                                     break;
                                 }
                             }
+                            // while a storm is coming, its lightning strikes inside it
+                            if (stormFront?.active && stormFront.distance > 500) {
+                                const from = stormFront.way, back = stormFront.distance + 300 + jsHash(I * 17 + 5) * 3200, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(14000, 5000 + stormFront.distance);
+                                sx = camera.position.x - from.x * back - from.z * side;
+                                sz = camera.position.z - from.z * back + from.x * side;
+                            }
                             let bottomY = 2;
                             let local = false;
                             let localHitObject = null;
@@ -2100,7 +2199,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
                                 x: sx,
                                 y: bottomY,
                                 z: sz,
-                                cloudY: Number(sky.uniforms.cloudStart.value),
+                                cloudY: Number(sky.cloudBaseAt?.(sx, sz) ?? sky.uniforms.cloudStart.value),
                                 normal: hitNormal,
                                 kind: hitKind,
                                 colorKey: activeStrikeKey,
@@ -2154,7 +2253,7 @@ import { makeImpactSmoke } from './impact_smoke.js';
                         if (ownsActiveStrike) {
                             state.strike.flash = flash;
                             const lightY = state.strike.local
-                                ? state.strike.y + 10
+                                ? state.strike.y + 50      // the lit length of the channel, not a lamp at its foot
                                 : 120;
                             bolt.position.set(state.strike.x, lightY, state.strike.z);
                         }
@@ -2170,8 +2269,8 @@ import { makeImpactSmoke } from './impact_smoke.js';
                         ? Math.max(0, Math.min(1.15, flash))
                         : 0;
                     boltK.value = flash;
-                    const impactAfterglow = w.lightning > 0 && state.strike?.local
-                        ? Math.exp(-Math.max(0, finiteT - state.strike.time) * 18) * 0.18
+                    const impactAfterglow = w.lightning > 0 && state.strike?.local && finiteT >= state.strike.time
+                        ? Math.exp(-(finiteT - state.strike.time) * 18) * 0.18
                         : 0;
                     const boundedSceneFlash = Math.max(
                         0, Math.min(1, flash + impactAfterglow),
@@ -2214,75 +2313,6 @@ import { makeImpactSmoke } from './impact_smoke.js';
                         0,
                         Math.min(0.22, flash * lightningSheetScale),
                     );
-                    // Rain is translucent water, not self-emissive paint.
-                    // Couple its radiance to the live TOD palette, weather
-                    // attenuation, and lightning while retaining a small
-                    // overcast skylight floor.
-                    const paletteLum = Math.max(
-                        0,
-                        pal.zen[0] * 0.22 + pal.zen[1] * 0.45 + pal.zen[2] * 0.13
-                            + pal.hor[0] * 0.06 + pal.hor[1] * 0.10 + pal.hor[2] * 0.04,
-                    );
-                    const ambientRain = Math.max(0.06, Math.min(1, paletteLum * 1.35));
-                    const weatherLight = 0.32 + Math.max(0.02, w.sunDim) * 0.68;
-                    const stormCanopyLegibility = Math.max(
-                        0,
-                        Math.min(1, Number(sky.uniforms.stormCanopy?.value) || 0),
-                    );
-                    const stormCanopyRainLegibility = stormCanopyLegibility * Math.max(
-                        0,
-                        Math.min(1, Number(u.rainK.value) || 0),
-                    );
-                    // Heavy rain must remain readable under a canopy that has
-                    // correctly removed direct sun. This is a low diffuse sky
-                    // floor, not self-emission; ordinary weather is unchanged.
-                    const rainAmbientFloor = 0.08 + stormCanopyRainLegibility * 0.14;
-                    u.rainLight.value = Math.min(
-                        2.4,
-                        rainAmbientFloor
-                            + ambientRain * weatherLight
-                            + flash * 1.6
-                            + flashD * 0.8,
-                    );
-                    // Water streaks inherit the live sky chroma as well as its
-                    // luminance. This keeps rain warm under sunset/moonlight,
-                    // cool under an overcast deck, and briefly blue-white in
-                    // lightning instead of rendering as fixed emissive paint.
-                    const sceneRgb = [
-                        pal.zen[0] * 0.58 + pal.hor[0] * 0.42,
-                        pal.zen[1] * 0.58 + pal.hor[1] * 0.42,
-                        pal.zen[2] * 0.58 + pal.hor[2] * 0.42,
-                    ];
-                    const scenePeak = Math.max(0.04, ...sceneRgb);
-                    const sceneTint = sceneRgb.map((channel) => Math.max(0.08, Math.min(1, channel / scenePeak)));
-                    const waterBase = [0.72, 0.78, 0.86];
-                    const localLightningTint = Math.min(1, flash * 1.5);
-                    const distantLightningTint = Math.min(1, flashD * 0.6);
-                    const litRain = waterBase.map((channel, i) => {
-                        const skyTinted = channel * (0.68 + sceneTint[i] * 0.32);
-                        const localColor = [
-                            activeStrikeColor.r,
-                            activeStrikeColor.g,
-                            activeStrikeColor.b,
-                        ][i];
-                        const locallyLit = skyTinted
-                            + (localColor - skyTinted) * localLightningTint;
-                        const distantColor = [0.82, 0.90, 1.0][i];
-                        return locallyLit
-                            + (distantColor - locallyLit) * distantLightningTint;
-                    });
-                    // COLOUR OVERRIDE (multiplicative, applied last). litRain
-                    // above is recomputed from sky + lightning every frame, so
-                    // anything written straight to u.rainColor is clobbered on
-                    // the next tick — that is why setting it "used to work"
-                    // and then stopped. Multiplying here retints the state's
-                    // authored rain instead of replacing it, so lightning
-                    // flashes and sky coupling still read through.
-                    const rc = COLOR.rain;
-                    u.rainColor.value.set(
-                        litRain[0] * rc[0], litRain[1] * rc[1], litRain[2] * rc[2]);
-                    diagnostics.precipitation.sceneLight = Number(u.rainLight.value);
-                    diagnostics.precipitation.sceneColor = [...litRain];
                     const g = w.grey * k, d = 1 - (1 - w.dark) * k;
                     if(sky.uniforms.cloudWeatherGrey)sky.uniforms.cloudWeatherGrey.value=g;
                     // the grey target sits IN the tinted atmosphere: setColors'
@@ -2298,14 +2328,64 @@ import { makeImpactSmoke } from './impact_smoke.js';
                     const mixG = (rgb, s) => {
                         const l = (rgb[0] * 0.35 + rgb[1] * 0.5 + rgb[2] * 0.15) * s;
                         return [
-                            (rgb[0] + (l * gt[0] - rgb[0]) * g) * d * s + flash * activeStrikeColor.r * 0.44,
-                            (rgb[1] + (l * gt[1] - rgb[1]) * g) * d * s + flash * activeStrikeColor.g * 0.44,
-                            (rgb[2] + (l * gt[2] - rgb[2]) * g) * d * s + flash * activeStrikeColor.b * 0.44,
+                            (rgb[0] + (l * gt[0] - rgb[0]) * g) * d * s + flash * activeStrikeColor.r * 0.03,
+                            (rgb[1] + (l * gt[1] - rgb[1]) * g) * d * s + flash * activeStrikeColor.g * 0.03,
+                            (rgb[2] + (l * gt[2] - rgb[2]) * g) * d * s + flash * activeStrikeColor.b * 0.03,
                         ];
                     };
-                    sky.uniforms.zenith.value.set(...mixG(pal.zen, 1.0));
+                    const zn = mixG(pal.zen, 1.0);
+                    sky.uniforms.zenith.value.set(...zn);
                     const hz = mixG(pal.hor, horMul);
                     sky.uniforms.horizon.value.set(hz[0] + flashD * 0.55, hz[1] + flashD * 0.60, hz[2] + flashD * 0.78);
+                    // Mist and rain haze scatter the sky they stand under.
+                    const seen = 1 / Math.max(1e-12, k / (w.visibility ?? Infinity));
+                    const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value;
+                    const sx = (state.strike?.x ?? 0) - (camera?.position.x ?? 0), sz = (state.strike?.z ?? 1) - (camera?.position.z ?? 0), away = Math.max(1, Math.hypot(sx, sz));
+                    const halo = flash * 0.0055 * Math.sqrt(120 / Math.max(120, away)), heard = Math.exp(-away / 400);
+                    mist.set({
+                        gloom: coming ? [-stormFront.way.x, -stormFront.way.z, coming.gloom] : [1, 0, 0],
+                        shade: w.mistShade ?? 0, shadeLight: 1 + ((w.mistShadeLight ?? 1) - 1) * k,
+                        flash: [activeStrikeColor.r * halo, activeStrikeColor.g * halo, activeStrikeColor.b * halo], flashWay: [sx / away, sz / away],
+                        visibility: seen > 1e6 ? Infinity : seen, top: w.mistTop ?? 400,
+                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((w.mistTint?.[i] ?? 1) - 1) * k)),
+                        lift: w.mistLift ?? 0.25, banks: w.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
+                        glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value,
+                    });
+                    sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
+                    // Rain is water, not paint: it carries that same light, plus
+                    // whatever lightning adds. The colour override multiplies last.
+                    const sand = Number(u.sandK.value), grain = [1.05, 0.74, 0.46], rc = COLOR.rain;
+                    const drop = hz.map((c, i) => (c * 0.62 + zn[i] * 0.38) * (1 + (grain[i] - 1) * sand));
+                    const lum = Math.max(1e-3, drop[0] * 0.2126 + drop[1] * 0.7152 + drop[2] * 0.0722);
+                    const bolt3 = [activeStrikeColor.r, activeStrikeColor.g, activeStrikeColor.b];
+                    const litRain = drop.map((c, i) => (c / lum) * 0.7 + 0.3 + (bolt3[i] - 1) * Math.min(1, flash * 1.5 * heard));
+                    u.rainLight.value = Math.min(2.4, lum * 1.18 + flash * 1.1 * heard + flashD * 0.6);
+                    u.rainColor.value.set(litRain[0] * rc[0], litRain[1] * rc[1], litRain[2] * rc[2]);
+                    diagnostics.precipitation.sceneLight = Number(u.rainLight.value);
+                    diagnostics.precipitation.sceneColor = [...litRain];
+                    // A sandstorm arrives as a wall: while it blows up, the dust is
+                    // already thick, but only behind a front that crosses the viewer.
+                    const arriving = sys._trans && (sys._trans.toDef.sand ?? 0) > 0.5 && (sys._trans.fromDef.sand ?? 0) < 0.5
+                        ? sys._transS : null;
+                    if (dustFront && camera && arriving !== null) {
+                        const ahead = 2600 * (1 - arriving / 0.82), way = sandWay;
+                        const target = sys._trans.toDef, foot = Number(opts.strikeHeightAt?.(camera.position.x, camera.position.z) ?? 0) || 0;
+                        mist.set({ visibility: target.visibility, top: target.mistTop, banks: target.mistBanks, lift: target.mistLift,
+                            color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (target.mistTint?.[i] ?? 1)) });
+                        mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - ahead, way.z, 1);
+                        dustFront.uniforms.strength.value = Math.min(1, arriving * 12);
+                        dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
+                        dustFront.place(camera, way, ahead, foot);
+                        dustFront.mesh.visible = ahead > -20;
+                        // grains reach the viewer with the wall, not before it
+                        u.rainK.value *= Math.max(0, Math.min(1, 1 - ahead / 260));
+                    } else if (dustFront) {
+                        dustFront.mesh.visible = false;
+                        mist.uniforms.front.value.w = 0;
+                    }
+                    dustDevils?.update(finiteT, motionDt, camera, u.windVec.value,
+                        sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1);
+                    vortices?.update(finiteT, motionDt, camera, (w.tornado ?? 0) * k, u.windVec.value);
                 }
                 diagnostics.precipitation.rainVisible = rainInst.visible;
                 diagnostics.precipitation.intensity = Number(u.rainK.value);
@@ -2346,6 +2426,14 @@ import { makeImpactSmoke } from './impact_smoke.js';
                 if (sky?.uniforms?.lightningStrike?.value) {
                     sky.uniforms.lightningStrike.value.w = 0;
                 }
+                mist.set({ visibility: Infinity });
+                vortices?.dispose();
+                tornado?.dispose();
+                dustFront?.dispose();
+                stormFront?.dispose();
+                dustDevils?.dispose();
+                devil?.dispose();
+                mist.uniforms.front.value.w = 0;
                 scene.remove(rainInst, splashInst, bolt, boltMesh, ...impactObjects);
                 rainInst.dispose?.();
                 splashInst.dispose?.();

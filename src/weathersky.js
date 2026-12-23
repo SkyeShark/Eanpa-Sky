@@ -202,7 +202,13 @@ export async function makeLazyWeatherAttachment({
         weatherTransitionSeconds: transitionSeconds,
         get state() { return weather.state; },
         get uniforms() { return weather.uniforms; },
+        /** the weather engine itself once it is loaded, for instant changes and inspection */
+        get system() { return weather.transitionTo ? weather : null; },
         get bolt() { return weather.bolt; },
+        /** { x, z, radius, strength } of a standing tornado, or null */
+        get tornadoPosition() { return weather.tornado?.position ?? null; },
+        /** spawn(), dismiss() and position of the tornado, once the weather engine is loaded */
+        get tornado() { return weather.tornado ?? null; },
         get diagnostics() { return weather.diagnostics; },
         get WEATHER() { return weather.WEATHER; },
         get _trans() { return weather._trans; },
@@ -354,8 +360,6 @@ export async function makeWeatherSky({
     loadEngine,
     quality,
     hours,
-    blueNoise,
-    worldRayDir,
     cloudPreset,
     weatherState: contextualWeatherState,
     weatherOptions = {},
@@ -376,14 +380,9 @@ export async function makeWeatherSky({
             clouds: selectedPreset,
             skySamples: quality.skySamples,
             lightSamples: quality.lightSamples,
-            cloudPasses: quality.cloudPasses,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             densityCache: quality.densityCache,
-            lightCache: quality.lightCache,
             cloudShadowResolution: quality.cloudShadowResolution,
-            blueNoise,
-            worldRayDir: !!worldRayDir,
-            stableCloudPhase: !!worldRayDir,
         },
     });
     globalThis._sky = sky;

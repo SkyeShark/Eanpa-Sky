@@ -6,6 +6,7 @@ import { makeLocalReflectionProbe } from './local_reflection_probe.js';
 import { makeSkyGeometryLayer } from './sky_geometry_layer.js';
 import { makeReflectionGeometry } from './reflection_geometry.js';
 import { hasVisibleEmission } from './visible_emission.js';
+import { ditherToScreen } from './screen_dither.js';
 
 // Resolve incoming radiance before Three evaluates each native material BRDF.
 // Trace current unlit geometry; reproject only the previous HDR radiance.
@@ -153,7 +154,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
     const glow = bloom(scenePass.getTextureNode('emissive'), .28, .42);
     const display = T.convertToTexture(T.renderOutput(beauty.add(glow.mul(bloomWeight))));
     const pipeline = new T.RenderPipeline(renderer);
-    pipeline.outputNode = fxaaFactory(display);
+    pipeline.outputNode = ditherToScreen(T, fxaaFactory(display));
     pipeline.outputColorTransform = false;
     let disposed = false, aoEnabled = true, bloomEnabled = true, auditing = false;
     let emissionPresent = true;

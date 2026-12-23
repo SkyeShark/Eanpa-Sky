@@ -26,8 +26,6 @@ export async function makeRingworld({
     loadEngine,
     quality,
     hours,
-    blueNoise,
-    worldRayDir,
     cloudPreset = 'cumulus',
     weatherState = 'none',
     weatherOptions = {},
@@ -53,14 +51,9 @@ export async function makeRingworld({
             moonLightColor: [1.00, 0.92, 0.82],
             skySamples: quality.skySamples,
             lightSamples: quality.lightSamples,
-            cloudPasses: quality.cloudPasses,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             densityCache: quality.densityCache,
-            lightCache: quality.lightCache,
             cloudShadowResolution: quality.cloudShadowResolution,
-            blueNoise,
-            worldRayDir: !!worldRayDir,
-            stableCloudPhase: !!worldRayDir,
         },
     });
     globalThis._sky = sky;
@@ -156,7 +149,8 @@ export async function makeRingworld({
         quality,
         baseCloudPreset: cloudPreset,
         initialWeatherState: weatherState,
-        weatherOptions,
+        // a storm can only come along the band
+        weatherOptions: { frontAlong: [0, 0, 1], ...weatherOptions },
     });
     // bindWeather keeps this stable facade. Its getters proxy the real system
     // after lazy activation, so the far Ringworld cloud/rain layers transition

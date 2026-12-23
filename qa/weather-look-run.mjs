@@ -1,0 +1,207 @@
+// Renders a list of views on the weather look page and saves pictures, clips
+// and GPU timings. Owns its server and headless browser and closes both.
+//
+//   node qa/weather-look-run.mjs views.json out-folder [--root folder] [--overlay folder]
+//
+// --overlay: files found there are served instead of the checkout's, so a run
+// can use a frozen copy of the code while the checkout is being edited.
+//
+// views.json: [{name, sky, quality, weather, clouds, tod, yaw, pitch, fov, t,
+//   clip: {seconds, fps, speed}, gpu: frames, eval: 'js run after apply'}]
+// Whatever eval returns is saved beside the picture as text.
+// A view with "page": "demo" is taken in the full demo instead. There yaw is
+// the player's own, in degrees, and "wait" the seconds to let it run first.
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
+const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.url))));
+const overlay = option('--overlay', '');
+const size = option('--size', '1920x1080').split('x').map(Number);
+const serveOnly = args.includes('--serve');
+const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
+const [viewsFile, out] = args;
+if (!serveOnly && (!viewsFile || !out)) throw new Error('Use: weather-look-run.mjs views.json out-folder, or --serve');
+const views = serveOnly ? [] : JSON.parse(await readFile(viewsFile, 'utf8'));
+if (!serveOnly) await mkdir(out, { recursive: true });
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.ktx2': 'image/ktx2' };
+const server = createServer(async (request, response) => {
+    const asked = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    const path = resolve(root, '.' + (asked.endsWith('/') ? asked + 'index.html' : asked));
+    if (path !== root && !path.startsWith(root + sep)) { response.writeHead(403).end(); return; }
+    try {
+        const own = overlay && resolve(overlay, '.' + path.slice(root.length));
+        const body = own ? await readFile(own).catch(() => readFile(path)) : await readFile(path);
+        response.writeHead(200, { 'Content-Type': types[extname(path).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+        response.end(body);
+    } catch { response.writeHead(404).end(); }
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+// --serve: only the server, for looking at the pages in a browser of your own
+if (serveOnly) { console.log(origin); await new Promise(() => {}); }
+
+// One profile is kept between runs: it holds only the browser's shader cache.
+const profile = resolve(root, soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser');
+await mkdir(profile, { recursive: true });
+await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
+const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    '--enable-unsafe-webgpu', ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
+{ stdio: 'ignore', windowsHide: true });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+let socket;
+const pending = new Map();
+let nextId = 0;
+const send = (method, params = {}, timeoutMs = 240000) => new Promise((done, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
+    pending.set(id, { done, reject, timer });
+    socket.send(JSON.stringify({ id, method, params }));
+});
+const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+};
+const shot = async (format = 'png') => Buffer.from((await send('Page.captureScreenshot',
+    { format, ...(format === 'jpeg' ? { quality: 95 } : {}), captureBeyondViewport: false })).data, 'base64');
+
+const report = [];
+let failed = false;
+try {
+    let port = null;
+    for (let i = 0; i < 160 && !port; i++) {
+        await sleep(125);
+        port = (await readFile(resolve(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0] || null;
+    }
+    if (!port) throw new Error('The browser did not start');
+    const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((done, reject) => { socket.addEventListener('open', done, { once: true }); socket.addEventListener('error', reject, { once: true }); });
+    socket.addEventListener('message', ({ data }) => {
+        const m = JSON.parse(data), call = pending.get(m.id);
+        if (m.method === 'Runtime.exceptionThrown') console.log('page exception: ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).slice(0, 1200));
+        if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) {
+            console.log(`page ${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 1200));
+        }
+        if (!call) return;
+        clearTimeout(call.timer);
+        pending.delete(m.id);
+        if (m.error) call.reject(new Error(JSON.stringify(m.error))); else call.done(m.result);
+    });
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
+    let loaded = null;
+    const openDemo = async (view) => {
+        await send('Page.navigate', { url: `${origin}/?automated=1&tod=${view.tod ?? 11}&skybox=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
+        const set = (id, value) => evaluate(`(() => { const e = document.getElementById('${id}'); if (e.value === '${value}') return; e.value = '${value}'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        const ready = async (seconds) => {
+            let last = '';
+            for (let i = 0; i < seconds * 2; i++) {
+                await sleep(500);
+                const state = await evaluate(`({ open: document.getElementById('boot')?.style.display === 'none', text: document.getElementById('boot')?.textContent ?? '' })`).catch(() => null);
+                if (state?.open) return;
+                if (state?.text && state.text !== last) { last = state.text; console.log(`  ${(i / 2).toFixed(0).padStart(4)} s  ${last}`); }
+                if (/failed/i.test(state?.text ?? '')) throw new Error('The demo did not start: ' + state.text);
+            }
+            throw new Error(`The demo did not start within ${seconds} s; it was at "${last}"`);
+        };
+        await ready(300);
+        for (const [id, value] of [['quality', view.quality ?? 'balanced'], ['skybox', view.sky ?? 'earth']]) {
+            await set(id, value);
+            await sleep(700);
+            await ready(300);
+        }
+    };
+    const applyDemo = async (view) => {
+        await evaluate(`(() => {
+            const tod = document.getElementById('tod'); tod.value = '${view.tod ?? 11}'; tod.dispatchEvent(new Event('input', { bubbles: true }));
+            const system = globalThis._weather.system, name = '${view.weather ?? 'none'}', at = ${JSON.stringify(view.at ?? null)};
+            for (const [id, value] of [['cloud-type', '${view.clouds ?? 'cumulus'}'], ['weather', name]]) {
+                const e = document.getElementById(id);
+                if (e.value !== value) { e.value = value; e.dispatchEvent(new Event('change', { bubbles: true })); }
+            }
+            system.tornado?.clear();
+            system.setWeather(name, 1);
+            system.uniforms.wetness.value = system.uniforms.wetTarget.value;
+            system.uniforms.surfaceWater.value = Math.pow(system.uniforms.wetTarget.value, 1.8);
+            if (system.uniforms.snowCover) system.uniforms.snowCover.value = system.state.def.snow ?? 0;
+            if (at) globalThis._c.position.set(...at);
+            Object.assign(globalThis._look, { yaw: ${(view.yaw ?? 0) * Math.PI / 180}, pitch: ${(view.pitch ?? 6) * Math.PI / 180}, vyaw: 0, vpitch: 0 });
+        })()`);
+        if (view.eval) await evaluate(view.eval);
+        await sleep((view.wait ?? 4) * 1000);
+        return { preset: await evaluate('_sky.state.preset') };
+    };
+    for (const view of views) {
+        if (view.page === 'demo') {
+            const key = `demo|${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`, begun = Date.now();
+            if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); }
+            const info = await applyDemo(view);
+            await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'");
+            await writeFile(resolve(out, `${view.name}.png`), await shot());
+            const entry = { name: view.name, ...info, fps: await evaluate("document.getElementById('fps').textContent + ' ' + document.getElementById('ms').textContent"),
+                errors: await evaluate("[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim().slice(0, 1500)).filter(Boolean)") };
+            if (entry.errors.length) { failed = true; console.log(`${view.name}: ERRORS ${entry.errors.join(' | ')}`); }
+            report.push(entry);
+            console.log(`${view.name}: ${entry.fps}`);
+            continue;
+        }
+        const pageKey = `${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`;
+        const started = Date.now();
+        if (loaded !== pageKey) {
+            await send('Page.navigate', { url: `${origin}/qa/weather-look.html?automated=1&sky=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
+            for (let i = 0; ; i++) {
+                await sleep(400);
+                const state = await evaluate('({ready: !!globalThis.look?.ready, text: document.getElementById("status")?.textContent ?? ""})').catch(() => null);
+                if (state?.ready) break;
+                if (i > (soft ? 420 : 170) || /error|invalid|failed/i.test(state?.text ?? '')) throw new Error('The look page did not start: ' + (state?.text ?? 'no answer').slice(0, 3000));
+            }
+            loaded = pageKey;
+            console.log(`page ready: ${pageKey} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+        }
+        const drawn = Date.now();
+        const info = await evaluate(`look.apply(${JSON.stringify(view)})`);
+        const answer = view.eval ? await evaluate(view.eval) : undefined;
+        const entry = { name: view.name, ...info };
+        if (answer !== undefined && answer !== null) await writeFile(resolve(out, `${view.name}.txt`), typeof answer === 'string' ? answer : JSON.stringify(answer, null, 1));
+        if (view.clip) {
+            const { seconds = 6, fps = 30, speed = 1 } = view.clip, frames = Math.round(seconds * fps);
+            const encoder = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(fps), '-i', '-',
+                '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '15', '-preset', 'medium', '-movflags', '+faststart',
+                resolve(out, `${view.name}.mp4`)], { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true });
+            const closed = new Promise((done, reject) => encoder.once('close', (code) => code ? reject(new Error('ffmpeg ' + code)) : done()));
+            for (let i = 0; i < frames; i++) {
+                if (view.clip.each) await evaluate(`(${view.clip.each})(${i}, ${i / frames})`);
+                await evaluate(`look.step(${speed / fps})`);
+                const picture = await shot('jpeg');
+                if (!encoder.stdin.write(picture)) await new Promise((done) => encoder.stdin.once('drain', done));
+            }
+            encoder.stdin.end();
+            await closed;
+        } else await writeFile(resolve(out, `${view.name}.png`), await shot());
+        if (view.gpu) entry.gpu = await evaluate(`look.profile(${view.gpu})`);
+        entry.errors = await evaluate('look.errors.slice(0, 6)');
+        if (entry.errors.length) { failed = true; console.log(`${view.name}: ERRORS ${entry.errors.join(' | ').slice(0, 1500)}`); }
+        entry.seconds = (Date.now() - drawn) / 1000;
+        report.push(entry);
+        console.log(`${view.name}: ${entry.seconds.toFixed(1)} s${entry.gpu ? `, GPU ${entry.gpu.medianMs} ms a frame` : ''}`);
+    }
+} catch (error) { failed = true; console.error(String(error?.stack ?? error)); }
+finally {
+    await writeFile(resolve(out, 'report.json'), JSON.stringify(report, null, 1));
+    if (socket?.readyState === 1) { try { socket.send(JSON.stringify({ id: ++nextId, method: 'Browser.close' })); } catch { /* closing anyway */ } }
+    for (let i = 0; i < 40 && browser.exitCode === null; i++) await sleep(125);
+    if (browser.exitCode === null) browser.kill();
+    server.close();
+    server.closeAllConnections?.();
+}
+process.exit(failed ? 1 : 0);

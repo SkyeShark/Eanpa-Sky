@@ -36,15 +36,17 @@ corrections in [the September 10 report](REVIEW_2026-09-10.md).
 
 - **Skybox**: Earth / Orbital Halo (with displaced, eroded terrain, eclipse and
   band lighting) / Shieldworld with its red giant and shattered moon
-- **Weather**: eight states from clear to Dark Storm — sealed volumetric
-  storm canopy, forced lightning strikes (⚡ button), burn scorch decals
+- **Weather**: fair skies, sunshowers with a rainbow, fog, rain, storms, a
+  tornado, a cyclone, snow, a blizzard, and a sandstorm that arrives as a wall.
+  The ⚡ button calls a lightning strike close by; it leaves a scorch mark.
+  Every weather and how to change it: [docs/WEATHER.md](docs/WEATHER.md)
 - **Time of day** slider and day/night cycle; the moon is NASA LROC imagery
 - **Walk** the desert: eroded mountain terrain, Mojave flora with wind and
   touch response, a climbable ziggurat temple
 
 Controls are on-screen. Quality tiers in the panel; Balanced targets 60+ FPS.
-Performance periodically captures the volumetric clouds into a moving panorama
-to reduce GPU work. Cloud shadows, local reflections, lighting and weather
+Performance draws the volumetric clouds into a moving panorama, a few rows per
+frame, to reduce GPU work. Cloud shadows, local reflections, lighting and weather
 effects remain active. Balanced and High render the cloud volume every frame.
 See [the quality tradeoffs](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display).
 

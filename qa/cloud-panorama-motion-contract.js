@@ -5,6 +5,7 @@
  _eanpaTest.pauseAfterFrame=true;while(!_eanpaTest.paused)await new Promise(done=>setTimeout(done,10));
  const {makeCloudUniformSnapshot}=await import('/engine/cloud_uniform_snapshot.js');
  const {makeCachedCloudDisplay}=await import('/engine/cached_cloud_display.js');
+ const {panoramaDirection}=await import('/engine/cloud_panorama_map.js');
  const shared=value=>T.uniform(value).setGroup(T.renderGroup),vector=(...v)=>shared(new T.Vector3(...v));
  const u={time:shared(0),cloudDisplacement:vector(0,0,0),stretch:vector(1.7,.7,.8),
   cloudLightColor:vector(1,1,1),lightK:shared(1),cloudAmbSky:vector(0,0,0),cloudAmbGround:vector(0,0,0),
@@ -12,20 +13,19 @@
   finalMul:shared(1),wispOn:shared(0),stormCanopy:shared(0),cloudWeatherGrey:shared(0),wispOpacity:shared(0),
   celestialVisibility:shared(1),cloudStart:shared(500),cloudHeight:shared(1000),fadeDist:shared(50000),
   solarSkyVisibility:shared(1),lightningStrike:shared(new T.Vector4()),lightningFlashColor:vector(1,1,1)};
- const ray=(uv,hemisphere=false)=>{const lon=uv.x.sub(.5).mul(Math.PI*2),lat=T.float(.5).sub(uv.y.mul(hemisphere?.25:1)).mul(Math.PI);
+ const ray=uv=>{const lon=uv.x.sub(.5).mul(Math.PI*2),lat=T.float(.5).sub(uv.y.mul(.25)).mul(Math.PI);
   return T.vec3(T.cos(lat).mul(T.cos(lon)),T.sin(lat),T.cos(lat).mul(T.sin(lon)));};
  const sheet=(dir,origin)=>{
   const distance=T.float(1400).sub(origin.y).div(dir.y.max(.001));
   const point=origin.add(dir.mul(distance)).mul(u.stretch);
-  const x=point.x.sub(u.cloudDisplacement.x).sub(u.cloudDisplacement.z.mul(.4)).add(u.time.mul(12.3));
-  const z=point.z.sub(u.cloudDisplacement.z).add(u.cloudDisplacement.x.mul(.4));
+  const x=point.x.sub(u.cloudDisplacement.x),z=point.z.sub(u.cloudDisplacement.z);
   const alpha=T.sin(x.mul(.005)).mul(T.cos(z.mul(.004))).mul(.65).add(.25).clamp(0,1);
   return{rgba:T.vec4(T.vec3(alpha.mul(.6)),alpha),distance:distance.mul(.001).mul(alpha)};
  };
- const sky={uniforms:u,async prepareOptimizedCaches(){},createCloudCaptureMaterial(origin){
+ const sky={uniforms:u,createCloudCaptureMaterial(origin){
   const snapshot=makeCloudUniformSnapshot(T,u),m=new T.NodeMaterial(),distance=T.property('float');
   m.depthTest=m.depthWrite=m.toneMapped=false;
-  const color=T.Fn(()=>{const field=sheet(ray(T.uv()),origin);distance.assign(field.distance);return field.rgba;})().context({eanpaCloudSnapshot:true});
+  const color=T.Fn(()=>{const field=sheet(panoramaDirection(T,T.uv()),origin);distance.assign(field.distance);return field.rgba;})().context({eanpaCloudSnapshot:true});
   m.fragmentNode=T.outputStruct(color,distance);return{material:m,snapshot};
  }};
  const camera=new T.PerspectiveCamera();camera.position.set(0,3,0);camera.updateMatrixWorld(true);
@@ -33,7 +33,7 @@
   {width:1024,height:512,bands:8,refreshSeconds:9,blendSeconds:9});
  const target=new T.RenderTarget(128,64,{type:T.FloatType,depthBuffer:false}),m=new T.NodeMaterial();
  m.depthTest=m.depthWrite=m.toneMapped=false;
- m.fragmentNode=T.Fn(()=>{const dir=ray(T.uv(),true),cached=cache.sample(dir,origin,false),live=sheet(dir,origin).rgba;
+ m.fragmentNode=T.Fn(()=>{const dir=ray(T.uv()),cached=cache.sample(dir,origin,false),live=sheet(dir,origin).rgba;
   return T.vec4(cached.a,live.a,cached.r,live.r);})();
  const q=new T.QuadMesh(m),saved=T.RendererUtils.saveRendererState(r),oldContext=r.contextNode,diagnosticContext=T.context({}),checks=[],samples=[];
  const check=(name,pass,detail)=>checks.push({name,pass,...detail});

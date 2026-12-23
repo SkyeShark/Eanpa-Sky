@@ -5,6 +5,7 @@
  _eanpaTest.pauseAfterFrame=true;while(!_eanpaTest.paused)await new Promise(done=>setTimeout(done,10));
  const {makeCloudUniformSnapshot}=await import('/engine/cloud_uniform_snapshot.js');
  const {makeCachedCloudDisplay}=await import('/engine/cached_cloud_display.js');
+ const {panoramaDirection}=await import('/engine/cloud_panorama_map.js');
  const scalar=value=>T.uniform(value).setGroup(T.frameGroup),vector=(x=0,y=0,z=0)=>scalar(new T.Vector3(x,y,z));
  const u={time:scalar(0),amount:scalar(.2),cloudDisplacement:vector(),cloudLightColor:vector(1,1,1),lightK:scalar(1),
   cloudAmbSky:vector(),cloudAmbGround:vector(),cloudRadiance:scalar(1),cloudRadianceScale:scalar(1),cloudLightDir:vector(0,1,0),
@@ -12,7 +13,7 @@
   stretch:vector(1,1,1),celestialVisibility:scalar(1),
   cloudStart:scalar(1000),cloudHeight:scalar(1000),fadeDist:scalar(50000),solarSkyVisibility:scalar(1),
   lightningStrike:scalar(new T.Vector4()),lightningFlashColor:vector(1,1,1)};
- const sky={uniforms:u,async prepareOptimizedCaches(){},createCloudCaptureMaterial(){
+ const sky={uniforms:u,createCloudCaptureMaterial(){
   const snapshot=makeCloudUniformSnapshot(T,u),material=new T.NodeMaterial();
   material.depthTest=material.depthWrite=material.toneMapped=false;
   material.fragmentNode=T.outputStruct(T.Fn(()=>T.vec4(u.amount,T.uv(),.6))().context({eanpaCloudSnapshot:true}),T.float(1.5*.6));
@@ -38,9 +39,7 @@
   check('initial frozen data',await uniformRed(published(),.2)<.001);
   sampleMaterial=new T.NodeMaterial();sampleMaterial.depthTest=sampleMaterial.depthWrite=sampleMaterial.toneMapped=false;
   sampleMaterial.fragmentNode=T.Fn(()=>{
-   const uv=T.uv(),lon=uv.x.sub(.5).mul(Math.PI*2),lat=T.float(.5).sub(uv.y).mul(Math.PI);
-   const dir=T.vec3(T.cos(lat).mul(T.cos(lon)),T.sin(lat),T.cos(lat).mul(T.sin(lon)));
-   return cache.sample(dir,T.vec3(0),false);
+   return cache.sample(panoramaDirection(T,T.uv()),T.vec3(0),false);
   })();
   const quad=new T.QuadMesh(sampleMaterial);sampleTarget=new T.RenderTarget(64,32,{type:T.FloatType,depthBuffer:false});
   const drawSample=async()=>{await new Promise(requestAnimationFrame);r.setMRT(null);r.setRenderTarget(sampleTarget);quad.render(r);return read(sampleTarget);};
@@ -79,10 +78,9 @@
    &&r.getRenderTarget()===targetBefore&&r.autoClear===autoClear&&r.xr.enabled===xr&&await uniformRed(published(),.7)<.001);
   for(let i=0;i<4;i++){u.time.value=2.31+i*.01;await cache.update();}
   check('failed band can retry without holes',cache.stats.captures===3&&await uniformRed(published(),.9)<.001);
-  let resume;const pending=new Promise(done=>resume=done);
-  cancelled=makeCachedCloudDisplay(T,r,{...sky,prepareOptimizedCaches:()=>pending},camera,options);
+  cancelled=makeCachedCloudDisplay(T,r,sky,camera,options);
   let released=0;for(const record of cancelled.records)record.target.addEventListener('dispose',()=>released++);
-  const boot=cancelled.ensureReady();cancelled.dispose();resume();await boot;cancelled.dispose();
+  const boot=cancelled.ensureReady();cancelled.dispose();await boot;cancelled.dispose();
   check('dispose during warmup publishes nothing and releases exactly once',cancelled.stats.captures===0&&cancelled.stats.fullDraws===0&&released===3);
   return{pass:checks.every(c=>c.pass),date:new Date().toISOString(),revision:T.REVISION,checks};
  }finally{cache.dispose();cancelled?.dispose();sampleTarget?.dispose();sampleMaterial?.dispose();T.RendererUtils.restoreRendererState(r,saved);}

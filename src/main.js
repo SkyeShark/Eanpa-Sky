@@ -4,6 +4,7 @@
 // and selected skybox module.
 import * as WEBGPU from 'three';
 import { skyQualityPresets } from '../engine/quality_presets.js';
+import { sharedGroundMist } from '../engine/ground_mist.js';
 import * as TSL from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // Required module linkage happens before this file evaluates, so a missing
@@ -921,13 +922,9 @@ scene.fog = new THREE.FogExp2(0xb2a18d, 0.00105);
 // camera points. Color/density still follow scene.fog (palette-driven).
 const fogColorUniform = THREE.uniform(scene.fog.color);
 const fogDensityUniform = THREE.uniform(scene.fog.density);
-{
-    const radialFogArg = THREE.positionView.length().mul(fogDensityUniform);
-    scene.fogNode = THREE.fog(
-        fogColorUniform,
-        radialFogArg.mul(radialFogArg).negate().exp().oneMinus(),
-    );
-}
+// The weather's own mist (rain haze, fog, snow, dust) joins in, the same one the
+// sky draws, so land and horizon fade into one grey.
+scene.fogNode = sharedGroundMist(THREE).fogNode({ color: fogColorUniform, density: fogDensityUniform });
 
 // ---- terrain + skybox modules ----
 const [
@@ -1170,7 +1167,7 @@ const beginPipelineWarmup = () => {
 const SCENE_SELECTION_VALUES = Object.freeze({
     skybox: Object.freeze(['earth', 'ringworld', 'shieldworld']),
     cloudType: Object.freeze(['clear', 'cumulus', 'stratus', 'cirrus']),
-    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'rain', 'storm', 'cyclone', 'darkstorm']),
+    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'snow', 'blizzard', 'sandstorm']),
 });
 // The old combined "Cumulus Day" default is preserved as two independent
 // defaults: Earth + Cumulus. Rebuilds read this durable selection rather than
@@ -1436,9 +1433,9 @@ async function buildSkybox() {
             quality: q,
             hours,
             cloudPreset,
+            // hot still days raise a dust devil in this desert
+            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30] },
             weatherState: wx,
-            blueNoise: null,
-            worldRayDir: !!spatialCandidate,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);
         if (active?.supportsWeather !== true || typeof active.setWeather !== 'function') {

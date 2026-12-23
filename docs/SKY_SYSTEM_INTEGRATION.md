@@ -1,4 +1,9 @@
-# Cloud shadows on scene geometry
+# Fitting the sky into a scene
+
+What each weather is and how to change one: [WEATHER.md](WEATHER.md). This page
+covers cloud shadows, fog, eclipses and the Performance tier.
+
+## Cloud shadows on scene geometry
 
 Cloud shadows do not need a terrain object, terrain name, height callback, or
 Eanpa temple. They attenuate the celestial direct light on PBR materials in the
@@ -57,6 +62,23 @@ direction, weather transition, and high-cloud field. Cirrus uses a periodic
 linear-opacity texture from `assets/weather/cirrus_ice_trails.png`; supply
 `textures.cirrus` to override it. A supplied texture remains host-owned.
 
+## Fog
+
+The weather has its own mist: rain haze, fog, snow and dust. The sky draws it, and
+your objects need the same one, or hills stand out against the grey behind them.
+
+```js
+import { sharedGroundMist } from './engine/ground_mist.js';
+
+const color = THREE.uniform(scene.fog.color), density = THREE.uniform(scene.fog.density);
+scene.fogNode = sharedGroundMist(THREE).fogNode({ color, density });
+```
+
+Your own haze stays: `density` is that of an exponential-squared fog measured from
+the viewer. Create the node before the first render. The mist adds no texture to
+your materials. Transparent materials that blend premultiplied colour should set
+`fog = false`, as Three's fog does not fit them.
+
 ## Ring eclipses on local surfaces
 
 The standalone ring registers `sky.setSolarOcclusion(position =>
@@ -92,22 +114,22 @@ lightning, rain particles, surface impacts, puddles and cloud-shadow maps keep
 their independent live updates. Cloud-shadow receivers still use their world
 positions; no terrain identification or demonstration assets are involved.
 
-`skyQualityPresets().performance.cloudDisplayCapture` supplies a 2048 × 1024
-HDR panorama and a filtered distance moment, 32 horizontal bands, a nine-second
-refresh interval and continuous nine-second interpolation. The capture uses
-64 march steps with four interleaved passes and 14 light samples. Supporting
-cloud-shadow, sky-reflection, rain and density/light-cache budgets match Balanced;
-Performance saves work by amortizing its volume capture, rather than retaining
-the former 20-step, two-pass live march. Balanced and High are unchanged.
-One band renders per host frame. Significant weather, sun-direction or observer
+`skyQualityPresets().performance.cloudDisplayCapture` supplies a 4096 × 640
+HDR panorama of the sky above the horizon, with more rows near the horizon, where
+clouds are small and many. A filtered distance moment goes with it. It is drawn in
+40 horizontal bands, one per host frame, refreshed every nine seconds and blended
+continuously over nine. The capture uses the same clouds and the same walk along
+the ray as the live modes; the panorama has about 11 pixels a degree, where a
+1080p view 62° high has 17.
+Significant weather, sun-direction or observer
 changes shorten the cadence and remaining interpolation to about three seconds
 without jumping the blend weight. The next capture can start as a fade finishes.
-A capture freezes its uniforms and light-density cache until every band is
+A capture freezes its uniforms until every band is
 complete. It publishes only then; unfinished bands never appear on screen or
 in an environment bake. The first full capture completes during shader warmup.
 
 The display looks up a world ray, so camera rotation remains immediate. Between
-captures, integrated wind, density erosion motion, cloud stretch and observer
+captures, integrated wind, cloud stretch and observer
 translation approximately reproject the image using its visible cloud distance.
 The extra R16F channel stores a premultiplied distance moment so filtering at
 clear edges does not collapse depth toward zero. Thin edges use a conservative
@@ -126,7 +148,7 @@ use the true current density field, so their cadence remains 10 Hz; approximate
 display reprojection can leave a spatial mismatch. One depth per ray cannot
 reconstruct multiple intersecting layers, and fine erosion between captures is
 interpolated rather than evaluated live. The three RGBA16F plus R16F captures
-consume 60 MiB at the default size. Hosts can lower the capture size
+consume 75 MiB at the default size. Hosts can lower the capture size
 through the option above at the cost of visibly softer clouds.
 
 The standalone sky factories forward these options to `makeSkySystem`.

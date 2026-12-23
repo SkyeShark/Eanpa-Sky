@@ -122,14 +122,14 @@ test('clear startup submits the hidden cloud pass and waits for GPU completion; 
     globalThis.innerWidth=800;globalThis.innerHeight=450;
     const domes=[0,1].map(()=>new T.Mesh(new T.SphereGeometry(100,8,4),new T.MeshBasicNodeMaterial()));
     domes.forEach(o=>scene.add(o));domes[1].visible=false;
-    const steps=[];const sky={domes,uniforms:{},async prepareOptimizedCaches(r,c,force){assert.equal(force,true);steps.push('cache')}};
+    const steps=[];const sky={domes,uniforms:{}};
     renderer.backend={device:{queue:{async onSubmittedWorkDone(){steps.push('complete')}}}};
     renderer.renderAsync=async function(s){assert.equal(this.mrt,null);assert.equal(s.children[0].visible,true);steps.push('draw');this.draw?.(s)};
     const pass=makeSpatialCloudPass(T,renderer,camera);
     try{
         assert.equal(pass.attach(scene,sky),true);
         await pass.compileAsync();
-        assert.deepEqual(steps,['cache','draw','draw','complete']);
+        assert.deepEqual(steps,['draw','draw','complete']);
         assert.equal(domes[1].visible,false);assert.equal(renderer.target,null);
         renderer.draw=()=>{throw new Error('cloud warmup failed')};
         await assert.rejects(pass.compileAsync(),/cloud warmup failed/);

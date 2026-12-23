@@ -12,9 +12,9 @@
 //   · distance fade into horizon haze (kills the hard horizon clamp band)
 //   · optional pure-sky HDRI backdrop blended under the procedural layers
 //
-// Cloud density/lighting math carried over from the old screenspace effect
-// (two-stage FBM erosion, numerical Mie phase, Beer's law + powdered effect,
-// Hillaire energy-conserving accumulation) — same look, new home.
+// The low clouds are a volume (cloud_volume.js): cumulus cells or broad decks
+// walked along each view ray, lit by the sun, the sky and the ground. High ice
+// clouds are one filtered sheet above them.
 //
 //   const sky = await makeSkySystem({ scene, textures: { stars, moon, hdri? } });
 //   sky.setTime(18.6);            // hours 0-24 (drives sun+moon arcs)
@@ -25,6 +25,9 @@ import { makeCloudShadowMap } from './cloud_shadow_map.js';
 import { createCloudMotion } from './cloud_motion.js';
 import { makeAnalyticSkyNoise } from './sky_noise.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
+import { makeCloudVolume } from './cloud_volume.js';
+import { sharedGroundMist } from './ground_mist.js';
+import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -39,12 +42,12 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
 
     // ---------------- time-of-day palette (sun-elevation keyed, degrees) ----------------
     const TOD = [
-        { el: -18, zen: [0.010, 0.016, 0.055], hor: [0.030, 0.042, 0.10], sun: [0.55, 0.65, 0.95], int: 0.00, star: 1.00 },
+        { el: -18, zen: [0.0075, 0.0125, 0.031], hor: [0.021, 0.031, 0.060], sun: [0.55, 0.65, 0.95], int: 0.00, star: 1.00 },
         { el: -6,  zen: [0.022, 0.045, 0.115], hor: [0.190, 0.120, 0.19], sun: [1.00, 0.42, 0.22], int: 0.10, star: 0.85 },
         { el: 0,   zen: [0.070, 0.130, 0.300], hor: [1.000, 0.560, 0.32], sun: [1.00, 0.48, 0.23], int: 0.55, star: 0.25 },
-        { el: 8,   zen: [0.160, 0.340, 0.700], hor: [1.000, 0.760, 0.55], sun: [1.00, 0.69, 0.41], int: 1.60, star: 0.00 },
-        { el: 30,  zen: [0.150, 0.380, 0.820], hor: [0.620, 0.780, 0.92], sun: [1.00, 0.94, 0.86], int: 2.60, star: 0.00 },
-        { el: 70,  zen: [0.110, 0.350, 0.800], hor: [0.600, 0.760, 0.90], sun: [1.00, 1.00, 1.00], int: 3.00, star: 0.00 },
+        { el: 8,   zen: [0.115, 0.255, 0.560], hor: [0.900, 0.690, 0.50], sun: [1.00, 0.69, 0.41], int: 1.60, star: 0.00 },
+        { el: 30,  zen: [0.060, 0.185, 0.500], hor: [0.400, 0.550, 0.72], sun: [1.00, 0.94, 0.86], int: 2.60, star: 0.00 },
+        { el: 70,  zen: [0.045, 0.160, 0.470], hor: [0.380, 0.530, 0.70], sun: [1.00, 1.00, 1.00], int: 3.00, star: 0.00 },
     ];
     const lerpA = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
     const todAt = (elDeg) => {
@@ -114,52 +117,44 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
     };
 
     // ---------------- cloud presets ----------------
+    // Where:   largeT / largeA   threshold and gain on the weather map (coverage)
+    //          weatherT          thins broad masses; cellK 1 = separate cumulus
+    //                            cells, 0 = one broad mass; cellScale > 1 = smaller
+    // Layer:   start / height    base and depth in metres; relief = metres between
+    //                            the highest and the lowest part of the underside
+    // Surface: lumpK / fineK     how far large and fine lumps stand out, 1 = as in nature
+    //          edge              metres from clear air to solid cloud
+    //          foldK             1 = long soft folds (decks) instead of round lumps
+    //          scudK             1 = the base hangs in shreds
+    // Density: finalMul          0.24 is a fair-weather cumulus
+    // The high sheet belongs to the preset too: wispOpacity turns its coverage
+    // into alpha, wispFilament 1 selects ice trails.
     const PRESETS = {
-        // thresholds tuned for the 1/f weather map (mean ~0.5): largeT sets
-        // sky fraction covered by macro masses, weatherT carves puffs inside
-        // them. finalMul 0.2 = reference density.
-        // The high 2D layer is part of each preset rather than one generic
-        // grey sheet.  wispOpacity converts procedural coverage to alpha;
-        // wispColor remains straight radiance and is premultiplied by that
-        // alpha in cloudBody below.
-        cumulus: { largeT: 0.42, largeA: 3.0, weatherT: 0.30, finalMul: 0.20, wScale: 1.0, dScale: 1.0, start: 700, height: 520, stretch: [1, 1, 1], lightK: 1.0, lightCacheDirect: 0,
+        cumulus: { largeT: 0.36, largeA: 3.0, weatherT: 0.30, finalMul: 0.24, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 1.0,
+            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1.25, edge: 14, foldK: 0, scudK: 0, relief: 30,
             wispOn: 0.28, wispScale: 0.00125, wispThreshold: 0.48, wispStrength: 0.70, wispOpacity: 1.45, wispFloor: 0.0, wispStretch: [0.75, 0.35, 1.65], wispFilament: 0.18, wispTint: [1.0, 0.98, 0.94] },
-        stratus: { largeT: 0.12, largeA: 2.0, weatherT: 0.08, finalMul: 0.16, wScale: 0.55, dScale: 0.7, start: 520, height: 170, stretch: [1, 0.7, 1], lightK: 0.7, lightCacheDirect: 0,
+        stratus: { largeT: 0.12, largeA: 2.0, weatherT: 0.08, finalMul: 0.16, wScale: 0.55, dScale: 0.7, start: 750, height: 260, stretch: [1, 0.7, 1], lightK: 0.7,
+            cellK: 0, cellScale: 1, lumpK: 1, fineK: 1, edge: 34, foldK: 0.75, scudK: 0.35, relief: 150,
             wispOn: 0.72, wispScale: 0.00082, wispThreshold: 0.36, wispStrength: 0.82, wispOpacity: 1.05, wispFloor: 0.0, wispStretch: [0.90, 0.28, 1.15], wispFilament: 0.04, wispTint: [0.72, 0.79, 0.88] },
-        // Cirrus is a sparse ice veil led by the filament layer, not the
-        // cumulus density model crushed into horizontal scanlines.
-        cirrus:  { largeT: 0.48, largeA: 2.0, weatherT: 0.34, finalMul: 0.0, wScale: 1.2, dScale: 1.0, start: 3400, height: 230, stretch: [0.55, 1.1, 1.8], lightK: 0.16, lightCacheDirect: 0,
+        // Cirrus is a sparse ice veil led by the filament layer.
+        cirrus:  { largeT: 0.48, largeA: 2.0, weatherT: 0.34, finalMul: 0.0, wScale: 1.2, dScale: 1.0, start: 3400, height: 230, stretch: [0.55, 1.1, 1.8], lightK: 0.16,
+            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1, edge: 28, foldK: 0, scudK: 0, relief: 30,
             wispOn: 1.0, wispScale: 0.00030, wispThreshold: 0.43, wispStrength: 1.08, wispOpacity: 1.00, wispFloor: 0.0, wispStretch: [0.052, 0.14, 2.05], wispFilament: 1.0, wispTint: [0.98, 0.99, 1.0] },
-        clear:   { largeT: 0.95, largeA: 1.0, weatherT: 0.95, finalMul: 0.00, wScale: 1.0, dScale: 1.0, start: 700, height: 520, stretch: [1, 1, 1], lightK: 0.0, lightCacheDirect: 0,
+        clear:   { largeT: 0.95, largeA: 1.0, weatherT: 0.95, finalMul: 0.00, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 0.0,
+            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1, edge: 28, foldK: 0, scudK: 0, relief: 30,
             wispOn: 0.0, wispScale: 0.001, wispThreshold: 1.0, wispStrength: 0.0, wispOpacity: 0.0, wispFloor: 0.0, wispStretch: [1, 1, 1], wispFilament: 0.0, wispTint: [1, 1, 1] },
     };
 
     globalThis.makeSkySystem = async function makeSkySystem({ scene, textures = {}, opts = {} } = {}) {
         const R_EARTH = opts.earthRadius ?? 6371000;
         const DOME_R = opts.domeRadius ?? 3200;
-        const N_MARCH = opts.skySamples ?? 60;
-        const N_LIGHT = opts.lightSamples ?? 20;
-        // Dark Thunderstorm uses a bounded lowest-layer integration. Two
-        // interleaved eight-step strata resolve real foreground/deep overlap
-        // without marching the invisible remainder of the 19.3 km system.
-        // Storm-field march resolution. This is a SEPARATE, coarser march from the
-        // main deck's N_MARCH, and it only runs while stormCanopy > 0 — i.e. on
-        // darkstorm alone. 12 steps is ample where a ray crosses the layer
-        // steeply, which is what happens over the ring's CURVED sides, but over
-        // the FLAT middle the deck base sits at constant altitude so a grazing ray
-        // skims nearly parallel to the layer and its chord runs for kilometres.
-        // 12 steps then land hundreds of metres apart against ~150 m features, and
-        // the field reads as cloud smeared along that plane — the darkstorm band,
-        // whose upper edge is exactly the elevation of the deck base at the
-        // flat/curve join (atan(450/4200) = 6.1 deg, measured at y=345).
-        // opts.stormSamples overrides; the loop bound has to be a build-time constant.
-        const N_STORM_STEPS = Math.max(4, Math.round(Number(
-            opts.stormSamples ?? 12)));
-        const N_STORM_PASSES = 2;
-        // Integrate the visible density once into the shared ground shadow
-        // field. A dynamic loop can terminate an already opaque column early.
-        const N_CLOUD_SHADOW = Math.max(32, Math.min(64,
-            Math.round(opts.cloudShadowSamples ?? N_MARCH)));
+        // Steps a view ray may take through the low clouds. Most end far sooner:
+        // clear air is crossed in long strides and opaque cloud stops the walk.
+        const N_MARCH = Math.max(24, Math.round(opts.skySamples ?? 96));
+        // Samples of the shared shadow field along the light. A low sun crosses the
+        // layer for kilometres, so this must not be thinned out to save time; the
+        // field is small and refreshed ten times a second.
+        const N_CLOUD_SHADOW = Math.max(32, Math.min(96, Math.round(opts.cloudShadowSamples ?? 64)));
         // The old animated interleaved-gradient output dither becomes visible
         // as diagonal line grain after the optimized pass is downsampled and
         // enlarged. These domes render in HDR (including the offscreen cloud
@@ -182,7 +177,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             solarVisibility: uniform(1),
             solarSkyVisibility: uniform(1),
             sunGlowI: uniform(1),      // forward-scatter glow lobes gate — scenes with a custom celestial body AS the sun zero this (the disc obeys sunDiscI; these lobes previously bled a bright white core through any body riding sunDir)
-            frameJit: uniform(0),      // EANPA: per-frame golden-ratio phase for temporal blue-noise jitter (fed by the cloud frame graph)
             starFade: uniform(0),
             // additive night skyglow (light pollution): a scene with a glowing
             // shield/city lifts the sky background and drowns faint stars.
@@ -201,11 +195,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             cloudStart: uniform(700), cloudHeight: uniform(520),
             stretch: uniform(V(1, 1, 1)),
             lightK: uniform(1.0),
-            // Dense storms expose the light froxel's fixed integration phase
-            // as dark contour rims. Their authored override switches only the
-            // lighting back to the live stratified sun march; density caching
-            // remains active.
-            lightCacheDirect: uniform(0),
             cloudTint: uniform(V(1, 1, 1)),
             cloudDim: uniform(1),      // weather-system hook for rain, shafts, and Ringworld reflection response
             cloudRadiance: uniform(1), // cloud-form readability; severe weather may lift this without brightening rain/shafts/ring
@@ -229,6 +218,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             // weather transitions author and interpolate it explicitly.
             wispFloor: uniform(0),
             wispFilament: uniform(0.18),
+            iceInDome: uniform(1),     // 0 when the host lays the ice sheet behind the clouds itself
             // Dark Thunderstorm renders only the lowest part of its semantic
             // ~19.3 km cumulonimbus system: a bounded 1.1-1.45 km core/scud
             // volume. Settled storms keep the ordinary volumetric march as a
@@ -245,8 +235,17 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             precipLo: uniform(0.95), precipHi: uniform(1.55),
             cloudDisplacement: uniform(V(0, 0, 0)),
             skyWind: uniform(V(0, 0, 10.3)), // ONE wind drives cloud drift, weather-cell motion, and (via weather system) rain shear
-            wallCloud: uniform(new T3.Vector4(0, 0, 1, 0)), // (x, z, radius, strength): local cloud-base LOWERING (tornado wall cloud)
-            fadeDist: uniform(opts.cloudFadeDist ?? 26000),
+            // A storm line: (x, position, z, strength). It moves along (x, z); position
+            // is where it stands along that way. frontBase/frontTop: metres.
+            front: uniform(new T3.Vector4(1, -30000, 0, 0)), frontBase: uniform(720), frontTop: uniform(8200),
+            frontCalm: uniform(0),     // 1: the air in front of the line clears of small clouds
+            fadeDist: uniform(opts.cloudFadeDist ?? 42000),   // farthest low cloud drawn (m)
+            hazeDist: uniform(opts.cloudHazeDist ?? 38000),   // distance at which clear air has mostly swallowed a cloud (m)
+            cloudFloor: uniform(700), cloudTop: uniform(2000), // lowest and highest point any low cloud reaches (m), derived
+            tanHalfFov: uniform(0.6),
+            // shape of the low layer, see PRESETS
+            cellK: uniform(1), cellScale: uniform(1), lumpK: uniform(1), fineK: uniform(1),
+            edge: uniform(28), foldK: uniform(0), scudK: uniform(0), relief: uniform(30), cloudSunK: uniform(1),
             cloudShadowStrength: uniform(1),
             projInv: uniform(new T3.Matrix4()),
             camWorld: uniform(new T3.Matrix4()),
@@ -287,15 +286,15 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         // dominance. 5-octave fbm, .r = macro coverage field, .g = independent
         // puff-scale field. One-time startup fill (~ms), not per-frame work.
         const WSZ = 512;
-        const wpix = new Uint8Array(WSZ * WSZ * 4);
+        const wpix = new Float32Array(WSZ * WSZ * 4);     // 0..1, kept for weatherAt()
         const wHash = (i, j, s) => {
             let n = (i * 374761393 + j * 668265263 + s * 2246822519) >>> 0;
             n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
             return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
         };
-        const fbmAt = (uu, vv, seedBase, baseCells = 8) => {
+        const fbmAt = (uu, vv, seedBase, baseCells = 8, octaves = 5) => {
             let val = 0, amp = 0.5, cells = baseCells, norm = 0;
-            for (let o = 0; o < 5; o++) {
+            for (let o = 0; o < octaves; o++) {
                 const x = uu * cells, y = vv * cells;
                 const xi = Math.floor(x), yi = Math.floor(y);
                 const xf = x - xi, yf = y - yi;
@@ -310,15 +309,18 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         };
         for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
             const k = (wy * WSZ + wx) * 4;
-            wpix[k] = (fbmAt(wx / WSZ, wy / WSZ, 11) * 255) | 0;
+            wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
             // .g starts 4 octaves up (cells 32..512): same puff feature sizes as
             // before but the tile is the full 20 km — the old 5 km repeat put ~5
             // copies of the same puff layout across the visible deck (read as
             // seams/pinches where the pattern met itself)
-            wpix[k + 1] = (fbmAt(wx / WSZ, wy / WSZ, 137, 32) * 255) | 0;
-            wpix[k + 2] = 0; wpix[k + 3] = 255;
+            wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
+            // .b: only the broad regions. Cumulus shrink and grow by it, so gently
+            // that the stored distances to their surfaces stay true.
+            wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2); wpix[k + 3] = 1;
         }
-        const weatherTex = new T3.DataTexture(wpix, WSZ, WSZ, T3.RGBAFormat);
+        // half floats: with bytes, a deck kilometres deep would show their steps
+        const weatherTex = new T3.DataTexture(Uint16Array.from(wpix, T3.DataUtils.toHalfFloat), WSZ, WSZ, T3.RGBAFormat, T3.HalfFloatType);
         weatherTex.wrapS = weatherTex.wrapT = T3.RepeatWrapping;
         weatherTex.minFilter = weatherTex.magFilter = T3.LinearFilter;
         weatherTex.needsUpdate = true;
@@ -338,6 +340,8 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             cirrusTex.wrapS = cirrusTex.wrapT = T3.RepeatWrapping;
             cirrusTex.minFilter = T3.LinearMipmapLinearFilter;
             cirrusTex.magFilter = T3.LinearFilter;
+            // seen at a slant a pixel covers a long thin piece of the sheet
+            cirrusTex.anisotropy = 16;
         }
         const cirrusNode = T3.texture(cirrusTex);
 
@@ -435,222 +439,19 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         // opts.texSliceNoise = legacy path for A/B.
         const fbmE = fbm3Cached ?? (opts.texSliceNoise ? fbm3 : fbm3A);
 
-        // ---------------- cloud density (reference two-stage erosion, preset-driven) ----------------
-        // weather is sampled RAW like the reference (uv in tile units: one .r tile
-        // = 20 km, one .g tile = 5 km) but from the 1/f weather map above — raw
-        // WHITE noise reproduced the reference's single heavy-deck look (42% of
-        // samples saturate the (x-0.18)*5 gain) and its y-less texels extrude
-        // into 520 m curtain columns. The 1/f field gives thresholds real
-        // coverage control with distinct masses.
-        const wSampleL = (uvNode) => weatherNode.sample(uvNode).level(0).r;   // EANPA: explicit LOD
-        const wSampleS = (uvNode) => weatherNode.sample(uvNode).level(0).g;   // EANPA: explicit LOD
-        const earthC = vec3(0, -R_EARTH, 0);
-        const wallLower = (pIn) => {
-            // wallCloud packing: (.x = world x, .y = world z, .z = radius, .w = strength)
-            const wdx = pIn.x.sub(u.wallCloud.x), wdz = pIn.z.sub(u.wallCloud.y);
-            const r2 = u.wallCloud.z.mul(u.wallCloud.z);
-            return u.wallCloud.w.mul(exp(wdx.mul(wdx).add(wdz.mul(wdz)).div(r2).negate()));
-        };
-        // slope-aware weather decorrelation: the weather map is y-less, so a
-        // coverage column paints ONE value up the whole layer — fine on a
-        // flat deck, but on the ring corner's climb every column extrudes
-        // into a slope-length streamer (drape and sample-count A/Bs both
-        // left the streaks — they're density structure). Shearing the
-        // lookup by in-layer height, gated by |slope|, breaks the climb
-        // into stacked cells and is an exact no-op wherever the deck is flat.
-        // opts.ringShear scales the coefficient for bisecting the vertically
-        // stretched "wall" of cloud reported at the horizon on darkstorm.
-        // darkstorm authors its own layer geometry (start 500 / height 650 vs
-        // the cumulus default 700 / 520), so a coefficient tuned against the
-        // default may not break its climb into cells.
-        const RING_SHEAR_K = Number(
-            opts.ringShear ?? 2.0);
+        // ---------------- weather map lookups shared by clouds, rain and lightning ----------------
+        // One .r tile spans 20 km / wScale. Fragments pick an explicit level:
+        // Chrome forbids implicit derivatives in branching code.
+        const wSampleL = (uvNode) => weatherNode.sample(uvNode).level(0).r;
+        const wSampleS = (uvNode) => weatherNode.sample(uvNode).level(0).g;
+        // The weather map has no height, so on the ring deck's steep climb one
+        // value would paint a streak up the whole slope. Leaning the lookup by
+        // the height in the layer breaks it into stacked cells; flat decks are
+        // unchanged.
+        const RING_SHEAR_K = Number(opts.ringShear ?? 2.0);
         const ringZShear = (pIn, ch) => RING_R
             ? ringSlopeAt(pIn).mul(ch).mul(RING_THICK * RING_SHEAR_K)
             : float(0);
-        // Every density below is the macro coverage times the rest, so it is
-        // exactly zero wherever that coverage is. inCoverage(cover, body) runs
-        // the rest (the puff field's weather tap and the erosion FBMs: six
-        // noise reads a step in cloudsAt) only inside a cloud mass and returns
-        // 0 elsewhere, the value the straight-line code gives there. Rays that
-        // cross open sky between masses (the visible march, the cached
-        // panorama's capture, the cloud shadow map's columns, the light cache)
-        // then pay one weather tap a step. opts.coverageSkip=false keeps the
-        // straight-line code for A/B.
-        const COVERAGE_SKIP = opts.coverageSkip !== false;
-        const inCoverage = (cover, body) => {
-            if (!COVERAGE_SKIP) return body();
-            const out = float(0).toVar();
-            If(cover.greaterThan(0), () => { out.assign(body()); });
-            return out;
-        };
-        const cloudsAt = (pIn) => {
-            const p = pIn.mul(u.stretch);
-            const atmoH = atmoHeight(pIn);
-            const ch = atmoH.sub(u.cloudStart.sub(wallLower(pIn).mul(260))).div(u.cloudHeight).clamp(0, 1);
-            const zW = ringZShear(pIn, ch);
-            const p1 = p.add(vec3(u.cloudDisplacement.x.negate(), 0, u.cloudDisplacement.z.negate()));
-            const largeWeather = clamp(wSampleL(vec2(p1.z.add(zW), p1.x).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
-            const density = inCoverage(largeWeather, () => {
-                const p2 = p1.add(vec3(u.cloudDisplacement.z.negate().mul(0.4), 0, u.cloudDisplacement.x.negate().mul(-0.4)));
-                const weather2 = max(wSampleS(vec2(p2.z.add(zW), p2.x).mul(float(0.00005).mul(u.wScale)).add(vec2(0.37, 0.11))).sub(u.weatherT), 0).div(0.72);
-                const weather = largeWeather.mul(weather2)
-                    .mul(smoothstep(0.0, 0.5, ch))
-                    .mul(float(1).sub(smoothstep(0.5, 1.0, ch)));
-                const shapeExp = float(0.3).add(float(1.5).mul(smoothstep(0.2, 0.5, ch)));
-                const cloudShape = pow(weather.max(1e-6), shapeExp);
-                const p3 = p2.add(vec3(u.time.mul(12.3), 0, 0));
-                const den1 = max(cloudShape.sub(fbmE(p3.mul(float(0.01).mul(u.dScale))).mul(0.7)), 0);
-                const p4 = p3.add(vec3(0, u.time.mul(15.2), 0));
-                const den2 = max(den1.sub(fbmE(p4.mul(float(0.05).mul(u.dScale))).mul(0.2)), 0);
-                return largeWeather.mul(u.finalMul).mul(min(den2.mul(5), 1)).mul(ringStrip(pIn));
-            });
-            return { density, ch };
-        };
-        // light-march density = reference "fast" path: full weather + first
-        // erosion. The old crude blob approximation self-shadowed a DIFFERENT
-        // cloud field than the camera march saw — blotchy interior shading.
-        const cheapDensityFbm = (pIn, fbmFn) => {
-            const p = pIn.mul(u.stretch);
-            const atmoH = atmoHeight(pIn);
-            const ch = atmoH.sub(u.cloudStart).div(u.cloudHeight).clamp(0, 1);
-            const zW = ringZShear(pIn, ch);
-            const p1 = p.add(vec3(u.cloudDisplacement.x.negate(), 0, u.cloudDisplacement.z.negate()));
-            const lw = clamp(wSampleL(vec2(p1.z.add(zW), p1.x).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
-            return inCoverage(lw, () => {
-                const p2 = p1.add(vec3(u.cloudDisplacement.z.negate().mul(0.4), 0, u.cloudDisplacement.x.negate().mul(-0.4)));
-                const w2 = max(wSampleS(vec2(p2.z.add(zW), p2.x).mul(float(0.00005).mul(u.wScale)).add(vec2(0.37, 0.11))).sub(u.weatherT), 0).div(0.72);
-                const weather = lw.mul(w2)
-                    .mul(smoothstep(0.0, 0.5, ch))
-                    .mul(float(1).sub(smoothstep(0.5, 1.0, ch)));
-                const shape = pow(weather.max(1e-6), float(0.3).add(float(1.5).mul(smoothstep(0.2, 0.5, ch))));
-                const p3 = p2.add(vec3(u.time.mul(12.3), 0, 0));
-                const den = max(shape.sub(fbmFn(p3.mul(float(0.01).mul(u.dScale))).mul(0.7)), 0);
-                return lw.mul(u.finalMul).mul(min(den.mul(5), 1)).mul(ringStrip(pIn));
-            });
-        };
-        const cheapDensity = (pIn) => cheapDensityFbm(pIn, fbmE);
-        // Erosion-free density proxy for sparse light integration. Real beams
-        // and severe-weather shadows are cast by cloud MASSES, not 20-100 m
-        // erosion froth: undersampling the detailed field makes shafts flicker
-        // and prints dark contour rims across dense storm faces. Weather
-        // coverage × height profile only → stable, mass-shaped lighting.
-        const smoothDensity = (pIn) => {
-            const p = pIn.mul(u.stretch);
-            const ch = atmoHeight(pIn).sub(u.cloudStart.sub(wallLower(pIn).mul(260))).div(u.cloudHeight).clamp(0, 1);
-            const zW = ringZShear(pIn, ch);
-            const p1 = p.add(vec3(u.cloudDisplacement.x.negate(), 0, u.cloudDisplacement.z.negate()));
-            const lw = clamp(wSampleL(vec2(p1.z.add(zW), p1.x).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
-            return inCoverage(lw, () => {
-                const p2 = p1.add(vec3(u.cloudDisplacement.z.negate().mul(0.4), 0, u.cloudDisplacement.x.negate().mul(-0.4)));
-                const w2 = max(wSampleS(vec2(p2.z.add(zW), p2.x).mul(float(0.00005).mul(u.wScale)).add(vec2(0.37, 0.11))).sub(u.weatherT), 0).div(0.72);
-                const weather = lw.mul(w2)
-                    .mul(smoothstep(0.0, 0.5, ch))
-                    .mul(float(1).sub(smoothstep(0.5, 1.0, ch)));
-                const shape = pow(weather.max(1e-6), float(0.3).add(float(1.5).mul(smoothstep(0.2, 0.5, ch))));
-                return lw.mul(u.finalMul).mul(min(shape.mul(3.5), 1)).mul(ringStrip(pIn));
-            });
-        };
-        const phaseMie = (c) => {
-            const p1 = c.add(0.8194068);
-            const raw = exp(c.mul(-65.0).sub(55.0)).mul(9.805233e-6)
-                .add(exp(p1.mul(p1).mul(-83.70334)).mul(0.1388198))
-                .add(exp(c.mul(7.810083)).mul(2.054747e-3))
-                .add(exp(c.mul(-4.552125e-12)).mul(2.600563e-2));
-            // opts.cloudPhaseSoften — widen the phase lobe for a star with a
-            // LARGE ANGULAR DIAMETER. This curve peaks ~5.1 forward against
-            // ~0.028 to the side: a 180x spike that is right for a ~0.5 deg
-            // sun, where every ray sees essentially the same light direction.
-            // A red giant filling tens of degrees of sky does not work that
-            // way — the source must be integrated over its own solid angle,
-            // which convolves the phase and flattens that spike. Left sharp,
-            // one cloud sits in the forward lobe and blows to featureless
-            // white while its neighbour a few degrees off reads dead grey,
-            // both under the same light. Blending toward a flat lobe lowers
-            // the peak and lifts the sides — one exposure then fits the whole
-            // cloud field, and backlit cloud glows instead of clipping.
-            const soften = opts.cloudPhaseSoften ?? 0;
-            return soften > 0 ? mix(raw, float(0.09), float(soften)) : raw;
-        };
-        const lightCacheOpts = opts.lightCache || null;
-        const DIRECT_LIGHT_MASS_SCALE = 0.25;
-        let sampleLightCache = null;
-        const lightRay = (p, phaseF, dC, mu, ch, jitL) => {
-            const stepL = clamp(u.cloudHeight.mul(2.2), 380, 700).div(N_LIGHT);
-            const den = float(0).toVar();
-            const j0 = jitL ?? float(0.5);
-            const addDetailedLight = (target) => {
-                for (let j = 0; j < N_LIGHT; j++) target.addAssign(
-                    cheapDensity(p.add(u.cloudLightDir.mul(stepL).mul(j0.add(j)))),
-                );
-            };
-            const addMassLight = (target) => {
-                for (let j = 0; j < N_LIGHT; j++) target.addAssign(
-                    smoothDensity(p.add(u.cloudLightDir.mul(stepL).mul(j0.add(j)))).mul(DIRECT_LIGHT_MASS_SCALE),
-                );
-            };
-            // A stable base phase plus golden-ratio per-pass steps provides
-            // quasi-uniform staircase-phase coverage without introducing a
-            // camera-moving random sequence into the nested light march.
-            if (lightCacheOpts) {
-                // Keep one persistent graph, but restore the live per-pass
-                // phase for optically dense states where the cached midpoint
-                // becomes visible as nested dark slice boundaries. Weather
-                // morphs this route over 45 seconds, so blend the two density
-                // estimates rather than snapping branches at the midpoint.
-                const cachedDen = float(0).toVar();
-                const directDen = float(0).toVar();
-                If(u.lightCacheDirect.lessThan(0.999), () => {
-                    cachedDen.assign(sampleLightCache(p));
-                });
-                If(u.lightCacheDirect.greaterThan(0.001), () => {
-                    // Severe weather keeps the detailed visible density, but
-                    // its sparse sun march follows the low-frequency cloud
-                    // mass. Sampling the erosion froth here turns every
-                    // under-resolved noise crossing into a dark contour rim.
-                    addMassLight(directDen);
-                });
-                den.assign(mix(cachedDen, directDen, clamp(u.lightCacheDirect, 0, 1)));
-            } else {
-                // Cache-disabled lookdev must preserve the same severe-weather
-                // semantics. Blend detailed and mass densities during the
-                // authored transition instead of silently returning to the
-                // erosion-rim path whenever ?cache=none is used.
-                const detailedDen = float(0).toVar();
-                const massDen = float(0).toVar();
-                If(u.lightCacheDirect.lessThan(0.999), () => { addDetailedLight(detailedDen); });
-                If(u.lightCacheDirect.greaterThan(0.001), () => { addMassLight(massDen); });
-                den.assign(mix(detailedDen, massDen, clamp(u.lightCacheDirect, 0, 1)));
-            }
-            // `scatter` gates the two MULTIPLE-SCATTERING terms below — the
-            // ones with tiny extinction (0.1, 0.02) that let light penetrate
-            // deep cloud. It is keyed on mu, the angle from the star, and by
-            // default collapses to 0.008 looking toward the star while sitting
-            // at 1.0 looking away: a 125x swing. Consequences:
-            //   · thick cloud NEAR the star loses multiple scattering entirely
-            //     and renders as a solid flat mass with no light through it,
-            //     while thin cloud beside it takes the phase function's
-            //     forward peak and blazes — one sky, two unrelated looks.
-            //   · the transition is a function of mu alone, and mu = 0 is the
-            //     plane through the camera perpendicular to the star. A plane
-            //     through the camera projects to a STRAIGHT LINE on screen, so
-            //     the change lands as a hard diagonal cutting across the cloud
-            //     field, unrelated to any cloud shape.
-            // Under a small sun this hides inside the sun's glare. Under a star
-            // subtending tens of degrees it is the dominant artifact.
-            // opts.cloudMultiScatterFloor raises the forward floor so backlit
-            // cloud keeps transmitting; default preserves the original.
-            const scatter = mix(
-                float(opts.cloudMultiScatterFloor ?? 0.008), float(1.0),
-                float(1).sub(smoothstep(0.0, 0.96, mu)),
-            );
-            const beers = exp(stepL.mul(den).negate())
-                .add(exp(stepL.mul(den).negate().mul(0.1)).mul(scatter).mul(0.5))
-                .add(exp(stepL.mul(den).negate().mul(0.02)).mul(scatter).mul(0.4));
-            const powdered = float(0.05).add(pow(min(dC.mul(8.5), 1).max(1e-6), float(0.3).add(ch.mul(5.5))).mul(1.5));
-            const lit = mix(powdered, float(1), clamp(den.mul(0.4), 0, 1));
-            return beers.mul(phaseF).mul(mix(float(1), lit, u.lightK));
-        };
         // SCREEN-RAY direction: from camera matrices + screen UV, NOT from
         // interpolated mesh position. Along shared dome-triangle edges, MSAA
         // shades the pixel from both triangles at slightly different
@@ -793,7 +594,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         // inward, so their curvature does not read as an outward flare.
         // Even the tapered end remains much wider than the physical band.
         const uLocalHalf = uniform(opts.ringLocalHalf ?? 4000);
-        const uBandHalf = uniform(opts.ringBandHalf ?? 483);
+        const uBandHalf = uniform(opts.ringBandHalf ?? 483), uSlabLo = uniform(RING_SLAB_LO), uSlabHi = uniform(RING_SLAB_HI);
         const uWispCurveHalf = uniform(
             opts.ringWispCurveHalf ?? (opts.ringLocalHalf ?? 4000) * 0.5,
         );
@@ -829,268 +630,17 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             )));
         };
 
-        // Lowest visible Dark Thunderstorm layers. This field is genuinely 3D:
-        // a broad warp feeds macro, billow, and fine cells, while independent
-        // vertical windows form a guaranteed deep core and lower hanging scud.
-        // The nonzero extinction floor seals the sky through optical depth;
-        // there is deliberately no opaque plane/backstop in the compositor.
-        const stormLayerBottom = () => u.cloudStart.sub(280);
-        const stormLayerDepth = () => clamp(u.cloudHeight.mul(2.85), 1100, 1450);
-        const stormContainAt = (pIn) => {
-            if (!RING_R) return float(1);
-            const progress = smoothstep(
-                float(RING_ZFLAT), float(RING_VISIBLE_END), pIn.z.abs(),
-            );
-            const halfWidth = mix(uLocalHalf, uWispCurveHalf, progress);
-            const width = float(1).sub(smoothstep(
-                halfWidth.mul(0.72), halfWidth.mul(1.22), pIn.x.abs(),
-            ));
-            const end = float(1).sub(smoothstep(
-                float(RING_VISIBLE_END - RING_END_FADE),
-                float(RING_VISIBLE_END),
-                pIn.z.abs(),
-            ));
-            return width.mul(end);
-        };
-        const stormFieldAt = (
-            pIn, mediumDetail = float(1), fineDetail = float(1),
-        ) => {
-            const bottom = stormLayerBottom();
-            const depth = stormLayerDepth();
-            const layerBase = RING_R
-                ? ringDeckY(pIn.z).sub(RING_BASE).add(bottom)
-                : bottom;
-            // The band-like feature at the ring horizon is the cloud deck's
-            // curved climb seen edge-on — present in every weather state and
-            // structurally correct. Dark Storm's grainier rendition of it is
-            // march quantization of the patchy low scud (few samples, large
-            // weights), and that same quantization is what paints the sealed
-            // dark horizon and the cloud-to-ground rain bands of the AUTHORED
-            // look. A "fix" that resolved the sampling (capping the march at
-            // the containment exit) removed the grain — and with it the rain
-            // bands and the seal, leaving the ring visible in what read as
-            // clear air. It was reverted deliberately: the quantization is
-            // load-bearing here. Do not "fix" it without re-authoring the
-            // curtains and the horizon seal as real density first.
-            const altitude = (RING_R ? pIn.y : atmoHeight(pIn)).sub(layerBase);
-            const h = clamp(altitude.div(depth), 0, 1);
-            const envelope = smoothstep(0.0, 0.045, h).mul(
-                float(1).sub(smoothstep(0.94, 1.0, h)),
-            );
-
-            const drift = pIn.add(vec3(
-                u.cloudDisplacement.x.negate().mul(0.62),
-                u.time.mul(1.15),
-                u.cloudDisplacement.z.negate().mul(0.62),
-            ));
-            const warp = noise3A(
-                applyM(drift.mul(0.00031)).add(vec3(1.7, -3.1, 4.6)),
-            );
-            const warpCentered = warp.sub(0.5);
-            const warped = drift.add(vec3(
-                warpCentered.mul(380),
-                warpCentered.mul(-180),
-                warpCentered.mul(280),
-            ));
-            const macro = noise3A(
-                applyM(warped.mul(0.00062)).add(vec3(3.7, -1.9, 5.1)),
-            );
-            // Kilometres-scale variation. The macro octave repeats its ~1.6 km
-            // feature scale uniformly across an 18 km grazing path, which read
-            // as a tiled texture. This incommensurate ~5 km field varies the
-            // underside silhouette and mass density regionally. It never
-            // reduces the floor extinction, so the seal guarantee is intact.
-            const giant = noise3A(
-                applyM(drift.mul(0.000117)).add(vec3(-2.9, 6.3, -7.7)),
-            );
-            const rawBillow = noise3A(
-                applyM(warped.mul(0.00185)).add(vec3(-6.2, 2.7, 1.4)),
-            );
-            const rawDetail = noise3A(
-                applyM(warped.mul(0.0054)).add(vec3(8.4, -4.3, -2.6)),
-            );
-            // Medium and fine octaves converge independently when their feature
-            // size falls below the grazing-ray step. Macro form remains fully
-            // spatial instead of fading the whole storm to a flat 0.5 card.
-            const billow = mix(
-                float(0.5), rawBillow, clamp(mediumDetail, 0, 1),
-            );
-            const detail = mix(float(0.5), rawDetail, clamp(fineDetail, 0, 1));
-
-            const ruffledH = h
-                .add(macro.sub(0.5).mul(0.38))
-                .add(giant.sub(0.5).mul(0.20))
-                .add(billow.sub(0.5).mul(0.16));
-            const organicCore = smoothstep(0.13, 0.56, ruffledH);
-            const guaranteedCore = smoothstep(0.30, 0.58, h).mul(
-                float(1).sub(smoothstep(0.92, 0.985, h)),
-            );
-            const core = max(organicCore.mul(0.92), guaranteedCore);
-
-            const lowerWindow = smoothstep(0.01, 0.065, h).mul(
-                float(1).sub(smoothstep(0.30, 0.52, h)),
-            );
-            const middleWindow = smoothstep(0.10, 0.20, h).mul(
-                float(1).sub(smoothstep(0.50, 0.72, h)),
-            );
-            const scudField = macro.mul(0.28)
-                .add(billow.mul(0.44))
-                .add(detail.mul(0.28));
-            const lowerScud = smoothstep(
-                0.48, 0.70,
-                scudField.add(float(0.22).sub(h).mul(0.28)),
-            ).mul(lowerWindow);
-            const middleScud = smoothstep(
-                0.56, 0.78,
-                macro.mul(0.40).add(detail.mul(0.60))
-                    .add(float(0.42).sub(h).mul(0.16)),
-            ).mul(middleWindow);
-            const scud = max(lowerScud, middleScud.mul(0.74));
-
-            // Keep the lower air open enough to see separated scud in front of
-            // the core. Macro/billow displacement ruffles even the guaranteed
-            // deep mass boundary; its worst-case delayed column still exceeds
-            // seven optical depths before organic core density is added.
-            const deepCoreH = h
-                .add(macro.sub(0.5).mul(0.14))
-                .add(billow.sub(0.5).mul(0.04));
-            const floorExtinction = mix(
-                float(0.00035), float(0.0160), smoothstep(0.38, 0.55, deepCoreH),
-            );
-            const regionVar = float(0.85).add(giant.mul(0.30));
-            const coreExtinction = core.mul(float(0.010).add(billow.mul(0.015))).mul(regionVar);
-            const scudExtinction = scud.mul(float(0.015).add(detail.mul(0.018))).mul(regionVar);
-            const extinction = envelope
-                .mul(floorExtinction.add(coreExtinction).add(scudExtinction))
-                .mul(stormContainAt(pIn));
-            return {
-                extinction,
-                mass: clamp(extinction.div(0.028), 0, 1),
-                h,
-                macro,
-                billow,
-                detail,
-                core,
-                scud,
-            };
-        };
-        // Per-material cloud shadows must stay tiny: this function is embedded
-        // into every wrapped world PBR shader. Reusing stormFieldAt here would
-        // multiply its four analytic noise fields across the entire scene and
-        // can prevent world pipelines from becoming ready. The remaining
-        // transition key only needs the same continuous sealed mass envelope;
-        // settled Darkstorm has zero celestial key and skips this path entirely.
-        const stormShadowExtinctionAt = (pIn) => {
-            const bottom = stormLayerBottom();
-            const depth = stormLayerDepth();
-            const layerBase = RING_R
-                ? ringDeckY(pIn.z).sub(RING_BASE).add(bottom)
-                : bottom;
-            const altitude = (RING_R ? pIn.y : atmoHeight(pIn)).sub(layerBase);
-            const h = clamp(altitude.div(depth), 0, 1);
-            const envelope = smoothstep(0.0, 0.045, h).mul(
-                float(1).sub(smoothstep(0.94, 1.0, h)),
-            );
-            const extinction = mix(
-                float(0.00035), float(0.0160), smoothstep(0.38, 0.55, h),
-            );
-            return envelope.mul(extinction).mul(stormContainAt(pIn));
-        };
-
-        // ---------------- optimized light/froxel cache ----------------
-        // Store the full 20-tap light-ray density sum. Visible fragments then
-        // retain the original Beer/powder/Mie evaluation but replace its
-        // nested light march with one trilinear volume lookup.
-        let lightCacheTex = null, lightCacheCompute = null;
-        let lightCacheMin = null, lightCacheSpan = null, lightCacheInvSpan = null;
-        let lightCacheDirty = !!lightCacheOpts;
-        let lightCacheReady = false;
-        let lightCacheLastT = -Infinity;
-        const lightCacheOrigin = new T3.Vector3(Infinity, Infinity, Infinity);
-        const lightCacheSun = new T3.Vector3(Infinity, Infinity, Infinity);
-        let lightCacheDims = null;
-        if (lightCacheOpts) {
-            const requested = lightCacheOpts.size ?? [128, 32, 128];
-            const round4 = (n) => Math.max(4, Math.ceil(n / 4) * 4);
-            const LX = round4(requested[0]), LY = round4(requested[1]), LZ = round4(requested[2]);
-            lightCacheDims = [LX, LY, LZ];
-            lightCacheTex = new T3.Storage3DTexture(LX, LY, LZ);
-            // rgba16float is a universally valid filterable WebGPU storage
-            // format; only .r carries the optical-density sum.
-            lightCacheTex.format = T3.RGBAFormat;
-            lightCacheTex.type = T3.HalfFloatType;
-            lightCacheTex.minFilter = lightCacheTex.magFilter = T3.LinearFilter;
-            lightCacheTex.wrapS = lightCacheTex.wrapT = lightCacheTex.wrapR = T3.ClampToEdgeWrapping;
-            lightCacheTex.generateMipmaps = false;
-            lightCacheTex.colorSpace = T3.NoColorSpace;
-            lightCacheTex.name = `eanpa_light_froxel_${LX}x${LY}x${LZ}`;
-
-            lightCacheMin = uniform(V(0, 0, 0));
-            lightCacheSpan = uniform(V(1, 1, 1));
-            lightCacheInvSpan = uniform(V(1, 1, 1));
-            const lightVolumeNode = T3.texture3D(lightCacheTex);
-            sampleLightCache = (p) => {
-                // A Cartesian Y lattice wastes most of its slices below/above
-                // the Ringworld deck as that deck climbs the curved profile.
-                // Address Y by the deck-local normalized cloud height instead:
-                // every z column then spends its full LY resolution on cloud,
-                // eliminating the coarse horizontal lighting bands that were
-                // enlarged by Balanced's half-resolution compositor.
-                const uvw = RING_R
-                    ? vec3(
-                        p.x.sub(lightCacheMin.x).mul(lightCacheInvSpan.x),
-                        atmoHeight(p).sub(u.cloudStart).div(max(u.cloudHeight, 1)),
-                        p.z.sub(lightCacheMin.z).mul(lightCacheInvSpan.z),
-                    ).clamp(0, 1)
-                    : clamp(p.sub(lightCacheMin).mul(lightCacheInvSpan), 0, 1);
-                return lightVolumeNode.sample(uvw).level(0).r;
-            };
-
-            const fillLightCache = Fn(() => {
-                const gid = T3.globalId;
-                const uvw = vec3(gid).add(0.5).div(vec3(LX, LY, LZ));
-                const flatP = lightCacheMin.add(uvw.mul(lightCacheSpan));
-                // In Ringworld mode reconstruct the physical Y position from
-                // the same curved deck profile used by visible density. This
-                // makes cache fill and lookup exact inverses in cloud-height
-                // space instead of sampling an unrelated horizontal box.
-                const ringSlope = ringSlopeAt(flatP);
-                const ringCos = float(1).div(sqrt(ringSlope.mul(ringSlope).add(1)));
-                const p = RING_R
-                    ? vec3(
-                        flatP.x,
-                        ringDeckY(flatP.z).add(uvw.y.mul(RING_THICK).div(ringCos)),
-                        flatP.z,
-                    )
-                    : flatP;
-                const stepL = clamp(u.cloudHeight.mul(2.2), 380, 700).div(N_LIGHT);
-                const den = float(0).toVar();
-                // FILL NOISE IS ALWAYS THE ANALYTIC EROSION BASIS, never the
-                // cached 3D-texture basis — even when the density cache is on.
-                // Measured (red giant, TIER=balanced, both caches): this compute
-                // pass reads the basis texture EXACTLY right (GPU readback vs
-                // CPU emulation of the full weather+erosion chain: max err
-                // 0.0097 = f16 rounding, corr 1.0000), but the FRAGMENT stage's
-                // reads of the same Data3DTexture drift over the run on the
-                // legacy wgpu backend (differential probes: pristine at t=2.5 s,
-                // straight-edged corrupt regions growing from t≈4 s — same
-                // object identity, compute readback still pristine at t=18 s).
-                // A cache built from the TRUE basis therefore lights a field
-                // the fragment no longer renders, and the divergence lands as
-                // a flat unlit mass with a hard straight boundary. The analytic
-                // fbm is pure ALU — bit-consistent across stages by
-                // construction — and the froxel grid (~470 m cells) low-passes
-                // erosion detail anyway, so mass-scale lighting (weather
-                // envelope, shared with the fragment) is unchanged. Verified:
-                // artifact gone, Earth/ringworld unchanged, fill cost is
-                // amortized over refreshSeconds so balanced-tier fps holds.
-                for (let j = 0; j < N_LIGHT; j++) {
-                    den.addAssign(cheapDensityFbm(p.add(u.cloudLightDir.mul(stepL).mul(j + 0.5)), fbm3A));
-                }
-                T3.textureStore(lightCacheTex, gid, vec4(den, 0, 0, 1)).toWriteOnly();
-            });
-            lightCacheCompute = fillLightCache().compute([LX / 4, LY / 4, LZ / 4], [4, 4, 4]);
-        }
+        const UNIT = RING_R ? RING_THICK / 620 : 1;      // the ring's clouds are as much smaller as they hang lower
+        const cloudVolume = makeCloudVolume(T3, {
+            u, weatherMap: weatherNode, altitude: atmoHeight,
+            thickness: RING_R ? float(RING_THICK) : u.cloudHeight,
+            shear: ringZShear, containment: ringStrip, unit: UNIT,
+            sunSamples: opts.lightSamples ?? 10,
+            // a star many degrees wide lights a cloud from all over its disc
+            soften: opts.cloudPhaseSoften ?? 0,
+        });
+        // angle of one pixel of the current render target
+        const screenPixel = () => u.tanHalfFov.mul(2).div(T3.screenSize.y);
 
         // ---------------- CLOUD DOME material ----------------
         // body parameterized on (dir, org) so the env bake below can evaluate
@@ -1102,8 +652,16 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         // the entire point of a debug view — never cull the subject of a
         // debug. Proper any-vantage rendering is future work.
         const CLOUD_DBG = opts.cloudDebug === true;
+        const SHAFTS = (opts.shafts ?? 0) > 0;
         // One high-cloud field drives both visible coverage and celestial
         // transmittance. A shadow never invents a second, unrelated noise map.
+        // Ice: the texture holds how much of the light the trails (r) and the thin
+        // veil between them (g) stop, looking straight up; it is read as optical depth.
+        const iceUV = (pC) => {
+            const at = pC.xz.sub(u.cloudDisplacement.xz), shear = normalize(u.skyWind.xz.add(vec2(.001)));
+            return vec2(dot(at, shear).negate(), dot(at, vec2(shear.y.negate(), shear.x))).div(18000).add(vec2(.24, .47));
+        };
+        const iceDepth = (texel) => T3.log(min(texel.rg, 0.985).oneMinus()).negate().mul(vec2(0.17, 0.24));
         const highCloudAlphaAt = Fn(([pC]) => {
             // Broad sheets retain the filtered, domain-warped 3D field.
             // Cirrus below samples the separate mipmapped ice-trail atlas.
@@ -1128,9 +686,8 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             // The atlas records irregular emitter families and their curved
             // fall trails. Advect and orient the entire field with the wind;
             // its phase is shared by sky radiance and cloud transmittance.
-            const shear=normalize(u.skyWind.xz.add(vec2(.001)));
-            const along=dot(wispAdvected.xz,shear),across=dot(wispAdvected.xz,vec2(shear.y.negate(),shear.x));
-            const fibers=cirrusNode.sample(vec2(along,across).div(18000).add(vec2(.24,.47))).r.mul(.82);
+            const iceStraight = iceDepth(cirrusNode.sample(iceUV(pC)));
+            const fibers = exp(iceStraight.x.add(iceStraight.y).negate()).oneMinus();
             // Do not execute the cirrus plume graph for ordinary cumulus,
             // stratus, Ringworld, or storm sheets. A narrow transition band
             // still crossfades both fields when weather morphs to/from High
@@ -1162,488 +719,256 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             return min(canopyShape.mul(u.wispOn).mul(u.wispStrength).mul(u.wispOpacity), 0.88);
         });
         const highCloudHit = Fn(([org, dir]) => {
+            // One continuous atmospheric cap for every preset, ring included.
             const flatY = u.cloudStart.add(u.cloudHeight).add(1000);
-            // Upper sheets share a continuous atmospheric cap for every
-            // preset. The former finite low-deck intersection exposed its
-            // rectangular end in cumulus accents and weather transitions too.
-            // The separate low volume and distant ring atlas remain confined
-            // to the ring; distance extinction feathers this upper layer.
             return vec2(shellFar(org,dir,flatY),1);
         });
+        // The clear sky behind the clouds, without sun disc, moon or stars. Far
+        // clouds take this colour as air fills the space in front of them.
+        const skyGradient = (dir) => {
+            const upK = pow(clamp(dir.y.mul(1.35).add(0.02), 0, 1), 0.55);
+            const mu = dot(dir, u.sunDir);
+            // Air scatters least at right angles to the sun: there the blue is
+            // deepest. Light scattered many times evens out about half of it,
+            // and a covered sky all of it.
+            const depth = mix(float(1), mu.mul(mu).add(1).mul(0.75), mix(float(0.55), float(0), max(u.cloudWeatherGrey, u.moonLightK)));
+            return mix(u.horizon, u.zenith.mul(depth), upK)
+                .add(u.sunColor.mul(pow(max(mu, 0.0), 6.0)).mul(0.35).mul(float(1).sub(upK)));
+        };
 
-        const cloudBody = (
-            dirIn, orgIn, passesIn, jitterOverride = null,
-            transientLightScale = float(1), captureDistance = null,
-        ) => {
-            const dir = dirIn;
-            const org = orgIn;
-            // ring mode: the deck rises up to RING_RISE_MAX above the spherical
-            // shell — widen the march ceiling so risen clouds aren't cut
-            const sTop = u.cloudStart.add(u.cloudHeight).add(RING_R ? RING_RISE_MAX : 0);
-            // RING MODE MARCH WINDOW: the deck is an annular tube around the
-            // ring axis — a spherical-shell ceiling would cut every ray at a
-            // flat altitude and the deck's risen far ends would never render.
-            // March from the camera to the ray's exit from the ring cylinder
-            // (we're inside → far root), fadeDist-clamped.
+        const DEGREES = 180 / Math.PI;
+        const bandAt = (deg, centre, width) => { const x = deg.sub(centre).div(width); return exp(x.mul(x).negate()); };
+        // Rainbow: light leaves a drop bent back by 42 degrees (red outside) and,
+        // after one more bounce, by 51 (red inside). Between them the sky is dark.
+        const rainbow = (dir) => {
+            const deg = acos(clamp(dot(dir, u.sunDir).negate(), -1, 1)).mul(DEGREES).toVar();
+            const first = vec3(bandAt(deg, 42.15, 0.62), bandAt(deg, 41.5, 0.58), bandAt(deg, 40.8, 0.62));
+            const second = vec3(bandAt(deg, 50.5, 0.95), bandAt(deg, 51.6, 0.90), bandAt(deg, 52.9, 1.0)).mul(0.34);
+            const inside = smoothstep(38, 42.4, deg).oneMinus().mul(0.10).add(smoothstep(50.6, 55, deg).mul(0.03));
+            return first.add(second).add(inside);
+        };
+        // Ice halo: hexagonal plates bend sunlight by 22 degrees at the least, so a
+        // ring stands there, sharp and reddish inside. Plates that float level
+        // gather it into a sun dog on either side of a low sun.
+        const iceHalo = (dir, opacity, even) => {
+            const deg = acos(clamp(dot(dir, u.sunDir), -1, 1)).mul(DEGREES).toVar();
+            const ring = (edge) => smoothstep(edge - 0.5, edge + 0.25, deg).mul(exp(max(deg.sub(edge + 0.25), 0).mul(-0.42)));
+            const level = max(length(u.sunDir.xz), 0.05), low = float(1).sub(smoothstep(0.45, 0.70, u.sunDir.y));
+            const side = clamp(dot(dir.xz, u.sunDir.xz).div(max(length(dir.xz), 0.05).mul(level)), -1, 1);
+            // Prism of 60 degrees, light `h` above the horizon: a dog stands farther out the higher the sun.
+            const around = acos(side).mul(DEGREES), above = asin(clamp(dir.y, -1, 1)).sub(asin(clamp(u.sunDir.y, -1, 1))).mul(DEGREES);
+            const bent = sqrt(float(1.7161).sub(u.sunDir.y.mul(u.sunDir.y))).div(level).mul(0.5);
+            const inner = asin(clamp(bent, 0, 0.9999)).mul(2 * DEGREES).sub(60);
+            const dog = (o) => smoothstep(inner.add(o - 0.6), inner.add(o + 0.2), around).mul(exp(max(around.sub(inner).sub(o + 0.2), 0).mul(-0.33))).mul(bandAt(above, 0, 0.8));
+            // Both ride on the light the ice sends anyway: an even veil shows them, thick streaks hardly.
+            return vec3(ring(21.6), ring(21.9), ring(22.2)).mul(even.mul(0.65).add(0.35)).mul(0.45)
+                .add(vec3(dog(0), dog(0.35), dog(0.7)).mul(low).mul(smoothstep(0.10, 0.40, opacity)).mul(1.3));
+        };
+        /** Light an ice cloud sends to the viewer, per unit of opacity. Crystals throw most of it forward. */
+        const iceLight = (dir, opacity, even) => {
+            const most = max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z);
+            const high = mix(u.cloudLightColor, vec3(most), 0.5);        // up there the sun has crossed a third of the air
+            const mu = dot(dir, u.cloudLightDir);
+            const phase = float(0.22 * 0.36 / (4 * Math.PI)).div(pow(float(1.64).sub(mu.mul(1.6)), 1.5)).add(0.0055);   // per steradian
+            return high.mul(phase).mul(iceHalo(dir, opacity, even).add(1)).mul(clamp(u.celestialVisibility, 0, 1))
+                .add(u.cloudAmbSky.mul(0.8)).add(u.cloudAmbGround.mul(1.5));
+        };
+        /** The ice sheet alone along a ray, premultiplied. One texture look: cheap enough for every pixel. */
+        const iceLayer = Fn(([dir, org]) => {
+            const far = shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)).toVar(), uvIce = iceUV(org.add(dir.mul(far))).toVar();
+            const out = vec4(0).toVar();
+            const share = smoothstep(0.55, 0.85, u.wispFilament).toVar();
+            If(share.mul(u.wispOn).greaterThan(0.001), () => {      // a setting only, so the sampler still knows its footprint
+                const depth = iceDepth(cirrusNode.sample(uvIce)).mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).div(max(dir.y, 0.075)).toVar();
+                const thick = depth.x.add(depth.y).toVar(), opacity = exp(thick.negate()).oneMinus().mul(smoothstep(0.002, 0.05, dir.y)).toVar();
+                const clear = exp(pow(far.div(u.hazeDist.mul(1.8)), 1.5).negate());
+                // Two thirds of the blue lies in front of the ice, so a thin veil must not take it away.
+                const light = skyGradient(dir).mul(clear.mul(-0.35).add(1)).add(iceLight(dir, opacity, depth.y.div(max(thick, 1e-4))).mul(clear).mul(0.80));
+                const a = opacity.mul(share).mul(smoothstep(0.002, 0.018, dir.y));
+                out.assign(vec4(light.mul(u.cloudTint).mul(a), a));
+            });
+            return out;
+        });
+
+        // Clouds along a ray, premultiplied. `pixel` is the angle of one pixel of
+        // the target (it decides how fine the detail may be); `flash` scales
+        // lightning (0 for captures that outlive a flash); `captureDistance`
+        // receives the clouds' distance for the Performance panorama.
+        const cloudBody = (dir, org, { pixel = screenPixel(), flash = float(1), captureDistance = null, steps = N_MARCH, part = 'sky', withIce = float(1) } = {}) => {
             let t0, t1;
             if (RING_R) {
-                const oy = org.y, oz = org.z;   // ring axis at y≈0 (sensor-measured vs the real mesh)
+                // The ring's deck climbs with the band: from the camera to the
+                // ray's exit from the ring cylinder, clipped to the deck's slab.
+                const oy = org.y, oz = org.z;
                 const aQ = dir.y.mul(dir.y).add(dir.z.mul(dir.z)).add(1e-6);
                 const bQ = dir.y.mul(oy).add(dir.z.mul(oz));
                 const cQ = oy.mul(oy).add(oz.mul(oz)).sub(RING_R * RING_R * 0.99);
                 const tFar = bQ.negate().add(sqrt(max(bQ.mul(bQ).sub(aQ.mul(cQ)), float(0)))).div(aQ);
-                // clip the march to the deck's SLAB — without it, 64 steps
-                // stretch over ~10 km for a ~300 m layer and the sunlit deck
-                // dithers into checkerboard noise
-                const dyMag = max(abs(dir.y), float(1e-4));
                 const dyS = dir.y.div(max(abs(dir.y), float(1e-6)));
-                const dySafe = dyS.mul(dyMag);
-                const tA = float(RING_SLAB_LO).sub(org.y).div(dySafe);
-                const tB = float(RING_SLAB_HI).sub(org.y).div(dySafe);
+                const dySafe = dyS.mul(max(abs(dir.y), float(1e-4)));
+                const tA = uSlabLo.sub(org.y).div(dySafe);
+                const tB = uSlabHi.sub(org.y).div(dySafe);
                 t0 = max(min(tA, tB), float(0));
                 t1 = min(min(max(tA, tB), tFar), u.fadeDist);
-                // NOTE for whoever chases the darkstorm horizon band next: capping
-                // this chord was tried and does NOT fix it. At grazing elevation
-                // the path through the slab is ~10 km (855/sin(5deg)) which at a
-                // fixed step count is ~150 m per step against ~150 m features, so
-                // it looks like the obvious cause — but capping it to 6000 and to
-                // 3500 both left the band unchanged (47.45 and 47.56 dB in the
-                // affected strip, against a 47.5 dB render-to-render floor). Not
-                // shipped, because it costs far-deck reach for nothing.
             } else {
-                t0 = CLOUD_DBG ? float(0) : shellFar(org, dir, u.cloudStart);
-                // clamp the march to the pre-fade range: near the horizon the full
-                // shell chord is 30-80 km but everything past fadeDist is faded out
-                // anyway — clamping concentrates the samples where edges resolve
-                t1 = CLOUD_DBG ? u.fadeDist : min(shellFar(org, dir, sTop), u.fadeDist.mul(1.1));
+                t0 = CLOUD_DBG ? float(0) : shellFar(org, dir, u.cloudFloor);
+                t1 = CLOUD_DBG ? u.fadeDist : min(shellFar(org, dir, u.cloudTop), u.fadeDist);
+                // a capture holds the whole tornado: it starts below the clouds
+                if (part === 'all') t0 = cloudVolume.funnel.uniforms.strength.greaterThan(0.001).select(min(t0, cloudVolume.funnel.span(org, dir).x), t0);
             }
-            const stepS = max(t1.sub(t0), 0).div(N_MARCH);
+            const enter = t0.toVar(), leave = t1.toVar();
             const mu = dot(u.cloudLightDir, dir);
-            const phaseF = phaseMie(mu);
-            // The current-frame optimized pass has no temporal history, so its
-            // production phase is centered and deterministic. Direction hash,
-            // screen hash, and blue noise remain only for non-stable lookdev
-            // A/Bs; frameJit stays zero in the spatial production pass.
-            // STRATIFIED MULTI-PASS MARCH: M offsets at fract(jit + k/M)
-            // interleave the samples within the current frame. Stable mode
-            // integrates the same centered M sub-steps every frame; a non-
-            // stable lookdev phase may still offset that complete stratum set.
-            const M_PASS = Math.max(1, passesIn ?? opts.cloudPasses ?? 8);
-            // The optimized compositor has no history/reprojection. A tiled
-            // screen phase therefore follows pixels, not world features: when
-            // a curved Ringworld or dense storm edge moves across a half-res
-            // pixel it acquires a different phase and becomes crawling grain.
-            // Centered deterministic strata integrate the same M sub-steps in
-            // every current frame. Full-resolution/direct lookdev can still
-            // opt into the blue-noise or bounded-hash phase for spatial A/Bs.
-            const stablePhase = opts.stableCloudPhase ?? opts.worldRayDir;
-            const baseJit = jitterOverride ?? (stablePhase
-                ? float(0.5 / M_PASS)
-                : (opts.blueNoise
-                    ? fract(T3.texture(opts.blueNoise, screenCoordinate.xy.div(64)).level(0).r.add(u.frameJit))
-                    : (opts.dirJitter
-                        ? hash11(dot(dir, vec3(12.256, 2.646, 6.356)))
-                        : hashScreen(screenCoordinate.xy))));
-            const colSum = vec3(0).toVar();
-            const trSum = float(0).toVar();
-            // Only the cached Performance capture builds these moments. Live
-            // Balanced/High retain their original shader and attachment layout.
-            const distanceSum = captureDistance ? float(0).toVar() : null;
-            const marchVisible = CLOUD_DBG
-                ? float(1).greaterThan(0)
-                : dir.y.greaterThan(0.008).and(t0.lessThan(u.fadeDist));
-            // Wisp-only Cirrus keeps finalMul at zero. Gate before cloudsAt()
-            // so its two FBMs and the complete volumetric march do no work;
-            // weather transitions can turn the branch back on dynamically.
+            const air = skyGradient(dir).toVar();
+            const col = vec3(0).toVar(), Tr = float(1).toVar(), stormy = float(0).toVar();
+            const ordinaryDistance = captureDistance ? float(0).toVar() : null;
+            const marchVisible = CLOUD_DBG ? float(1).greaterThan(0) : dir.y.greaterThan(0.002).and(enter.lessThan(u.fadeDist));
+            // finalMul is 0 for skies without low clouds: nothing below runs then.
             If(marchVisible.and(u.finalMul.greaterThan(0.0001)), () => {
-                for (let k = 0; k < M_PASS; k++) {
-                    const Trk = float(1).toVar();
-                    const colk = vec3(0).toVar();
-                    const jitK = fract(baseJit.add(k / M_PASS));
-                    const p = org.add(dir.mul(t0)).add(dir.mul(stepS).mul(jitK)).toVar();
-                    Loop({ start: 0, end: N_MARCH, type: 'int' }, () => {
-                        If(Trk.lessThanEqual(0.008), () => Break());
-                        const s = cloudsAt(p);
-                        If(s.density.greaterThan(0.0), () => {
-                            const intensity = lightRay(p, phaseF, s.density, mu, s.ch, fract(fract(baseJit.mul(73.1063)).add(k * 0.6180339887)));
-                            const clearAmb = u.cloudAmbSky.mul(float(0.5).add(s.ch.mul(0.6)))
-                                .add(u.cloudAmbGround.mul(max(float(1).sub(s.ch.mul(2)), 0)));
-                            // A closed wet deck receives diffuse multiple
-                            // scattering, rather than the clear blue fill.
-                            // Keep the active star/moon spectrum on alien skies.
-                            const keyChroma=u.cloudLightColor.div(max(max(u.cloudLightColor.x,u.cloudLightColor.y),u.cloudLightColor.z).max(.0001));
-                            const amb=mix(clearAmb,vec3(dot(clearAmb,vec3(.2126,.7152,.0722))).mul(keyChroma),u.cloudWeatherGrey);
-                            // A sealed cumulonimbus canopy removes direct sun
-                            // from everything beneath it. The underlayer keeps
-                            // its shape readable via a dim top-weighted canopy
-                            // skylight instead of noon sunlight punching
-                            // through "holes" in a storm that blots out the sun.
-                            const celestialK = clamp(u.celestialVisibility, 0, 1);
-                            const canopyGate = smoothstep(0.6, 0.98, u.stormCanopy)
-                                .mul(float(1).sub(celestialK));
-                            // Near-neutral charcoal, NOT skylight blue: under a
-                            // sealed storm the only illumination is multiple
-                            // scattering off dark water-laden cloud, and the
-                            // sky must sit as dark as the near-night scene
-                            // lighting below it.
-                            const canopySkylight = vec3(0.028, 0.029, 0.032)
-                                .mul(float(0.30).add(s.ch.mul(0.70)))
-                                .mul(canopyGate);
-                            // The daytime blue zenith ambient also has no path
-                            // through the canopy — collapse it toward its own
-                            // darkened grey luminance as the storm seals.
-                            const ambGrey = mix(
-                                amb,
-                                vec3(dot(amb, vec3(0.34, 0.45, 0.21))).mul(0.42),
-                                canopyGate,
-                            );
-                            const radiance = ambGrey.add(u.cloudLightColor.mul(intensity).mul(celestialK))
-                                .mul(u.cloudRadiance).mul(u.cloudRadianceScale).add(canopySkylight).mul(s.density);
-                            const trStep = exp(s.density.mul(stepS).negate());
-                            if (captureDistance) distanceSum.addAssign(
-                                Trk.mul(float(1).sub(trStep)).mul(length(p.sub(org))),
-                            );
-                            colk.addAssign(Trk.mul(radiance.sub(radiance.mul(trStep)).div(max(s.density, 1e-6))));
-                            Trk.assign(Trk.mul(trStep));
-                        });
-                        p.assign(p.add(dir.mul(stepS)));
-                    });
-                    colSum.addAssign(colk);
-                    trSum.addAssign(Trk);
-                }
-            }).Else(() => {
-                trSum.assign(M_PASS);
+                const low = cloudVolume.march({ dir, org, t0: enter, t1: leave, pixel, steps, mu, flash, part });
+                const cover = float(1).sub(low.transmittance).toVar();
+                const distance = low.distance.div(cover.max(1e-4)).toVar();
+                // air takes contrast from the first metre on, and blue light first
+                const clear = exp(vec3(0.62, 0.86, 1.40).mul(distance.div(u.hazeDist)).negate())
+                    .mul(float(1).sub(smoothstep(u.fadeDist.mul(0.72), u.fadeDist, distance))).toVar();
+                // the air in front of a storm lies in its shade: slate, not blue
+                const shade = low.gloom.div(cover.max(1e-4)).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
+                const between = mix(air, mix(air, dull, 0.45).mul(0.34), shade);
+                stormy.assign(low.gloom);
+                col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
+                Tr.assign(low.transmittance);
+                if (captureDistance) ordinaryDistance.assign(low.distance);
             });
-            const col = colSum.div(M_PASS).toVar();
-            const Tr = trSum.div(M_PASS);
-            const ordinaryDistance = captureDistance ? distanceSum.div(M_PASS).toVar() : null;
-            const wispA = float(0).toVar();
-            // Severe sealed weathers (Cyclone, Dark Storm) run this shared
-            // high-cloud graph as their textured canopy sheet — the coherent
-            // cloud ceiling seen between the low volumetric masses. The gate
-            // still skips all of its work whenever wispOn is zero.
-            If(u.wispOn.greaterThan(0.0001), () => {
-            const hit = highCloudHit(org, dir);
-            const wispHitT = hit.x;
-            const wispRange = float(1).sub(smoothstep(
-                u.fadeDist.mul(0.55), u.fadeDist.mul(1.25), wispHitT,
-            ));
-            const wispAlpha = highCloudAlphaAt(org.add(dir.mul(wispHitT))).mul(hit.y).mul(wispRange);
-            wispA.assign(wispAlpha);
-            if (captureDistance) ordinaryDistance.addAssign(Tr.mul(wispAlpha).mul(wispHitT));
-            // cloudBody speaks premultiplied RGBA: multiply the straight wisp
-            // radiance by its actual coverage (the old density-vs-alpha split
-            // made every thin sheet intrinsically dark grey).
-            const wispKeyChroma=u.cloudLightColor.div(max(max(u.cloudLightColor.x,u.cloudLightColor.y),u.cloudLightColor.z).max(.0001));
-            const wispRadiance=mix(u.wispColor,vec3(dot(u.wispColor,vec3(.2126,.7152,.0722))).mul(wispKeyChroma),u.cloudWeatherGrey);
-            col.addAssign(Tr.mul(wispRadiance).mul(wispAlpha).mul(u.cloudRadiance).mul(u.cloudRadianceScale));
+            If(u.wispOn.greaterThan(0.0001).and(dir.y.greaterThan(0.002)).and(Tr.greaterThan(0.008)), () => {
+                const hit = highCloudHit(org, dir);
+                const far = hit.x;
+                const clear = exp(pow(far.div(u.hazeDist.mul(1.8)), 1.5).negate());
+                const alpha = highCloudAlphaAt(org.add(dir.mul(far))).mul(hit.y).mul(smoothstep(0.002, 0.05, dir.y)).toVar();
+                // Straight sheet radiance times coverage. Severe weather greys it
+                // in the key light's own colour.
+                const key = u.cloudLightColor.div(max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z).max(.0001));
+                const sheet = mix(u.wispColor, vec3(dot(u.wispColor, vec3(.2126, .7152, .0722))).mul(key), u.cloudWeatherGrey)
+                    .mul(u.cloudRadiance).mul(u.cloudRadianceScale);
+                const light = mix(air, sheet, clear).toVar();
+                alpha.mulAssign(smoothstep(0.55, 0.85, u.wispFilament).oneMinus());   // ice trails follow below
+                col.addAssign(Tr.mul(alpha).mul(light));
+                if (captureDistance) ordinaryDistance.addAssign(Tr.mul(alpha).mul(far));
+                Tr.mulAssign(alpha.oneMinus());
             });
+            const ice = iceLayer(dir, org).mul(withIce).toVar();
+            col.addAssign(ice.rgb.mul(Tr));
+            Tr.mulAssign(ice.a.oneMinus());
+            // clouds end softly at the horizon; a coming storm stands dark right down to it
+            const horizon = CLOUD_DBG ? float(1) : mix(smoothstep(0.002, 0.018, dir.y), smoothstep(0.0, 0.004, dir.y), u.front.w);
+            const cloudA = Tr.oneMinus().mul(horizon);
+            const cloudRgb = col.mul(horizon);
+            // Kilometres in R16F: enough range/precision for the full sky, with
+            // only one extra 16-bit channel per captured direction.
+            if (captureDistance) captureDistance.assign(ordinaryDistance.div(Tr.oneMinus().max(.0001)).mul(.001));
 
-            // SEALED LOW CUMULONIMBUS VOLUME. The semantic storm can be roughly
-            // 19.3 km tall, but only its lowest 1.1-1.45 km are rendered. Two
-            // interleaved strata integrate foreground scud and the deeper core
-            // through one continuous 3D field. Alpha comes only from Beer
-            // transmittance: no constant-color ceiling or opaque backstop can
-            // collapse the result into a projected sky texture.
-            const stormA = float(0).toVar();
-            const stormRgb = vec3(0).toVar();
-            const stormDistance = captureDistance ? float(0).toVar() : null;
-            If(u.stormCanopy.greaterThan(0.0001).and(dir.y.greaterThan(0.0005)), () => {
-                const stormBaseY = stormLayerBottom();
-                const stormDepth = stormLayerDepth();
-                const stormTopY = stormBaseY.add(stormDepth);
-                const stormDy = max(dir.y, 0.003);
-                const stormRingTAt = (layerOffset) => {
-                    const layerY = stormBaseY.add(layerOffset);
-                    const layerRingYAt = (zq) => ringDeckY(zq).sub(RING_BASE).add(layerY);
-                    const tLo = layerY.sub(org.y).div(stormDy).toVar();
-                    const tHi = layerY.add(RING_RISE).sub(org.y).div(stormDy).toVar();
-                    // NOTE: raising this bisection count does NOT fix the
-                    // speckled band along the horizon on darkstorm. Measured
-                    // 6 / 12 / 20 steps: high-pass energy in the affected rows
-                    // 0.649 / 0.655 / 0.642, i.e. unchanged. The solve is not
-                    // the source; look elsewhere before spending steps here.
-                    for (let solveStep = 0; solveStep < 6; solveStep++) {
-                        const tMid = tLo.add(tHi).mul(0.5);
-                        const pMid = org.add(dir.mul(tMid));
-                        If(org.y.add(stormDy.mul(tMid)).lessThan(layerRingYAt(pMid.z)), () => {
-                            tLo.assign(tMid);
-                        }).Else(() => {
-                            tHi.assign(tMid);
-                        });
-                    }
-                    return tLo.add(tHi).mul(0.5);
-                };
-                const stormNearT = RING_R
-                    ? stormRingTAt(float(0))
-                    : shellFar(org, dir, stormBaseY);
-                const stormFarT = RING_R
-                    ? stormRingTAt(stormDepth)
-                    : shellFar(org, dir, stormTopY);
-                // At grazing angles the shell path can span many kilometres.
-                // Keep the visible low-layer budget finite; its guaranteed
-                // extinction floor still seals the column, while only the fine
-                // octave is filtered at distance so broad form never flattens.
-                const stormSegment = min(max(stormFarT.sub(stormNearT), 1), 18000);
-                const stormStep = stormSegment.div(N_STORM_STEPS);
-                const stormMediumRange = float(1).sub(
-                    smoothstep(6500, 16000, stormNearT),
-                );
-                const stormFineRange = float(1).sub(
-                    smoothstep(3000, 10500, stormNearT),
-                );
-                const stormTrSum = float(0).toVar();
-                const stormVolumeSum = vec3(0).toVar();
-                const boundedStormFlash = clamp(u.lightningStrike.w, 0, 1.15)
-                    .mul(transientLightScale);
-                for (let stormPass = 0; stormPass < N_STORM_PASSES; stormPass++) {
-                    const stormTr = float(1).toVar();
-                    const stormVolumeRgb = vec3(0).toVar();
-                    // Centered strata phase, shared by every ray. A direction-
-                    // hashed phase was tried against the shell-stripe banding:
-                    // it swapped stripes for static per-pixel speckle whenever
-                    // the camera stopped. Banding is attacked with a finer
-                    // step count instead; the phase stays deterministic.
-                    const stormJitter = fract(baseJit.add(stormPass / N_STORM_PASSES));
-                    const stormP = org.add(dir.mul(
-                        stormNearT.add(stormStep.mul(stormJitter)),
-                    )).toVar();
-                    Loop({ start: 0, end: N_STORM_STEPS, type: 'int' }, () => {
-                        If(stormTr.lessThanEqual(0.0015), () => Break());
-                        const sample = stormFieldAt(
-                            stormP, stormMediumRange, stormFineRange,
-                        );
-                        const stormTrStep = exp(
-                            sample.extinction.mul(stormStep).negate(),
-                        );
-                        if (captureDistance) stormDistance.addAssign(
-                            stormTr.mul(float(1).sub(stormTrStep)).mul(length(stormP.sub(org))),
-                        );
-
-                        // Beer attenuation through the mass above and below the
-                        // sample gives continuous internal ambient self-occlusion.
-                        // Foreground scud remains darker and separable from the
-                        // deeper core without drawing any fixed sample plane.
-                        const overheadTau = sample.extinction
-                            .mul(stormDepth.mul(float(1).sub(sample.h)))
-                            .mul(0.42);
-                        const groundTau = sample.extinction
-                            .mul(stormDepth.mul(sample.h))
-                            .mul(0.12);
-                        const upwardVisibility = exp(overheadTau.negate());
-                        const groundVisibility = exp(groundTau.negate());
-                        // Billow/detail carry more of the fold shading than
-                        // macro alone: from directly below, the visible canopy
-                        // patch spans only a couple of macro features, which
-                        // read as one solid colour between the low clouds.
-                        // The ~540 m and ~185 m octaves keep the gap ceiling
-                        // visibly cloud-textured at zenith.
-                        const foldLight = clamp(
-                            float(0.06)
-                                .add(sample.macro.mul(0.11))
-                                .add(sample.billow.mul(0.15))
-                                .add(sample.detail.mul(0.08))
-                                .add(upwardVisibility.mul(0.38))
-                                .add(groundVisibility.mul(0.18))
-                                .sub(sample.scud.mul(0.10)),
-                            0, 1,
-                        );
-                        // Near-neutral charcoal ramp: the previous blue-leaning
-                        // constants made the sealed sky read as bright blue
-                        // cloud over a near-night scene.
-                        const stormBaseRadiance = mix(
-                            vec3(0.0040, 0.0044, 0.0052),
-                            vec3(0.046, 0.048, 0.052),
-                            pow(foldLight, 1.32),
-                        ).add(
-                            u.cloudAmbGround.mul(groundVisibility).mul(0.007),
-                        ).add(
-                            u.cloudAmbSky.mul(upwardVisibility).mul(0.0032),
-                        );
-                        const strikeDistance = length(
-                            stormP.xz.sub(u.lightningStrike.xz),
-                        );
-                        const strikeReach = exp(strikeDistance.mul(-0.00082))
-                            .mul(0.94).add(0.025);
-                        const strikeRadiance = u.lightningFlashColor
-                            .mul(boundedStormFlash)
-                            .mul(strikeReach)
-                            .mul(float(0.42).add(sample.scud.mul(0.24))
-                                .add(sample.core.mul(0.10)));
-                        const sampleRadiance = stormBaseRadiance.add(strikeRadiance);
-                        stormVolumeRgb.addAssign(
-                            stormTr.mul(sampleRadiance)
-                                .mul(float(1).sub(stormTrStep)),
-                        );
-                        stormTr.assign(stormTr.mul(stormTrStep));
-                        stormP.assign(stormP.add(dir.mul(stormStep)));
-                    });
-                    stormTrSum.addAssign(stormTr);
-                    stormVolumeSum.addAssign(stormVolumeRgb);
-                }
-                const stormTr = stormTrSum.div(N_STORM_PASSES);
-                const stormBoundary = u.stormCanopy.mul(
-                    smoothstep(0.0005, 0.012, dir.y),
-                );
-                // Density-derived premultiplied output. The extinction floor
-                // makes this effectively opaque at settled zenith, but never by
-                // substituting a constant alpha or painted top surface.
-                stormA.assign(float(1).sub(stormTr).mul(stormBoundary));
-                if (captureDistance) stormDistance.mulAssign(stormBoundary.div(N_STORM_PASSES));
-                stormRgb.assign(
-                    stormVolumeSum.div(N_STORM_PASSES).mul(stormBoundary),
-                );
-            });
-            // distance fade into horizon haze — no hard clamp band
-            const distFade = CLOUD_DBG ? float(1) : float(1).sub(smoothstep(
-                u.fadeDist.mul(0.35), u.fadeDist, t0,
-            ));
-            const horizFade = CLOUD_DBG ? float(1) : smoothstep(0.008, 0.06, dir.y);
-            const fade = distFade.mul(horizFade);
-            // PREMULTIPLIED output: the Hillaire accumulator yields premultiplied
-            // radiance. Standard alpha blending multiplies it by alpha AGAIN,
-            // double-attenuating thin edge pixels into dark fringes — the material
-            // uses an explicit premultiplied blend (ONE / OneMinusSrcAlpha), so the
-            // fades must be folded into the color here as well.
-            const cover = float(1).sub(Tr.mul(float(1).sub(wispA)));
-            const ordinaryA = cover.mul(fade);
-            const ordinaryRgb = col.mul(u.cloudTint).mul(fade);
-            // During a weather morph the sealed underside is in front of the
-            // outgoing ordinary clouds. Premultiplied over avoids pale additive
-            // puffs. The union alpha is order-independent, so the seal cannot
-            // open regardless of which layer's RGB is in front.
-            const cloudA = stormA.add(ordinaryA.mul(float(1).sub(stormA)));
-            // Settled Dark Storm reads flat with storm-front RGB: the >9 OD
-            // Beer canopy suppresses the volumetric underlayer by ~20,000x.
-            // Only at the sealed, no-celestial endpoint does the ordinary
-            // volumetric RGB come forward — its 3D masses render against the
-            // opaque canopy backing, so gaps show dark storm, never sky.
-            const stormFrontRgb = stormRgb.add(
-                ordinaryRgb.mul(float(1).sub(stormA)),
-            );
-            const underlayerFrontRgb = ordinaryRgb.add(
-                stormRgb.mul(float(1).sub(ordinaryA)),
-            );
-            const settledUnderlayerFront = smoothstep(
-                0.96, 0.995, u.stormCanopy,
-            ).mul(
-                float(1).sub(
-                    smoothstep(0.005, 0.08, u.celestialVisibility),
-                ),
-            );
-            const cloudRgb = mix(
-                stormFrontRgb,
-                underlayerFrontRgb,
-                settledUnderlayerFront,
-            );
-            if (captureDistance) {
-                const ordinaryMoment = ordinaryDistance.mul(fade);
-                const frontMoment = stormDistance.add(ordinaryMoment.mul(float(1).sub(stormA)));
-                const underMoment = ordinaryMoment.add(stormDistance.mul(float(1).sub(ordinaryA)));
-                // Kilometres in R16F: enough range/precision for the full sky,
-                // with only one extra 16-bit channel per captured direction.
-                captureDistance.assign(mix(frontMoment,underMoment,settledUnderlayerFront)
-                    .div(cloudA.max(.0001)).mul(.001));
-            }
-            // BELOW-CLOUD ATMOSPHERE march: haze shafts (crepuscular rays) +
-            // WORLD RAIN CURTAINS. Both live in the slab between camera and
-            // cloud base; precipitation density hangs under DENSE weather
-            // cells (same world-space weather map as the clouds), so rain is
-            // a property of the WORLD — visible from any distance under the
-            // cells that produce it, drifting with them — never a camera FX.
-            const shaft = float(0).toVar();
-            const trH = float(1).toVar();
-            If(u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005)).and(dir.y.greaterThan(0.0)), () => {
-                // 20 steps over 6 km (NOT 12 over 12 km): 1 km steps against
-                // 10-60 m curtain texture = step-aliasing that painted hard
-                // vertical seam bands across the whole sub-cloud sky
-                const tEnd = min(t0, float(6000));
-                const stepH = tEnd.div(20);
-                const sy = max(u.cloudLightDir.y, 0.08);
-                const segL = u.cloudHeight.div(sy);
-                const hp = org.add(dir.mul(stepH).mul(baseJit.mul(0.5).add(0.3))).toVar();
-                // Keep the authored 20 × 6 samples, but express the march as
-                // GPU loops instead of duplicating its graph 120 times in JS.
-                Loop({ start: 0, end: 20, type: 'int' }, ({i}) => {
-                    // ring mode: atmoHeight is a remapped PROFILE coordinate,
-                    // not meters — the shaft/altitude math needs physical y
-                    // (this is what silently killed the god rays)
-                    const hEnter = RING_R
-                        ? max(float(RING_SLAB_LO + 20).sub(hp.y), 0).div(sy)
-                        : max(u.cloudStart.sub(atmoHeight(hp)), 0).div(sy);
-                    const od = float(0).toVar();
-                    Loop({ start: 0, end: 6, type: 'int' }, ({i: j}) => {
-                        od.addAssign(smoothDensity(hp.add(u.cloudLightDir.mul(hEnter.add(segL.mul(float(j).add(0.5).div(6)))))));
-                    });
-                    const vis = exp(od.mul(segL.div(6)).negate());
-                    // rain curtains: dense macro cells rain; fine xz column
-                    // noise gives the falling-shaft texture
-                    const cp1z = hp.z.add(u.cloudDisplacement.z.negate());
-                    const cp1x = hp.x.add(u.cloudDisplacement.x.negate());
-                    const cellCov = clamp(wSampleL(vec2(cp1z, cp1x).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
-                    // column texture coarsened + faded to smooth murk with
-                    // distance — fine detail must stay below the step size
-                    const tCur = stepH.mul(float(i).add(0.5));
-                    const colTex = wSampleS(vec2(cp1z, cp1x).mul(0.0008).add(vec2(0.61, 0.23)));
-                    const colMod = mix(colTex.mul(1.1).add(0.25), float(0.8), smoothstep(900, 2600, tCur));
-                    const belowBase = RING_R
-                        ? float(1).sub(smoothstep(
-                            float((RING_SLAB_LO + 20) * 0.55),
-                            float(RING_SLAB_LO + 20),
-                            hp.y,
-                        ))
-                        : float(1).sub(smoothstep(
-                            u.cloudStart.mul(0.55), u.cloudStart, atmoHeight(hp),
-                        ));
-                    const ordinaryPrecipGate = smoothstep(u.precipLo, u.precipHi, cellCov);
-                    // The sealed storm intentionally disables the ordinary
-                    // weather/cloud density field. Keep its rain on a separate
-                    // full-coverage path, with wind-advected column variation,
-                    // instead of asking the disabled field for permission.
-                    const stormPrecipGate = mix(float(0.72), float(1.0), colTex);
-                    const precipGate = mix(
-                        ordinaryPrecipGate,
-                        stormPrecipGate,
-                        clamp(u.stormCanopy, 0, 1),
-                    );
-                    const precip = u.precipK.mul(precipGate).mul(colMod)
-                        .mul(float(i).div(20).mul(0.5).oneMinus().mul(2.1e-4))
-                        .mul(belowBase.mul(0.5).add(0.5));
+            // BELOW THE CLOUDS: haze shafts and the WORLD's rain. Rain hangs under
+            // dense weather cells (the same map as the clouds), so it is seen from
+            // any distance under the cells that make it and drifts with them.
+            const shaft = float(0).toVar(), trH = float(1).toVar(), lit = float(0).toVar(), wet = float(0).toVar(), wetFar = float(0).toVar();
+            const coming = RING_R ? null : u.front.w;             // rain below a storm line
+            const falling = coming ? max(u.precipK, coming) : u.precipK;
+            If(u.shaftK.greaterThan(0.0005).or(falling.greaterThan(0.0005)).and(dir.y.greaterThan(0.0)), () => {
+                const highest = coming ? max(enter, coming.mul(shellFar(org, dir, u.frontBase.add(150)))) : enter;
+                const tEnd = min(highest, float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
+                const RAIN_STEPS = 40, tBefore = float(0).toVar();
+                Loop({ start: 0, end: RAIN_STEPS, type: 'int' }, ({ i }) => {
+                    If(trH.lessThan(0.01), () => { Break(); });
+                    // short steps near the viewer, long ones far out
+                    const tNext = tEnd.mul(pow(float(i).add(1).div(RAIN_STEPS), 1.7)).toVar();
+                    const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
+                    const hp = org.add(dir.mul(tMid)).toVar();
                     const altPhys = RING_R ? hp.y : atmoHeight(hp);
-                    // ring mode: curtains OFF pending their own tune — they were
-                    // silently dead here (t0 was 0 so the curtain march never ran)
-                    // until the slab fix restored t0, and they woke up as hard
-                    // rectangular walls that hide the deck's curve
-                    const rho = u.shaftDen.mul(u.shaftK).mul(exp(altPhys.div(-900))).add(RING_R ? float(0) : precip);
-                    shaft.addAssign(trH.mul(vis.mul(0.75).add(0.25)).mul(rho).mul(stepH));
-                    trH.assign(trH.mul(exp(rho.mul(stepH).negate())));
-                    hp.assign(hp.add(dir.mul(stepH)));
+                    const base = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
+                    // how much cloud stands between this point and the sun
+                    const mid = max(base.add((RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.3)).sub(altPhys), 0).div(sy);
+                    // (under a closed deck: next to nothing, and no need to look)
+                    const vis = float(0.04).toVar();
+                    // Shafts of light need the clouds themselves; without shafts their
+                    // broad outline does, and the shader stays much smaller.
+                    if (SHAFTS) If(u.shaftK.greaterThan(0.0005), () => {
+                        vis.assign(exp(cloudVolume.roughDepth(hp.add(u.cloudLightDir.mul(mid)), float(1).div(sy)).negate()));
+                    }).ElseIf(u.cellK.greaterThan(0.02), () => { vis.assign(cloudVolume.lightBelow(hp, mid)); });
+                    else If(u.cellK.greaterThan(0.02), () => { vis.assign(cloudVolume.lightBelow(hp, mid)); });
+                    const precip = float(0).toVar();
+                    // the ring keeps its rain columns off: they hide the deck's curve
+                    if (!RING_R) If(falling.greaterThan(0.0005), () => {
+                        // The wind carries falling rain along: the column leans. All its
+                        // shapes are broader than a step, or the steps would show.
+                        const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
+                        const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
+                        const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
+                        If(u.precipK.greaterThan(0.0005), () => {
+                            const cover = clamp(wSampleL(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
+                            const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
+                            precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
+                        });
+                        If(coming.greaterThan(0.001), () => {
+                            const line = cloudVolume.rainBehind(hp, stepH).mul(patches.add(0.9).max(0.25)).mul(6.0e-4);
+                            precip.assign(max(precip, line));
+                            // no sun reaches it there
+                            vis.mulAssign(line.mul(-1600).add(1).max(0.05));
+                        });
+                        precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
+                    });
+                    const rho = u.shaftDen.mul(u.shaftK).mul(exp(altPhys.div(-900))).add(precip);
+                    const gain = trH.mul(float(1).sub(exp(rho.mul(stepH).negate()))).toVar();
+                    shaft.addAssign(gain.mul(vis.mul(0.75).add(0.25)));
+                    const drops = gain.mul(precip.div(rho.max(1e-7))).toVar();
+                    lit.addAssign(drops.mul(vis));
+                    wet.addAssign(drops);
+                    wetFar.addAssign(drops.mul(tMid));
+                    trH.subAssign(gain);
+                    tBefore.assign(tNext);
+                });
+                // Far rain falls in fine leaning strands. They only shade the finished
+                // veil, so no step can cut them into slices.
+                If(wet.greaterThan(0.01), () => {
+                    const far = wetFar.div(wet).toVar(), at = org.xz.add(dir.xz.mul(far)), high = dir.y.mul(far);
+                    const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
+                    const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
+                    const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
+                    const more = strands.mul(0.30).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                    trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
+                    shaft.mulAssign(more.mul(0.5).add(1));
                 });
             });
-            // curtains scatter AMBIENT skylight too — sun-only lighting rendered
-            // distant rain as a black wall at the horizon. Under a sealed
-            // canopy there is no direct sun to scatter: the sun term is gated
-            // by celestial visibility and the skylight term is dimmed, so
-            // full-coverage storm rain reads as dark falling water instead of
-            // bright god rays under a storm that blots out the sun.
-            const shaftSun = clamp(u.celestialVisibility, 0, 1);
-            const shaftSkylight = mix(float(1), float(0.30), clamp(u.stormCanopy, 0, 1));
-            const shaftCol = u.cloudLightColor.mul(u.cloudDim).mul(phaseF.mul(0.7).add(0.055)).mul(shaftSun)
-                .add(u.cloudAmbSky.mul(u.cloudDim).mul(2.4).mul(shaftSkylight))
-                .mul(shaft).mul(horizFade);
-            // curtains genuinely occlude the sky behind them (haze density is
-            // tiny so clear days are unaffected)
+            const sunK = clamp(u.celestialVisibility, 0, 1);
+            const skylight = mix(float(1), float(0.30), clamp(u.stormCanopy, 0, 1));
+            // Haze glows like a thin cloud; rain is clear water and mostly dims what is
+            // behind it. It takes the light of the open sky at its sides.
+            const drops = wet.div(shaft.max(1e-4)).clamp(0, 1);
+            const hazeLight = u.cloudLightColor.mul(cloudVolume.scattered(float(0), mu).mul(0.5)).mul(sunK).add(u.cloudAmbSky.mul(1.3).mul(skylight));
+            const rainLight = u.cloudLightColor.mul(cloudVolume.dropPhase(mu)).mul(lit.div(wet.max(1e-4))).mul(sunK)
+                .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming ? coming.mul(0.35) : 0));
+            const shaftCol = mix(hazeLight.mul(shaft), rainLight.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
+            // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
+            If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
+                shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.055).mul(horizon));
+            });
             const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
-            // Store a premultiplied distance moment. Bilinear filtering a
-            // straight depth against empty texels pulls cloud-edge distances
-            // toward zero and folds the inverse warp into visible outlines.
+            // A premultiplied distance moment: filtering a straight depth against
+            // empty texels pulls cloud edges toward zero and draws outlines.
             if (captureDistance) captureDistance.mulAssign(coverT);
             const dg2 = OUTPUT_DITHER > 0
                 ? hashScreen(screenCoordinate.xy.add(vec2(17.3, 41.7))).sub(0.5).mul(OUTPUT_DITHER).mul(coverT)
                 : float(0);
-            return vec4(cloudRgb.add(shaftCol).mul(u.solarSkyVisibility).add(vec3(dg2, dg2, dg2)), coverT);
+            return vec4(cloudRgb.mul(trH).add(shaftCol).mul(u.solarSkyVisibility).add(vec3(dg2, dg2, dg2)), coverT);
         };
-        const cloudOut = Fn(() => cloudBody(screenRayDir(), cameraPosition));
+        // Mist lies between the viewer and everything above. It is laid over the
+        // finished clouds, so a captured panorama never holds an old fog.
+        const mist = sharedGroundMist(T3);
+        const underMist = (rgba, dir, org) => {
+            const veil = mist.overSky(org, dir).toVar();
+            return veil.add(vec4(rgba).mul(veil.a.oneMinus()));
+        };
+        const cloudOut = Fn(() => {
+            const dir = screenRayDir().toVar();
+            return underMist(cloudBody(dir, cameraPosition, { withIce: u.iceInDome }), dir, cameraPosition);
+        });
         // analytic ringworld band along a ray — SHARED by the env bake and the
         // live reflection hook. The band mesh is depthless by design (local
         // clouds must render in front of it), so SSR can never return it: any
@@ -1721,11 +1046,8 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         const bgBody = (dirIn) => {
             const dir = dirIn;
             // gradient
-            const upK = pow(clamp(dir.y.mul(1.35).add(0.02), 0, 1), 0.55);
-            let col = mix(u.horizon, u.zenith, upK).toVar();
-            // sun-forward warm lobe
             const mu = dot(dir, u.sunDir);
-            col.addAssign(u.sunColor.mul(pow(max(mu, 0.0), 6.0)).mul(0.35).mul(float(1).sub(upK)));
+            let col = skyGradient(dir).toVar();
             // optional HDRI base
             if (hdriNode) {
                 const hdri = hdriNode.sample(equirectUV(dir)).level(0).rgb;   // EANPA: explicit LOD
@@ -1781,8 +1103,9 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             // HDR sun disc + corona
             const disc = smoothstep(0.99995, 0.999985, mu);
             col.addAssign(u.sunColor.mul(disc).mul(u.sunDiscI).mul(u.celestialVisibility).mul(u.solarVisibility));
-            col.addAssign(u.sunColor.mul(pow(max(mu, 0.0), 900.0)).mul(3.0).mul(u.sunGlowI).mul(u.celestialVisibility));
-            col.addAssign(u.sunColor.mul(pow(max(mu, 0.0), 60.0)).mul(0.22).mul(u.sunGlowI).mul(u.celestialVisibility));
+            // Glare falls by a power of the angle, not like a ball: 13 beside the disc, 4 at two degrees, 0.3 at ten.
+            const glare = float(16).div(pow(max(mu.oneMinus(), 0).mul(6566).add(1), 0.85));
+            col.addAssign(u.sunColor.mul(glare).mul(u.sunGlowI).mul(u.celestialVisibility));
             // Optional stable lookdev dither. Production output is HDR here;
             // animated pre-tone-map dither produced visible crawling lines.
             const dg = OUTPUT_DITHER > 0
@@ -1864,9 +1187,9 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
         // lighting, and the 2D/high-cloud morphology all move continuously.
         const CLOUD_SCALAR_KEYS = [
             'largeT', 'largeA', 'weatherT', 'finalMul', 'wScale', 'dScale',
-            'cloudStart', 'cloudHeight', 'lightK', 'lightCacheDirect', 'wispOn', 'wispScale',
+            'cloudStart', 'cloudHeight', 'lightK', 'wispOn', 'wispScale',
             'wispThreshold', 'wispStrength', 'wispOpacity', 'wispFloor', 'wispFilament',
-            'stormCanopy',
+            'stormCanopy', 'cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'relief',
         ];
         const CLOUD_VECTOR_KEYS = ['stretch', 'wispStretch', 'wispTint'];
         const cloudTransitionInfo = {
@@ -1913,7 +1236,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             const pal = state.palette;
             const nightK = u.moonLightK.value;
             const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
-            const moonGain = 1.3 * nightK * moonUp * moonUp * (3 - 2 * moonUp);
+            const moonGain = 2.3 * nightK * moonUp * moonUp * (3 - 2 * moonUp);
             const sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1);
             const moonTint = opts.moonLightColor ?? [0.45, 0.55, 0.85];
             const tint = opts.cloudLightTint;
@@ -1940,18 +1263,32 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 sys.reflectionInfo.cloudSamplePhase = display
                     ? 'published-cloud-panorama' : 'quality-budgeted-multipass-bake';
             },
-            createCloudCaptureMaterial(origin) {
+            mist,
+            /** lays the mist over premultiplied cloud colour, for hosts that show their own copy of it */
+            tslUnderMist: underMist,
+            /** premultiplied clouds along any ray, exactly as the sky shows them (no mist) */
+            tslClouds: cloudBody,
+            /** the ice sheet alone, premultiplied, for a host that draws it for every pixel */
+            tslIce: iceLayer,
+            /** the clear sky's colour in a direction, which far things fade into */
+            tslSkyGradient: skyGradient,
+            /** a tornado or a storm line is near: too fast for a picture that is seconds old */
+            get needsLiveClouds() { return u.front.value.w > 0.001 || cloudVolume.funnel.uniforms.wall.value > 0.001; },
+            /** size of the clouds against those of the Earth */
+            cloudUnit: UNIT,
+            /** height of the clouds' mean base over a place (m): on the ring it climbs with the band */
+            cloudBaseAt: (x, z) => RING_R ? _deckY(z) : u.cloudStart.value,
+            /** shape and light of the low clouds, for passes that draw a part of them */
+            cloudVolume,
+            createCloudCaptureMaterial(origin, { width = 4096, height = 640 } = {}) {
                 const snapshot = makeCloudUniformSnapshot(T3,u);
                 const material = new T3.NodeMaterial();
                 material.name = 'Frozen cloud panorama bands';
                 material.depthTest = material.depthWrite = material.toneMapped = false;
                 const distance = T3.property('float');
                 const radiance = Fn(() => {
-                    const texcoord = T3.uv();
-                    const lon = texcoord.x.sub(.5).mul(Math.PI*2);
-                    const lat = float(.5).sub(texcoord.y).mul(Math.PI);
-                    const dir = vec3(cos(lat).mul(cos(lon)),sin(lat),cos(lat).mul(sin(lon)));
-                    return cloudBody(dir,origin,opts.cloudPasses,null,float(0),distance);
+                    const dir = panoramaDirection(T3, T3.uv()).toVar();
+                    return cloudBody(dir,origin,{pixel:float(panoramaPixel(width,height)),flash:float(0),captureDistance:distance,withIce:u.iceInDome});
                 })().context({eanpaCloudSnapshot:true});
                 material.fragmentNode = T3.outputStruct(radiance,distance);
                 return {material,snapshot};
@@ -1959,28 +1296,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             _solarOcclusion: null,
             domes: [bgDome, cloudDome],
             sunDir: V(0, 1, 0), moonDir: V(0, -1, 0),
-            stormCanopyInfo: {
-                representation: 'sealed-low-layer-core-scud-volume',
-                samples: N_STORM_STEPS * N_STORM_PASSES,
-                semanticTopMeters: 19300,
-                renderedLayerMeters: [1100, 1450],
-                density: 'smooth-continuous-extinction',
-                noise: 'warped-four-scale-analytic-3d-non-texture',
-                layers: 'foreground-scud-plus-deep-core',
-                coverage: 'beer-transmittance-optical-depth-floor',
-                alpha: 'one-minus-averaged-transmittance',
-                materialShadows: true,
-                ordinaryVolumeAtSettledTarget: true,
-            },
-            cacheInfo: {
-                densityBasis: densityBasisTex ? { size: densityCacheSize, texture: densityBasisTex } : null,
-                lightVolume: lightCacheTex ? {
-                    size: lightCacheDims,
-                    texture: lightCacheTex,
-                    refreshes: 0,
-                    refreshSeconds: lightCacheOpts.refreshSeconds ?? 0.18,
-                } : null,
-            },
+            cacheInfo: { densityBasis: densityBasisTex ? { size: densityCacheSize, texture: densityBasisTex } : null, shapes: cloudVolume.shapes },
             cloudShadowInfo: {
                 mode: 'cached-world-space-sun-column',
                 samples: N_CLOUD_SHADOW,
@@ -2009,62 +1325,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                     : 'texture-missing',
                 earthMoonTone: 'neutral-cool-lunar-albedo',
             },
-            invalidateOptimizedCaches() {
-                lightCacheDirty = !!lightCacheCompute;
-            },
-            async prepareOptimizedCaches(renderer, camera, force = false) {
-                if (!lightCacheCompute || (!force && (state.preset === 'clear' || u.finalMul.value <= 0.0001
-                    || u.lightCacheDirect.value >= 0.999))) return false;
-                const cam = camera ?? globalThis._c;
-                if (!cam) return false;
-                const [LX, , LZ] = lightCacheDims;
-                // Ordinary skies follow the camera over the full fade range.
-                // Ringworld clouds occupy a narrow, fixed band; spending the
-                // same froxels over 59.8 km left only ~20x14 useful X/Z cells.
-                const halfX = RING_R ? uLocalHalf.value * 1.3 : u.fadeDist.value * 1.15;
-                const halfZ = RING_R ? RING_ZEND + 200 : u.fadeDist.value * 1.15;
-                const spanX = halfX * 2, spanZ = halfZ * 2;
-                // Ringworld's cache Y coordinate is normalized deck-local
-                // height (see sample/fill above); ordinary skies remain world Y.
-                const yMin = RING_R ? 0 : u.cloudStart.value - 360;
-                const yMax = RING_R ? 1 : u.cloudStart.value + u.cloudHeight.value + 180;
-                const cellX = spanX / LX, cellZ = spanZ / LZ;
-                const centerX = RING_R ? 0 : Math.floor(cam.position.x / cellX) * cellX;
-                const centerZ = RING_R ? 0 : Math.floor(cam.position.z / cellZ) * cellZ;
-                const nextMin = V(centerX - halfX, yMin, centerZ - halfZ);
-                const simT = u.time.value;
-                const refreshEvery = lightCacheOpts.refreshSeconds ?? 0.18;
-                // Camera clip-volume crossings are hard invalidations. A
-                // weather transition also lerps the Y bounds every frame;
-                // let the normal refresh cadence absorb that gradual change
-                // instead of dispatching one full volume per display frame.
-                const originMoved = !lightCacheReady
-                    || lightCacheOrigin.x !== nextMin.x
-                    || lightCacheOrigin.z !== nextMin.z;
-                const sunMoved = !lightCacheReady || lightCacheSun.dot(u.cloudLightDir.value) < 0.9995;
-                const timeDue = simT < lightCacheLastT || simT - lightCacheLastT >= refreshEvery;
-                if (!force && lightCacheReady && !lightCacheDirty && !originMoved && !sunMoved && !timeDue) return false;
-
-                const span = V(spanX, Math.max(1, yMax - yMin), spanZ);
-                lightCacheMin.value.copy(nextMin);
-                lightCacheSpan.value.copy(span);
-                lightCacheInvSpan.value.set(1 / span.x, 1 / span.y, 1 / span.z);
-                await renderer.computeAsync(lightCacheCompute);
-                lightCacheOrigin.copy(nextMin);
-                lightCacheSun.copy(u.cloudLightDir.value);
-                lightCacheLastT = simT;
-                lightCacheDirty = false;
-                lightCacheReady = true;
-                sys.cacheInfo.lightVolume.refreshes++;
-                sys.cacheInfo.lightVolume.lastTime = simT;
-                globalThis._cloudCacheStats = {
-                    density: densityBasisTex ? densityCacheSize : 0,
-                    light: lightCacheDims,
-                    refreshes: sys.cacheInfo.lightVolume.refreshes,
-                    preset: state.preset,
-                };
-                return true;
-            },
             setSun(azRad, elRad) {
                 sys.sunDir.set(Math.cos(elRad) * Math.cos(azRad), Math.sin(elRad), Math.cos(elRad) * Math.sin(azRad)).normalize();
                 u.sunDir.value.copy(sys.sunDir);
@@ -2089,11 +1349,16 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 // cancels: luminance falls to about a quarter of Earth's, so
                 // every unlit cloud face reads as dead grey no matter how the
                 // key is exposed. Scaling the fill restores the shadow side.
-                const ambDay = V(...pal.zen).multiplyScalar(
-                    0.34 * (0.25 + pal.int * 0.55) * (opts.cloudAmbScale ?? 1));
+                // Skylight on the clouds is the whole dome's average, so paler
+                // than the zenith; the ground sends the sun back in its own warm
+                // tone, which is what greys the undersides.
+                const ambDay = V(...pal.zen).lerp(V(...pal.hor), 0.45).multiplyScalar(
+                    0.46 * (0.25 + pal.int * 0.5) * (opts.cloudAmbScale ?? 1));
                 const ambNight = V(0.04, 0.055, 0.10).multiplyScalar(0.6);
                 u.cloudAmbSky.value.copy(ambDay.lerp(ambNight, nightK));
-                u.cloudAmbGround.value.set(0.8, 0.8, 0.8).multiplyScalar(Math.max(0.008, pal.int * 0.027));
+                const bounce = pal.int * Math.max(0.12, Math.sin(Math.max(0, elRad))) * 0.066;
+                u.cloudAmbGround.value.set(pal.sun[0] * 0.98, pal.sun[1] * 0.88, pal.sun[2] * 0.76)
+                    .multiplyScalar(bounce * (1 - nightK)).addScalar(0.004);
                 // High ice/sheet layer: straight radiance, sun-tinted and
                 // bright enough to scatter rather than read as charcoal.
                 // Preset tint differentiates cool stratus from warm cumulus
@@ -2207,8 +1472,10 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 u.wScale.value = p.wScale; u.dScale.value = p.dScale;
                 u.cloudStart.value = p.start; u.cloudHeight.value = p.height;
                 u.stretch.value.set(...p.stretch);
+                for (const key of ['cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'relief']) {
+                    u[key].value = p[key] ?? PRESETS.cumulus[key];
+                }
                 u.lightK.value = p.lightK;
-                u.lightCacheDirect.value = p.lightCacheDirect ?? 0;
                 u.wispOn.value = p.wispOn;
                 u.wispScale.value = p.wispScale;
                 u.wispThreshold.value = p.wispThreshold;
@@ -2224,7 +1491,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 // transitions call setClouds again and restore visibility.
                 cloudDome.visible = p.finalMul > 0 || p.wispOn > 0 || (p.stormCanopy ?? 0) > 0;
                 updateWispColor();
-                lightCacheDirty = !!lightCacheCompute;
                 return resolvedName;
             },
             transitionClouds(name, duration = 45, over = {}) {
@@ -2264,7 +1530,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                     rawProgress: 0,
                     easedProgress: 0,
                 });
-                lightCacheDirty = !!lightCacheCompute;
                 return true;
             },
             applyToLights({ sun, hemi, fog } = {}) {
@@ -2334,7 +1599,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 const x0 = Math.floor(uu) % WSZ, y0 = Math.floor(vv) % WSZ;
                 const x1 = (x0 + 1) % WSZ, y1 = (y0 + 1) % WSZ;
                 const fx = uu - Math.floor(uu), fy = vv - Math.floor(vv);
-                const rAt = (xx, yy) => wpix[(yy * WSZ + xx) * 4] / 255;
+                const rAt = (xx, yy) => wpix[(yy * WSZ + xx) * 4];
                 const val = (rAt(x0, y0) * (1 - fx) + rAt(x1, y0) * fx) * (1 - fy)
                           + (rAt(x0, y1) * (1 - fx) + rAt(x1, y1) * fx) * fy;
                 return Math.max(0, Math.min(2, (val - u.largeT.value) * u.largeA.value));
@@ -2347,49 +1612,16 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             tslCloudTransmittance(pWorld) {
                 return Fn(() => {
                     const dy = max(u.cloudLightDir.y, 0.001);
-                    const stormK = clamp(u.stormCanopy, 0, 1);
-                    const ordinaryBottom = RING_R ? ringDeckY(pWorld.z) : u.cloudStart;
-                    const stormBottom = RING_R
-                        ? ringDeckY(pWorld.z).sub(RING_BASE).add(stormLayerBottom())
-                        : stormLayerBottom();
-                    const shadowBottom = mix(ordinaryBottom, stormBottom, stormK);
-                    const shadowDepth = mix(RING_R ? float(RING_THICK) : u.cloudHeight, stormLayerDepth(), stormK);
-                    const hEnter = RING_R?max(shadowBottom.sub(pWorld.y),0).div(dy)
-                        :max(shellFar(pWorld,u.cloudLightDir,shadowBottom),0);
-                    const segL = RING_R?shadowDepth.div(dy)
-                        :max(shellFar(pWorld,u.cloudLightDir,shadowBottom.add(shadowDepth)).sub(hEnter),0);
-                    const od = float(0).toVar();
-                    // Once a settled canopy has made celestial visibility zero,
-                    // the real scene key is already exactly zero; skip every
-                    // per-material storm-noise tap instead of shadowing a light
-                    // that cannot contribute. During the transition, this same
-                    // field continuously occludes the remaining key.
-                    If(u.celestialVisibility.greaterThan(0.001), () => {
-                        Loop({ start: 0, end: N_CLOUD_SHADOW, type: 'int' }, ({i}) => {
-                            If(od.mul(segL.div(N_CLOUD_SHADOW)).greaterThan(9), () => Break());
-                            const along = hEnter.add(segL.mul(float(i).add(0.5).div(N_CLOUD_SHADOW)));
-                            const sampleP = pWorld.add(u.cloudLightDir.mul(along));
-                            const ordinaryExtinction = float(0).toVar();
-                            const stormExtinction = float(0).toVar();
-                            If(stormK.lessThan(0.999), () => {
-                                ordinaryExtinction.assign(cloudsAt(sampleP).density);
-                            });
-                            If(stormK.greaterThan(0.001), () => {
-                                stormExtinction.assign(stormShadowExtinctionAt(sampleP));
-                            });
-                            od.addAssign(mix(ordinaryExtinction, stormExtinction, stormK));
-                        });
+                    const enter = RING_R ? max(ringDeckY(pWorld.z).sub(pWorld.y), 0).div(dy)
+                        : max(shellFar(pWorld, u.cloudLightDir, u.cloudFloor), 0);
+                    const span = RING_R ? float(RING_THICK).div(dy)
+                        : max(shellFar(pWorld, u.cloudLightDir, u.cloudTop).sub(enter), 0);
+                    const depth = float(0).toVar();
+                    // A settled dark storm has no sun or moon left to shade.
+                    If(u.celestialVisibility.greaterThan(0.001).and(u.finalMul.greaterThan(0.0001)), () => {
+                        depth.assign(cloudVolume.column(pWorld, u.cloudLightDir, enter, span, N_CLOUD_SHADOW, float(9)));
                     });
-                    // Both paths are converted to extinction per metre before
-                    // integration, so storm core/scud casts the same continuous
-                    // moving material shadow as the visible Beer volume.
-                    const opticalDepth = od.mul(segL.div(N_CLOUD_SHADOW));
-                    const occ = float(1).sub(exp(opticalDepth.negate()));
-                    const cloudMass = max(
-                        smoothstep(0.0001, 0.02, u.finalMul),
-                        smoothstep(0.0001, 0.02, u.stormCanopy),
-                    );
-                    const lowTransmission = float(1).sub(occ.mul(cloudMass));
+                    const lowTransmission = exp(depth.negate());
                     const iceOpacity = float(0).toVar();
                     If(u.wispOn.greaterThan(0.0001).and(u.celestialVisibility.greaterThan(0.001))
                         .and(u.cloudLightDir.y.greaterThan(0.001)), () => {
@@ -2611,7 +1843,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                                 // would reroll that one-sample offset. A fixed
                                 // stratified midpoint makes the same ray evaluate
                                 // deterministically with no temporal history.
-                                const cld = cloudBody(reflDir, reflRO, 1, float(0.5));
+                                const cld = underMist(cloudBody(reflDir, reflRO), reflDir, reflRO).toVar();
                                 let bg = bgBody(reflDir).rgb;
                                 // ringworld scenes: the arc is part of this
                                 // world's sky — trace it into reflections
@@ -2708,19 +1940,13 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
             // sky domes in Chrome.
             // domes are transparent, depthless, and G-buffer-excluded, so SSR
             // can NEVER hit them — env-IBL is how clouds reach reflections.
-            // Re-call after meaningful TOD / weather changes. bopts.cloudPasses
-            // can force a cheap one-pass reflection bake independently of the
-            // visible cloud quality tier.
+            // Re-call after meaningful TOD / weather changes.
             // bopts.ringworld = { centerY, radius, halfWidth, map, mask,
             // repeat } traces the ringworld band analytically into the bake so
             // reflections/env-IBL carry the arc.
             async bakeEnv(renderer, bopts = {}) {
                 const W = bopts.width ?? 512, H = bopts.height ?? 256;
                 if (sys.cachedCloudDisplay) await sys.cachedCloudDisplay.ensureReady();
-                if (!sys.cachedCloudDisplay && lightCacheCompute && state.preset !== 'clear' && u.finalMul.value > 0.0001
-                    && u.lightCacheDirect.value < 0.999) {
-                    await sys.prepareOptimizedCaches(renderer, bopts.camera ?? globalThis._c, true);
-                }
                 // three's WebGPU backend redundantly re-creates RT textures that
                 // a later pass samples ("Texture already initialized" throw) —
                 // same idempotency patch the engine's env fallback installs
@@ -2765,7 +1991,7 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 // graph and synchronously compiled it again during play.
                 // cloudBody already skips its volume/wisps at zero density.
                 const cloudsOn = bopts.includeClouds !== false;
-                const bakeKey = `${W}x${H}|p${bopts.cloudPasses ?? 'd'}|c${cloudsOn ? 1 : 0}|cached${!!sys.cachedCloudDisplay}`;
+                const bakeKey = `${W}x${H}|c${cloudsOn ? 1 : 0}|cached${!!sys.cachedCloudDisplay}`;
                 let bake = sys._envBake;
                 if (!bake || bake.key !== bakeKey || bake.rw !== (rw ?? null)) {
                     bake?.dispose();
@@ -2786,17 +2012,20 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                             const rt = ringEnvTrace(dir, rw);
                             bg = mix(bg, rt.col, rt.k);
                         }
-                        const cld = !cloudsOn
+                        // a panorama holds no ice once the host draws it apart: lay it behind, or reflections would miss it
+                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceLayer(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
+                        const cloud = !cloudsOn
                             ? vec4(0, 0, 0, 0)
                             : sys.cachedCloudDisplay
-                            ? sys.cachedCloudDisplay.sample(dir,sys.cachedCloudDisplay.originNode,false)
+                            ? withIce(sys.cachedCloudDisplay.sample(dir,sys.cachedCloudDisplay.originNode,false))
                             // Do not freeze a millisecond lightning pulse into the
                             // PMREM for an entire refresh interval. The visible
                             // cloud layer and bounded scene PointLight still flash;
                             // the persistent environment contains storm ambient.
-                            : cloudBody(
-                                dir, vec3(0, 2, 0), bopts.cloudPasses, null, float(0),
-                            );
+                            : cloudBody(dir, vec3(0, 2, 0), {
+                                pixel: float(Math.PI / H), flash: float(0), steps: 56, part: 'all',
+                            });
+                        const cld = underMist(cloud, dir, vec3(0, 2, 0)).toVar();
                         // premultiplied cloud over sky; below the horizon fade to a
                         // ground-bounce tone so floor reflections aren't sky-bright
                         const belowHorizon = float(1).sub(
@@ -2855,6 +2084,20 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 const finiteT = Number.isFinite(t) ? t : 0;
                 u.time.value = finiteT;
                 u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+                const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
+                u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * 0.5 - 60 - Math.max(u.scudK.value, f.wall.value) * 160
+                        - f.drop.value * f.wall.value,
+                    front ? u.frontBase.value - 260 : Infinity,
+                    f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
+                u.cloudTop.value = Math.max(u.cloudStart.value + u.cloudHeight.value * 1.45 + u.relief.value * 0.5,
+                    front ? u.frontTop.value * 1.2 : 0);
+                if (RING_R) {
+                    // the same in the ring's smaller measure
+                    const hangs = (u.relief.value * 0.5 + 60 + Math.max(u.scudK.value, f.wall.value) * 160) * UNIT;
+                    uSlabHi.value = Math.max(RING_SLAB_HI, front ? RING_BASE + u.frontTop.value * 1.2 * UNIT : 0);
+                    uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
+                        f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
+                }
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;
                     if (transition.t0 === null) transition.t0 = finiteT;
@@ -2876,12 +2119,12 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                         cloudDome.visible = transition.toVisible;
                         sys._cloudTransition = null;
                         cloudTransitionInfo.active = false;
-                        lightCacheDirty = !!lightCacheCompute;
-                    }
+                            }
                 }
                 if (camera) {
                     camera.updateMatrixWorld();
                     u.projInv.value.copy(camera.projectionMatrixInverse);
+                    u.tanHalfFov.value = Math.abs(camera.projectionMatrixInverse.elements[5]);
                     u.camWorld.value.copy(camera.matrixWorld);
                     bgDome.position.set(camera.position.x, 0, camera.position.z);
                     cloudDome.position.set(camera.position.x, 0, camera.position.z);
@@ -2924,8 +2167,6 @@ import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
                 noiseTex.dispose();
                 weatherTex.dispose();
                 if (ownsCirrusTexture) cirrusTex.dispose();
-                lightCacheTex?.dispose?.();
-                lightCacheCompute?.dispose?.();
                 sys._envTarget?.dispose?.();
                 sys._envTarget = null;
                 sys._envBake?.dispose();

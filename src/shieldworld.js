@@ -24,8 +24,6 @@ export async function makeShieldworld({
     loadEngine,
     quality,
     hours,
-    blueNoise,
-    worldRayDir,
     cloudPreset = 'cumulus',
     weatherState = 'none',
     weatherOptions = {},
@@ -110,14 +108,9 @@ export async function makeShieldworld({
             moonLightColor: [1.0, 0.62, 0.35],
             skySamples: quality.skySamples,
             lightSamples: quality.lightSamples,
-            cloudPasses: quality.cloudPasses,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             densityCache: quality.densityCache,
-            lightCache: quality.lightCache,
             cloudShadowResolution: quality.cloudShadowResolution,
-            blueNoise,
-            worldRayDir: !!worldRayDir,
-            stableCloudPhase: !!worldRayDir,
         },
     });
     globalThis._sky = sky;

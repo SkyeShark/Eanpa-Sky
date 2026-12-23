@@ -1,70 +1,92 @@
-"""Deterministic, periodic optical-depth field of sheared ice fall trails.
+"""Periodic field of high ice clouds: mares' tails, drawn trail by trail.
 
-This is an authored cloud-shape model, not a fluid or atmospheric simulation.
-Each emitter has irregular lengths, a curved fall path and many fine strands.
-Run with Python, numpy, numba and Pillow; no downloaded source imagery.
+Ice falls out of small heads into slower air. Each trail leaves its head steeply,
+is bent into the wind and thins out over kilometres, so every trail is drawn
+forward from its own head: dense and hooked at one end, vanishing at the other.
+Heads crowd together in a few fields and leave the sky between them empty; few
+trails are strong and many are faint. Red holds the trails, green the thin milk
+that has drifted out of them, both as the light they stop looking straight up.
+A model of the shape, not a weather simulation; no source imagery. Needs numpy,
+numba and Pillow; takes about twenty seconds.
 """
 from pathlib import Path
-import json
+import json, sys
 import numpy as np
 from numba import njit
-from PIL import Image, ImageFilter
+from PIL import Image
 
-SIZE = 2048
-WORLD_METERS = 18000
-SEED = 509071
+SIZE, WORLD_METERS, SEED = 2048, 18000, 20261223
 rng = np.random.default_rng(SEED)
-field = np.zeros((SIZE, SIZE), dtype=np.float32)
 
-@njit
-def stroke(dst, xs, ys, widths, strength):
-    n = dst.shape[0]
-    for k in range(len(xs)):
-        sigma = widths[k]
-        radius = int(np.ceil(sigma * 2.5))
-        x, y = xs[k], ys[k]
-        for j in range(int(y)-radius, int(y)+radius+1):
-            for i in range(int(x)-radius, int(x)+radius+1):
-                d = ((i-x)**2 + (j-y)**2) / (2*sigma*sigma)
-                if d < 6.25:
-                    dst[j % n, i % n] += strength[k]*np.exp(-d)/sigma
 
-EMITTERS = 94
-for group in range(EMITTERS):
-    cx, cy = rng.uniform(0, SIZE, 2)
-    angle = rng.normal(0, .26)
-    length = rng.uniform(65, 250)
-    spread = rng.uniform(12, 40)
-    curl = rng.uniform(-60, 60)
-    phase = rng.uniform(0, np.pi*2)
-    strands = int(rng.integers(30, 85))
-    density = rng.uniform(.18, .55)
-    for strand in range(strands):
-        across = rng.normal(0, .48)
-        span = length * rng.uniform(.6, 1.2) * (1-.2*abs(across))
-        t = np.linspace(0, 1, max(96, int(span*2)))
-        start = rng.normal(0, length*.20)
-        x = span*(t-.45) + start
-        y = across*spread*(.65+.5*t) + curl*t**2
-        y += np.sin(t*3+phase)*length*.05*t
-        y += np.sin(t*rng.uniform(9, 16)+rng.uniform(0, 6))*rng.uniform(.2, 1.3)*t
-        widths = rng.uniform(.6, 1.6)*(1+.9*t)
-        envelope = np.minimum(t/.07, 1) * (1-t)**rng.uniform(.65, 1.5)
-        modulation = .58 + .24*np.sin(t*13+phase+across*2) + .18*np.sin(t*31+across*6)
-        strength = envelope*density*rng.uniform(.4, 1.2)*modulation
-        stroke(field, cx+x*np.cos(angle)-y*np.sin(angle),
-               cy+x*np.sin(angle)+y*np.cos(angle), widths, strength)
+def smoothed(field, along, across):
+    fy = np.fft.fftfreq(SIZE)[:, None] * across
+    fx = np.fft.rfftfreq(SIZE)[None, :] * along
+    return np.fft.irfft2(np.fft.rfft2(field) * np.exp(-(fx * fx + fy * fy) * 2.2), s=(SIZE, SIZE))
 
-opacity = 1-np.exp(-field*.30)
-pixels = np.uint8(np.clip(opacity*255, 0, 255))
-destination = Path(__file__).resolve().parents[1]/'assets/weather/cirrus_ice_trails.png'
-# Wrap the blur margin as well as the strokes, retaining the periodic seam.
-padded = Image.fromarray(np.pad(pixels, 20, mode='wrap'))
-fine = padded.filter(ImageFilter.GaussianBlur(.45))
-gauze = padded.filter(ImageFilter.GaussianBlur(3.5))
-Image.blend(fine, gauze, .35).crop((20,20,SIZE+20,SIZE+20)).save(destination, optimize=True)
-metadata = dict(seed=SEED, size=SIZE, worldMeters=WORLD_METERS, emitters=EMITTERS,
-                coverage=float(np.mean(opacity>.025)), meanOpacity=float(opacity.mean()),
-                model='Procedural optical depth from curved, sheared ice trails; periodic splats')
-destination.with_suffix('.json').write_text(json.dumps(metadata, indent=2)+'\n', encoding='utf8')
+
+def noise(along, across=None):
+    """smooth wrapping noise with features `along` x `across` texels, mean 0, deviation 1"""
+    f = smoothed(rng.standard_normal((SIZE, SIZE)).astype(np.float32), along, across or along)
+    return ((f - f.mean()) / f.std()).astype(np.float32)
+
+
+def rise(low, high, value):
+    t = np.clip((value - low) / (high - low), 0, 1)
+    return (t * t * (3 - 2 * t)).astype(np.float32)
+
+
+@njit(cache=False)
+def draw(out, wind, trails):
+    n, step = out.shape[0], 0.8
+    for x, y, length, width, strength, hook, bend, phase in trails:
+        steps = int(length / step)
+        for k in range(steps):
+            t, away = k / steps, k * step / max(bend, 1.0)
+            heading = wind[int(y) % n, int(x) % n] + hook * np.exp(-away) + 0.018 * np.sin(phase + t * 9.0)
+            x += np.cos(heading) * step
+            y += np.sin(heading) * step
+            w = width * (0.75 + 1.9 * t)                    # a trail spreads as it falls
+            keep = min(t / 0.012, 1.0) * (1 - t) ** 1.25 * (0.35 + 0.65 * np.exp(-away * 0.45))
+            amount, r = strength * keep * width / w * step / (2.5 * w), int(np.ceil(w * 2.2))
+            i0, j0 = int(np.floor(x)), int(np.floor(y))
+            for j in range(j0 - r, j0 + r + 1):
+                for i in range(i0 - r, i0 + r + 1):
+                    d = ((i - x) ** 2 + (j - y) ** 2) / (2 * w * w)
+                    if d < 2.6:
+                        out[j % n, i % n] += amount * np.exp(-d)
+
+
+wind = 0.13 * noise(900) + 0.05 * noise(320)                # radians: gentle, or trails pinch together
+fields = rise(-0.15, 1.3, noise(680, 300))
+crowding = np.exp(1.15 * noise(150, 95) + 0.95 * noise(52, 36) - 1.5)
+chance = (fields * crowding).ravel().astype(np.float64)
+heads = rng.choice(chance.size, 300, p=chance / chance.sum())
+trails = []
+for at in heads:
+    cx, cy = float(at % SIZE), float(at // SIZE)
+    size = min(rng.pareto(1.55) + 0.35, 7.0)                # a few great heads, many small ones
+    side = rng.choice([-1, 1], p=[.82, .18])
+    count, spread, reach = int(9 + 17 * size ** 0.8), 4 + 9 * size ** 0.75, 170 + 230 * size ** 0.55
+    hook, bend = side * rng.uniform(0.40, 1.00), rng.uniform(26, 78) * size ** 0.35
+    strength = 0.30 * size ** 0.35 * rng.lognormal(0, 0.35)
+    for _ in range(count):
+        q, g = rng.normal(0, 1), rng.standard_gamma(0.75)
+        trails.append((cx + rng.normal(0, spread * 0.55), cy + q * spread, reach * rng.lognormal(-0.10, 0.42) * np.exp(-0.10 * q * q),
+                       min(0.55 * np.exp(rng.exponential(0.62)), 6.5), strength * g, hook * rng.lognormal(0, 0.07),
+                       bend * rng.lognormal(0, 0.12), rng.uniform(0, 6.28)))
+depth = np.zeros((SIZE, SIZE), np.float32)
+draw(depth, wind, np.array(trails))
+depth = depth / np.quantile(depth, 0.99) * 1.5
+thick = np.minimum(depth, 1.2)
+veil = smoothed(thick, 420, 110) * 0.75 + smoothed(thick, 130, 30) * 0.30 + 0.05 * rise(-1.2, 1.6, noise(900, 520))
+# half a step of noise keeps the smooth veil free of contour lines
+stops = lambda t: np.uint8(np.clip((1 - np.exp(-np.maximum(t, 0))) * 255 + rng.random((SIZE, SIZE)), 0, 255))
+red, green = stops(depth), stops(veil)
+destination = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / 'assets/weather/cirrus_ice_trails.png'
+Image.fromarray(np.dstack([red, green, np.zeros_like(red)])).save(destination, optimize=True)
+metadata = dict(seed=SEED, size=SIZE, worldMeters=WORLD_METERS, heads=len(heads), trails=len(trails), coverage=round(float(np.mean(red > 13)), 4),
+                meanTrails=round(float(red.mean() / 255), 4), meanVeil=round(float(green.mean() / 255), 4), channels='r: trails, g: veil; light stopped looking straight up',
+                model='Ice fall trails drawn forward from clustered heads along a gentle wind; periodic')
+destination.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf8')
 print(json.dumps(metadata))

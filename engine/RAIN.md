@@ -10,7 +10,7 @@ step from the host's serialized render loop:
 
 ```js
 const weather = await makeWeatherSystem({ scene, sky, opts: {
-    rainCount: 10000,
+    rainCount: 28000,
     splashCount: 700,
     surfaceResolution: 768,
     surfaceRefreshHz: 8,
@@ -83,6 +83,12 @@ normal ripples while rain falls. Its base reflectance uses water's IOR of 1.333
 the reflected scene. Porous ground darkens moderately; metallic surfaces retain
 their conductor response. Thin wetness builds faster than puddles, and puddles
 outlast the rain instead of disappearing with the weather selector.
+
+Snow uses the same capture. Flakes replace drops, splashes stop, and snow gathers
+over about a minute on open, fairly level surfaces: in patches first, not under
+roofs, and not on receivers marked `noWet`. It melts in about two minutes after
+the weather leaves. `weather.uniforms.snowCover` (0 to 1) sets the depth directly
+for a cut to a scene that has been snowed in for hours.
 
 Moisture accumulates from the local rain cell, rather than starting everywhere
 as soon as a rainy weather transition begins. A world-aligned GPU history stores
