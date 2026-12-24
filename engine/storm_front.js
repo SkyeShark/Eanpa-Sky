@@ -14,9 +14,10 @@ const ease = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))
 
 export function makeStormFront(T, { sky, along = null }) {
     const u = sky.uniforms, view = new T.Vector3(), way = new T.Vector3(1, 0, 0);
-    let live = false, place = 0, viewer = 0, distance = Infinity, leaving = false, before = 0, wish = null;
+    let live = false, place = 0, viewer = 0, distance = Infinity, before = 0, wish = null;
+    let dropped = false, leaving = false, haste = 1;       // called off, on its way out, and how fast
     const put = () => u.front.value.set(way.x, place, way.z, u.front.value.w);
-    const off = () => { live = leaving = false; distance = Infinity; wish = null; u.front.value.w = u.frontCalm.value = 0; };
+    const off = () => { live = dropped = leaving = false; distance = Infinity; wish = null; u.front.value.w = u.frontCalm.value = 0; };
     const toward = (now, target, step) => now + Math.sign(target - now) * Math.min(Math.abs(target - now), step);
     const api = {
         /** seconds shorter or longer: 2 = twice as fast */
@@ -41,40 +42,45 @@ export function makeStormFront(T, { sky, along = null }) {
             // on a ring the only long way is along it, as far as its clouds go
             if (along) way.copy(along).multiplyScalar(way.dot(along) < 0 ? -1 : 1);
             viewer = camera.position.x * way.x + camera.position.z * way.z;
-            live = true; leaving = false; wish = null;
+            live = true; dropped = leaving = false; wish = null;
             u.front.value.w = u.frontCalm.value = 0;
             api.distance = metres;
         },
+        /** takes it away at once, for a cut */
         clear: off,
+        /** a distance that was asked for and never used is not for the storm after the next weather */
+        forget() { wish = null; },
         /**
          * wanted: 0..1, how far the weather that brings a storm is in force. `cut`: the weather
-         * was set at once and not blended, so nothing fades.
+         * was set at once and not blended, so nothing fades. `seconds`: how long the change to
+         * another weather takes; in a short one the storm leaves faster.
          */
-        update(dt, camera, wanted, cut = false) {
-            const rising = wanted > before, falling = wanted < before;
+        update(dt, camera, wanted, cut = false, seconds = Infinity) {
+            const rising = wanted > before, falling = wanted < before, unit = sky.cloudUnit ?? 1;
             before = wanted;
+            const where = () => { if (camera) viewer = camera.position.x * way.x + camera.position.z * way.z; return viewer - place; };
+            // A storm whose rain has reached the viewer has passed: whoever asks for one again
+            // wants to see it come, so that one goes and the next starts on the horizon.
+            const passed = live && where() < -1100 * unit;
+            if (cut && (wanted <= 0.02 || (dropped && passed))) off();
             if (!live && wanted > 0.02 && !falling && camera) api.start(camera);
             if (!live) return null;
-            if (cut) {
-                if (wanted <= 0.02) { off(); return null; }
-                u.front.value.w = u.frontCalm.value = 1;
-            }
-            if (camera) viewer = camera.position.x * way.x + camera.position.z * way.z;
-            distance = viewer - place;
+            if (cut) u.front.value.w = u.frontCalm.value = 1;
+            distance = where();
             const speed = distance > 0 ? Math.max(30, Math.min(300, distance / 62)) : 30 - distance * 0.022;
             place += speed * api.pace * dt;
             put();
             // It is called off by a weather that takes its place, not by one that is still on
             // its way in: a change to the storm front begins with a small `wanted` too.
-            if (rising || cut) leaving = false;
-            else if (falling && wanted <= 0.5) leaving = true;
+            if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 26 / seconds); }
+            else if (cut || (rising && dropped)) { leaving = !cut && passed; dropped = leaving; }
             // it comes up out of the haze, and leaves the same way
-            const target = leaving ? 0 : 1, step = dt / (leaving ? 14 : 9);
+            const target = leaving ? 0 : 1, step = leaving ? dt * haste / 14 : dt / 9;
             u.frontCalm.value = toward(u.frontCalm.value, target, step * (leaving ? 2.4 : 1));
             // the clouds that take over grow first, hidden inside it
             if (!leaving || u.frontCalm.value < 0.02) u.front.value.w = toward(u.front.value.w, target, step);
             if (leaving && u.front.value.w <= 0) { off(); return null; }
-            const unit = sky.cloudUnit ?? 1, d = distance / unit;
+            const d = distance / unit;
             return {
                 distance,
                 /** 0: still the weather in front of it, 1: the storm's own */
@@ -85,7 +91,7 @@ export function makeStormFront(T, { sky, along = null }) {
                 gust: (ease(2600, 500, d) * (1 - 0.45 * ease(-300, -2500, d))) * u.front.value.w,
                 /** how dark the air below it is, seen from here */
                 gloom: ease(30000, 6000, d) * u.front.value.w,
-                over: d < -6200,
+                over: !leaving && d < -6200,
             };
         },
         dispose: off,
