@@ -1,8 +1,10 @@
 // What water and metal reflect is the sky above them: the same clouds in the same place, as
-// bright as the eye sees them. The bake is coarse on purpose, so whole regions are compared.
+// bright as the eye sees them. Looked up the way a smooth material does it, through the
+// filtered environment. That is coarse on purpose, so whole regions are compared.
 (async () => {
     const { makeList, makePainter, difference, likeness } = await import('/qa/contract-tools.mjs');
-    const list = makeList(), { T, renderer, sky, camera } = look, bake = { width: 384, height: 192, assign: false };
+    const { makeReflectionEnvironment } = await import('/src/reflection_environment.js');
+    const list = makeList(), { T, renderer, sky, camera } = look, bake = { width: 384, height: 192, assign: false }, environment = makeReflectionEnvironment(T, renderer);
     const painter = makePainter(look, 48, 27), quad = new T.QuadMesh(), rays = T.uniform(new T.Matrix4()), world = T.uniform(new T.Matrix4());
     let material = null;
     /** mean of blocks of 6 x 3 pixels, bright parts held at 1.5 so that the sun's disc does not decide */
@@ -11,11 +13,11 @@
     try {
         for (const weather of ['fair', 'storm', 'fog']) {
             await look.apply({ weather, tod: 15, yaw: 90, pitch: 20 });
-            const map = await sky.bakeEnv(renderer, bake);
+            const map = environment.update(await sky.bakeEnv(renderer, bake));
             if (!material) {
                 material = new T.NodeMaterial(); material.depthTest = material.depthWrite = material.toneMapped = false;
                 const view = T.getViewPosition(T.screenUV, T.float(0.5), rays), ray = world.mul(T.vec4(T.normalize(view), 0)).xyz.normalize();
-                material.fragmentNode = T.vec4(T.texture(map).sample(T.equirectUV(ray)).level(0).rgb, 1); quad.material = material;
+                material.fragmentNode = T.vec4(T.pmremTexture(map, ray, T.float(0.05)).rgb, 1); quad.material = material;
             }
             const seen = [], mirrored = [];
             for (const [ahead, up] of [[0, 35], [90, 35], [180, 35], [270, 35], [45, 62], [225, 18]]) {
@@ -34,5 +36,5 @@
             list.add(`${weather}: only finite light`, mirrored.every(Number.isFinite) && seen.every(Number.isFinite));
         }
         return list.result;
-    } finally { material?.dispose(); painter.dispose(); }
+    } finally { material?.dispose(); environment.dispose(); painter.dispose(); }
 })()

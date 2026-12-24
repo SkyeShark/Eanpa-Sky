@@ -93,9 +93,12 @@ const PAGES = {
         before: () => '0', errors: "[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim()).filter(Boolean)" },
 };
 const key = (c) => `${c.page} ${query(c)}`;
+/** pages that did not start, and why: nothing else is tried on them */
+const broken = new Map();
 let loaded = null, failed = 0;
 const open = async (c) => {
     if (loaded === key(c)) return;
+    if (broken.has(key(c))) throw new Error('its page did not start, see above');
     loaded = null;
     const from = Date.now(), page = PAGES[c.page];
     await browser.go(page.path(c));
@@ -103,8 +106,8 @@ const open = async (c) => {
         await sleep(300);
         const now = await browser.evaluate(page.state, 30000).catch(() => null);
         if (now?.ready) break;
-        if (now?.text) throw new Error('The page did not start: ' + now.text.slice(0, 1500));
-        if (left() < 0) throw new Error(`The page was not ready in time${now?.at ? ` (at "${now.at}")` : ''}`);
+        const why = now?.text ? now.text.slice(0, 1500) : left() < 0 ? `not ready in time${now?.at ? ` (at "${now.at}")` : ''}` : '';
+        if (why) { broken.set(key(c), why); throw new Error(`The page ${key(c)} did not start: ${why}`); }
     }
     loaded = key(c);
     console.log(`      page ${key(c)}, ${((Date.now() - from) / 1000).toFixed(1)} s`);
@@ -129,7 +132,7 @@ try {
             result.seconds = (Date.now() - start) / 1000;
             result.pageErrors = await browser.evaluate(page.errors);
             if (result.pageErrors.length) note = 'errors of the page: ' + result.pageErrors.join(' | ').slice(0, 400);
-        } catch (error) { note = words(error); if (/no answer|did not start|not ready/.test(note)) loaded = null; }
+        } catch (error) { note = words(error); if (/no answer/.test(note)) loaded = null; }
         const pass = (result?.pass ?? result?.passed) === true && !note;
         if (!pass) { failed++; note ||= told(result ?? {}); }
         await writeFile(resolve(out, `${called(c)}.json`), JSON.stringify({ name: called(c), page: key(c), date: new Date().toISOString(), pass, note, result }, null, 1) + '\n');

@@ -1,19 +1,9 @@
 // What several checks of the look page need: a picture as numbers, and how far two of them differ.
 
-/** The page's own canvas as 0..255 numbers, the way a visitor sees it, after one more frame. */
-export function makeCamera(look) {
-    const { width, height } = look.renderer.domElement, canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d', { willReadFrequently: true });
-    return { width, height, async take(step = 0) {
-        await look.step(step, 1);
-        const bitmap = await createImageBitmap(look.renderer.domElement);
-        ctx.drawImage(bitmap, 0, 0); bitmap.close();
-        return ctx.getImageData(0, 0, width, height).data;
-    } };
-}
-
 /**
  * One scene or object alone, as light before tone mapping: `await painter.paint(object)` gives
- * width x height x RGBA. The target is like the clouds' own, so nothing is compiled anew for them.
+ * width x height x RGBA. The target is like the clouds' own, so nothing is compiled anew for
+ * them. (For the finished picture in 0..255 there is `look.pictures().grab(seconds)`.)
  */
 export function makePainter({ T, renderer, camera }, width = 256, height = 144) {
     const target = new T.RenderTarget(width, height, { type: T.HalfFloatType, depthBuffer: false });
@@ -22,7 +12,7 @@ export function makePainter({ T, renderer, camera }, width = 256, height = 144) 
         await new Promise(requestAnimationFrame);
         try {
             renderer.shadowMap.enabled = false; renderer.setMRT(null); renderer.setRenderTarget(target); renderer.setClearColor(0, 0);
-            await renderer.renderAsync(object, camera);
+            if (object.isQuadMesh) object.render(renderer); else await renderer.renderAsync(object, camera);
             const data = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
             // rows of a copied texture are padded to 256 bytes
             const row = data.length === width * height * 4 ? width * 4 : Math.ceil(width * 8 / 256) * 128, out = new Float32Array(width * height * 4);

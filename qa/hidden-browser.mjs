@@ -18,8 +18,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
     '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.ktx2': 'image/ktx2' };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-export async function openHiddenBrowser({ root = fileURLToPath(new URL('../', import.meta.url)), overlay = '', size = [1280, 720], soft = false,
-    profile = soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser', onMessage = () => {} } = {}) {
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+
+/** Only the server, for looking at the pages in a browser of your own. */
+export async function serveFolder({ root = ROOT, overlay = '' } = {}) {
     const base = resolve(root);
     const server = createServer(async (request, response) => {
         const asked = decodeURIComponent(new URL(request.url, 'http://x').pathname);
@@ -33,10 +35,14 @@ export async function openHiddenBrowser({ root = fileURLToPath(new URL('../', im
         } catch { response.writeHead(404).end(); }
     });
     await new Promise((done) => server.listen(0, '127.0.0.1', done));
-    const origin = `http://127.0.0.1:${server.address().port}`;
+    return { origin: `http://127.0.0.1:${server.address().port}`, close() { server.close(); server.closeAllConnections?.(); } };
+}
 
+export async function openHiddenBrowser({ root = ROOT, overlay = '', size = [1280, 720], soft = false,
+    profile = soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser', onMessage = () => {} } = {}) {
+    const server = await serveFolder({ root, overlay }), { origin } = server;
     // The profile is kept between runs: it holds only the browser's shader cache.
-    const folder = resolve(base, profile), portFile = resolve(folder, 'DevToolsActivePort');
+    const folder = resolve(root, profile), portFile = resolve(folder, 'DevToolsActivePort');
     await mkdir(folder, { recursive: true });
     await rm(portFile, { force: true });
     const launch = () => spawn(process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -53,7 +59,6 @@ export async function openHiddenBrowser({ root = fileURLToPath(new URL('../', im
         for (const call of pending.values()) { clearTimeout(call.timer); call.reject(new Error('The browser was closed')); }
         pending.clear();
         server.close();
-        server.closeAllConnections?.();
     };
     const send = (method, params = {}, timeoutMs = 240000) => new Promise((done, reject) => {
         const id = ++nextId;

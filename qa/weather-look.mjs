@@ -329,6 +329,7 @@ const look = globalThis.look = {
         return time;
     },
     profile: (frames = 60, dt = 1 / 60) => timePasses(frames, dt),
+    pictures,
     // Does any shader of the sky or the weather read a value before it is written?
     async shaderCheck() {
         const out = {}, seen = new Set();

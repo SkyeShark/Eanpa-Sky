@@ -12,7 +12,8 @@ try{
   _eanpaTest.pauseAfterFrame=true;while(!_eanpaTest.paused)await new Promise(done=>setTimeout(done,10));
   f.animateCamera=false;f.camera.position.set(0,2.2,13);f.camera.lookAt(0,22, -17);f.camera.updateMatrixWorld(true);
   f.weather.setWeather('none');f.sky.setClouds('cumulus');f.active.setTime(10.5);
-  for(let i=0;i<100;i++){await new Promise(requestAnimationFrame);await f.frame(f.time+1/30);}
+  // Until both pictures of the display hold this sky: a capture takes 40 frames, a fade three to nine seconds.
+  for(let i=0;i<300;i++){await new Promise(requestAnimationFrame);await f.frame(f.time+.1);}
   const target=new T.RenderTarget(256,144,{type:T.HalfFloatType,depthBuffer:false});
   const saved=T.RendererUtils.saveRendererState(r),oldContext=r.contextNode,oldShadow=r.shadowMap.enabled,diagnosticContext=T.context({});
   const draw=async object=>{
