@@ -50,10 +50,11 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     const observer = new T.Vector3();
     const observerNode = shared(new T.Vector3());
     const signatureNames = ['finalMul','wispOn','stormCanopy','cloudWeatherGrey','wispOpacity'];
-    const lightNode = u.cloudLightColor.mul(u.lightK).add(u.cloudAmbSky.mul(.5))
+    const sunK = u.cloudSunK ?? u.lightK;       // the share of sunlight that the clouds themselves use
+    const lightNode = u.cloudLightColor.mul(sunK).add(u.cloudAmbSky.mul(.5))
         .add(u.cloudAmbGround.mul(.15)).mul(u.cloudRadiance).mul(u.cloudRadianceScale).max(.001);
     const lightFloor = new T.Vector3(.001,.001,.001);
-    const lightValue = target => target.copy(u.cloudLightColor.value).multiplyScalar(u.lightK.value)
+    const lightValue = target => target.copy(u.cloudLightColor.value).multiplyScalar(sunK.value)
         .addScaledVector(u.cloudAmbSky.value,.5).addScaledVector(u.cloudAmbGround.value,.15)
         .multiplyScalar(u.cloudRadiance.value*u.cloudRadianceScale.value).max(lightFloor);
     const stats = {mode:'banded-world-direction-cloud-panorama',width,height,bands,
@@ -74,6 +75,12 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
         view.stretch.value.copy(record.stretch);view.flow.value.copy(record.flow);
         view.time.value=Number.isFinite(record.time)?record.time:u.time.value;
     };
+    // The height of what one sees of the low clouds: a third up a cumulus, just above the
+    // underside of a deck. Between two captures the picture moves as clouds of that height do.
+    const seenAt = () => {
+        const unit = sky.cloudUnit ?? 1, own = u.cellK?.value ?? 1, deep = unit < 1 ? 620 * unit : u.cloudHeight.value;
+        return (sky.cloudBaseAt?.(observer.x, observer.z) ?? u.cloudStart.value) + 60 * unit + (deep * .3 - 60 * unit) * own;
+    };
     const begin = async () => {
         camera.getWorldPosition(observer);observerNode.value.copy(observer);staging.origin.copy(observer);
         staging.wind.copy(u.cloudDisplacement.value);staging.sun.copy(u.cloudLightDir.value);
@@ -83,7 +90,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
         // sheet with the wind itself. Kept per capture, so a weather change
         // never alters the motion of an older picture.
         staging.flow.set(u.finalMul.value>.0001 ? 1 : 0,0);
-        staging.altitude = u.finalMul.value > .001 ? u.cloudStart.value + u.cloudHeight.value*.3
+        staging.altitude = u.finalMul.value > .001 ? seenAt()
             : u.cloudStart.value + u.cloudHeight.value + 1000;
         lightValue(staging.light);captureOrigin.value.copy(observer);capture.snapshot.capture();
         band = 0;stats.captureTime = staging.time;stats.band = band;
@@ -170,7 +177,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
             }
             let radiance = rgba.rgb;
             if(transient){
-                const distance = u.cloudStart.add(u.cloudHeight.mul(.5)).max(1100)
+                const distance = newView.altitude
                     .sub(origin.y).max(1).div(dir.y.max(.04)).min(u.fadeDist);
                 const hit = origin.add(dir.mul(distance));
                 // the same falloff as in cloud_volume.js: light of a channel, not of the whole sky

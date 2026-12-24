@@ -30,6 +30,57 @@ import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
 import { airAt, makeAir } from './sky_air.js';
 
+// Tileable 1/f weather map. Thresholding white noise gives fuzz and not cloud masses
+// (equal power at all scales); masses need the large scales to rule. r: where clouds
+// stand, g: a field of its own on the scale of puffs, b: the broad regions, a: rolls and
+// cells of a deck. It depends on nothing but these numbers, so it is made once and every
+// sky of the page reads the same values.
+const WSZ = 512;
+let weatherValues = null;
+function weatherMapValues() {
+    if (weatherValues) return weatherValues;
+    const wpix = new Float32Array(WSZ * WSZ * 4);     // 0..1
+    const wHash = (i, j, s) => {
+        let n = (i * 374761393 + j * 668265263 + s * 2246822519) >>> 0;
+        n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+        return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const fbmAt = (uu, vv, seedBase, baseCells = 8, octaves = 5) => {
+        let val = 0, amp = 0.5, cells = baseCells, norm = 0;
+        for (let o = 0; o < octaves; o++) {
+            const x = uu * cells, y = vv * cells;
+            const xi = Math.floor(x), yi = Math.floor(y);
+            const xf = x - xi, yf = y - yi;
+            const sx = xf * xf * xf * (xf * (xf * 6 - 15) + 10), sy = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
+            const w = (a, b) => wHash(((a % cells) + cells) % cells, ((b % cells) + cells) % cells, seedBase + o);
+            const n0 = w(xi, yi) + (w(xi + 1, yi) - w(xi, yi)) * sx;
+            const n1 = w(xi, yi + 1) + (w(xi + 1, yi + 1) - w(xi, yi + 1)) * sx;
+            val += amp * (n0 + (n1 - n0) * sy);
+            norm += amp; amp *= 0.55; cells *= 2;
+        }
+        return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
+    };
+    for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
+        const k = (wy * WSZ + wx) * 4;
+        wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
+        // .g starts 4 octaves up (cells 32..512): same puff feature sizes as
+        // before but the tile is the full 20 km — the old 5 km repeat put ~5
+        // copies of the same puff layout across the visible deck (read as
+        // seams/pinches where the pattern met itself)
+        wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
+        // .b: only the broad regions. Cumulus shrink and grow by it, so gently
+        // that the stored distances to their surfaces stay true.
+        wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
+    }
+    // .a: the rolls and cells of a broad deck, baked half as fine
+    const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
+    for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
+        const x = wx >> 1, y = wy >> 1, x1 = (x + (wx & 1)) % PSZ, y1 = (y + (wy & 1)) % PSZ;
+        wpix[(wy * WSZ + wx) * 4 + 3] = (rolls[y * PSZ + x] + rolls[y * PSZ + x1] + rolls[y1 * PSZ + x] + rolls[y1 * PSZ + x1]) / 4;
+    }
+    return weatherValues = wpix;
+}
+
 (function () {
     const T3 = globalThis.THREE;
     const {
@@ -305,50 +356,7 @@ import { airAt, makeAir } from './sky_air.js';
             const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
             return noiseNode.sample(i.add(sm).add(0.5).div(NSZ)).level(0).r;   // EANPA: explicit LOD — Chrome/Tint forbids implicit-derivative sampling in divergent flow
         };
-        // tileable 1/f WEATHER map — thresholding white noise gives fuzz, not
-        // cloud MASSES (equal power at all scales); masses need low-frequency
-        // dominance. 5-octave fbm, .r = macro coverage field, .g = independent
-        // puff-scale field. One-time startup fill (~ms), not per-frame work.
-        const WSZ = 512;
-        const wpix = new Float32Array(WSZ * WSZ * 4);     // 0..1, kept for weatherAt()
-        const wHash = (i, j, s) => {
-            let n = (i * 374761393 + j * 668265263 + s * 2246822519) >>> 0;
-            n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
-            return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-        };
-        const fbmAt = (uu, vv, seedBase, baseCells = 8, octaves = 5) => {
-            let val = 0, amp = 0.5, cells = baseCells, norm = 0;
-            for (let o = 0; o < octaves; o++) {
-                const x = uu * cells, y = vv * cells;
-                const xi = Math.floor(x), yi = Math.floor(y);
-                const xf = x - xi, yf = y - yi;
-                const sx = xf * xf * xf * (xf * (xf * 6 - 15) + 10), sy = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
-                const w = (a, b) => wHash(((a % cells) + cells) % cells, ((b % cells) + cells) % cells, seedBase + o);
-                const n0 = w(xi, yi) + (w(xi + 1, yi) - w(xi, yi)) * sx;
-                const n1 = w(xi, yi + 1) + (w(xi + 1, yi + 1) - w(xi, yi + 1)) * sx;
-                val += amp * (n0 + (n1 - n0) * sy);
-                norm += amp; amp *= 0.55; cells *= 2;
-            }
-            return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
-        };
-        for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
-            const k = (wy * WSZ + wx) * 4;
-            wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
-            // .g starts 4 octaves up (cells 32..512): same puff feature sizes as
-            // before but the tile is the full 20 km — the old 5 km repeat put ~5
-            // copies of the same puff layout across the visible deck (read as
-            // seams/pinches where the pattern met itself)
-            wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
-            // .b: only the broad regions. Cumulus shrink and grow by it, so gently
-            // that the stored distances to their surfaces stay true.
-            wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
-        }
-        // .a: the rolls and cells of a broad deck, baked half as fine
-        const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
-        for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
-            const x = wx >> 1, y = wy >> 1, x1 = (x + (wx & 1)) % PSZ, y1 = (y + (wy & 1)) % PSZ;
-            wpix[(wy * WSZ + wx) * 4 + 3] = (rolls[y * PSZ + x] + rolls[y * PSZ + x1] + rolls[y1 * PSZ + x] + rolls[y1 * PSZ + x1]) / 4;
-        }
+        const wpix = weatherMapValues();      // 0..1, read by weatherAt() too
         // half floats: with bytes, a deck kilometres deep would show their steps
         const weatherTex = new T3.DataTexture(Uint16Array.from(wpix, T3.DataUtils.toHalfFloat), WSZ, WSZ, T3.RGBAFormat, T3.HalfFloatType);
         weatherTex.wrapS = weatherTex.wrapT = T3.RepeatWrapping;
@@ -497,11 +505,11 @@ import { airAt, makeAir } from './sky_air.js';
         let RING_SLAB_LO = 0, RING_SLAB_HI = 0;
         if (RING_R) {
             RING_SLAB_LO = RING_BASE - 20;
-            RING_SLAB_HI = RING_BASE + RING_THICK + 20;
+            RING_SLAB_HI = RING_BASE + RING_THICK * 1.35 + 20;      // (the tallest cumulus reach 1.3)
             for (let z = 0; z <= Math.min(RING_ZEND, RING_R); z += 25) {
                 // draped layer: vertical extent = thick·√(1+slope²)
                 const sl = (_deckY(z + 50) - _deckY(z - 50)) / 100;
-                RING_SLAB_HI = Math.max(RING_SLAB_HI, _deckY(z) + RING_THICK * Math.sqrt(1 + sl * sl) + 20);
+                RING_SLAB_HI = Math.max(RING_SLAB_HI, _deckY(z) + RING_THICK * 1.35 * Math.sqrt(1 + sl * sl) + 20);
             }
         }
         // TSL mirror of the deck profile — used by atmoHeight AND by the
@@ -1628,9 +1636,10 @@ import { airAt, makeAir } from './sky_air.js';
             tslCloudTransmittance(pWorld, pixel = float(9)) {
                 return Fn(() => {
                     const dy = max(u.cloudLightDir.y, 0.001);
-                    const enter = RING_R ? max(ringDeckY(pWorld.z).sub(pWorld.y), 0).div(dy)
+                    // (on a ring from what hangs lowest to what stands highest now, a coming storm too)
+                    const enter = RING_R ? max(ringDeckY(pWorld.z).sub(uSlabLo.negate().add(RING_BASE)).sub(pWorld.y), 0).div(dy)
                         : max(shellFar(pWorld, u.cloudLightDir, u.cloudFloor), 0);
-                    const span = RING_R ? float(RING_THICK).div(dy)
+                    const span = RING_R ? uSlabHi.sub(uSlabLo).div(dy)
                         : max(shellFar(pWorld, u.cloudLightDir, u.cloudTop).sub(enter), 0);
                     const depth = float(0).toVar();
                     // A settled dark storm has no sun or moon left to shade.

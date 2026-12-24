@@ -860,13 +860,14 @@ export function makeCloudVolume(T, {
         const depth = float(0).toVar(), t = enter.toVar(), end = enter.add(span), stride = clamp(span.div(samples), 14 * unit, 60 * unit);
         Loop({ start: 0, end: samples, type: 'int' }, ({ i }) => {
             If(t.greaterThanEqual(end).or(depth.greaterThan(9)), () => { Break(); });
-            const q = origin.add(direction.mul(t.add(stride.mul(0.5)))).toVar(), body = dome(q), slack = reachOf(body).toVar();
-            const go = stride.toVar();
+            // Under a deck a low sun's line runs along the hollows of its base for kilometres: the
+            // samples are spread over what is left. (Separate clouds would slip through between them.)
+            const left = end.sub(t).div(float(samples).sub(float(i)).max(1)).toVar(), go = max(stride, left.mul(u.cellK.oneMinus())).toVar();
+            const q = origin.add(direction.mul(t.add(go.mul(0.5)))).toVar(), body = dome(q), slack = reachOf(body).toVar();
             If(body.s.add(slack).greaterThan(0), () => {
                 const s = surface(known(body), pixel, false).s.toVar();
-                If(s.greaterThan(0), () => { depth.addAssign(extinction(q, s, body, pixel).mul(stride)); });
+                If(s.greaterThan(0), () => { depth.addAssign(extinction(q, s, body, pixel).mul(go)); });
             }).Else(() => {
-                const left = end.sub(t).div(float(samples).sub(float(i)).max(1));
                 go.assign(max(max(body.s.negate().sub(slack).mul(0.8).add(slack.mul(0.3)), left), stride));
             });
             t.addAssign(go);
