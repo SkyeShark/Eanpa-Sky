@@ -2,7 +2,7 @@
 // browser. One line each; the full answers are kept as JSON.
 //
 //   node qa/run-contracts.mjs                    all of them, in under six minutes
-//   node qa/run-contracts.mjs rain shield        those whose name contains one of these words
+//   node qa/run-contracts.mjs rain shield        those whose name contains one of these words, in that order
 //   node qa/run-contracts.mjs --list             what each one proves
 //
 // --demo      also the two that need the whole demo world, which takes minutes to start
@@ -66,7 +66,8 @@ const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.u
 const soft = flag('--soft'), demo = flag('--demo'), list = flag('--list'), minutes = Number(option('--minutes', demo ? '20' : '6'));
 const size = option('--size', '960x540').split('x').map(Number), profile = option('--profile', undefined);
 const out = resolve(option('--out', resolve(root, '.artifacts/contracts')));
-const wanted = CONTRACTS.filter((c) => (demo || c.page !== DEMO) && (!args.length || args.some((word) => called(c).includes(word))));
+const place = (c) => args.findIndex((word) => called(c).includes(word));       // in the order they are named
+const wanted = CONTRACTS.filter((c) => (demo || c.page !== DEMO) && (!args.length || place(c) >= 0)).sort((a, b) => place(a) - place(b));
 if (list || !wanted.length) {
     if (!wanted.length && !list) console.error('No check is called that (those of the demo need --demo). There are:');
     for (const c of CONTRACTS) console.log(`${called(c).padEnd(24)} ${c.proves}`);
