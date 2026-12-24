@@ -36,7 +36,7 @@ export const makeWorld = (kind = 'earth', opts = {}) => quietly(async () => {
     const sun = new THREE.DirectionalLight(0xffffff, 3), hemi = new THREE.HemisphereLight(0xa6c8ef, 0x655447, 1);
     scene.add(sun, sun.target, hemi);
     const sky = await globalThis.makeSkySystem({scene, textures:{cirrus:picture(), stars:picture(), moon:picture()},
-        opts:{hours:11, skySamples:160, densityCache:{size:32}, ...HOSTS[kind], ...opts}});
+        opts:{hours:11, skySamples:160, ...HOSTS[kind], ...opts}});
     sky.applyToLights({sun, hemi});
     const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:() => 0, dustDevils:true}});
     sky.update(1, camera); weather.update(1, camera);

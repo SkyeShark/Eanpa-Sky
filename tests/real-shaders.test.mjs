@@ -21,13 +21,6 @@ test('no shader of the sky or the weather reads a value before it is written', a
     w.dispose();
 });
 
-test('nor do those of a host that does not ask for the noise texture', {todo:'five values of the high cloud sheet, which is to be removed'}, async () => {
-    // Every tier passes `densityCache`; without it the high sheet computes its noise itself.
-    const w = await makeWorld('earth', {densityCache:null});
-    assert.deepEqual(faults({'shadow map':parts['shadow map'](w)}), []);
-    w.dispose();
-});
-
 test('Performance shows two panoramas, the live clouds and the ice in one shader', async () => {
     const w = await makeWorld('earth', {cloudDisplayCapture:{width:1024, height:160, bands:40}});
     const pass = makeSpatialCloudPass(T, pretend(), w.camera, {div:2});

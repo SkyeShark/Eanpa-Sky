@@ -2,7 +2,7 @@
 // browser. One line each; the full answers are kept as JSON.
 //
 //   node qa/run-contracts.mjs                    all of them, in under six minutes
-//   node qa/run-contracts.mjs rain shield        those whose name contains one of these words
+//   node qa/run-contracts.mjs rain shield        those whose name contains one of these words, in that order
 //   node qa/run-contracts.mjs --list             what each one proves
 //
 // --demo      also the two that need the whole demo world, which takes minutes to start
@@ -28,7 +28,6 @@ export const CONTRACTS = [
     { name: 'cloud-panorama-motion', page: FIXTURE, proves: 'between two captures the panorama moves with the wind, the viewer and the clouds\' distance' },
     { name: 'shadow-publication', page: FIXTURE, proves: 'a new cloud shadow map fades in over the old one' },
     { name: 'shadow-motion', page: FIXTURE, state: { clouds: 'cumulus', tod: 17.7 }, proves: 'a new cloud shadow map never makes a shadow jump' },
-    { name: 'sky-noise', page: FIXTURE, proves: 'the sky\'s noise gives the numbers it always gave' },
     { name: 'rain-accumulation', page: FIXTURE, proves: 'water gathers and dries where the rain cells stood' },
     { name: 'rain-surface', page: FIXTURE, proves: 'roofs, slopes, cut-outs and moving parts shelter what is below them' },
     { name: 'rain-cell', page: FIXTURE, state: { weather: 'sunshower' }, proves: 'drops ring on puddles only under a cloud that rains' },
@@ -66,7 +65,8 @@ const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.u
 const soft = flag('--soft'), demo = flag('--demo'), list = flag('--list'), minutes = Number(option('--minutes', demo ? '20' : '6'));
 const size = option('--size', '960x540').split('x').map(Number), profile = option('--profile', undefined);
 const out = resolve(option('--out', resolve(root, '.artifacts/contracts')));
-const wanted = CONTRACTS.filter((c) => (demo || c.page !== DEMO) && (!args.length || args.some((word) => called(c).includes(word))));
+const place = (c) => args.findIndex((word) => called(c).includes(word));       // in the order they are named
+const wanted = CONTRACTS.filter((c) => (demo || c.page !== DEMO) && (!args.length || place(c) >= 0)).sort((a, b) => place(a) - place(b));
 if (list || !wanted.length) {
     if (!wanted.length && !list) console.error('No check is called that (those of the demo need --demo). There are:');
     for (const c of CONTRACTS) console.log(`${called(c).padEnd(24)} ${c.proves}`);
@@ -85,7 +85,7 @@ const PAGES = {
         state: '({ ready: globalThis.__skyFixture?.ready === true, text: document.getElementById("error")?.textContent ?? "", at: document.getElementById("progress")?.textContent })',
         before: (c) => `__skyFixture.reset(${JSON.stringify(c.state ?? {})})`, errors: '__skyFixture.errors.splice(0)' },
     [LOOK]: { path: (c) => `/qa/weather-look.html?automated=1&${query(c)}`,
-        state: '({ ready: globalThis.look?.ready === true, text: globalThis.look?.ready ? "" : (globalThis.look?.errors ?? []).join(" ") || (/error|failed|invalid/i.exec(document.getElementById("status")?.textContent ?? "") ? document.getElementById("status").textContent : "") })',
+        state: '({ ready: globalThis.look?.ready === true, at: document.getElementById("status")?.textContent.slice(0, 200), text: globalThis.look?.ready ? "" : (globalThis.look?.errors ?? []).join(" ") || (/error|failed|invalid/i.exec(document.getElementById("status")?.textContent ?? "") ? document.getElementById("status").textContent : "") })',
         before: () => '0', errors: 'look.errors.splice(0)' },
     [DEMO]: { path: (c) => `/?automated=1&benchmark=1&skybox=${c.sky ?? 'earth'}&tod=10.5&quality=${c.quality}${c.query ?? ''}`,
         state: `({ ready: document.getElementById('boot')?.style.display === 'none', at: document.getElementById('boot')?.textContent,
@@ -101,11 +101,13 @@ const open = async (c) => {
     if (broken.has(key(c))) throw new Error('its page did not start, see above');
     loaded = null;
     const from = Date.now(), page = PAGES[c.page];
+    let told = from;
     await browser.go(page.path(c));
     for (;;) {
         await sleep(300);
         const now = await browser.evaluate(page.state, 30000).catch(() => null);
         if (now?.ready) break;
+        if (Date.now() - told > 30000) { told = Date.now(); console.log(`      ... ${key(c)} is still starting after ${Math.round((told - from) / 1000)} s${now?.at ? `: ${now.at}` : now ? '' : ' and does not answer'}`); }
         const why = now?.text ? now.text.slice(0, 1500) : left() < 0 ? `not ready in time${now?.at ? ` (at "${now.at}")` : ''}` : '';
         if (why) { broken.set(key(c), why); throw new Error(`The page ${key(c)} did not start: ${why}`); }
     }

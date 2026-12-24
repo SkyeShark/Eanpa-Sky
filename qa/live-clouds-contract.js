@@ -6,7 +6,8 @@
     const list = makeList(), { T, renderer, sky, spatial, weather, camera } = look, u = sky.uniforms, cache = sky.cachedCloudDisplay;
     if (!cache) throw new Error('This check needs the Performance tier');
     const stats = cache.stats, dome = sky.domes[1], cloudScene = dome.parent, painter = makePainter(look, 192, 108);
-    // How often are the live clouds drawn, and how often does the panorama move on? Both rest when they are not needed.
+    // How often are the live clouds drawn, and how often does the panorama move on? The first only
+    // when they are needed, the second always: reflections are made from it.
     const draw = renderer.renderAsync, move = cache.update;
     let live = 0, moves = 0;
     renderer.renderAsync = function (scene, ...rest) { if (scene === cloudScene) live++; return draw.call(this, scene, ...rest); };
@@ -18,7 +19,7 @@
         for (let i = 0; i < limit; i++) { if (reached(await go(stretch, dt))) return look.time - from; await new Promise((done) => setTimeout(done, 1)); }
         return null;
     };
-    const allLive = (it) => it.live === it.frames && it.moves === 0, allPanorama = (it) => it.live === 0 && it.moves === it.frames;
+    const allLive = (it) => it.live === it.frames, allPanorama = (it) => it.live === 0 && it.moves === it.frames;
     /** what the display shows beside the clouds drawn for this very moment */
     const compare = async () => {
         // (The display lays the ice behind by itself. The map of clear air is the last live frame's: a direct drawing must not start from it.)
@@ -37,12 +38,14 @@
             // (the first time its shader is built beside the running picture)
             const began = performance.now(), took = await until(allLive, 0.05, 6, 400);
             list.add(`${name} is drawn live`, took !== null && sky.needsLiveClouds, { simulatedSeconds: took, realSeconds: (performance.now() - began) / 1000 });
+            const full = await go(look.lean ? 32 : 40, 0.05);          // the fade over takes a second and a half
+            list.add(`${name}: the panorama goes on behind it`, allLive(full) && full.moves === full.frames, full);
             const during = await compare();
             list.add(`${name}: the display is the live picture`, during.apart < 0.03 && during.alike > 0.97, during);
             weather.stormFront.clear(); weather.tornado.clear(); weather.setWeather('fair');
             const left = look.time, back = await until(allPanorama, 0.3, 4, 120);
             list.add(`${name} gone, the panorama comes back`, back !== null && !sky.needsLiveClouds, { simulatedSeconds: back });
-            list.add(`${name} gone, nothing of it is left`, stats.publishedTime >= left && stats.blend === 1, { takenSecondsAfterwards: stats.publishedTime - left, blend: stats.blend });
+            list.add(`${name} gone, no picture of it is left`, stats.oldestTime > left, { oldestTakenSecondsAfterwards: stats.oldestTime - left });
             const after = await compare();
             list.add(`${name} gone, the panorama shows the sky of now`, after.apart < 0.12 && after.alike > 0.8, after);
         }
