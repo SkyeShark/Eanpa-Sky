@@ -7,6 +7,7 @@
 //   await browser.close();
 //
 // overlay: a folder whose files are served instead of the checkout's
+// mounts:  {'/name': folder}, folders outside the checkout that a page may read
 // soft:    the processor draws, for a machine or a moment without a graphics card
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -21,14 +22,16 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 /** Only the server, for looking at the pages in a browser of your own. */
-export async function serveFolder({ root = ROOT, overlay = '' } = {}) {
-    const base = resolve(root);
+export async function serveFolder({ root = ROOT, overlay = '', mounts = {} } = {}) {
+    const checkout = resolve(root);
     const server = createServer(async (request, response) => {
-        const asked = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+        const whole = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+        const mount = Object.keys(mounts).find((name) => whole.startsWith(name + '/'));
+        const base = mount ? resolve(mounts[mount]) : checkout, asked = mount ? whole.slice(mount.length) : whole;
         const path = resolve(base, '.' + (asked.endsWith('/') ? asked + 'index.html' : asked));
         if (path !== base && !path.startsWith(base + sep)) { response.writeHead(403).end(); return; }
         try {
-            const own = overlay && resolve(overlay, '.' + path.slice(base.length));
+            const own = overlay && !mount && resolve(overlay, '.' + path.slice(base.length));
             const body = own ? await readFile(own).catch(() => readFile(path)) : await readFile(path);
             response.writeHead(200, { 'Content-Type': TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
             response.end(body);
@@ -38,9 +41,9 @@ export async function serveFolder({ root = ROOT, overlay = '' } = {}) {
     return { origin: `http://127.0.0.1:${server.address().port}`, close() { server.close(); server.closeAllConnections?.(); } };
 }
 
-export async function openHiddenBrowser({ root = ROOT, overlay = '', size = [1280, 720], soft = false,
+export async function openHiddenBrowser({ root = ROOT, overlay = '', mounts = {}, size = [1280, 720], soft = false,
     profile = soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser', onMessage = () => {} } = {}) {
-    const server = await serveFolder({ root, overlay }), { origin } = server;
+    const server = await serveFolder({ root, overlay, mounts }), { origin } = server;
     // The profile is kept between runs: it holds only the browser's shader cache.
     const folder = resolve(root, profile), portFile = resolve(folder, 'DevToolsActivePort');
     await mkdir(folder, { recursive: true });

@@ -6,6 +6,9 @@
 // --profile: a browser profile of its own, for runs side by side
 // --overlay: files found there are served instead of the checkout's, so a run
 // can use a frozen copy of the code while the checkout is being edited.
+// --page: another page with the same interface (look.apply, look.step ...), such as
+// qa/snow-look.html. A view's "query" is added to its address, and its "mount",
+// {"/trees": "a folder"}, lets the page read files that lie outside the checkout.
 //
 // views.json: [{name, sky, quality, weather, clouds, tod, yaw, pitch, fov, t,
 //   clip: {seconds, fps, speed}, gpu: frames, eval: 'js run after apply'}]
@@ -23,6 +26,7 @@ const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 
 const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.url))));
 const overlay = option('--overlay', '');
 const ownProfile = option('--profile', '');
+const lookPage = option('--page', '') || 'qa/weather-look.html';
 const size = option('--size', '1920x1080').split('x').map(Number);
 const serveOnly = args.includes('--serve');
 const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
@@ -34,6 +38,7 @@ if (!serveOnly) await mkdir(out, { recursive: true });
 if (serveOnly) { console.log((await serveFolder({ root, overlay })).origin); await new Promise(() => {}); }
 
 const { origin, send, evaluate, close } = await openHiddenBrowser({ root, overlay, size, soft: !!soft, profile: ownProfile || undefined,
+    mounts: Object.assign({}, ...views.map((view) => view.mount ?? {})),
     onMessage: (kind, text) => console.log(`page ${kind}: ${text.slice(0, 1200)}`) });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const shot = async (format = 'png') => Buffer.from((await send('Page.captureScreenshot',
@@ -101,7 +106,7 @@ try {
         const pageKey = `${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`;
         const started = Date.now();
         if (loaded !== pageKey) {
-            await send('Page.navigate', { url: `${origin}/qa/weather-look.html?automated=1&sky=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
+            await send('Page.navigate', { url: `${origin}/${lookPage}?automated=1&sky=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
             for (let i = 0; ; i++) {
                 await sleep(400);
                 const state = await evaluate('({ready: !!globalThis.look?.ready, text: document.getElementById("status")?.textContent ?? ""})').catch(() => null);
