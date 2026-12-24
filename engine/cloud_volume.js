@@ -840,7 +840,7 @@ export function makeCloudVolume(T, {
                 notes.forEach((note, n) => { If(k.equal(n), () => { where.assign(note.where); what.assign(note.what); weight.assign(note.weight); }); });
                 const p = org.add(dir.mul(where.x)).toVar(), body = known(dome(p)), px = abs(what.x).toVar();
                 const sun = sunOn(p, what.w, body, where.y, where.z, mu, px).mul(T.step(0, what.x)).toVar();
-                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.55).add(0.45)); });
+                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.28).add(0.72)); });
                 const lit = lightAt(p, body, where.w, sun, flash, backlit(mu)).toVar();
                 const strange = what.y.add(what.z).toVar();
                 If(strange.greaterThan(1e-6), () => {
