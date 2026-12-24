@@ -1227,7 +1227,7 @@ function weatherMapValues() {
              * Sunlit clouds and clear days are bright, so it is closed by half a stop, as in the
              * photographs they were compared with. At a low sun, in storms and at night it is open.
              */
-            get exposure() { return 1 - 0.3 * ramp(2, 14, state.el) * ramp(0.1, 0.6, u.cloudDim.value); },
+            get exposure() { return 1 - 0.3 * ramp(6, 20, state.el) * ramp(0.1, 0.6, u.cloudDim.value) * u.solarSkyVisibility.value; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
             /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
@@ -1351,7 +1351,7 @@ function weatherMapValues() {
                 u.cloudAmbGround.value.set(pal.sun[0] * 0.93, pal.sun[1] * 0.885, pal.sun[2] * 0.80)
                     .multiplyScalar(bounce * (1 - nightK)).addScalar(0.004);
                 // the land sends back the light of the sky too: all it has once the sun is low
-                u.cloudAmbGround.value.add(V(...air.dome).multiply(V(0.11, 0.095, 0.075)).multiplyScalar(1 - high));
+                u.cloudAmbGround.value.add(V(...air.dome.map((v, i) => v * (PZ[i] * 0.55 + PH[i] * 0.45) * SKY_COLOR.sky[i])).multiply(V(0.11, 0.095, 0.075)).multiplyScalar(1 - high));
                 // A closed deck is lit from above: by day in the colour of the sun, at sunset by the
                 // blue dome, though the last sunlight itself is red.
                 const key = u.cloudLightColor.value, shine = key.clone().multiplyScalar(Math.max(0, u.cloudLightDir.value.y)).add(u.cloudAmbSky.value.clone().multiplyScalar(2 * Math.PI));
@@ -1561,7 +1561,7 @@ function weatherMapValues() {
                     // it. The top alone, as bright, is several times as blue: roads in the shade turned navy.
                     const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = 0.8 * lum(zen) / Math.max(lum(hor), 1e-6);
                     const sky = air.dome.map((v, i) => {
-                        const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open;
+                        const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open * (1 - 0.7 * ramp(0.15, 0.7, u.cloudWeatherGrey.value));      // (a closed cover keeps most of it)
                         return low + ((zen[i] * 0.2 + hor[i] * pale) * 2.2 * full - low) * high;
                     });
                     const land = sky.map((v, i) => { const low = v * [0.24, 0.20, 0.13][i] + pal.sun[i] * pal.int * Math.max(0, sys.sunDir.y) * [0.2, 0.17, 0.11][i]; return low + (hor[i] * [0.25, 0.2, 0.18][i] * full - low) * high; });
@@ -1599,8 +1599,10 @@ function weatherMapValues() {
             // How much cloud stands over a place, 0 none .. 2 a thick one. Decks come
             // from the weather map, separate cumulus from the map of their bodies.
             weatherAt(x, z) {
-                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...weatherUV(x, z)) - u.largeT.value) * u.largeA.value));
-                return deck + (2 * ramp(0, 160 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
+                const uv = weatherUV(x, z), broad = Math.max(ramp(900 * UNIT, 2600 * UNIT, RING_R ? RING_THICK : u.cloudHeight.value) * 0.6, u.rollK.value);
+                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...uv) * (1 - broad) + mapAt(wpix, WSZ, 2, ...uv) * broad - u.largeT.value) * u.largeA.value));
+                // (the map of heights reaches two texels past every cloud: that rim does not count)
+                return deck + (2 * ramp(80 * UNIT, 240 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
             },
             // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
             // the same as tslShower. Decks answer 1: their rain is everywhere.
@@ -1764,7 +1766,9 @@ function weatherMapValues() {
             // TSL coverage node for shader-side gating (xz = world coords):
             tslCoverage(xz) {
                 const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale)).add(u.mapShift);
-                return clamp(weatherNode.sample(uvW).level(0).r.sub(u.largeT).mul(u.largeA), 0, 2);   // EANPA: explicit LOD
+                // the cover of the deck itself (`deepens` in cloud_volume.js): one of rolls goes by the broad regions
+                const map = weatherNode.sample(uvW).level(0), broad = max(smoothstep(900 * UNIT, 2600 * UNIT, RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.6), u.rollK);   // EANPA: explicit LOD
+                return clamp(mix(map.r, map.b, broad).sub(u.largeT).mul(u.largeA), 0, 2);
             },
             // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this
             // place? Decks answer 1, their rain is gated by tslCoverage.

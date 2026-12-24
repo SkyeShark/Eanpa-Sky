@@ -1018,7 +1018,7 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
                 delay: distance / 343,
             });
         }
-        return rain;
+        return clamp(Number(weather?.uniforms?.rainK?.value ?? 0), 0, 1);      // (birds keep quiet in snow and blown sand too)
     };
 
     return {

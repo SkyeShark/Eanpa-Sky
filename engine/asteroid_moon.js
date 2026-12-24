@@ -1,7 +1,7 @@
 import { makeFragmentMotion } from './fragment_motion.js';
 
 // ASTEROID MOON — bake-once asset pipeline + thin runtime loader.
-// Recipe (Skye): subdivided irregular chunk → tileable height + MATCHING
+// Recipe: subdivided irregular chunk → tileable height + MATCHING
 // albedo (AI-generated) → TESSELLATED HIGH-POLY (analytic potato evaluated
 // per sub-vertex, NOT interpolated) displaced from the height into REAL
 // crater geometry → bake down to the runtime mesh's 1:1 UV: shaded albedo
@@ -415,11 +415,11 @@ globalThis.makeShatteredMoon = async function ({ glbBytes, spread = 1.75 } = {})
     const heroIndex = fragmentMotion.heroIndex;
     fragmentMotion.update(0);
 
-    // VOLUMETRIC accretion dust (Skye: not specks, not a ring — a soft
+    // VOLUMETRIC accretion dust (not specks, not a ring — a soft
     // raymarched cloud, vaguely toroidal, that FOLLOWS the chaotic motion:
     // every fragment drags a cling-blob of dust via per-piece uniforms).
     const heroR = fragmentMotion.radii[heroIndex];
-    // the sphere must cover the WHOLE fragment streak (Skye: dust read as a
+    // the sphere must cover the WHOLE fragment streak (dust read as a
     // blob centered on the hero — the old 2.3*heroR shell never even reached
     // the outer fragments, so their halos/streamers were clipped to nothing)
     const heroBaseJ = basePos[heroIndex];
@@ -531,7 +531,7 @@ globalThis.makeShatteredMoon = async function ({ glbBytes, spread = 1.75 } = {})
             const n3 = vn2(vec2(p.x.mul(19.0 / RC).add(uDustT.mul(0.11)), p.y.mul(19.0 / RC).sub(p.z.mul(7.0 / RC))));
             const gate = smoothstep(float(0.16), float(0.85), n1.mul(0.50).add(n2.mul(0.30)).add(n3.mul(0.20)));
             // GRANULARITY: near-pixel speckle so the veil reads as countless
-            // fine particles, not a smooth medium (Skye: granular + noisy)
+            // fine particles, not a smooth medium (granular + noisy)
             const n4 = vn2(vec2(p.x.mul(38.0 / RC).add(p.y.mul(17.0 / RC)).add(uDustT.mul(0.15)), p.z.mul(41.0 / RC).sub(p.y.mul(23.0 / RC))));
             const grain = n4.mul(n4);
             const pLen = p.length().add(heroR * 0.1);
@@ -616,7 +616,7 @@ globalThis.makeShatteredMoon = async function ({ glbBytes, spread = 1.75 } = {})
     dust.frustumCulled = false;
     group.add(dust);
 
-    // GRANULAR DEBRIS RIVER (Skye's NASA crumbling-asteroid reference): the
+    // GRANULAR DEBRIS RIVER (after NASA's crumbling asteroid): the
     // dust IS particles — thousands of discrete sunlit grains streaming in
     // braided lanes along the fragment line, power-law sized (mostly tiny,
     // a few pebbles), lambert-lit like the fragments so each grain has a

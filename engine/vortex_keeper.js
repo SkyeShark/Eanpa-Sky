@@ -138,7 +138,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.time.value = now % 3600;
             pass.mesh.visible = (f.strength.value > 0.002 || f.dust.value > 0.002) && (!camera || pass.place(camera, f.height.value));
         },
-        dispose() { live = null; rest(); },
+        dispose() { api.clear(); },
     };
     return api;
 }

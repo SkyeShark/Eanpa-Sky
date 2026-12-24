@@ -6,8 +6,13 @@ add your own.
 ## Use
 
 ```js
+globalThis.THREE = { ...WEBGPU, ...TSL };      // from 'three/webgpu' and 'three/tsl': the engine takes Three from here
+globalThis.EANPA_NO_MRT = true;                // unless your scene pass has normal and metalrough targets
+await import('./engine/sky_system.js');
+await import('./engine/weather_system.js');
+
 const sky = await makeSkySystem({ scene, textures: { stars, moon } });
-const weather = await makeWeatherSystem({ scene, sky, opts: { textures, strikeHeightAt } });
+const weather = await makeWeatherSystem({ scene, sky, opts: { strikeHeightAt } });
 weather.wrapScene();                        // wetness, puddles and snow on your materials
 
 weather.setWeather('storm');                // at once
@@ -17,8 +22,17 @@ weather.transitionTo('snow', 1, 45);        // a 45-second change; every value b
 import { sharedGroundMist } from './engine/ground_mist.js';
 scene.fogNode = sharedGroundMist(THREE).fogNode({ color, density });
 
-// Every frame, if you like: a camera set for the sky of the moment (ACES tone mapping).
-renderer.toneMappingExposure = sky.exposure;
+// Every frame, in this order:
+sky.update(seconds, camera);
+weather.update(seconds, camera);
+sky.applyToLights({ sun, hemi, fog: scene.fog });
+sun.intensity *= weather.sunDim();             // or the land under a storm stays sunlit
+hemi.intensity *= weather.hemiDim();
+scene.fog.color.multiplyScalar(weather.hemiDim());
+weather.snowLight({ sun, hemi });
+await weather.prepareFrame(renderer, camera);
+await sky.prepareCloudShadows(renderer, camera);
+renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for the sky of the moment (ACES)
 ```
 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
@@ -40,7 +54,7 @@ and the dust wall stand on it. Without it they use y = 0.
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
 | `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
 | `lightsnow` | a few slow flakes from a bright deck; a thin cover through which the grass shows | 3.5 km |
-| `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
+| `snow` | slow flakes; snow settles on open, level surfaces | 400 m on the ground, 650 m above |
 | `blizzard` | driven snow, streaming low over the ground | 70 m |
 | `sandstorm` | arrives as a wall of dust from where the viewer is looking; sand streams over the ground | 80 m |
 
@@ -63,7 +77,7 @@ low one.
 little to one side: a wall of towers that spreads into an anvil, with a flat dark
 base and a shelf cloud at its foot. It comes closer, the shelf passes overhead with
 a gust, the rain follows a few hundred metres behind, and after about five minutes
-the weather is `storm`. With the sun behind the viewer its towers are lit; against
+(three on a ring) the weather is `storm`. With the sun behind the viewer its towers are lit; against
 the sun it is a dark mass with a bright rim.
 
 ```js
@@ -83,11 +97,12 @@ whose rain has already reached the viewer leaves, and a new one comes from the h
 `setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. A block of
 the storm's base sinks and turns, the funnel grows down out of it in about half a
 minute, crosses the view, and after three to five minutes thins to a rope and lifts.
-Leaving the weather ends it the same way.
+A change with `transitionTo` ends it the same way; `setWeather` takes it away at once.
 
 No two are alike: chance makes it a `rope`, a `trunk`, a `pipe`, a `cone` or a
-`wedge`. The storm's base ends sooner behind it than ahead of it, so one side of the
-sky is bright and the other dark; rain falls on the dark side. The funnel is pale on
+`wedge`. The viewer stands under its storm: the base runs across the whole view, and beyond
+the funnel the open sky is a bright band below it. On one side a clear slot runs out to the
+rim, on the other the rain falls. The funnel is pale on
 the side that faces the light and dark on the other, and a sun lower than the rim of
 the storm lights it from below. Give the weather your ground's colour
 (`opts.groundColor`, linear) and the debris takes it.
@@ -108,7 +123,7 @@ there for a game to act on.
 
 While it snows, a sheet of snow with real depth grows on whatever the sky can see: ground,
 roofs, walls, cars, stones. No surface has to be named. Under a roof or a plank the ground
-stays bare. Afterwards it melts. `lightsnow` lays up to 2 cm, `snow` 25 cm, `blizzard` 45 cm.
+stays bare. Afterwards it melts. `lightsnow` lays about 1 cm, `snow` 25 cm, `blizzard` 45 cm.
 
 ```js
 const { snow } = weather;
@@ -162,7 +177,8 @@ r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps
   into a panorama of the upper sky a few rows per frame. A tornado or a coming
   storm moves too fast for that, so the clouds are drawn live while one is near.
 - **Ringworld**: the deck follows the ring and hangs lower, so its clouds, lumps and
-  storms are smaller by the same measure (`sky.cloudUnit`).
+  storms are smaller by the same measure (`sky.cloudUnit`). Rain shafts seen from afar and the
+  rainbow are left out there; its rain falls around the viewer.
 
 ### Cloud settings
 

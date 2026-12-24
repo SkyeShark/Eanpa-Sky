@@ -17,8 +17,9 @@ The final red giant and rain-arrival corrections are in
   local-probe, and sky radiance, but screen space cannot see hidden geometry and
   the probe updates over time. Newly revealed surfaces can briefly use the
   fallback. This is not multi-bounce ray tracing.
-- **Cloud shadows have a finite extent.** The shared map fades at its border;
-  hosts with larger worlds should configure its extent and resolution. Receivers
+- **Cloud shadows are coarse far away.** Beyond 3 km a field with steps of 64 m
+  takes over (32 m on a ring); beyond 12 km (6 km on a ring) the same country is
+  laid on once more, mirrored. Receivers
   inside the cloud deck use a height-weighted column approximation. Standard and
   Physical materials participate through scene registration; custom lighting
   shaders must apply the supplied attenuation to their celestial direct light.

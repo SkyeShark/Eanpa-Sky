@@ -171,10 +171,10 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const underLen = T3.min(fragD, cl(f(730).sub(T3.cameraPosition.y), f(0), f(1e5)).div(T3.max(viewD.y, f(0.02))));
             // the veil hugs the RAIN LAYER: full on fragments below the cloud
             // ceiling, gone by ~3× ceiling — pure slant-path length also fogged
-            // the HIGH arc (a flat fog band way above the weather, Skye's catch)
+            // the HIGH arc (a flat fog band way above the weather)
             const belowClouds = ss(f(2200), f(730), Pw.y);
-            // RAIN CURTAINS: a uniform veil reads as white plaster (Skye's
-            // catch). Real distance-rain falls in drifting sheets — a 2-octave
+            // RAIN CURTAINS: a uniform veil reads as white
+            // plaster. Real distance-rain falls in drifting sheets — a 2-octave
             // noise in view-direction space (near-columnar at the horizon,
             // where the veil lives) modulates the optical depth: dense bands
             // close over the arc, gaps let it ghost through, and the whole
@@ -551,7 +551,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // CRITICAL: calibrated OUTSIDE the day exposure gain — the gain
             // exists to stop the LIT side clipping; multiplied into the night
             // term it crushed it to ~0.3% luminance (flat black cutout, only
-            // the water/land albedo boundary surviving — Skye's catch).
+            // the water/land albedo boundary surviving).
             const nightVis = float(1).sub(A.dayF);
             // planet-shine only reaches segments with the giant above THEIR
             // horizon — elsewhere the night side drops to a starlight +
@@ -750,7 +750,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // opts.footVeil=false: debug — the foot veil assumes a GROUND camera (ray
             // near horizontal = band foot in local haze); from an exterior
             // camera it whitewashes the whole lower arc and impersonates a
-            // cloud lining (Skye's catch)
+            // cloud lining
             bandMat.emissiveNode = opts.footVeil === false
                 ? arcOut
                 : mix(arcOut, uHazeCol, A.foot.mul(float(0.8)));   // foot -> local horizon haze
@@ -1033,7 +1033,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             fogWall.userData.noSupportCheck = true; fogWall.userData.noWet = true;
             fogWall.userData.allowIntersect = true;
         }
-        // ---- RAIN WALL (Skye's design): the horizon fade band already has
+        // ---- RAIN WALL: the horizon fade band already has
         // the depth read — DUPLICATE it, lighten it, stretch it up to the
         // cloud base, and sit it slightly behind the boundary wall. It
         // carries the rain murk 360° around the local area (the arc veil

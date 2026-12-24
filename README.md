@@ -39,7 +39,7 @@ corrections in [the September 10 report](REVIEW_2026-09-10.md).
 - **Weather**: fair skies, sunshowers with a rainbow, fog, rain, storms, a storm
   that rolls in from the horizon, a tornado, a cyclone, light and heavy snow, a blizzard, and a
   sandstorm that arrives as a wall.
-  The ⚡ button calls a lightning strike close by; it leaves a scorch mark.
+  In a weather with lightning the ⚡ button calls a strike close by; it leaves a scorch mark.
   Every weather and how to change it: [engine/WEATHER.md](engine/WEATHER.md)
 - **Time of day** slider and day/night cycle; the moon is NASA LROC imagery
 - **Walk** the desert: eroded mountain terrain, Mojave flora with wind and
