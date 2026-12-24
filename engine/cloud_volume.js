@@ -176,7 +176,7 @@ export function makeCloudVolume(T, {
         const sag = macro.g.sub(0.5).mul(u.rollK.mul(-0.25).add(1)).sub(rolls.mul(0.9)).mul(u.relief).mul(unit).toVar();
         const dying = float(0).toVar(), hang = u.scudK.toVar(), ahead = float(1e6).toVar(), soft = u.foldK.toVar(), thin = float(0).toVar(), coming = float(0).toVar(), gloom = float(0).toVar(), open = float(0).toVar(), layered = float(0).toVar(), shaded = vec2(0).toVar();
         // metres inside the rim of a tornado's storm and outside its clear slot, and how flat its base is
-        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar();
+        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar();
         If(stormy(), () => {
             ahead.assign(lineAhead(pIn));
             // air sinks in front of a storm: the small clouds there die out
@@ -189,13 +189,14 @@ export function makeCloudVolume(T, {
             // The storm that carries a tornado, in the metres of the Earth's. Its base is closed
             // and dark and it ends: beyond it the open sky stands bright behind the funnel.
             const to = pIn.xz.sub(funnel.shape.axis(float(1))).div(unit).toVar(), r = length(to).toVar();
-            const inner = f.storm.z.sub(length(pIn.xz.sub(f.storm.xy)).div(unit)).add(macro.g.sub(0.5).mul(2400)).toVar();
+            const turn = T.atan(to.y, to.x).div(Math.PI * 2).add(u.time.mul(0.0026)).add(r.div(3400)), bands = drift3(turn.mul(2), r.div(3300), float(0.37)).toVar();
+            // (its rim winds in broad bays: the fine channels of the map would tear it to splinters)
+            const inner = f.storm.z.sub(length(pIn.xz.sub(f.storm.xy)).div(unit)).add(bands.mul(1300)).add(macro.b.sub(0.5).mul(1500)).toVar();
             const here = max(f.storm.w, f.wall).toVar(), own = smoothstep(-200, 1500, inner).mul(here).toVar();
             rim.assign(inner.add(f.storm.w.oneMinus().mul(40000)).mul(unit));      // (it draws in from the horizon)
             cover.assign(max(cover, own.mul(1.15)));
             // its base winds slowly around the tornado
-            const turn = T.atan(to.y, to.x).div(Math.PI * 2).add(u.time.mul(0.0026)).add(r.div(3400));
-            const wound = drift3(turn.mul(2), r.div(3300), float(0.37)).mul(260 * unit).mul(smoothstep(260, 1250, r)).mul(exp(r.div(2300).pow(2).negate()));
+            const wound = bands.mul(260 * unit).mul(smoothstep(260, 1250, r)).mul(exp(r.div(2300).pow(2).negate()));
             // The wall cloud: a ragged block that has sunk out of the base beside the funnel and turns once in six minutes.
             const wide = f.rTop.div(unit).add(210).toVar(), q = to.add(f.side.mul(110)).toVar(), c = T.cos(u.time.mul(-0.0163)), s = sin(u.time.mul(-0.0163));
             const rag = lumpsAt(vec3(q.x.mul(c).sub(q.y.mul(s)).div(2100), float(0.37), q.x.mul(s).add(q.y.mul(c)).div(2100))).toVar();
@@ -203,11 +204,14 @@ export function makeCloudVolume(T, {
             const rough = rag.a.sub(0.5).mul(340).add(rag.r.sub(0.45).mul(150)).toVar(), off = length(q).sub(max(dot(q, f.side).negate(), 0).mul(0.38)).add(rough).toVar();
             const t = clamp(off.sub(wide).div(230), 0, 1).toVar(), wall = t.mul(t).mul(t.mul(-2).add(3)).oneMinus().mul(f.wall).toVar();
             const drop = f.drop.mul(rag.a.sub(0.5).mul(0.7).add(1).min(1.1)).toVar(), side = t.mul(t.oneMinus()).mul(4).mul(f.wall).toVar();
-            sag.addAssign(wound.mul(f.wall).sub(drop.mul(wall)));
+            sag.addAssign(wound.mul(f.wall));
+            // beside the block the way to it is what is free, not the way up to the base
+            lowest.assign(max(max(off.sub(wide), 0).mul(0.55 * unit), sag.sub(drop.mul(f.wall)).sub(h).mul(0.85)).negate());
+            sag.subAssign(drop.mul(wall));
             const slope = side.mul(drop).mul(2.1 / (230 * unit)).toVar();
             level.assign(float(1).div(sqrt(slope.mul(slope).add(1))));
-            // Beside it the clear slot: dry air has come down there and eaten a crescent out of the storm.
-            const dry = length(to.sub(f.side.mul(800))).add(rough.mul(0.8)).sub(1050);
+            // Beside it the clear slot: dry air has come down there and eaten a bay out of the storm.
+            const dry = length(to.sub(f.side.mul(1700))).add(rough.mul(0.8)).sub(1800);
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
@@ -216,7 +220,7 @@ export function makeCloudVolume(T, {
             bulk.assign(smoothstep(200, 1700, inner).mul(here).mul(460 * unit));
             soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
         });
-        const up = h.sub(sag).mul(level).toVar();
+        const up = max(h.sub(sag).mul(level), lowest).toVar();
         // ---- one broad deck
         const uneven = mix(macro.g.mul(1.1).add(0.55), macro.g.mul(0.35).add(0.92), u.rollK);     // (small cells of the map would stand on top as spikes)
         // (thin at a rim, and open like a crater over a clear slot, so light falls in)
@@ -565,7 +569,7 @@ export function makeCloudVolume(T, {
      * bright sky beyond the storm's rim: pale on the side that faces it, dark on the other and
      * high up under the base. A low sun shines in below the cloud and lights its lower part.
      */
-    const levelLight = (p, y, facing) => u.horizon.mul(facing.mul(facing).mul(0.42).add(0.035))
+    const levelLight = (p, y, facing) => u.horizon.mul(facing.mul(facing).mul(0.36).add(0.075))
         .add(u.cloudLightColor.mul(u.cloudSunK).mul(smoothstep(-90, 90, f.sunlit.sub(y))).mul(facing).mul(0.075));
     /** What the funnel sends. `cloud` is the light of the cloud it grows from. */
     const funnelLight = (p, at, sun, cloud) => mix(levelLight(p, p.y.sub(f.foot.y), funnel.lee(p, at.y, at.w, f.glow)).mul(smoothstep(0.10, 1.0, at.y).mul(-0.75).add(1))

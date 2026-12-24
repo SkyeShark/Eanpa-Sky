@@ -172,7 +172,7 @@ export function makeFunnel(T, { f, billows, detail }) {
         // a dust devil is densest where it lifts the dust, and thins out as it widens
         // (a tornado's debris is thickest near the ground too, where it is torn loose)
         const across = mix(size.mul(up.clamp(0, 1.2).mul(0.95).add(0.36)), wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
-        return vec2(amount.mul(f.dust).mul(mix(float(2.5), float(2.1), f.column)).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
+        return vec2(amount.mul(f.dust).mul(mix(float(1.9), float(2.1), f.column)).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
     };
 
     /** a stride that cannot step over the tube or over the debris */
