@@ -769,12 +769,12 @@ export function makeCloudVolume(T, {
                     // Heaps are rough, and a ray may pass from one bulge into the next: there it is looked up at
                     // every step, but a note on which hardly any cloud hangs yet moves on with the ray. So thin
                     // fringes cost nothing, and no bulge shines in the light of the one before it.
-                    // (A funnel is thin and has its own strides: there the light is looked up always.)
+                    // (So it is in a funnel, which is thin and has its own strides.)
                     const rough = clouds ? max(heaped(body), body.coming).greaterThan(0.02).toVar() : null;
                     // (A calm deck lets light through its seams. A heavy one is grey all along: there one step later will do.)
                     const step = run.sub(T.step(0.45, u.scudK)).toVar(), atSteps = [3, 5, 7, 10, 14, 20, 30].map((n) => step.equal(n)).reduce((a, b) => a.or(b));
                     const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(rough ? rough.or(atSteps) : atSteps)).toVar();
-                    const moves = clouds ? rough.and(hung.lessThan(0.10)).and(now.lessThan(NOTES - 0.5)).and(tube.add(debris).lessThan(1e-6)).toVar() : null;
+                    const moves = clouds ? rough.or(tube.add(debris).greaterThan(1e-6)).and(hung.lessThan(0.10)).and(now.lessThan(NOTES - 0.5)).toVar() : null;
                     if (clouds) If(due.and(moves.not()).and(noted.greaterThan(NOTES - 0.5)), () => { full.assign(1); Break(); });     // (the same step again after the looks)
                     beyond.assign(-1);
                     tries.assign(0);
