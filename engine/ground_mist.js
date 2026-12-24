@@ -94,6 +94,11 @@ export function makeGroundMist(T) {
         return u.thickness.mul(start).mul(thinning(x)).mul(bank(origin, dir, distance)).add(lowBank(origin, dir, distance).mul(lowMean(origin, dir, distance)))
             .mul(distance).mul(behind(origin, dir, distance));
     };
+    /** What share of it lies within the `first` metres. (The banks are left out: they would double the work for one soft border.) */
+    const nearShare = (dir, distance, first) => {
+        const x = distance.mul(dir.y).div(u.top), k = first.div(distance).toVar();
+        return k.mul(thinning(x.mul(k))).div(max(thinning(x), 1e-4)).min(1);
+    };
     /** ... to the end of the sky */
     const skyDepth = (origin, dir) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
@@ -134,7 +139,12 @@ export function makeGroundMist(T) {
             const distance = max(to.length(), 1e-3).toVar(), dir = to.div(distance).toVar();
             const haze = distance.mul(density);
             const throughHaze = exp(haze.mul(haze).negate()).toVar();
-            const veil = lit(dir, depth(T.cameraPosition, dir, min(distance, u.shade)), depth(T.cameraPosition, dir, distance)).toVar();
+            // (in clear air there is nothing to work out, and most days are clear)
+            const veil = vec4(0).toVar();
+            T.If(u.thickness.greaterThan(1e-9), () => {
+                const all = depth(T.cameraPosition, dir, distance).toVar();
+                veil.assign(lit(dir, all.mul(nearShare(dir, distance, min(distance, u.shade))), all));
+            });
             const throughMist = veil.a.oneMinus().toVar();
             const both = throughHaze.mul(throughMist);
             // The mist lies on the ground around the viewer, so it hides the haze
