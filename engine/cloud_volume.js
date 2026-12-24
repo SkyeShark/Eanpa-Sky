@@ -32,9 +32,6 @@ const EVEN = [14, 26];                          // optical depth from which a de
 const DRAWN = 620;                              // depth of the cumulus layer the bodies were made for
 const NOTES = 5;                                // light looks a view ray may put off until its walk is over
 
-/** Metres: where the clouds of the weather `stormfront` begin. */
-export const STORM_START = 1200;
-
 export function makeCloudVolume(T, {
     u, weatherMap, altitude, thickness, shear, soften = 0,
     containment,            // 0..1, thins the clouds out toward the ends of a ring
@@ -57,9 +54,6 @@ export function makeCloudVolume(T, {
     // needs it and read as zero in all others. See qa/shader-assignments.mjs.)
     const thin = thickness !== u.cloudHeight;
     const squash = () => thin ? thickness.div(u.cloudHeight) : float(1);
-    // On a ring everything hangs from one height, whatever the weather says. A storm keeps the measure of its own
-    // weather there, or it would rise while the next one blends in.
-    const stormStart = thin ? float(STORM_START) : u.cloudStart;
     const density = () => thin ? float(EXTINCTION).div(squash()) : float(EXTINCTION);
     const stormy = () => u.front.w.greaterThan(0.001), turning = () => max(f.storm.w, f.wall).greaterThan(0.001), twisting = () => f.strength.greaterThan(0.001);
 
@@ -75,6 +69,9 @@ export function makeCloudVolume(T, {
 
     // Cumulus are stored for one size; `tall` and `size` say how much bigger these are.
     const tall = () => thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
+    // A coming storm grows as clouds do: its flat base is there first, and from it climbs tower beside
+    // tower. A leaving one breaks up into holes and shreds from the height it had reached.
+    const grown = () => max(max(u.frontGrown, u.front.w), 0.001);
     /** steepness of a broad deck's sides */
     const sides = () => sqrt(max(thickness.mul(u.largeA).div(DRAWN * unit), 1));
     /**
@@ -109,21 +106,19 @@ export function makeCloudVolume(T, {
      */
     const storm = (pIn, h, aheadReal, macro) => {
         // in the metres of the Earth's storm
-        const alt = stormStart.add(h.div(unit)).toVar(), ahead = aheadReal.div(unit).toVar();
+        const alt = u.cloudStart.add(h.div(unit)).toVar(), ahead = aheadReal.div(unit).toVar();
         const across = pIn.x.mul(u.front.z).sub(pIn.z.mul(u.front.x)).div(unit).toVar();
         const broad = lumpsAt(vec3(across.div(21000), alt.div(30000).add(0.37), ahead.div(26000))).toVar(), wide = broad.a.sub(0.5).toVar();
         const low = u.frontBase.add(macro.g.sub(0.5).mul(150)).toVar(), top = u.frontTop.mul(wide.mul(0.30).add(1)).toVar();
-        // A coming storm grows as clouds do: its flat base is there first, and from it climbs tower beside
-        // tower. A leaving one breaks up into holes and shreds, as tall as it had grown.
-        // Metres that are gone all around of a leaving one, here more and there less (its core is 4400 m deep):
-        const left = u.front.w.div(max(u.frontGrown, 0.001)).min(1).oneMinus().toVar();
+        // metres that are gone all around of a leaving one, here more and there less (its core is 4400 m deep)
+        const left = u.front.w.div(grown()).oneMinus().toVar();
         const gone = left.mul(broad.r.add(broad.g).mul(0.75).add(broad.b.mul(0.55)).add(0.03)).mul(4800).add(pow(left.max(1e-5), 4).mul(3000)).toVar();
         const foot = wide.mul(2600).add(1500).toVar(), rise = top.mul(0.48), under = alt.sub(low).sub(gone).toVar();
         const lean = clamp(alt.sub(top.mul(0.52)).div(rise), 0, 1).toVar();
         const reach = foot.add(pow(lean.max(1e-5), 1.7).mul(5600)), slope = pow(lean.max(1e-5), 0.7).mul(1.7 * 5600).div(rise);
         const front = reach.sub(ahead).toVar(), hollow = float(0).toVar(), streak = float(0).toVar();
         // how much of its height a growing one still lacks, and how uneven its towers stand (behind their first row it is lower)
-        const young = u.frontGrown.oneMinus().toVar(), unequal = young.mul(young.oneMinus()).mul(4.2).toVar(), crest = float(-1500).toVar();
+        const young = grown().oneMinus().toVar(), unequal = young.mul(young.oneMinus()).mul(4.2).toVar(), crest = float(-1500).toVar();
         If(lean.greaterThan(0.3).and(abs(front).lessThan(3500)), () => {
             // (streaks of every width in one look: of one width alone the rim would be a saw)
             const comb = lumpsAt(vec3(across.div(7800).add(ahead.div(60000)), alt.div(30000).add(0.71), ahead.div(30000))).toVar();
@@ -609,7 +604,7 @@ export function makeCloudVolume(T, {
             // A coming storm glows from inside, around a place high up behind its towers;
             // its hollows are nearer to that light than what stands out.
             If(body.coming.greaterThan(0.5), () => {
-                const high = altitude(p).sub(u.cloudStart).mul(squash()).div(unit).add(stormStart).sub(3000);
+                const high = altitude(p).sub(u.cloudStart).mul(squash()).div(unit).add(u.cloudStart).sub(3000);
                 const from = vec3(p.x.sub(strike.x).div(unit).sub(u.front.x.mul(1500)), high.mul(0.8), p.z.sub(strike.z).div(unit).sub(u.front.z.mul(1500)));
                 lit.addAssign(exp(length(from).div(-1300)).mul(1.3).mul(min(body.above.div(1500 * unit), 1).mul(0.65).add(0.35)).mul(between.mul(-0.55).add(1.1)).mul(burst));
             });

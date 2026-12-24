@@ -24,7 +24,7 @@
 import { makeCloudShadowMap } from './cloud_shadow_map.js';
 import { createCloudMotion, createPatternDrift } from './cloud_motion.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
-import { makeCloudVolume, STORM_START } from './cloud_volume.js';
+import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
@@ -327,7 +327,7 @@ function weatherMapValues() {
             fadeDist: uniform(opts.cloudFadeDist ?? 42000),   // farthest low cloud drawn (m)
             hazeDist: uniform(opts.cloudHazeDist ?? 38000),   // distance at which clear air has mostly swallowed a cloud (m)
             cloudFloor: uniform(700), cloudTop: uniform(2000), // lowest and highest point any low cloud reaches (m), derived
-            rainTop: uniform(700),     // where the far rain begins (m), derived
+            rainTop: uniform(700),     // where the far rain ends, high up (m), derived
             tanHalfFov: uniform(0.6),
             // shape of the low layer, see PRESETS
             cellK: uniform(1), cellScale: uniform(1), lumpK: uniform(1), fineK: uniform(1),
@@ -806,13 +806,14 @@ function weatherMapValues() {
             const coming = RING_R ? null : u.front.w;             // rain below a storm line
             // (the ring keeps its rain columns off: they hide the deck's curve)
             If((RING_R ? u.shaftK.greaterThan(0.0005) : u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005))).and(dir.y.greaterThan(0.0)), () => {
-                // (not where the layer begins: a storm line or a low scud moves that in one frame)
+                // (not where the layer begins: a storm line or a funnel moves that in one frame)
                 const tEnd = min(RING_R || CLOUD_DBG ? enter : max(shellFar(org, dir, u.rainTop), 0), float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
                 // A ray that soon meets the clouds needs few steps. (Their number need not be whole: the
                 // last one is cut short, so no line shows where it changes.)
                 const RAIN_STEPS = 32, many = mix(float(9), float(RAIN_STEPS), smoothstep(1500, 15000, tEnd)).toVar(), tBefore = float(0).toVar();
                 Loop({ start: 0, end: RAIN_STEPS, type: 'int' }, ({ i }) => {
-                    If(trH.lessThan(0.01).or(float(i).greaterThanEqual(many)), () => { Break(); });
+                    // (no way below the clouds, as under a cyclone: nothing to count)
+                    If(trH.lessThan(0.01).or(tEnd.lessThan(1)).or(float(i).greaterThanEqual(many)), () => { Break(); });
                     // short steps near the viewer, long ones far out
                     const tNext = tEnd.mul(pow(min(float(i).add(1).div(many), 1), 1.7)).toVar();
                     const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
@@ -1653,11 +1654,12 @@ function weatherMapValues() {
             /** A storm that is coming, over a place: how much of it stands there (0..1) and how high its base hangs (m). */
             stormOver(x, z) {
                 const f = u.front.value, across = x * f.z - z * f.x;
-                const base = RING_R ? _deckY(z) + (u.frontBase.value - STORM_START) * UNIT : u.frontBase.value;
+                const base = RING_R ? _deckY(z) + (u.frontBase.value - u.cloudStart.value) * UNIT : u.frontBase.value;
                 if (!(f.w > 0.001)) return { share: 0, base };
                 // (its line is bent as it is drawn: lineAhead in cloud_volume.js)
                 const ahead = x * f.x + z * f.z - f.y + Math.sin(across / 5400) * 420 + Math.sin(across / 2300 + 1.7) * 190 + Math.sin(across / 11900 + 4.1) * 560;
-                return { share: f.w * (1 - ramp(900 * UNIT, 2400 * UNIT, ahead)), base };
+                // (its shelf runs some 2300 m ahead of the line)
+                return { share: f.w * (1 - ramp(1200 * UNIT, 2600 * UNIT, ahead)), base };
             },
             // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
             // the same as tslShower. Decks answer 1: their rain is everywhere.
@@ -2198,9 +2200,11 @@ function weatherMapValues() {
                 const ahead = patternDrift.shifts(u.cloudDisplacement.value, u.skyWind.value, scales());
                 for (const name of ['map', 'cell', 'lump', 'ice']) u[name + 'Shift'].value.set(...ahead[name]);
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
-                const under = u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160 - f.drop.value * f.wall.value;
-                u.rainTop.value = Math.max(under, 0.5 * u.cloudStart.value);        // (the lowest decks reach down to the ground)
-                u.cloudFloor.value = Math.min(under,
+                // The far rain ends below the weather's own clouds. (A storm line, a funnel and its wall cloud hang
+                // lower, but the rain all around does not end there; that of a tornado falls from the base of its storm.)
+                const under = u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - u.scudK.value * 160;
+                u.rainTop.value = under + (u.cloudStart.value - under) * f.storm.value.w;
+                u.cloudFloor.value = Math.min(under - Math.max(0, f.wall.value - u.scudK.value) * 160 - f.drop.value * f.wall.value,
                     front ? u.frontBase.value - 260 : Infinity,
                     f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
                 // Cumulus end at 1.3 of their layer's depth; a deck may be twice as deep as its number says.
@@ -2210,7 +2214,7 @@ function weatherMapValues() {
                 if (RING_R) {
                     // the same in the ring's smaller measure
                     const hangs = Math.max(u.relief.value * (0.5 + 0.3 * u.rollK.value) + 60 + Math.max(u.scudK.value, f.wall.value) * 160,
-                        front ? STORM_START - u.frontBase.value + 260 : 0) * UNIT;
+                        front ? u.cloudStart.value - u.frontBase.value + 260 : 0) * UNIT;
                     uSlabHi.value = Math.max(RING_SLAB_HI, front ? RING_BASE + u.frontTop.value * 1.2 * UNIT : 0);
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
                         f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);

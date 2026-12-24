@@ -72,7 +72,7 @@ export function makeStormFront(T, { sky, along = null }) {
             put();
             // It is called off by a weather that takes its place, not by one that is still on
             // its way in: a change to the storm front begins with a small `wanted` too.
-            if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 42 / seconds); }       // (it starts at half of the change and must be gone when that ends)
+            if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 26 / seconds); }
             else if (cut || (rising && dropped)) { leaving = !cut && passed; dropped = leaving; }
             // it comes up out of the haze, and leaves the same way
             const target = leaving ? 0 : 1, step = leaving ? dt * haste / 14 : dt / 9;

@@ -1842,6 +1842,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 // in this same frame still counts: nobody has shown it yet.
                 const pending = cut, line = coming;
                 sys.setWeather(name, k, true);
+                const bare = !(sky?.uniforms.finalMul.value > 1e-4);        // (a sky without low clouds draws no storm either)
                 cut = pending; coming = line; hold = held;
                 ownAir = standing && standing.ahead <= 0 ? 1 : air;
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
@@ -1864,7 +1865,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 if (cloudDome) cloudDome.visible = transitionHasClouds;
                 if (sky?.state) sky.state.preset = transitionHasClouds ? 'transition' : toPreset;
                 const safeDur = Math.max(0.001, Number.isFinite(dur) ? dur : 45);
-                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, held, t0: null, dur: safeDur };
+                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, held, bare, t0: null, dur: safeDur };
                 sys._transS = 0;
                 state.def = fromDef; state.k = fromK;      // nothing has changed yet
                 if (held > 0 && coming) layStorm();
@@ -1937,7 +1938,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     sky.uniforms.celestialVisibility.value = 1 - (1 - (w.celestialVisibility ?? 1)) * k;
                     // world rain curtains under dense cells; virga is rain that dries up on the way down
                     // (what a sandstorm calls rain is its sand, and that comes from no cloud)
-                    const falls = Math.max(0, w.rain - (w.sand ?? 0) * WEATHER.sandstorm.rain), virga = w.virga ?? 0;
+                    const falls = w.rain * (1 - (w.sand ?? 0)), virga = w.virga ?? 0;
                     sky.uniforms.precipK.value = (falls + virga) * k * (w.dense ?? 1);
                     sky.uniforms.virgaK.value = virga / Math.max(1e-6, falls + virga);
                 }
@@ -2110,7 +2111,8 @@ import { makeSnowPaint } from './snow_paint.js';
                 // A storm line brings its weather with it: as it passes, the numbers of the
                 // storm take over from those of the air in front of it.
                 const front = state.k > 0 ? state.def.front ?? 0 : 0;
-                coming = stormFront?.update(motionDt, camera, front, cut, sys._trans?.dur) ?? null;
+                // (toward a sky without clouds a storm has to be gone before the change ends)
+                coming = stormFront?.update(motionDt, camera, front, cut, sys._trans ? sys._trans.dur * (sys._trans.bare ? 0.62 : 1) : undefined) ?? null;
                 hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
                 if (hold > 0) layStorm();
                 if (!sys._trans || u.rainK.value > 0.001) {

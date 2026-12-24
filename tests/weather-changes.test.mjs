@@ -244,14 +244,16 @@ test('a sandstorm brings no rain from the clouds, neither far off nor while it c
     w.run(21, () => { assert.ok(w.u.precipK.value <= last + 1e-9, 'the rain only leaves'); last = w.u.precipK.value; }); assert.ok(last < 1e-6); w.end();
 });
 
-test('far rain keeps its height when a storm line comes up below it, and the lowest decks have some too', async () => {
+test('far rain keeps its height when a storm line comes up below it', async () => {
     const w = await world();
     for (const name of ['sunshower', 'overcast', 'lightsnow']) {
         w.weather.setWeather(name, 1); w.run(.2); const floor = w.u.cloudFloor.value; let last = w.u.rainTop.value; w.weather.transitionTo('stormfront', 1, 45);
         w.run(8, () => { assert.ok(Math.abs(w.u.rainTop.value - last) < 12, `${name}: from ${last} to ${w.u.rainTop.value} m`); last = w.u.rainTop.value; });
         assert.ok(w.u.cloudFloor.value < floor - 100, 'the layer reaches down to the storm at once');
     }
-    for (const name of ['cyclone', 'blizzard', 'darkstorm']) { w.weather.setWeather(name, 1); w.run(.2); assert.ok(w.u.rainTop.value > 100, `${name}: ${w.u.rainTop.value}`); }
+    // it ends where the layer begins, as long as nothing hangs below that; that of a tornado falls from the base of its storm
+    for (const name of ['rain', 'storm', 'snow', 'darkstorm']) { w.weather.setWeather(name, 1); w.run(.2); assert.ok(Math.abs(w.u.rainTop.value - w.u.cloudFloor.value) < 1e-6, name); }
+    w.weather.setWeather('tornado', 1); w.run(30); assert.ok(w.u.cloudFloor.value < w.u.cloudStart.value - 300 && w.u.rainTop.value > w.u.cloudStart.value - 40, `${w.u.rainTop.value} of ${w.u.cloudStart.value} m`);
     w.end();
 });
 
@@ -262,8 +264,6 @@ test('whoever asks finds the storm where it is drawn: its base, its shade, and i
         assert.equal(sky.stormOver(...behind(3000)).share, 1); assert.equal(sky.stormOver(0, 0).share, 0); assert.ok(sky.weatherAt(...behind(3000)) >= 2);
         assert.ok(Math.abs(base - (ring ? sky.cloudBaseAt(...behind(3000)) - 216 : 720)) < 1, `${base}`);          // (on the ring everything climbs with the band)
         w.front.distance = -3000 * unit; w.run(.1); assert.ok(sky.sunCoverageDim(0, 0) < .35, 'the sun is behind it');
-        // the weather that takes over begins lower: the storm does not rise or sink with it
-        const start = w.u.cloudStart.value, now = sky.stormOver(0, 0).base; w.u.cloudStart.value = 780; assert.equal(sky.stormOver(0, 0).base, now); w.u.cloudStart.value = start;
         // every channel begins inside the base (what is negative in it is the light around)
         w.front.distance = 9000 * unit; let id = null, seen = 0; const bolt = w.scene.children.find(o => o.geometry?.attributes?.boltEnergy);
         for (let k = 0; k < 60 * 240 && seen < 4; k++) {
