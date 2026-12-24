@@ -430,7 +430,10 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // before the cells go sub-pixel and alias into stripes at distance
             const camDist = T3.length(T3.positionWorld.sub(T3.cameraPosition));
             const farK = smoothstep(float(2500), float(9000), camDist);
-            const shim = mix(shimRaw, float(0.5), farK);
+            // Seen at a flat angle they get there much sooner: how many cells one pixel covers.
+            const cellsPerPixel = (p) => T3.max(T3.length(T3.dFdx(p)), T3.length(T3.dFdy(p)));
+            const tooFine = smoothstep(float(0.30), float(1.0), cellsPerPixel(uvB.mul(vec2(1700, 56))));
+            const shim = mix(shimRaw, float(0.5), T3.max(farK, tooFine));
             const land = textures.bandColor ? texture(textures.bandColor, uvF).rgb : texture(origMat.map, uvP).rgb;
             // dark low-saturation water — the silvery authored look comes from
             // REFLECTION (low roughness + env/sun), not albedo blue
@@ -888,6 +891,11 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                         .mul(float(1).sub(farK));
                 }
                 const waveN = T3.normalize(Nn.add(Tn.mul(waveSlope.x)).add(Bn.mul(waveSlope.y)));
+                // A pixel of the far sea holds many waves. What it cannot show of their slopes
+                // widens the highlight, or the sun would light single pixels white.
+                const acrossX = T3.dFdx(waveN), acrossY = T3.dFdy(waveN);
+                const spread = T3.min(T3.dot(acrossX, acrossX).add(T3.dot(acrossY, acrossY)).mul(0.5), float(0.18)).mul(k);
+                bandMat.roughnessNode = T3.sqrt(T3.sqrt(T3.clamp(T3.pow(bandMat.roughnessNode, float(4)).add(spread), float(0), float(1))));
                 let surfaceNormal=T3.normalize(mix(landN,waveN,k));
                 if(terrain.geometry.getAttribute('ringSkirt'))surfaceNormal=mix(surfaceNormal,T3.normalLocal,T3.attribute('ringSkirt','float'));
                 bandMat.normalNode = T3.transformNormalToView(surfaceNormal);
