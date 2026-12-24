@@ -40,8 +40,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const air = paper('snow-air', { ...soft2, format: T.RGFormat }, coarse), crown = paper('snow-crowns', { ...soft2, type: T.UnsignedByteType }, coarse * 2);
     const under = paper('snow-pressers', { format: T.RedFormat, type: T.FloatType, depthBuffer: true }), probe = paper('snow-probe', {}, 96);
     const bare = paper('snow-trodden', { format: T.RedFormat, type: T.UnsignedByteType });
-    // Until snow lies the readers hold a single texel, and the pictures are never made.
-    const nothing = (format, type) => { const t = new T.DataTexture(type === T.FloatType ? new Float32Array(1) : type === T.HalfFloatType ? new Uint16Array(4) : new Uint8Array(1), 1, 1, format, type); t.needsUpdate = true; return t; };
+    // Until snow lies the readers hold a single texel, and the pictures are never made. It has the format and
+    // the filters of the picture that replaces it: shaders are built after what is bound at first.
+    const nothing = (format, type) => { const t = new T.DataTexture(type === T.FloatType ? new Float32Array(1) : type === T.HalfFloatType ? new Uint16Array(4) : new Uint8Array(1), 1, 1, format, type); if (type === T.HalfFloatType) t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t; };
     const noHeight = nothing(T.RedFormat, T.FloatType), noCover = nothing(T.RGBAFormat, T.HalfFloatType), noBare = nothing(T.RedFormat, T.UnsignedByteType);
     const heightMap = texture(noHeight), coverMap = texture(noCover), history = texture(states[0].texture);
     const nearMap = texture(noCover), underMap = texture(under.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
