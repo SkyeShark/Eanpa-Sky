@@ -219,8 +219,8 @@ export function makeCloudVolume(T, {
             sag.subAssign(drop.mul(wall));
             const slope = side.mul(drop).mul(2.1 / (230 * unit)).toVar();
             level.assign(float(1).div(sqrt(slope.mul(slope).add(1))));
-            // Beside it the clear slot: dry air has come down there and eaten a bay out of the storm.
-            const dry = length(to.sub(f.side.mul(1700))).add(rough.mul(0.8)).sub(1800);
+            // Beside it the clear slot: dry air has come down there and cut a lane through the base, out to the rim.
+            const lane = clamp(dot(to, f.slot), 1000, 9000).toVar(), dry = length(to.sub(f.slot.mul(lane))).add(rough.mul(0.8)).sub(lane.mul(0.10).add(330));
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);

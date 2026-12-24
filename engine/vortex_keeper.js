@@ -37,21 +37,22 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         /**
          * x, z: metres. radius: the size of a trunk at the ground; the other kinds go by it. heading: radians, speed: m/s.
          * life: seconds before it ropes out. age: start part-way. kind: rope, trunk, pipe, cone or wedge (chance decides).
-         * open: radians, where the storm's open side is (if not given: behind it, a little away from the viewer).
+         * open: radians, where the storm's open side is (if not given: beyond it as the viewer sees it).
          */
         spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = null } = {}) {
             const n = ++count, chance = pick(n, 8);
             const like = KINDS[kind] ?? (chance < 0.18 ? KINDS.rope : chance < 0.44 ? KINDS.trunk : chance < 0.60 ? KINDS.pipe : chance < 0.84 ? KINDS.cone : KINDS.wedge);
-            if (open === null) {      // behind it, and turned a little away from the viewer: there the sky is seen under the cloud
-                const off = Math.atan2(z - eye.z, x - eye.x) - heading - Math.PI;
-                open = heading + Math.PI + Math.max(-0.6, Math.min(0.6, Math.atan2(Math.sin(off), Math.cos(off))));
-            }
+            // The viewer stands under the storm: its base runs across the whole view, and beyond the tornado the
+            // sky is a bright band below it. On one side the clear slot, on the other the rain.
+            const hand = pick(n, 9) < 0.5 ? -1 : 1;
+            open ??= Math.atan2(z - eye.z, x - eye.x) - hand * (0.08 + 0.2 * pick(n, 10));
+            const slot = open + hand * (0.62 + 0.2 * pick(n, 11));
+            f.slot.value.set(Math.cos(slot), Math.sin(slot));
             const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
             live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, placed: true, tip: (like === KINDS.trunk || like === KINDS.cone) && pick(n, 63) < 0.16 ? 0.04 + 0.16 * pick(n, 32) : -0.5, bush: pick(n, 33) };
             // the storm of the one before moves over
             const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
-            const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
-            storm = { beyond, dx: storm ? (f.storm.value.x - sx) * late : 0, dz: storm ? (f.storm.value.y - sz) * late : 0 };
+            storm = { hand, dx: storm ? (f.storm.value.x - sx) * late : 0, dz: storm ? (f.storm.value.y - sz) * late : 0 };
             f.dustColor.value.set(...dust);
             return live;
         },
@@ -125,7 +126,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             storm.dx *= settle; storm.dz *= settle;
             f.side.value.set(ox, oz);
             f.storm.value.set(live.x - ox * ASIDE * unit + storm.dx, live.z - oz * ASIDE * unit + storm.dz, STORM, f.storm.value.w);
-            f.core.value.set(f.storm.value.x - (ox * 500 + oz * 1500 * storm.beyond) * unit, f.storm.value.y - (oz * 500 - ox * 1500 * storm.beyond) * unit);
+            f.core.value.set(live.x + storm.dx + (ox * 900 + oz * 2500 * storm.hand) * unit, live.z + storm.dz + (oz * 900 - ox * 2500 * storm.hand) * unit);
             // how far down the sun reaches in below the cloud, from the rim on its side
             const sun = sky.uniforms.cloudLightDir.value, flat = Math.max(1e-3, Math.hypot(sun.x, sun.z)), sx = sun.x / flat, sz = sun.z / flat;
             const along = (sx * ox + sz * oz) * ASIDE, rim = -along + Math.sqrt(Math.max(0, along * along - ASIDE * ASIDE + STORM * STORM));
