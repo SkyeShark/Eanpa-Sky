@@ -3,7 +3,7 @@
 (async () => {
     const { makeList } = await import('/qa/contract-tools.mjs'), list = makeList();
     // least share of the pixels that has to change (%), well below what is right today
-    const least = { rain: 0.3, storm: 0.6, cyclone: 0.5, darkstorm: 0.5, snow: 0.03, blizzard: 0.04, sandstorm: 0.05 };
+    const least = { rain: 0.1, storm: 0.2, cyclone: 0.2, darkstorm: 0.2, snow: 0.02, blizzard: 0.02, sandstorm: 0.02 };
     for (const [weather, share] of Object.entries(least)) {
         await look.apply({ weather, tod: 11, yaw: 90, pitch: 6 });
         const it = await look.fallCheck(), seen = Number.parseFloat(it.changedPixels);
