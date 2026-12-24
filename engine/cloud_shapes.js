@@ -177,13 +177,16 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
             }
         }
     };
+    // Everything is moved so that a visitor who has just arrived stands beside a chain of larger
+    // clouds, some of them half overhead: a shower needs one, and a sky of small ones looks empty.
+    const west = 9700, north = 5200;
     // a jittered grid per size keeps clouds apart without a regular look
     const scatter = (cells, chance, radius, tall, columns, buds) => {
         const spacing = tile / cells;
         for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
             const x = (i + 0.5 + span(-0.48, 0.48)) * spacing, z = (j + 0.5 + span(-0.48, 0.48)) * spacing;
             const keep = random() < chance, share = random();
-            if (keep) cloud(x, z, radius[0] + (radius[1] - radius[0]) * share, tall[0] + (tall[1] - tall[0]) * share * span(0.7, 1), Math.round(span(...columns)), buds);
+            if (keep) cloud(x - west, z - north, radius[0] + (radius[1] - radius[0]) * share, tall[0] + (tall[1] - tall[0]) * share * span(0.7, 1), Math.round(span(...columns)), buds);
         }
     };
     // As in nature every halving of the size brings about twice as many clouds. (With more

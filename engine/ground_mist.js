@@ -74,25 +74,31 @@ export function makeGroundMist(T) {
     // Where there are banks, the thickest of the mist lies on the ground, no higher than a
     // man: the feet of things drown in it and their tops stand clear.
     const LOW = 2.4, SHARE = 4;
-    const lowBank = (origin, dir, distance) => u.thickness.mul(u.banks).mul(SHARE).mul(exp(patches(origin, dir, distance).mul(1.25)))
-        .mul(exp(max(origin.y.sub(u.ground), 0).div(-LOW)));
+    const lowBank = (origin, dir, distance) => u.thickness.mul(u.banks).mul(SHARE).mul(exp(patches(origin, dir, distance).mul(1.25)));
+    const lowAt = (height) => exp(max(height, 0).div(-LOW));
+    // The mean of that layer between two heights, from its two ends: also right for a viewer
+    // high above it, where "thin up here, times how much thicker below" leaves the numbers' range.
+    const lowMean = (origin, dir, distance) => {
+        const from = max(origin.y.sub(u.ground), 0), to = max(origin.y.add(distance.mul(dir.y)).sub(u.ground), 0), way = from.sub(to);
+        const level = abs(way).lessThan(LOW * 2e-3);
+        return select(level, lowAt(from), lowAt(to).sub(lowAt(from)).mul(LOW).div(select(level, float(1), way)));
+    };
     // (1 - e^-x) / x: the mean of what thins with height along a sloping ray, with its series near level ones
     const thinning = (x) => select(abs(x).lessThan(1e-3), float(1).sub(x.mul(0.5)),
-        float(1).sub(exp(clamp(x, -30, 60).negate())).div(select(abs(x).lessThan(1e-3), float(1), x)));
+        float(1).sub(exp(clamp(x, -80, 60).negate())).div(select(abs(x).lessThan(1e-3), float(1), x)));
 
     /** Optical depth from `origin` along `dir` over `distance` metres. */
     const depth = (origin, dir, distance) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
         const x = distance.mul(dir.y).div(u.top).toVar();
-        const xLow = max(distance.mul(dir.y).div(LOW), max(origin.y.sub(u.ground), 0).div(-LOW)).toVar();   // it lies no deeper than the ground
-        return u.thickness.mul(start).mul(thinning(x)).mul(bank(origin, dir, distance)).add(lowBank(origin, dir, distance).mul(thinning(xLow)))
+        return u.thickness.mul(start).mul(thinning(x)).mul(bank(origin, dir, distance)).add(lowBank(origin, dir, distance).mul(lowMean(origin, dir, distance)))
             .mul(distance).mul(behind(origin, dir, distance));
     };
     /** ... to the end of the sky */
     const skyDepth = (origin, dir) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
         const rise = max(dir.y, 0.0015);
-        return u.thickness.mul(start).mul(u.top).div(rise).mul(bank(origin, dir, min(u.top.div(rise), 400))).add(lowBank(origin, dir, min(float(LOW).div(rise), 400)).mul(float(LOW).div(rise)))
+        return u.thickness.mul(start).mul(u.top).div(rise).mul(bank(origin, dir, min(u.top.div(rise), 400))).add(lowBank(origin, dir, min(float(LOW).div(rise), 400)).mul(lowAt(origin.y.sub(u.ground))).mul(float(LOW).div(rise)))
             // seen from outside, a front's own wall is drawn by dust_front.js
             .mul(mix(float(1), smoothstep(-60, 20, origin.x.mul(u.front.x).add(origin.z.mul(u.front.z)).sub(u.front.y)).oneMinus(), u.front.w));
     };

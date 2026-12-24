@@ -12,11 +12,11 @@ await import('../engine/sky_system.js');
 await import('../engine/weather_system.js');
 const {makeSpatialCloudPass} = await import('../src/cloudspatial.js');
 const cirrus = new THREE.DataTexture(new Uint8Array(4), 1, 1);
-async function world({sky: skyOpts = {}, fps = 60, start = 0} = {}) {
+async function world({sky: skyOpts = {}, weather: weatherOpts = {}, fps = 60, start = 0} = {}) {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1.6, .18, 60000);
     camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);
     const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32, ...skyOpts}});
-    const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:()=>0}});
+    const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:()=>0, ...weatherOpts}});
     const w = {scene, camera, sky, weather, t:start, u:sky.uniforms, x:weather.uniforms, front:weather.stormFront,
         step(dt = 1 / fps) { w.t += dt; sky.update(w.t, camera); weather.update(w.t, camera); },
         run(seconds, each) { for (let k = 0; k < seconds * fps; k++) { w.step(); each?.(); } },
@@ -66,6 +66,61 @@ test('its numbers do not leap when it takes over, comes back, or passes during a
     w.weather.transitionTo('stormfront', 1, 20); steady(w, 25, 'asked for twice');
     while (w.weather.state.name === 'stormfront') w.step(); steady(w, 40, 'it becomes the storm');
     assert.equal(w.front.active, false); w.end();
+});
+
+test('asked for again once it has passed, a storm makes room and a new one comes from the horizon', async () => {
+    for (const [where, far, unit, opts] of [['Earth', 22000, 1, {}], ['ring', 4700, .45, {sky:{ringCurve:5000, noonAzimuth:Math.PI / 2}, weather:{frontAlong:[0, 0, 1]}}]]) {
+        const w = await world({fps:30, ...opts});
+        const again = when => { w.weather.transitionTo('stormfront', 1, 45); steady(w, 45, `${where}, asked for again ${when}`, .04);
+            assert.equal(w.weather.state.name, 'stormfront'); assert.ok(w.front.distance > far * .3 && w.front.distance < far, `${where}, ${when}: the line is ${w.front.distance | 0} m away`); };
+        for (const seconds of [5, 25]) {
+            w.weather.setWeather('stormfront', 1); w.step(); w.front.distance = -6150 * unit; while (w.weather.state.name === 'stormfront') w.step();
+            w.run(seconds); again(`${seconds} s after it became the storm`);
+        }
+        for (const seconds of [12, 40]) {
+            w.weather.setWeather('fair', 1); w.weather.setWeather('stormfront', 1); w.step(); assert.ok(w.front.distance > far * .9); w.front.distance = -3000 * unit; w.run(1);
+            w.weather.transitionTo('fair', 1, 45); w.run(seconds); again(`${seconds} s after it was called off`);
+        }
+        // One that is still to come goes on from where it is.
+        w.front.distance = 2500 * unit; w.weather.transitionTo('fair', 1, 45); w.run(12); const there = w.front.distance;
+        w.weather.transitionTo('stormfront', 1, 45); w.step(); assert.ok(Math.abs(w.front.distance - there) < 10); w.end();
+    }
+});
+
+test('a cut counts, also when a change begins in the same frame', async () => {
+    const w = await world();
+    w.weather.setWeather('stormfront', 1); w.step(); w.front.distance = -3000; w.run(1); assert.ok(w.x.rainK.value > .99);
+    w.weather.setWeather('fair', 1); w.weather.transitionTo('stormfront', 1, 45); w.step();
+    assert.ok(w.x.rainK.value < 1e-6 && w.weather.sunDim() > .85 && w.u.front.value.w === 0, 'nothing of the old storm is left');
+    steady(w, 46, 'cut and change'); assert.ok(w.front.distance > 9000, 'and a new one comes');
+    w.weather.setWeather('stormfront', 1); w.weather.setWeather('clear', 1); assert.equal(w.front.active, false);
+    w.weather.setWeather('stormfront', 1); w.weather.transitionTo('storm', 1, 26); w.step(); assert.equal(w.u.front.value.w, 1, 'a storm that was set at once stands there at once'); assert.ok(w.front.distance > 21000);
+    // A distance that nobody used is forgotten with the weather it was meant for.
+    w.weather.setWeather('stormfront', 1); w.front.distance = 3000; w.weather.setWeather('fair', 1); w.run(1);
+    w.weather.transitionTo('stormfront', 1, 45); w.front.distance = 3000; w.weather.transitionTo('fair', 1, 45); w.run(1);
+    w.weather.transitionTo('stormfront', 1, 45); w.run(6); assert.ok(w.front.distance > 20000); w.end();
+});
+
+test('a clock that jumps back does not undo a change', async () => {
+    const w = await world();
+    for (const [from, to] of [['fair', 'rain'], ['fair', 'sandstorm'], ['stormfront', 'fair'], ['fair', 'stormfront']]) {
+        w.t = 1000; w.weather.setWeather(from, 1); w.step(); if (from === 'stormfront') w.front.distance = 500; w.run(1);
+        w.weather.transitionTo(to, 1, 20); w.run(10); const last = felt(w); w.t = 5; w.step(); const now = felt(w);
+        for (const key of Object.keys(now)) assert.ok(Math.abs(now[key] - last[key]) < .02, `${from} to ${to}: ${key}`);
+        w.run(10.1); assert.equal(w.weather._trans, null, `${from} to ${to} ends in time`);
+    }
+    w.t = 1000; w.weather.setWeather('clear', 1); w.sky.setClouds('cumulus'); w.step(); w.sky.transitionClouds('stratus', 20); w.run(10); w.t = 5; w.run(10.1);
+    assert.equal(w.sky.state.preset, 'stratus'); w.end();
+});
+
+test('in a short change the storm leaves with its light', async () => {
+    const w = await world();
+    for (const seconds of [5, 12]) {
+        w.weather.setWeather('stormfront', 1); w.step(); w.front.distance = -1500; w.run(2); w.weather.transitionTo('fair', 1, seconds); let apart = 0;
+        w.run(30, () => { if (w.u.front.value.w > .5 && w.weather.sunDim() > .6) apart += 1 / 60; });
+        assert.ok(apart < seconds / 2, `${seconds} s: ${apart.toFixed(1)} s of sunshine below a storm`);
+    }
+    w.end();
 });
 
 test('half a storm comes once, passes and becomes half of the storm', async () => {
