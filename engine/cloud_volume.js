@@ -483,11 +483,13 @@ export function makeCloudVolume(T, {
             .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))).mul(mix(mix(float(0.25), float(0.80), min(fell, 1)), float(1), behind)))
             .add(float(1 / FOUR_PI).mul(0.75).mul(mix(float(0.75), fell, near)).div(depth.mul(0.13).add(1))).mul(0.86);
     };
+    /** sunlight at a height: the tops of deep clouds see a low sun through less air */
+    const keyAt = (up) => mix(u.cloudLightColor, u.cloudLightHigh, clamp(u.cloudStart.add(up).sub(1600).div(7400), 0, 1));
     const sunOn = (p, s, body, push, waves, mu, pixel) => {
         const { depth, facing } = depthToLight(p, s, body, push, waves, pixel);
         // (scraps are lit all through, whichever way they are turned)
         const turned = mix(facing, float(0.6), body.torn.mul(body.torn).mul(0.7));
-        return u.cloudLightColor.mul(mix(scattered(depth, mu), scatteredBack(depth, mu, turned), heaped(body))).mul(u.cloudSunK);
+        return keyAt(body.up).mul(mix(scattered(depth, mu), scatteredBack(depth, mu, turned), heaped(body))).mul(u.cloudSunK);
     };
 
     /**
@@ -536,8 +538,7 @@ export function makeCloudVolume(T, {
         const below = mix(land, vec3(dot(land, vec3(0.2126, 0.7152, 0.0722))), body.coming.mul(0.6));
         const ambient = sky.add(below).mul(between.mul(-0.55).add(1)).mul(body.shaded.y.oneMinus()).toVar();
         // Under a closed wet deck colour is mixed out, but the star or moon keeps its tint.
-        const tint = u.cloudLightColor.div(max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z).max(1e-4));
-        const grey = vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))).mul(tint);
+        const grey = vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))).mul(u.coverTint);
         // Lightning: a line of light from the ground into the cloud. Its light falls as
         // 1/d - 1/sqrt(d^2 + H^2), so a few hundred metres off the storm is dark again,
         // with a wide faint glow from inside the cloud.
@@ -556,7 +557,7 @@ export function makeCloudVolume(T, {
         });
         const bolt = u.lightningFlashColor.mul(lit);
         return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(0.55))).add(sun.mul(between.mul(own.mul(-0.28).sub(0.32)).add(1)))
-            .mul(u.cloudRadiance).mul(u.cloudRadianceScale).add(bolt);
+            .mul(u.cloudRadiance).mul(u.cloudRadianceScale).mul(mix(float(1), u.coverOpen, u.cloudWeatherGrey)).add(bolt);
     };
 
     /**
