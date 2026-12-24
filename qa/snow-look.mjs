@@ -73,7 +73,8 @@ const groundHeight = (x, z) => {
     return soft * level + bank;
 };
 const grain = (at, size) => T.mx_noise_float(T.vec3(at.mul(size), 2.2));
-const roots = [];
+const roots = [], painted = T.uniform(0);
+let land = null;
 const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = {}) => {
     const m = new T.MeshStandardNodeMaterial({ roughness, metalness }), p = T.positionWorld;
     // (each shader takes the processor a second or two to translate)
@@ -91,7 +92,7 @@ const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = 
     const m = new T.MeshStandardNodeMaterial({ roughness: 0.96 }), p = T.positionWorld.xz;
     m.colorNode = lean ? T.color(0x5c5238).mul(grain(p, 9).mul(0.5).add(1))
         : T.mix(T.color(0x6a6440), T.color(0x4e4130), grain(p, 0.7).mul(0.9).add(0.45).clamp(0, 1)).mul(grain(p, 23).mul(0.35).add(grain(p, 5).mul(0.25)).add(1));
-    roots.push(m);
+    roots.push(m); land = m;
     for (const g of [near, far]) { const ground = new T.Mesh(g, m); ground.receiveShadow = true; ground.castShadow = g === near; ground.name = g === near ? 'ground' : 'far ground'; scene.add(ground); }
 }
 const add = (geometry, mat, x, y, z, { turn = 0, tilt = 0, roll = 0, parent = scene, name = '' } = {}) => {
@@ -144,6 +145,12 @@ await Promise.all([take('field', 'snow_field.js', 'makeSnowField', standInField)
 if (missing.length) console.warn('stand-ins for: ' + missing.join(', '));
 const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (lean ? 768 : 1536)) },
     surface: lean ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
+
+// Beyond the sheet the land is white as well: in the engine that is the paint of wrapMaterial.
+if (snow.field?.share) {
+    const p = T.positionWorld.xz, lies = snow.field.share(p).oneMinus().mul(T.smoothstep(0.4, 0.8, T.normalWorldGeometry.y)).mul(painted);
+    land.colorNode = T.mix(T.vec3(land.colorNode), T.vec3(...snow.white).mul(T.mx_noise_float(p.mul(0.31)).mul(0.05).add(0.97)), lies);
+}
 
 // ---- trees, from a folder outside this repository: a fir and a bare oak
 const trees = [];
@@ -206,7 +213,7 @@ const frame = async (t, { fall = 0, thaw = 0, wind = [0, 0], draw = true } = {})
     await new Promise(requestAnimationFrame);
     const dt = Math.max(0, Math.min(0.2, t - time)); time = t;
     camera.updateMatrixWorld(true); scene.updateMatrixWorld(true);
-    snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t });
+    snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t }); painted.value = snow.cover;
     const said = soft && told.size < 8 && ((text) => { if (!told.has(text)) { told.add(text); stage(text); } });
     await snow.prepare(renderer, camera); if (said && snow.depth > 0) { await renderer.backend.device.queue.onSubmittedWorkDone(); said(told.has('first snow laid') ? 'tracks pressed' : 'first snow laid'); }
     if (draw) { await renderer.renderAsync(scene, camera); if (said) { await renderer.backend.device.queue.onSubmittedWorkDone(); said('first picture drawn'); } }

@@ -36,7 +36,7 @@ import {
 const launchSettings = new URLSearchParams(location.search);
 for (const id of ['skybox','cloud-type','weather','quality','snow-lies']) {
     const control=document.getElementById(id),value=launchSettings.get(id);
-    if(value&&[...control.options].some(option=>option.value===value))control.value=value;
+    if(value&&[...control?.options??[]].some(option=>option.value===value))control.value=value;
 }
 if(launchSettings.has('tod')){
     const hours=Number(launchSettings.get('tod'));
@@ -1665,7 +1665,7 @@ async function buildSkybox() {
 let snowLaidOn = null, snowDepthBefore = 0;
 const SNOW_TRACK = [[4.2, 124], [3.4, 104], [1.6, 88], [0.4, 72], [0, 51]];
 function layChosenSnow() {
-    const snow = globalThis._weather?.system?.snow, choice = document.getElementById('snow-lies')?.value ?? 'melts';
+    const snow = globalThis._weather?.system?.snow, choice = document.getElementById('snow-lies')?.value ?? launchSettings.get('snow-lies') ?? 'melts';
     if (!snow) return;
     snow.thaw = choice === 'melts' ? 1 : 0;
     const depth = Number(choice);
