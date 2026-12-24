@@ -568,10 +568,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         const ringSlopeAt = (pIn) => RING_R
             ? ringDeckY(pIn.z.add(60)).sub(ringDeckY(pIn.z.sub(60))).div(120)
             : float(0);
+        // (sqrt(R^2 + 2Rh) - R as a series, h = y + |p|^2 / 2R: good to a centimetre up to
+        // ten kilometres. Every look at a cloud asks for this.)
         const atmoHeight = (pIn) => {
-            const base = pIn.y.mul(pIn.y.add(2 * R_EARTH)).add(pIn.x.mul(pIn.x)).add(pIn.z.mul(pIn.z))
-                .div(length(vec3(pIn.x, pIn.y.add(R_EARTH), pIn.z)).add(R_EARTH));
-            if (!RING_R) return base;
+            if (!RING_R) { const h = pIn.y.add(dot(pIn, pIn).mul(0.5 / R_EARTH)); return h.sub(h.mul(h).mul(0.5 / R_EARTH)); }
             const bigY = ringDeckY(pIn.z);
             // DRAPE the layer on the slope: layer height is measured NORMAL
             // to the envelope, not vertically — with vertical h, every
@@ -916,11 +916,14 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                         // The wind carries falling rain along: the column leans. All its
                         // shapes are broader than a step, or the steps would show.
                         const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
-                        const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
-                        const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
-                        // the broad regions of the map: its small cells would show the steps
-                        const cover = clamp(weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).b.sub(u.largeT).mul(u.largeA), 0, 2);
-                        const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
+                        const everywhere = float(0).toVar();
+                        If(u.cellK.lessThan(1), () => {         // (separate cumulus have showers only)
+                            const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
+                            const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
+                            // the broad regions of the map: its small cells would show the steps
+                            const cover = clamp(weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).b.sub(u.largeT).mul(u.largeA), 0, 2);
+                            everywhere.assign(mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4));
+                        });
                         precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
                         precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
                     });

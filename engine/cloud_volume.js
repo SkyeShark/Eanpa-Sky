@@ -181,7 +181,8 @@ export function makeCloudVolume(T, {
             // slowly swell and settle, each region at its own time (ten minutes).
             const swell = sin(u.time.mul(0.011).add(p.x.mul(0.0023)).add(p.z.mul(0.0017))).mul(12);
             shrink.assign(smoothstep(0, 0.8, region).oneMinus().mul(280).add(dying.mul(420)).sub(swell));
-            s.assign(mix(s, heap(uv, up, shrink), u.cellK));
+            // (in front of a storm they are shrunk away for kilometres: nothing to look up there)
+            If(shrink.lessThan(580).or(u.cellK.lessThan(1)), () => { s.assign(mix(s, heap(uv, up, shrink), u.cellK)); }).Else(() => { s.assign(-1e4); });
         });
         s.assign(min(s, up.mul(1.5)));
         If(stormy(), () => {
@@ -508,6 +509,7 @@ export function makeCloudVolume(T, {
                 // A stride went over the surface. Close in on it from both sides until it
                 // is known to a pixel, then start again just behind it: every ray looks at
                 // the same depths below the surface, so neighbours never disagree.
+                // (A few hundredths of the soft edge are near enough: there is hardly any cloud in them.)
                 const seek = sBefore.lessThanEqual(0).and(tries.lessThan(50)).and(tube.add(debris).lessThan(1e-6));
                 If(seek.and(leap.greaterThan(free.add(s.div(steep)).add(fine))), () => {
                     // something may stand in between: from the last sample again, no further than is safe
@@ -516,7 +518,7 @@ export function makeCloudVolume(T, {
                 }).ElseIf(seek, () => {
                     leap.assign(0);
                     const entry = mix(before, t, clamp(sBefore.negate().div(s.sub(sBefore).max(1e-5)), 0, 1)).toVar();
-                    If(t.sub(before).greaterThan(fine.mul(0.5)).and(tries.lessThan(6)), () => {
+                    If(t.sub(before).greaterThan(fine.mul(0.5)).and(tries.lessThan(6)).and(s.greaterThan(u.edge.mul(0.04 * unit))), () => {
                         beyond.assign(t);
                         sBeyond.assign(s);
                         tries.addAssign(1);
@@ -594,7 +596,7 @@ export function makeCloudVolume(T, {
                     // grazes it. Cumulus have fringes everywhere: there it must be half of that.
                     const least = clamp(px.mul(u.cellK.mul(-2).add(4)), 4 * unit, 120).toVar();
                     // hurry only when the steps run out: hurrying earlier jumps over thin edges
-                    hurry.assign(t1.sub(t).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken)));
+                    If(taken.greaterThan(steps * 0.45), () => { hurry.assign(t1.sub(t).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken))); });
                     leap.assign(far.greaterThan(max(hurry, least)).select(min(far, limit), float(0)));
                     free.assign(max(go, 0));
                     next.assign(t.add(min(max(max(far, hurry), least), limit)));
@@ -608,7 +610,7 @@ export function makeCloudVolume(T, {
                     // the line between its two ends, and the ray goes on just behind it.
                     If(beyond.greaterThan(t), () => {
                         leap.assign(0);
-                        If(beyond.sub(t).greaterThan(fine.mul(0.5)), () => { next.assign(min(next, mix(t, beyond, 0.5))); }).Else(() => {
+                        If(beyond.sub(t).greaterThan(fine.mul(0.5)).and(s.lessThan(u.edge.mul(-0.04 * unit))), () => { next.assign(min(next, mix(t, beyond, 0.5))); }).Else(() => {
                             before.assign(mix(t, beyond, sBefore.negate().div(sBeyond.sub(sBefore).max(1e-5))));
                             next.assign(before.add(fine.mul(0.6)));
                             beyond.assign(-1);
