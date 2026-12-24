@@ -186,7 +186,7 @@ export function makeCloudVolume(T, {
         const sag = macro.g.sub(0.5).mul(u.rollK.mul(-0.25).add(1)).sub(rolls.mul(0.9)).mul(u.relief).mul(unit).toVar();
         const dying = float(0).toVar(), hang = u.scudK.toVar(), ahead = float(1e6).toVar(), soft = u.foldK.toVar(), thin = float(0).toVar(), coming = float(0).toVar(), gloom = float(0).toVar(), open = float(0).toVar(), layered = float(0).toVar(), shaded = vec2(0).toVar();
         // metres inside the rim of a tornado's storm and outside its clear slot, and how flat its base is
-        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar();
+        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar(), veil = float(0).toVar();
         If(stormy(), () => {
             ahead.assign(lineAhead(pIn));
             // air sinks in front of a storm: the small clouds there die out
@@ -223,12 +223,14 @@ export function makeCloudVolume(T, {
             // Beside it the clear slot: dry air has come down there and cut a lane through the base, out to the rim.
             const lane = clamp(dot(to, f.slot), 1000, 9000).toVar(), dry = length(to.sub(f.slot.mul(lane))).add(rough.mul(0.8)).sub(lane.mul(0.10).add(330));
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
+            // (what remains in it is thin torn cloud, pale against the base, with only a few gaps right through)
+            veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).max(0).mul(here).mul(unit));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
             open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15))).mul(own));
             gloom.assign(own.mul(0.85));
             // (its rim too lies in the shade of a storm that stands far higher than what is drawn of it)
-            bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(here).mul(unit));
+            bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(smoothstep(-300 * unit, 900 * unit, slot).mul(0.55).add(0.45)).mul(here).mul(unit));
             soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
         });
         const up = max(h.sub(sag).mul(level), lowest).toVar();
@@ -240,7 +242,7 @@ export function makeCloudVolume(T, {
         // (a roll is some hundred metres thicker than the seam beside it, however deep the deck:
         // a seam cut right through a deep one would be a shaft of light)
         const carved = rolls.add(u.rollK.mul(-0.28)).mul(shallow);
-        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), slot.mul(sides()).mul(0.9)).toVar(), inside = min(depth, rim.mul(2)).toVar();
+        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), max(slot.mul(sides()).mul(0.9), veil)).toVar(), inside = min(depth, rim.mul(2)).toVar();
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)
         const over = inside.sub(max(up, 0)).toVar(), s = min(depth.sub(max(up, 0)).div(sides()), rim.mul(2).sub(max(up, 0)).mul(0.447)).toVar(), deep = max(inside, 0).toVar(), above = max(over, 0).toVar();

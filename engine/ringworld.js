@@ -1373,7 +1373,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     // uniform is missing.
                     const hz = sk?.uniforms?.horizon?.value;
                     if (hz) sysArcLight.hazeCol.value.setRGB(hz.x ?? hz.r, hz.y ?? hz.g, hz.z ?? hz.b)
-                        .multiplyScalar(sk.uniforms.solarSkyVisibility?.value??1);
+                        // (under a closed deck the air has less light than its horizon: `under` of the weather)
+                        .multiplyScalar((sk.uniforms.solarSkyVisibility?.value ?? 1) * (sk.uniforms.underK?.value ?? 1));
                     else if (pal?.hor) sysArcLight.hazeCol.value.setRGB(pal.hor[0], pal.hor[1], pal.hor[2]);
                     // NIGHT HAZE FLOOR. Every haze surface here is drawn IN this
                     // colour — the foot veil that dissolves the seam where the

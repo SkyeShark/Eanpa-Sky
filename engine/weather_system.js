@@ -496,9 +496,9 @@ import { makeSnow } from './snow.js';
             const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
             // A drop bends the light of half the sky toward the viewer: as bright as the sky,
             // so it shows against land and hardly ever against cloud. Flakes too: pale before
-            // a dark wood, next to nothing before the sky.
+            // a dark wood, next to nothing before the sky, and as bright as the snow that lies below.
             const against = smoothstep(-0.06, 0.14, viewDir.y);
-            const contrast = mix(mix(float(1.20), float(1.06), against), mix(float(1.20), float(1.0), against).mul(h8.mul(0.13).add(0.96)), flaky);
+            const contrast = mix(mix(float(1.20), float(1.06), against), mix(u.snowCover.mul(0.80).add(1.20), float(1.0), against).mul(h8.mul(0.13).add(0.96)), flaky);
             const inAir = sky ? airAround.light(viewDir) : vec3(u.rainLight);
             // sand brings its own colour and light from update()
             const water3 = mix(inAir, vec3(u.rainLight), u.sandK).mul(u.rainColor).mul(glint);

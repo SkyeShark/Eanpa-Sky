@@ -865,9 +865,10 @@ function weatherMapValues() {
                 // They stand side by side around the viewer, 512 fine and 256 broad ones, so the
                 // circle closes, and lean with the wind. (Metres of drift divided by a distance
                 // that differs from pixel to pixel would hatch the veil after an hour.)
-                const turn = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
+                const lean = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
+                const turn = lean.add(noise2(vec2(lean.mul(256).add(3.1), high.div(330).add(u.time.mul(0.05)))).sub(0.5).mul(0.003));      // (no strand is straight)
                 const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(u.rollK.mul(0.20).add(0.30)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                const more = strands.mul(u.rollK.mul(0.22).add(0.12)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
