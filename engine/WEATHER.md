@@ -179,7 +179,7 @@ A cloud preset or a weather's `over` may set:
 | `scudK` | 1 = the underside hangs in shreds; from 0.55 on hardly any stretch of it is even |
 | `rollK` | 1 = a deck breaks into long rolls and round cells, thin and bright along the seams between them (`deck_pattern.js`) |
 | `finalMul` | density. 0.24 is a real fair-weather cumulus |
-| `wisp…` | the high sheet above |
+| `wispOn`, `wispStrength`, `wispOpacity` | ice trails high above (the clouds `cirrus`): 0 without them, and how much light they stop |
 
 ### Weather settings
 

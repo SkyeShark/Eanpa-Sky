@@ -198,22 +198,18 @@ function weatherMapValues() {
     //          scudK             1 = the base hangs in shreds
     //          rollK             1 = a deck breaks into rolls and cells with thin seams
     // Density: finalMul          0.24 is a fair-weather cumulus
-    // The high sheet belongs to the preset too: wispOpacity turns its coverage
-    // into alpha, wispFilament 1 selects ice trails.
+    // Ice trails high above: wispOn (0 without them), wispStrength and wispOpacity how much light they stop
     const PRESETS = {
         cumulus: { largeT: 0.45, largeA: 3.0, weatherT: 0.30, finalMul: 0.24, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 1.0,
-            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1.25, edge: 14, foldK: 0, scudK: 0, relief: 30,
-            wispOn: 0.28, wispScale: 0.00125, wispThreshold: 0.48, wispStrength: 0.70, wispOpacity: 1.45, wispFloor: 0.0, wispStretch: [0.75, 0.35, 1.65], wispFilament: 0.18, wispTint: [1.0, 0.98, 0.94] },
+            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1.25, edge: 14, foldK: 0, scudK: 0, relief: 30 },
         stratus: { largeT: 0.12, largeA: 2.0, weatherT: 0.08, finalMul: 0.16, wScale: 0.55, dScale: 0.7, start: 750, height: 260, stretch: [1, 0.7, 1], lightK: 0.7,
-            cellK: 0, cellScale: 1, lumpK: 1, fineK: 1, edge: 34, foldK: 0.75, scudK: 0.35, rollK: 0.8, relief: 150,
-            wispOn: 0.72, wispScale: 0.00082, wispThreshold: 0.36, wispStrength: 0.82, wispOpacity: 1.05, wispFloor: 0.0, wispStretch: [0.90, 0.28, 1.15], wispFilament: 0.04, wispTint: [0.72, 0.79, 0.88] },
+            cellK: 0, cellScale: 1, lumpK: 1, fineK: 1, edge: 34, foldK: 0.75, scudK: 0.35, rollK: 0.8, relief: 150 },
         // Cirrus is a sparse ice veil led by the filament layer.
         cirrus:  { largeT: 0.48, largeA: 2.0, weatherT: 0.34, finalMul: 0.0, wScale: 1.2, dScale: 1.0, start: 3400, height: 230, stretch: [0.55, 1.1, 1.8], lightK: 0.16,
             cellK: 1, cellScale: 1, lumpK: 1, fineK: 1, edge: 28, foldK: 0, scudK: 0, relief: 30,
-            wispOn: 1.0, wispScale: 0.00030, wispThreshold: 0.43, wispStrength: 1.08, wispOpacity: 1.00, wispFloor: 0.0, wispStretch: [0.052, 0.14, 2.05], wispFilament: 1.0, wispTint: [0.98, 0.99, 1.0] },
+            wispOn: 1.0, wispStrength: 1.08 },
         clear:   { largeT: 0.95, largeA: 1.0, weatherT: 0.95, finalMul: 0.00, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 0.0,
-            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1, edge: 28, foldK: 0, scudK: 0, relief: 30,
-            wispOn: 0.0, wispScale: 0.001, wispThreshold: 1.0, wispStrength: 0.0, wispOpacity: 0.0, wispFloor: 0.0, wispStretch: [1, 1, 1], wispFilament: 0.0, wispTint: [1, 1, 1] },
+            cellK: 1, cellScale: 1, lumpK: 1, fineK: 1, edge: 28, foldK: 0, scudK: 0, relief: 30 },
     };
 
     globalThis.makeSkySystem = async function makeSkySystem({ scene, textures = {}, opts = {} } = {}) {
@@ -287,25 +283,16 @@ function weatherMapValues() {
             // star whose cloud radiance would otherwise tone-map to white —
             // sets this instead and weather can never clobber it.
             cloudRadianceScale: uniform(1),
-            wispColor: uniform(V(0.8, 0.8, 0.8)),
-            wispTint: uniform(V(1, 1, 1)),
-            wispStretch: uniform(V(1, 1, 1)),
-            wispOn: uniform(0.28),
-            wispScale: uniform(0.00125),
-            wispThreshold: uniform(0.48),
-            wispStrength: uniform(0.7),
-            wispOpacity: uniform(1.45),
-            // Dense weather fronts can require a continuous high-cloud canopy
-            // between volumetric masses. Zero for ordinary cloud presets;
-            // weather transitions author and interpolate it explicitly.
-            wispFloor: uniform(0),
-            wispFilament: uniform(0.18),
+            wispOn: uniform(0),
+            wispStrength: uniform(1),
+            wispOpacity: uniform(1),
+            wispFilament: uniform(1),
             clearWay: uniform(0),      // 1 while a picture of the clear way is handed in
             iceInDome: uniform(1),     // 0 when the host lays the ice sheet behind the clouds itself
             // Dark Thunderstorm renders only the lowest part of its semantic
             // ~19.3 km cumulonimbus system: a bounded 1.1-1.45 km core/scud
             // volume. Settled storms keep the ordinary volumetric march as a
-            // foreground underlayer (upper wisps stay off), while Beer
+            // foreground underlayer, while Beer
             // extinction supplies the sealed backing behind it.
             stormCanopy: uniform(0),
             celestialVisibility: uniform(1),
@@ -554,9 +541,6 @@ function weatherMapValues() {
         // Even the tapered end remains much wider than the physical band.
         const uLocalHalf = uniform(opts.ringLocalHalf ?? 4000);
         const uBandHalf = uniform(opts.ringBandHalf ?? 483), uSlabLo = uniform(RING_SLAB_LO), uSlabHi = uniform(RING_SLAB_HI);
-        const uWispCurveHalf = uniform(
-            opts.ringWispCurveHalf ?? (opts.ringLocalHalf ?? 4000) * 0.5,
-        );
         // PROPORTIONAL soft shoulder: a hard cut folds perspective into the
         // wedge artifact. Width-only masks are valid at ANY distance (the
         // ring curves in Y-Z, so x is the width axis globally).
@@ -1152,11 +1136,10 @@ function weatherMapValues() {
         // lighting, and the 2D/high-cloud morphology all move continuously.
         const CLOUD_SCALAR_KEYS = [
             'largeT', 'largeA', 'weatherT', 'finalMul', 'wScale', 'dScale',
-            'cloudStart', 'cloudHeight', 'lightK', 'wispOn', 'wispScale',
-            'wispThreshold', 'wispStrength', 'wispOpacity', 'wispFloor', 'wispFilament',
+            'cloudStart', 'cloudHeight', 'lightK', 'wispOn', 'wispStrength', 'wispOpacity', 'wispFilament',
             'stormCanopy', 'cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'rollK', 'relief',
         ];
-        const CLOUD_VECTOR_KEYS = ['stretch', 'wispStretch', 'wispTint'];
+        const CLOUD_VECTOR_KEYS = ['stretch'];
         const cloudTransitionInfo = {
             active: false,
             from: 'cumulus',
@@ -1177,23 +1160,6 @@ function weatherMapValues() {
             CLOUD_VECTOR_KEYS.forEach((key, i) => {
                 u[key].value.lerpVectors(from.vectors[i], to.vectors[i], k);
             });
-        };
-        const updateWispColor = () => {
-            const pal = state.palette;
-            // Thick high-sheet multiple scattering converges on the
-            // ILLUMINANT's colour, not on white. Hard-coding white was
-            // invisible under a near-white sun but forced an almost-white
-            // canopy under a tinted star (a red giant's ice sheet rendered
-            // as a white flood over the whole sky). Desaturate toward the
-            // star's own chromaticity instead — identical for a white sun.
-            const _pk = Math.max(pal.sun[0], pal.sun[1], pal.sun[2], 1e-4);
-            const _neutral = V(pal.sun[0] / _pk, pal.sun[1] / _pk, pal.sun[2] / _pk);
-            u.wispColor.value.set(...pal.sun).lerp(_neutral, 0.62)
-                .multiplyScalar(0.22 + pal.int * 0.34);
-            // A low sun lights the sheet at its own height, and the whole sky does.
-            const { air, high } = state, tint = opts.paletteTint?.sun ?? [1, 1, 1];
-            if (high < 1) u.wispColor.value.lerp(V(...air.middle.map((v, i) => (v * 0.075 * tint[i] + air.dome[i] * 0.42 + 0.004) * SKY_COLOR.cloud[i])), 1 - high);
-            u.wispColor.value.multiply(u.wispTint.value);
         };
         // Material wrappers live on persistent local-scene materials while a
         // sky instance is replaceable. Track exact roots so repeated calls do
@@ -1396,7 +1362,6 @@ function weatherMapValues() {
                 // bright enough to scatter rather than read as charcoal.
                 // Preset tint differentiates cool stratus from warm cumulus
                 // and clean white cirrus.
-                updateWispColor();
             },
             setMoonDirection(direction) {
                 sys.moonDir.copy(direction).normalize();
@@ -1509,21 +1474,15 @@ function weatherMapValues() {
                     u[key].value = p[key] ?? PRESETS.cumulus[key] ?? 0;
                 }
                 u.lightK.value = p.lightK;
-                u.wispOn.value = p.wispOn;
-                u.wispScale.value = p.wispScale;
-                u.wispThreshold.value = p.wispThreshold;
-                u.wispStrength.value = p.wispStrength;
-                u.wispOpacity.value = p.wispOpacity;
-                u.wispFloor.value = p.wispFloor ?? 0;
-                u.wispFilament.value = p.wispFilament;
+                u.wispOn.value = p.wispOn ?? 0;
+                u.wispStrength.value = p.wispStrength ?? 1;
+                u.wispOpacity.value = p.wispOpacity ?? 1;
+                u.wispFilament.value = p.wispFilament ?? 1;
                 u.stormCanopy.value = p.stormCanopy ?? 0;
-                u.wispStretch.value.set(...p.wispStretch);
-                u.wispTint.value.set(...p.wispTint);
                 // Skip the expensive transparent dome when the semantic
-                // preset contributes neither volume nor high wisps. Weather
+                // preset contributes neither volume nor ice trails. Weather
                 // transitions call setClouds again and restore visibility.
-                cloudDome.visible = p.finalMul > 0 || p.wispOn > 0 || (p.stormCanopy ?? 0) > 0;
-                updateWispColor();
+                cloudDome.visible = p.finalMul > 0 || (p.wispOn ?? 0) > 0 || (p.stormCanopy ?? 0) > 0;
                 return resolvedName;
             },
             transitionClouds(name, duration = 45, over = {}) {
@@ -1539,7 +1498,6 @@ function weatherMapValues() {
                 const to = captureCloudState();
                 const toVisible = cloudDome.visible;
                 applyCloudState(from, from, 0);
-                updateWispColor();
 
                 const transitionHasClouds = fromVisible || toVisible;
                 cloudDome.visible = transitionHasClouds;
@@ -2075,7 +2033,7 @@ function weatherMapValues() {
                 // Cloud presets are uniform state, never shader variants. A
                 // clear -> cloudy switch previously discarded this very large
                 // graph and synchronously compiled it again during play.
-                // cloudBody already skips its volume/wisps at zero density.
+                // cloudBody already skips its volume at zero density.
                 const cloudsOn = bopts.includeClouds !== false;
                 const bakeKey = `${W}x${H}|c${cloudsOn ? 1 : 0}|cached${!!sys.cachedCloudDisplay}`;
                 let bake = sys._envBake;
@@ -2207,7 +2165,6 @@ function weatherMapValues() {
                     // Tint is a preset vector, while radiance also depends on
                     // the current TOD palette. Recompute instead of lerping a
                     // stale RGB captured before a time-of-day change.
-                    updateWispColor();
                     cloudTransitionInfo.elapsedSeconds = Math.max(0, finiteT - transition.t0);
                     cloudTransitionInfo.rawProgress = raw;
                     cloudTransitionInfo.easedProgress = eased;

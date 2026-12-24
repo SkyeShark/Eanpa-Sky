@@ -25,7 +25,7 @@ for (const [name, opts] of [['Earth', {}], ['ring', {ringCurve: 5000, noonAzimut
         const now = () => {
             sky.applyToLights({sun, hemi, fog});
             const key = u.cloudLightColor.value.toArray(), way = u.cloudLightDir.value.toArray(), way2 = sun.position.clone().normalize().toArray();
-            return {zenith: u.zenith.value.toArray(), horizon: u.horizon.value.toArray(), dome: u.cloudAmbSky.value.toArray(), land: u.cloudAmbGround.value.toArray(), ice: u.iceLightColor.value.toArray(), sheet: u.wispColor.value.toArray(),
+            return {zenith: u.zenith.value.toArray(), horizon: u.horizon.value.toArray(), dome: u.cloudAmbSky.value.toArray(), land: u.cloudAmbGround.value.toArray(), ice: u.iceLightColor.value.toArray(),
                 // a light and where it comes from belong together: a dark lamp may be carried anywhere
                 clouds: key.flatMap((v) => way.map((w) => v * w)), key: sun.color.toArray().flatMap((v) => way2.map((w) => v * w * sun.intensity)),
                 hemi: hemi.color.toArray().map((v) => v * hemi.intensity), fog: fog.color.toArray(), disc: u.sunColor.value.toArray()};
