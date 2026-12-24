@@ -68,6 +68,8 @@ export function makeCloudVolume(T, {
 
     // Cumulus are stored for one size; `tall` and `size` say how much bigger these are.
     const tall = () => thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
+    /** metres the coming storm is smaller all around: it grows out of nothing (its core is 4400 m deep) and leaves the same way */
+    const shrunk = () => u.front.w.oneMinus().mul(4800 * unit);
     /** steepness of a broad deck's sides */
     const sides = () => sqrt(max(thickness.mul(u.largeA).div(DRAWN * unit), 1));
     /** 0..1: how well cumulus grow in a region. On a ring there are fewer, so the ring itself is seen. */
@@ -120,7 +122,7 @@ export function makeCloudVolume(T, {
         const shelfOpen = exp(nose.sub(run).max(0).div(-520)).mul(smoothstep(-220, 160, alt.sub(middle)).mul(0.80).add(0.20));
         const open = mix(exp(max(face, 0).div(-750)).mul(high.mul(-0.35).add(0.9)), shelfOpen, isShelf).toVar();
         return {
-            s: max(main, shelf).sub(u.front.w.oneMinus().mul(3000)).mul(unit), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
+            s: max(main, shelf).mul(unit).sub(shrunk()), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
             // the anvil and the towers beside it take half of the sky from a wall, most of it from its foot and hollows
             above: min(top.sub(alt).max(0), mix(max(face, 0).mul(1.5).add(hollow.mul(1.8)).add(top.sub(alt).max(0).mul(0.16)).add(150), mix(float(5200), float(900), shelfOpen), isShelf)).mul(unit), deep: float(4000 * unit),
             thin: smoothstep(0.55, 1.0, lean).mul(0.85), open, gloom: open.mul(isShelf.oneMinus()).mul(-0.75).add(1),
@@ -175,7 +177,8 @@ export function makeCloudVolume(T, {
         const over = inside.sub(max(up, 0)).toVar(), s = over.div(sides()).toVar(), deep = max(inside, 0).toVar(), above = max(over, 0).toVar();
         const age = float(0.35).toVar(), shrink = float(0).toVar(), torn = float(0).toVar();
         // ---- or separate cumulus
-        If(u.cellK.greaterThan(0.001).and(ahead.greaterThan(1400 * unit)), () => {       // (none are left near a storm's line)
+        // (none are left near a storm's line, once the sinking air there has done its work)
+        If(u.cellK.greaterThan(0.001).and(ahead.greaterThan(1400 * unit).or(u.frontCalm.lessThan(0.98))), () => {
             // Clouds of a thinning field shrink before they vanish, and all of them
             // slowly swell and settle, each region at its own time (ten minutes).
             const swell = sin(u.time.mul(0.011).add(p.x.mul(0.0023)).add(p.z.mul(0.0017))).mul(12);
@@ -185,7 +188,7 @@ export function makeCloudVolume(T, {
         s.assign(min(s, up.mul(1.5)));
         If(stormy(), () => {
             // nothing of the storm reaches further than this ahead of its line
-            s.assign(max(s, float(10500 * unit).sub(ahead).mul(0.8).min(-400 * unit)));
+            s.assign(max(s, float(10500 * unit).sub(ahead).mul(0.8).min(-400 * unit).sub(shrunk())));
             If(ahead.lessThan(11000 * unit), () => {
                 const it = storm(pIn, h, ahead, macro);
                 If(it.s.greaterThan(s), () => {

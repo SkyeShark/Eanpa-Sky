@@ -35,13 +35,20 @@ and the dust wall stand on it. Without it they use y = 0.
 | `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
 | `tornado` | a lowered, turning storm base with a funnel and its debris, brighter cloud behind | 15 km |
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
-| `darkstorm` | a sealed, almost black sky lit by lightning | 1.7 km |
+| `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
 | `blizzard` | driven snow | 75 m |
 | `sandstorm` | arrives as a wall of dust from where the viewer is looking | 95 m |
 
-Rain, snow and lightning belong to places in the world, not to the camera: rain
-falls under dense cells of the weather map, and you can walk out of it.
+Rain, snow and lightning belong to places in the world, not to the camera, and you
+can walk out of a shower. Under separate cumulus it rains exactly where the sky draws
+their showers, under a deck where the weather map is dense.
+
+```js
+sky.weatherAt(x, z);            // cloud over a place: 0 none .. 2 a thick one
+sky.showerAt(x, z, y);          // 0..1: do the showers of the drawn cumulus fall there?
+sky.sunCoverageDim(x, z);       // sunlight that comes through, 1 = all of it
+```
 
 `cirrus` as a cloud type shows a 22° halo around the sun, with sun dogs beside a
 low one.
@@ -61,6 +68,10 @@ weather.stormFront.distance = 6000;      // put it somewhere yourself
 weather.stormFront.pace = 2;             // twice as fast
 ```
 
+Another weather calls it off: the storm fades once the new clouds have grown, about 20
+seconds after half of the change, also when the change itself is shorter. Its rain, light
+and wind lie over the weather below them, so `stormfront` can be chosen again at any time.
+
 ### Tornado
 
 `setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. The storm's
@@ -73,6 +84,9 @@ weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240 });
 weather.tornado.position;    // { x, z, radius, strength } or null
 weather.tornado.dismiss();
 ```
+
+One that you place with `spawn` lives its life in any weather. It hangs from the low
+clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, under `clear` nothing shows.
 
 It is a picture and a position: it does not move your objects. `position` is
 there for a game to act on.

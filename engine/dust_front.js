@@ -62,7 +62,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 34 })
             const cover = through.oneMinus().mul(smoothstep(-20, 60, ahead)).toVar();
             const air = exp(t.div(su.hazeDist).pow(1.5).negate());
             const lit = radiance.mul(smoothstep(-20, 60, ahead));
-            out.assign(vec4(mix(su.horizon.mul(cover), lit, air), cover));
+            out.assign(vec4(mix(su.horizon.mul(cover), lit, air).mul(su.solarSkyVisibility), cover));
         });
         return out;
     });

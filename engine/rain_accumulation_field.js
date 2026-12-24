@@ -70,6 +70,13 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
                 value.assign(advance(state,elapsedBlend).mul(T.smoothstep(.4,.5,edge).oneMinus()));
             });return value;
         })();},
+        // 0..1: does rain reach the ground here? As of the last update, and with no
+        // texture that a wet material has not bound already.
+        supply(world){return T.Fn(()=>{
+            const value=T.float(0).toVar(),uv=uvAt(world,center);
+            T.If(ready.greaterThan(0).and(inside(uv)),()=>{value.assign(filtered(published,uv).b.div(wetTarget.max(.001)).clamp());});
+            return value;
+        })();},
         async prepare(renderer,camera,time,{force=false,active=true}={}){
             if(disposed||!camera)return false;
             setElapsed(time);

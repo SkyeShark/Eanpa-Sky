@@ -378,13 +378,16 @@ import { makeDustFront } from './dust_front.js';
             refreshHz: opts.surfaceRefreshHz ?? 8,
             getMaterialRoots: (material) => wrappedRoots.get(material)?.before ?? material,
         });
-        const rainCellAt=Fn(([world])=>{
-            if(!sky)return float(1);
+        const rainWhere=(world,shower)=>{
             const source=world.xz.sub(u.windVec.xz.mul(max(sky.uniforms.cloudStart.sub(world.y),0)
                 .div(max(u.fallSpeed.mul(u.fallMul),1))));
-            return mix(smoothstep(u.cellLo,u.cellHi,sky.tslCoverage(source)),float(1),
+            // Cumulus rain where the sky draws their showers. (Below zero cellLo means
+            // everywhere: blown sand and a storm line's rain ask no cloud.)
+            const separate=sky.uniforms.cellK.mul(clamp(u.cellLo.mul(2),0,1));
+            return mix(mix(smoothstep(u.cellLo,u.cellHi,sky.tslCoverage(source)),shower,separate),float(1),
                 clamp(sky.uniforms.stormCanopy,0,1));
-        });
+        };
+        const rainCellAt=Fn(([world])=>sky?rainWhere(world,sky.tslShower(world)):float(1));
         const listener=makeWeatherListener(T3,{surfaceField,cellAt:rainCellAt,rain:u.rainK});
         const accumulation=makeRainAccumulationField(T3,{cellAt:rainCellAt,rain:u.rainK,wetTarget:u.wetTarget,
             radius:opts.moistureRadius??1024,resolution:opts.moistureResolution??((opts.surfaceResolution??768)<=512?128:256)});
@@ -589,10 +592,7 @@ import { makeDustFront } from './dust_front.js';
             const beadPosition=beadCenter.add(streakRight.mul(positionLocal.x.mul(beadSize)))
                 .add(streakUp.mul(positionLocal.y.mul(streakLength)));
             splashMat.positionNode=part.greaterThan(.5).select(beadPosition,contactPosition);
-            const ordinaryCellGateS = sky
-                ? smoothstep(u.cellLo, u.cellHi, sky.tslCoverage(hit.xz.sub(u.windVec.xz
-                    .mul(max(sky.uniforms.cloudStart.sub(hit.y),0).div(u.fallSpeed.mul(u.fallMul))))))
-                : float(1);
+            const ordinaryCellGateS = rainCellAt(hit.xyz);
             const stormSplashCover = sky
                 ? clamp(sky.uniforms.stormCanopy, 0, 1)
                 : float(0);
@@ -1447,7 +1447,7 @@ import { makeDustFront } from './dust_front.js';
                     }
                     // Existing puddles can remain after a cloud passes, but new
                     // impacts stop with its rain supply, just like airborne drops.
-                    result.mulAssign(rainCellAt(positionWorld));
+                    if (sky) result.mulAssign(rainWhere(positionWorld, accumulation.supply(positionWorld)));
                 });
                 return result;
             })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, pDist)));
@@ -1677,7 +1677,7 @@ import { makeDustFront } from './dust_front.js';
             }
             return out;
         };
-        const mist = sharedGroundMist(T3);
+        const mist = sky?.mist ?? sharedGroundMist(T3);
         const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
@@ -1693,7 +1693,44 @@ import { makeDustFront } from './dust_front.js';
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
         if (dustFront) scene.add(dustFront.mesh);
         const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0);
-        let lastCamera = null;
+        let lastCamera = null, cut = false;      // cut: set at once, not blended
+        // A storm line lays its numbers over those of the weather below it. These are kept and
+        // put back before anything else changes them, so the storm leaves without a trace.
+        // `hold`: how far it does so. It grows during a change to the storm front; a change to
+        // another weather starts from the numbers as they are and needs no layer any more.
+        const laid = [u.rainK, u.wetTarget, u.streakLen, u.fallMul, u.denseA, u.cellLo, u.cellHi, u.snowK, u.sandK,
+            ...(sky ? [sky.uniforms.cloudDim, sky.uniforms.celestialVisibility] : [])];
+        const gustWind = V(0, 0, 0);
+        let below = null, hold = 0, coming = null;      // coming: where the storm line is, as of the last update
+        const liftStorm = () => {
+            if (!below) return;
+            laid.forEach((x, i) => { x.value = below.numbers[i]; });
+            u.windVec.value.copy(below.wind);
+            state.def = below.def;
+            below = null;
+        };
+        const layStorm = () => {
+            const storm = WEATHER.storm, def = state.def, k = state.k, s = coming.share * hold;
+            below = { numbers: laid.map((x) => x.value), wind: u.windVec.value.clone(), def };
+            const over = (node, value, share = s) => { node.value += (value - node.value) * share; };
+            state.def = { ..._lerpDef(def, storm, s), front: def.front ?? 0, tornado: def.tornado ?? 0, lightning: Math.max(def.lightning ?? 0, storm.lightning * s),
+                lightningPalette: def.lightningPalette, clouds: def.clouds, over: def.over };
+            over(u.rainK, storm.rain * k, coming.rain * hold);
+            over(u.wetTarget, storm.wet * k, coming.rain * hold);
+            over(u.streakLen, storm.len); over(u.fallMul, storm.fall); over(u.denseA, storm.dense ?? 1);
+            over(u.snowK, 0); over(u.sandK, 0);
+            // everywhere, not only under the cells of the weather below
+            over(u.cellLo, -0.2); over(u.cellHi, 0.1);
+            over(sky.uniforms.cloudDim, Math.max(0.1, 1 - (1 - storm.sunDim) * k));
+            over(sky.uniforms.celestialVisibility, 1 - (1 - storm.celestialVisibility) * k);
+            u.windVec.value.lerp(gustWind.copy(stormFront.way).multiplyScalar(3.2 * storm.windK * 1.7), coming.gust * hold);
+        };
+        // The wall of a sandstorm on its way: metres before the viewer, how much of it stands,
+        // and the air from before it, in which the viewer still is. `ownAir`: how much of the
+        // weather's own mist shows. There is one mist only, so it clears before the dust behind
+        // the wall can be drawn, and comes back once a wall that was called off has sunk.
+        let wall = null, ownAir = 1;
+        const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
             mist, tornado: vortices, stormFront, dustFront, dustDevils,
             uniforms: u, state, rain: rainInst, splashes:splashInst, bolt, WEATHER, diagnostics,
@@ -1722,12 +1759,27 @@ import { makeDustFront } from './dust_front.js';
             // Fully agent-tunable — pass 60-120 for a naturally rolling front;
             // the default is a films-scale slow build, NOT the demo-reel pace.
             transitionTo(name, k = 1, dur = 45) {
+                const next = WEATHER[LEGACY_STATES[name] ?? name] ?? WEATHER.clear;
+                // A storm line goes on laying its numbers over what comes below it; a change
+                // to a weather without one takes them along.
+                const held = next.front ? hold : 0;
+                if (next.front) liftStorm();
+                const standing = wall, air = ownAir;
                 const fromDef = { ...state.def }, fromK = state.k, fromName = state.name;
+                // Dust behind its wall has not changed the viewer's air yet. Once the wall has
+                // passed it has changed all of it, however far the numbers have come.
+                if (standing) Object.assign(fromDef, standing.ahead > 0 ? standing.air : airOf(WEATHER.sandstorm));
                 const cloudDome = sky?.domes?.[1] ?? null;
                 const fromPreset = sky?.state?.preset ?? null;
                 const fromCloudVisible = cloudDome?.visible ?? false;
                 const snap = _capture();
                 sys.setWeather(name, k);            // writes targets + swaps state
+                cut = false;
+                ownAir = standing && standing.ahead <= 0 ? 1 : air;
+                if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
+                    wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, coming: true };
+                    wall.from = wall.ahead;
+                } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
                 const target = _capture();
                 const toDef = { ...state.def }, toName = state.name;
                 const toPreset = sky?.state?.preset ?? toDef.clouds ?? null;
@@ -1742,8 +1794,10 @@ import { makeDustFront } from './dust_front.js';
                 if (cloudDome) cloudDome.visible = transitionHasClouds;
                 if (sky?.state) sky.state.preset = transitionHasClouds ? 'transition' : toPreset;
                 const safeDur = Math.max(0.001, Number.isFinite(dur) ? dur : 45);
-                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, t0: null, dur: safeDur };
+                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, held, t0: null, dur: safeDur };
                 sys._transS = 0;
+                state.def = fromDef; state.k = fromK;      // nothing has changed yet
+                if (held > 0 && coming) layStorm();
                 Object.assign(diagnostics.transition, {
                     active: true,
                     from: fromName,
@@ -1781,6 +1835,9 @@ import { makeDustFront } from './dust_front.js';
                 // frame, making weather changes appear to do nothing until a
                 // full None/rebuild cycle.
                 sys._trans = null;
+                below = null; cut = true; ownAir = 1;
+                const standing = wall;
+                wall = null;
                 diagnostics.transition.active = false;
                 if (!WEATHER[name]) console.warn(`[weather] unknown state "${name}" — falling back to clear (valid: ${Object.keys(WEATHER).join(', ')})`);
                 const resolvedName = WEATHER[name] ? name : 'clear';
@@ -1797,6 +1854,8 @@ import { makeDustFront } from './dust_front.js';
                 state.name = resolvedName; state.k = k; state.def = w;
                 if (sky) {
                     sky.setClouds(w.clouds, w.over);
+                    // the dome of the clouds also draws the mist into the sky, under a clear one too
+                    if (Number.isFinite(w.visibility) && k > 0 && sky.domes?.[1]) sky.domes[1].visible = true;
                     sky.uniforms.cloudDim.value = Math.max(0.1, 1 - (1 - w.sunDim) * k);
                     const authoredCloudRadiance = w.cloudRadiance ?? w.sunDim;
                     sky.uniforms.cloudRadiance.value = Math.max(0.1, 1 - (1 - authoredCloudRadiance) * k);
@@ -1812,10 +1871,12 @@ import { makeDustFront } from './dust_front.js';
                 // A sandstorm comes from where the viewer is looking, a little to
                 // one side, so nobody misses the wall.
                 if (w.sand && lastCamera) {
-                    lastCamera.getWorldDirection(frontWay);
-                    const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
-                    u.windVec.value.set(-Math.cos(from), 0, -Math.sin(from));
-                    sandWay.copy(u.windVec.value);
+                    if (!standing) {
+                        lastCamera.getWorldDirection(frontWay);
+                        const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
+                        sandWay.set(-Math.cos(from), 0, -Math.sin(from));
+                    }
+                    u.windVec.value.copy(sandWay);
                 }
                 u.windVec.value.multiplyScalar(w.windK * 3.2);
                 u.denseA.value = w.dense ?? 1;
@@ -1918,6 +1979,7 @@ import { makeDustFront } from './dust_front.js';
                 // material's pipeline rebuilds in a single frame.
                 drainWetWrap();
                 u.time.value = t;
+                liftStorm();
                 // drive an active weather transition
                 if (sys._trans) {
                     const tr = sys._trans;
@@ -1953,24 +2015,15 @@ import { makeDustFront } from './dust_front.js';
                 lastMotionT = finiteT;
                 // A storm line brings its weather with it: as it passes, the numbers of the
                 // storm take over from those of the air in front of it.
-                const coming = stormFront?.update(motionDt, camera, (state.def.front ?? 0) * state.k, !sys._trans) ?? null;
-                if (coming && !sys._trans) {
-                    const storm = WEATHER.storm, calm = WEATHER.stormfront, s = coming.share, blend = (a, b) => a + (b - a) * s;
-                    state.def = { ..._lerpDef(calm, storm, s), front: 1, lightning: Math.max(calm.lightning, storm.lightning), clouds: calm.clouds, over: calm.over };
-                    u.rainK.value = storm.rain * coming.rain;
-                    u.wetTarget.value = storm.wet * coming.rain;
-                    u.streakLen.value = blend(calm.len, storm.len); u.fallMul.value = blend(calm.fall, storm.fall);
-                    u.denseA.value = blend(1, storm.dense ?? 1);
-                    // everywhere, not only under the cells of the fair weather's map
-                    u.cellLo.value = blend(0.9, -0.2); u.cellHi.value = blend(1.45, 0.1);
-                    sky.uniforms.cloudDim.value = blend(calm.sunDim, storm.sunDim);
-                    sky.uniforms.celestialVisibility.value = blend(1, storm.celestialVisibility);
-                    const blow = 3.2 * (calm.windK * (1 - coming.gust) + storm.windK * 1.7 * coming.gust);
-                    u.windVec.value.copy(stormFront.way).multiplyScalar(blow);
+                const front = state.k > 0 ? state.def.front ?? 0 : 0;
+                coming = stormFront?.update(motionDt, camera, front, cut) ?? null;
+                hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
+                if (hold > 0) layStorm();
+                if (!sys._trans || u.rainK.value > 0.001) {
                     rainInst.visible = u.rainK.value > 0.001;
                     splashInst.visible = rainInst.visible && N_SPLASH > 0;
-                    if (coming.over) sys.transitionTo('storm', 1, 26);
                 }
+                if (coming?.over && front > 0 && !sys._trans) sys.transitionTo('storm', state.k, 26);
                 // A weather front changes the supply of water. Thin wetness
                 // arrives first; puddles fill later and outlast the rain.
                 const wetTau = u.wetTarget.value > u.wetness.value ? 7 : 70;
@@ -2127,12 +2180,15 @@ import { makeDustFront } from './dust_front.js';
                                 }
                             }
                             // while a storm is coming, its lightning strikes inside it
-                            if (stormFront?.active && stormFront.distance > 500) {
-                                const from = stormFront.way, back = stormFront.distance + 300 + jsHash(I * 17 + 5) * 3200, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(14000, 5000 + stormFront.distance);
+                            const unit = sky.cloudUnit ?? 1, land = sky.cloudedLand;
+                            if (stormFront?.active && stormFront.distance > 500 * unit) {
+                                const from = stormFront.way, back = stormFront.distance + (300 + jsHash(I * 17 + 5) * 3200) * unit, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(land ? land.x * 1.8 : 14000, 5000 + stormFront.distance);
                                 sx = camera.position.x - from.x * back - from.z * side;
                                 sz = camera.position.z - from.z * back + from.x * side;
                             }
-                            let bottomY = 2;
+                            // a ring has land and clouds only so far
+                            if (land) { const end = land.z - jsHash(I * 23 + 9) * 700; sx = Math.max(-land.x, Math.min(land.x, sx)); sz = Math.max(-end, Math.min(end, sz)); }
+                            let bottomY = groundAt(sx, sz) + 2;
                             let local = false;
                             let localHitObject = null;
                             let hitKind = 'distant_world_cell';
@@ -2337,18 +2393,29 @@ import { makeDustFront } from './dust_front.js';
                     sky.uniforms.zenith.value.set(...zn);
                     const hz = mixG(pal.hor, horMul);
                     sky.uniforms.horizon.value.set(hz[0] + flashD * 0.55, hz[1] + flashD * 0.60, hz[2] + flashD * 0.78);
-                    // Mist and rain haze scatter the sky they stand under.
-                    const seen = 1 / Math.max(1e-12, k / (w.visibility ?? Infinity));
-                    const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value;
+                    // The wall of a sandstorm: how far it is, and whose air the viewer stands in.
+                    if (wall?.coming && sys._trans) {
+                        wall.ahead = wall.from * (1 - sys._transS / 0.82);
+                        wall.strength = Math.max(wall.strength, Math.min(1, sys._transS * 12));
+                        ownAir = Math.min(ownAir, 1 - wall.strength);
+                    } else if (wall?.coming) { wall = null; ownAir = 1; }       // it has passed: the dust is everywhere
+                    else if (wall) { wall.strength -= motionDt / 6; if (wall.strength <= 0) wall = null; }
+                    if (!wall?.coming && (!wall || ownAir > 0)) ownAir = Math.min(1, ownAir + motionDt / 6);
+                    const dusty = wall !== null && ownAir <= 0, air = dusty ? airOf(WEATHER.sandstorm) : wall?.coming ? wall.air : w;
+                    // Mist and rain haze scatter the sky they stand under, also while a ring hides the sun.
+                    // (squared: thick fog thins out gently at the end, it does not snap open)
+                    const seen = 1 / Math.max(1e-12, k * (dusty ? wall.strength : ownAir * ownAir) / (air.visibility ?? Infinity));
+                    const day = sky.uniforms.solarSkyVisibility?.value ?? 1;
+                    const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value * day;
                     const sx = (state.strike?.x ?? 0) - (camera?.position.x ?? 0), sz = (state.strike?.z ?? 1) - (camera?.position.z ?? 0), away = Math.max(1, Math.hypot(sx, sz));
                     const halo = flash * 0.0055 * Math.sqrt(120 / Math.max(120, away)), heard = Math.exp(-away / 400);
                     mist.set({
                         gloom: coming ? [-stormFront.way.x, -stormFront.way.z, coming.gloom] : [1, 0, 0],
                         shade: w.mistShade ?? 0, shadeLight: 1 + ((w.mistShadeLight ?? 1) - 1) * k,
                         flash: [activeStrikeColor.r * halo, activeStrikeColor.g * halo, activeStrikeColor.b * halo], flashWay: [sx / away, sz / away],
-                        visibility: seen > 1e6 ? Infinity : seen, top: w.mistTop ?? 400,
-                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((w.mistTint?.[i] ?? 1) - 1) * k)),
-                        lift: w.mistLift ?? 0.25, banks: w.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
+                        visibility: seen > 1e6 ? Infinity : seen, top: air.mistTop ?? 400,
+                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((air.mistTint?.[i] ?? 1) - 1) * k) * day),
+                        lift: air.mistLift ?? 0.25, banks: air.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
                         glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
@@ -2359,33 +2426,31 @@ import { makeDustFront } from './dust_front.js';
                     const lum = Math.max(1e-3, drop[0] * 0.2126 + drop[1] * 0.7152 + drop[2] * 0.0722);
                     const bolt3 = [activeStrikeColor.r, activeStrikeColor.g, activeStrikeColor.b];
                     const litRain = drop.map((c, i) => (c / lum) * 0.7 + 0.3 + (bolt3[i] - 1) * Math.min(1, flash * 1.5 * heard));
-                    u.rainLight.value = Math.min(2.4, lum * 1.18 + flash * 1.1 * heard + flashD * 0.6);
+                    u.rainLight.value = Math.min(2.4, lum * day * 1.18 + flash * 1.1 * heard + flashD * 0.6);
                     u.rainColor.value.set(litRain[0] * rc[0], litRain[1] * rc[1], litRain[2] * rc[2]);
                     diagnostics.precipitation.sceneLight = Number(u.rainLight.value);
                     diagnostics.precipitation.sceneColor = [...litRain];
                     // A sandstorm arrives as a wall: while it blows up, the dust is
                     // already thick, but only behind a front that crosses the viewer.
-                    const arriving = sys._trans && (sys._trans.toDef.sand ?? 0) > 0.5 && (sys._trans.fromDef.sand ?? 0) < 0.5
-                        ? sys._transS : null;
-                    if (dustFront && camera && arriving !== null) {
-                        const ahead = 2600 * (1 - arriving / 0.82), way = sandWay;
-                        const target = sys._trans.toDef, foot = Number(opts.strikeHeightAt?.(camera.position.x, camera.position.z) ?? 0) || 0;
-                        mist.set({ visibility: target.visibility, top: target.mistTop, banks: target.mistBanks, lift: target.mistLift,
-                            color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (target.mistTint?.[i] ?? 1)) });
-                        mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - ahead, way.z, 1);
-                        dustFront.uniforms.strength.value = Math.min(1, arriving * 12);
+                    if (dustFront && camera && wall) {
+                        const way = sandWay, foot = groundAt(camera.position.x, camera.position.z);
+                        mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - wall.ahead, way.z, dusty ? 1 : 0);
+                        dustFront.uniforms.strength.value = wall.strength;
                         dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
-                        dustFront.place(camera, way, ahead, foot);
-                        dustFront.mesh.visible = ahead > -20;
-                        // grains reach the viewer with the wall, not before it
-                        u.rainK.value *= Math.max(0, Math.min(1, 1 - ahead / 260));
+                        dustFront.place(camera, way, wall.ahead, foot);
+                        dustFront.mesh.visible = wall.ahead > -20;
+                        // Rain from before leaves with the old air. Grains reach the viewer
+                        // with the wall, not before it.
+                        if (wall.coming) u.rainK.value = sys._trans.snap.s[0] * ownAir + u.rainK.value * Math.max(0, Math.min(1, 1 - wall.ahead / 260));
                     } else if (dustFront) {
                         dustFront.mesh.visible = false;
                         mist.uniforms.front.value.w = 0;
                     }
-                    dustDevils?.update(finiteT, motionDt, camera, u.windVec.value,
+                    dustDevils?.update(motionDt, camera, u.windVec.value,
                         sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1 && !coming);
-                    vortices?.update(finiteT, motionDt, camera, (w.tornado ?? 0) * k, u.windVec.value);
+                    vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut);
+                    cut = false;
+                    sky.fitLayer?.();
                 }
                 diagnostics.precipitation.rainVisible = rainInst.visible;
                 diagnostics.precipitation.intensity = Number(u.rainK.value);
@@ -2426,14 +2491,13 @@ import { makeDustFront } from './dust_front.js';
                 if (sky?.uniforms?.lightningStrike?.value) {
                     sky.uniforms.lightningStrike.value.w = 0;
                 }
-                mist.set({ visibility: Infinity });
+                mist.reset();
                 vortices?.dispose();
                 tornado?.dispose();
                 dustFront?.dispose();
                 stormFront?.dispose();
                 dustDevils?.dispose();
                 devil?.dispose();
-                mist.uniforms.front.value.w = 0;
                 scene.remove(rainInst, splashInst, bolt, boltMesh, ...impactObjects);
                 rainInst.dispose?.();
                 splashInst.dispose?.();

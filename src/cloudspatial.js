@@ -118,10 +118,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         clearTarget.texture.colorSpace = T3.NoColorSpace;
         clearTarget.texture.generateMipmaps = false;
         clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial());
+        // QuadMesh.render would swap the vertex graph, and what was compiled ahead would be built again.
+        clearQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
         clearQuad.name = 'clear_way_to_the_clouds';
         sky.clearWay.use(clearTarget.texture);
     };
-    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); clearQuad.render(renderer); };
+    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); renderer.render(clearQuad, clearQuad.camera); };
 
     const savedClearColor = new T3.Color();
     let backgroundDome = null;
@@ -134,19 +136,21 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     let cachedClouds = null;
     // Performance only: share of the live picture, and how far its pipeline is.
     const live = T3.uniform(0);
-    let livePipeline = null, liveReady = false, lastTime = null, calmSince = null;
+    let livePipeline = null, liveCompiling = false, liveReady = false, lastTime = null, calmSince = null;
     const compileLive = async () => {
-        const state = T3.RendererUtils.saveRendererState(renderer), visible = cloudDome.visible;
+        const state = T3.RendererUtils.saveRendererState(renderer), dome = cloudDome, visible = dome.visible;
+        liveCompiling = true;
         try {
-            cloudDome.visible = true; renderer.setMRT(null);
+            dome.visible = true; renderer.setMRT(null);
             const building = [];
             if (clearQuad) { renderer.setRenderTarget(clearTarget); building.push(renderer.compileAsync(clearQuad, clearQuad.camera)); }
             renderer.setRenderTarget(cloudTarget);
             building.push(renderer.compileAsync(cloudScene, camera));
-            cloudDome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
+            dome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
             await Promise.all(building);
             liveReady = !disposed;
-        } catch (error) { console.error('[clouds] live pass', error); cloudDome.visible = visible; }
+        } catch (error) { if (!disposed) { console.error('[clouds] live pass', error); dome.visible = visible; } }
+        liveCompiling = false;
     };
     /** Decides which picture shows; true while the live one has to be drawn. */
     const chooseLive = () => {
@@ -154,9 +158,9 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         lastTime = time;
         const needed = sky.needsLiveClouds;
         if (needed) { calmSince = null; livePipeline ??= compileLive(); }
-        else if (live.value > 0) calmSince ??= time;
-        // back to the panorama only when one from after the storm is fully up
-        const stats = cachedClouds.stats, fresh = !needed && (stats.publishedTime ?? -1) > (calmSince ?? 0) && stats.blend >= 1;
+        else calmSince = live.value > 0 ? Math.min(calmSince ?? time, time) : null;     // (the clock may jump back)
+        // back to the panorama once every picture that shows there is from after the storm
+        const oldest = cachedClouds.stats.oldestTime, fresh = calmSince !== null && oldest !== null && oldest > calmSince && oldest <= time;
         if (needed && liveReady) live.value = Math.min(1, live.value + dt / 1.5);
         else if (fresh) live.value = Math.max(0, live.value - dt / 1.5);
         return live.value > 0;
@@ -245,7 +249,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         async render() {
             if (disposed || !backgroundDome || !cloudDome) return;
             const drawLive = cachedClouds ? chooseLive() : true;
-            if(cachedClouds && live.value < 1 || cachedClouds && calmSince !== null)await cachedClouds.update();
+            // (also behind the live clouds: reflections are made from the panorama)
+            if(cachedClouds)await cachedClouds.update();
             // Center the shells on the observer. Their content uses either
             // current screen UV or a world ray, independently of shell position.
             backgroundProxy.position.copy(camera.position);
@@ -312,12 +317,22 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 if (cloudDome) attachedScene.add(cloudDome);
                 attachedScene.remove(backgroundProxy, proxy);
             }
-            backgroundTarget.dispose();
-            cloudTarget.dispose();
-            if (clearTarget) { sky.clearWay.use(null); clearTarget.dispose(); clearQuad.material.dispose(); clearTarget = clearQuad = null; }
-            proxyGeometry.dispose();
-            backgroundMaterial.dispose();
-            proxyMaterial.dispose();
+            if (clearTarget) sky.clearWay.use(null);
+            const owner = sky, way = clearTarget, quad = clearQuad;
+            const release = () => {
+                backgroundTarget.dispose();
+                cloudTarget.dispose();
+                way?.dispose();
+                quad?.material.dispose();
+                proxyGeometry.dispose();
+                backgroundMaterial.dispose();
+                proxyMaterial.dispose();
+            };
+            // A live pass that is still compiling takes what it needs into use again, also
+            // after the sky has been thrown away: tidy up behind it.
+            if (liveCompiling) void livePipeline.finally(() => { release(); owner?.releaseDomes?.(); });
+            else release();
+            clearTarget = clearQuad = null;
             backgroundDome = null;
             cloudDome = null;
             sky = null;
