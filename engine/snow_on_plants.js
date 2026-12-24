@@ -301,7 +301,7 @@ function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
     }
     found.sort((a, b) => b.rank - a.rank); found.length = Math.min(found.length, most);
     const each = RIM + SHOULDER + 1, count = found.length * each, rest = new Float32Array(count * 3), way = new Float32Array(count * 3), normal = new Float32Array(count * 3), lie = new Float32Array(count * 4), index = new Uint32Array(found.length * LUMP.length);
-    const n = new T.Vector3(), side = new T.Vector3(), out = new T.Vector3(), p = new T.Vector3(), N = new T.Vector3(), up = new T.Vector3(0, 1, 0);
+    const n = new T.Vector3(), side = new T.Vector3(), out = new T.Vector3(), p = new T.Vector3(), N = new T.Vector3(), core = new T.Vector3(), up = new T.Vector3(0, 1, 0);
     found.forEach((f, e) => {
         // the upper side of the spray; on one that hangs, its outer side
         n.set(f.at.x, 0, f.at.z).normalize().multiplyScalar(0.3); n.y = 1; n.addScaledVector(f.d, -n.dot(f.d)).normalize(); side.crossVectors(f.d, n);
@@ -314,11 +314,13 @@ function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
             p.copy(f.at).addScaledVector(f.d, x * f.l / 2).addScaledVector(side, z * f.w / 2).addScaledVector(n, 0.012 - (ring === 0 ? f.high * 0.42 : 0) - z * z * f.w * 0.16 - Math.max(0, x) * f.l * 0.07);
             out.set(0, 0, 0).addScaledVector(f.d, Math.cos(angle) / f.l).addScaledVector(side, Math.sin(angle) / f.w).normalize();
             N.copy(n); if (ring === 0) N.multiplyScalar(0.3).add(out); else if (ring === 1) N.addScaledVector(out, 0.55); N.normalize();
-            const o = base + k; p.toArray(rest, o * 3); way.set([rise.x * h, rise.y * h, rise.z * h], o * 3); N.toArray(normal, o * 3); lie.set([h, ring === 0 ? 0 : ring === 1 ? 0.75 : 1, f.open, chance], o * 4);
+            // Light snow makes small cushions: they grow in breadth as well as in height.
+            const o = base + k, c = core.copy(f.at).addScaledVector(f.d, x * f.l * 0.3).addScaledVector(side, z * f.w * 0.3).addScaledVector(n, 0.014);
+            c.toArray(rest, o * 3); way.set([p.x + rise.x * h - c.x, p.y + rise.y * h - c.y, p.z + rise.z * h - c.z], o * 3); N.toArray(normal, o * 3); lie.set([h, ring === 0 ? 0 : ring === 1 ? 0.75 : 1, f.open, chance], o * 4);
         }
         for (let k = 0; k < LUMP.length; k++) index[e * LUMP.length + k] = base + LUMP[k];
     });
-    return { rest, way, normal, lie, index };
+    return { rest, way, normal, lie, index, each };
 }
 
 /**
@@ -416,8 +418,8 @@ function normalsOf(rest, way, index) {
     return N;
 }
 
-/** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it. */
-function takeAlong(T, wood, toPlant, rest) {
+/** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it; `each` vertices move as one piece. */
+function takeAlong(T, wood, toPlant, rest, each = 1) {
     const own = Object.entries(wood.geometry.attributes).filter(([name, a]) => !['position', 'normal', 'uv', 'uv1', 'uv2', 'tangent', 'color'].includes(name) && !a.isInstancedBufferAttribute);
     if (!own.length) return {};
     const p = wood.geometry.attributes.position, size = 0.5, cells = new Map(), v = new T.Vector3(), q = new Float32Array(p.count * 3);
@@ -428,7 +430,8 @@ function takeAlong(T, wood, toPlant, rest) {
     }
     const n = rest.length / 3, out = own.map(([name, a]) => [name, a, new Float32Array(n * a.itemSize)]);
     for (let i = 0; i < n; i++) {
-        const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2]; let best = 0, d = Infinity;
+        if (i % each) { for (const [, a, to] of out) to.copyWithin(i * a.itemSize, (i - 1) * a.itemSize, i * a.itemSize); continue; }
+        const o = i + each - 1, x = rest[o * 3], y = rest[o * 3 + 1], z = rest[o * 3 + 2]; let best = 0, d = Infinity;
         for (let reach = 1; reach < 4 && d === Infinity; reach++) for (let a = -reach; a <= reach; a++) for (let b = -reach; b <= reach; b++) for (let c = -reach; c <= reach; c++)
             for (const k of cells.get(key(x + a * size, y + b * size, z + c * size)) ?? []) { const e = (q[k * 3] - x) ** 2 + (q[k * 3 + 1] - y) ** 2 + (q[k * 3 + 2] - z) ** 2; if (e < d) { d = e; best = k; } }
         for (const [, a, to] of out) for (let c = 0; c < a.itemSize; c++) to[i * a.itemSize + c] = a.getComponent(best, c);
@@ -519,7 +522,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                 for (const mesh of sprays) { const more = yield* layLumps(T, mesh, toPlant(mesh), bed, { most: Math.round(2600 / (coarse * coarse) / sprays.length) }); if (more.index.length) bodies.push(more); yield; }
                 for (const body of bodies) {
                     // The needles below cast nearly the same shadow already.
-                    const moved = trunk?.material.positionNode ? takeAlong(T, trunk, toPlant(trunk), body.rest) : {};
+                    const moved = trunk?.material.positionNode ? takeAlong(T, trunk, toPlant(trunk), body.rest, body.each) : {};
                     add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal), 'snow pillows', body === bed);
                     report.pillows += body.index.length / 3; yield;
                 }
