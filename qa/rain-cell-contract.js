@@ -45,6 +45,15 @@
                     pass:finite&&leaks===0&&(name==='dry'?dry>1000:wet>60000&&nonzero>100)});
             }
         }
+        // The drops around the viewer and the shower that is seen from afar are the same rain:
+        // where drops fall, the shower's cloud has to stand. Over 16 km, at the clouds' base.
+        const shower=new T.MeshBasicNodeMaterial(),at=T.vec3(T.uv().x.sub(.5).mul(16000),_sky.uniforms.cloudStart,T.uv().y.sub(.5).mul(16000));
+        shower.fragmentNode=T.Fn(()=>T.vec4(w.rainCellAt(at),_sky.cloudVolume.rainUnder(at.xz,T.float(1)),0,1))();
+        quad.material=shower;r.setRenderTarget(target);await quad.renderAsync(r);
+        const both=await r.readRenderTargetPixelsAsync(target,0,0,256,256);shower.dispose();
+        let drops=0,showers=0,together=0;for(let i=0;i<both.length;i+=4){const d=both[i]>.5,s=both[i+1]>.3;drops+=d;showers+=s;together+=d&&s;}
+        const under=together/Math.max(1,drops),anywhere=showers/65536;
+        results.push({name:'drops fall below the shower that is seen',dropsUnderAShower:under,showersOverTheLand:anywhere,dropsOverTheLand:drops/65536,pass:drops>0&&under>.6});
         return{pass:results.every(x=>x.pass),weather:w.state.name,time,wetness:w.uniforms.wetness.value,
             water:w.uniforms.surfaceWater.value,candidates,results};
     }finally{

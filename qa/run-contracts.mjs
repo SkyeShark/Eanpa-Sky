@@ -7,7 +7,7 @@
 //
 // --demo      also the two that need the whole demo world, which takes minutes to start
 // --out       folder for the answers (.artifacts/contracts)
-// --minutes   stop after this long (6); a check that had no time to run counts as failed
+// --minutes   stop after this long (6, with --demo 20); a check that had no time to run counts as failed
 // --soft      on the processor, for trying one without a graphics card. Slow; with small pictures only
 // --size, --root, --overlay, --profile   as in weather-look-run.mjs
 //
@@ -53,6 +53,8 @@ export const CONTRACTS = [
     { name: 'clear-way', page: LOOK, sky: 'ringworld', proves: 'the same on the ring, whose clouds follow the band' },
     { name: 'cloud-shadow', page: LOOK, sky: 'ringworld', proves: 'the same on the ring' },
     { name: 'legacy-reflection', page: FIXTURE, query: '&legacy_reflections=1', proves: 'the older reflection path still finds its hits' },
+    { name: 'demo-quality', page: DEMO, quality: 'performance', query: '&weather=rain&cloud-type=cumulus', proves: 'the whole demo changes its tier while it runs' },
+    { name: 'fence-normal', page: DEMO, quality: 'balanced', proves: 'the walls keep whole normals from every side' },
 ];
 
 /** a check that runs on several pages carries the name of the sky too */
@@ -61,12 +63,12 @@ const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 && !!args.splice(i, 1); };
 const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.url)))), overlay = option('--overlay', '');
-const soft = flag('--soft'), demo = flag('--demo'), list = flag('--list'), minutes = Number(option('--minutes', '6'));
+const soft = flag('--soft'), demo = flag('--demo'), list = flag('--list'), minutes = Number(option('--minutes', demo ? '20' : '6'));
 const size = option('--size', '960x540').split('x').map(Number), profile = option('--profile', undefined);
 const out = resolve(option('--out', resolve(root, '.artifacts/contracts')));
-const wanted = CONTRACTS.filter((c) => args.length ? args.some((word) => called(c).includes(word)) : demo || c.page !== DEMO);
+const wanted = CONTRACTS.filter((c) => (demo || c.page !== DEMO) && (!args.length || args.some((word) => called(c).includes(word))));
 if (list || !wanted.length) {
-    if (!wanted.length) console.error('No check is called that. There are:');
+    if (!wanted.length && !list) console.error('No check is called that (those of the demo need --demo). There are:');
     for (const c of CONTRACTS) console.log(`${called(c).padEnd(24)} ${c.proves}`);
     process.exit(list ? 0 : 1);
 }
@@ -85,6 +87,10 @@ const PAGES = {
     [LOOK]: { path: (c) => `/qa/weather-look.html?automated=1&${query(c)}`,
         state: '({ ready: globalThis.look?.ready === true, text: globalThis.look?.ready ? "" : (globalThis.look?.errors ?? []).join(" ") || (/error|failed|invalid/i.exec(document.getElementById("status")?.textContent ?? "") ? document.getElementById("status").textContent : "") })',
         before: () => '0', errors: 'look.errors.splice(0)' },
+    [DEMO]: { path: (c) => `/?automated=1&benchmark=1&skybox=${c.sky ?? 'earth'}&tod=10.5&quality=${c.quality}${c.query ?? ''}`,
+        state: `({ ready: document.getElementById('boot')?.style.display === 'none', at: document.getElementById('boot')?.textContent,
+            text: [...document.body.children].filter((e) => e.style?.zIndex === '99').map((e) => e.textContent).join('') })`,
+        before: () => '0', errors: "[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim()).filter(Boolean)" },
 };
 const key = (c) => `${c.page} ${query(c)}`;
 let loaded = null, failed = 0;
@@ -119,7 +125,7 @@ try {
             await open(c);
             const start = Date.now(), page = PAGES[c.page];
             await browser.evaluate(page.before(c));
-            result = await browser.evaluate(await readFile(resolve(overlay || root, `qa/${c.name}-contract.js`), 'utf8'), Math.max(5000, Math.min(left() + 5000, 240000)));
+            result = await browser.evaluate(await readFile(resolve(overlay || root, `qa/${c.name}-contract.js`), 'utf8'), Math.max(5000, Math.min(left() + 5000, c.page === DEMO ? 900000 : 240000)));
             result.seconds = (Date.now() - start) / 1000;
             result.pageErrors = await browser.evaluate(page.errors);
             if (result.pageErrors.length) note = 'errors of the page: ' + result.pageErrors.join(' | ').slice(0, 400);
