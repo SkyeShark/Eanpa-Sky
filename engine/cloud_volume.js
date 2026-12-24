@@ -251,7 +251,8 @@ export function makeCloudVolume(T, {
         // (thin at a rim, and open like a crater over a clear slot, so light falls in)
         // (a roll is some hundred metres thicker than the seam beside it, however deep the deck:
         // a seam cut right through a deep one would be a shaft of light)
-        const carved = rolls.add(u.rollK.mul(-0.28)).mul(shallow);
+        // (a ring's decks are all shallow: its dark storm would not be sealed)
+        const carved = rolls.add(u.rollK.mul(-0.28)).mul(shallow).mul(unit < 1 ? u.stormCanopy.mul(-0.85).add(1) : float(1));
         const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), max(slot.mul(sides()).mul(0.9), veil)).toVar(), inside = min(depth, rim.mul(2)).toVar();
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)

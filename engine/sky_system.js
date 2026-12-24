@@ -1256,7 +1256,10 @@ function weatherMapValues() {
              */
             /** how bright land fades into the distance beside a clear day; the weather sets it every frame */
             farShare: 1,
-            get exposure() { return 1 - 0.3 * ramp(6, 20, state.el) * ramp(0.1, 0.6, u.cloudDim.value) * u.solarSkyVisibility.value; },
+            /** the exposure a photographer would choose for this weather under a high sun: 0.7 on a fair day, more in rain and over snow */
+            lens: 0.7,
+            // (a low sun and a night want 1, whatever the weather)
+            get exposure() { return 1 + (this.lens - 1) * (this.lens < 1 ? ramp(6, 20, state.el) : ramp(-8, 2, state.el)) * u.solarSkyVisibility.value; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
             /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */

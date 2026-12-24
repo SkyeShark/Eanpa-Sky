@@ -75,7 +75,8 @@ low one.
 
 `setWeather('stormfront')` puts a storm on the horizon where the viewer looks, a
 little to one side: a wall of towers that spreads into an anvil, with a flat dark
-base and a shelf cloud at its foot. It comes closer, the shelf passes overhead with
+base and a shelf cloud at its foot. With `transitionTo` it grows there within nine
+seconds, tower by tower. It comes closer, the shelf passes overhead with
 a gust, the rain follows a few hundred metres behind, and after about five minutes
 (three on a ring) the weather is `storm`. With the sun behind the viewer its towers are lit; against
 the sun it is a dark mass with a bright rim.
