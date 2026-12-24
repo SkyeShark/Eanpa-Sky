@@ -1279,19 +1279,21 @@ import { makeSnow } from './snow.js';
         // Hoskins-style hash: fract-product hashes correlate along the
         // lattice at large world coordinates — puddle shapes turned into
         // grid-aligned blocks that read as low-res (same fix as the waves)
-        const hash2 = (p) => {
-            const a = fract(vec3(p.x, p.y, p.x).mul(0.1031));
-            const d = dot(a, vec3(a.y, a.z, a.x).add(33.33));
-            const b = a.add(d);
+        // (Shader functions of their own: every material calls them two dozen times, and written
+        // out each time they made up a third of its text. They may read nothing but their inputs.)
+        const at2 = (name, body) => Fn(body).setLayout({ name, type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
+        const hash2 = at2('weatherHash', ([p]) => {
+            const a = fract(vec3(p.x, p.y, p.x).mul(0.1031)).toVar();
+            const b = a.add(dot(a, vec3(a.y, a.z, a.x).add(33.33))).toVar();
             return fract(b.x.add(b.y).mul(b.z));
-        };
-        const vnoise2 = (p) => {
-            const i = floor(p), f = fract(p);
-            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)); // quintic: C2, no lattice creases
+        });
+        const vnoise2 = at2('weatherNoise', ([p]) => {
+            const i = floor(p).toVar(), f = fract(p).toVar();
+            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar(); // quintic: C2, no lattice creases
             const a = hash2(i), b = hash2(i.add(vec2(1, 0)));
             const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
             return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
-        };
+        });
         /** the same noise with its slope: x and y the slope, z the value */
         const vnoise2Slope = Fn(([p]) => {
             const i = floor(p).toVar(), f = fract(p).toVar();
@@ -1339,6 +1341,8 @@ import { makeSnow } from './snow.js';
             const wetGate = uniform(1).onObjectUpdate(({ object }) =>
                 object.userData.noWet || mat.userData?.noWet ? 0
                     : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
+            // Leaves hold no pools: a material that says so gets a shader without them, half as long.
+            const pools = !mat.userData?.noPuddles;
             const puddleGate = uniform(1).onObjectUpdate(({ object }) =>
                 object.userData.noPuddles || mat.userData?.noPuddles ? 0 : 1);
             // Exposure and pooling use the mesh slope, before its mapped/wet
@@ -1380,6 +1384,7 @@ import { makeSnow } from './snow.js';
                     const grain = mix(float(0.5), vnoise2(at.mul(0.83)), seen(1.2, foot)).mul(0.55)
                         .add(mix(float(0.5), vnoise2(at.mul(6.1)), seen(0.16, foot)).mul(0.45)).mul(0.5).toVar();
                     const damp = smoothstep(grain, grain.add(0.5), moisture.x).mul(incidence().pow(0.75)).toVar();
+                    if (!pools) { masks.assign(vec4(damp.mul(open), 0, clamp(moisture.y.mul(0.45), 0, 1), 0)); return; }
                     // puddle mask: threshold value noise near its MIDDLE, never its
                     // max — near-max iso-contours of value noise are blobs centered
                     // on the lattice points in a grid arrangement (square puddles,
@@ -1423,7 +1428,7 @@ import { makeSnow } from './snow.js';
                 });
                 return wet;
             })();
-            const upMask = max(wetMasks.x, thaw).toVar(), puddle = wetMasks.y.mul(float(1).sub(baseMetal));
+            const upMask = max(wetMasks.x, thaw).toVar(), puddle = pools ? wetMasks.y.mul(float(1).sub(baseMetal)) : float(0);
             // Porous dielectric surfaces darken when filled with water: light that
             // would have left the dry surface is thrown back into it by the film
             // (Angstrom's rule for an index of 1.33). Dark colours lose more than
@@ -1495,7 +1500,7 @@ import { makeSnow } from './snow.js';
             // drops of three sizes, close together, each ring in another place
             // than the last. Fade subpixel ripples before they can shimmer at
             // distance; there the water is rougher instead.
-            const rippleSlope = Fn(([worldXZ]) => {
+            const rippleSlope = !pools ? vec2(0) : Fn(([worldXZ]) => {
                 const result = vec2(0).toVar();
                 T3.If(u.rainK.greaterThan(0.001).and(u.surfaceWater.greaterThan(0.06)), () => {
                     for (const [size, rate, offset] of [[0.62, 1.5, 0], [0.41, 2.1, 0.537], [0.27, 2.9, 0.271]]) {
