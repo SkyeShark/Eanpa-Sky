@@ -25,9 +25,13 @@ addEventListener('unhandledrejection', (e) => fail(e.reason));
 const consoleError = console.error;
 console.error = (...args) => { fail(args.join(' ')); consoleError(...args); };
 
-const search = new URLSearchParams(location.search), lean = search.has('lean'), only = search.get('only');
-const renderer = new T.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', trackTimestamp: true });
+const search = new URLSearchParams(location.search), only = search.get('only');
+const adapter = await navigator.gpu?.requestAdapter(), soft = /swiftshader/i.test(`${adapter?.info?.vendor} ${adapter?.info?.architecture} ${adapter?.info?.description}`);
+const lean = search.has('lean') || soft;       // on the processor: no smoothing of edges, a smaller shadow picture
+const stage = (text) => console.warn(`${((performance.now() - began) / 1000).toFixed(1)} s  ${text}`);
+const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true });
 await renderer.init();
+stage(`renderer ready${soft ? ' (on the processor)' : ''}`);
 renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -126,6 +130,7 @@ const box = (w, h, d) => new T.BoxGeometry(w, h, d);
     const log = new T.CylinderGeometry(0.17, 0.2, 2.6, 20); log.rotateZ(Math.PI / 2); add(log, wood, -5.6, groundHeight(-5.6, 1.4) + 0.14, 1.4, { turn: 0.6, name: 'log' });
 }
 
+stage('scene built');
 // ---- the parts of the snow; whatever is not there yet is a plain stand-in
 const parts = {}, missing = [];
 const take = async (name, file, key, instead) => {
@@ -232,10 +237,11 @@ const look = globalThis.look = {
         return out;
     },
 };
-await look.apply({ snow: 0.18, marks: false });
+stage('parts loaded');
+if (search.has('steps')) { setLight('low'); snow.set(0); await frame(1); stage('first picture without snow'); snow.set(0.18); await frame(1.1); stage('first picture with snow'); }
 status.textContent = '';
 look.ready = true;
-console.warn(`started in ${((performance.now() - began) / 1000).toFixed(1)} s`);
+stage('ready');
 if (!search.has('automated')) {
     const started = performance.now(), t0 = time; let busy = false;
     await look.apply({ light: search.get('light') ?? 'low' });
