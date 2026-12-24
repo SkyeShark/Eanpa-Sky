@@ -54,7 +54,7 @@ export function makeCloudVolume(T, {
     const thin = thickness !== u.cloudHeight;
     const squash = () => thin ? thickness.div(u.cloudHeight) : float(1);
     const density = () => thin ? float(EXTINCTION).div(squash()) : float(EXTINCTION);
-    const stormy = () => u.front.w.greaterThan(0.001), turning = () => f.storm.w.greaterThan(0.001), twisting = () => f.strength.greaterThan(0.001);
+    const stormy = () => u.front.w.greaterThan(0.001), turning = () => max(f.storm.w, f.wall).greaterThan(0.001), twisting = () => f.strength.greaterThan(0.001);
 
     /**
      * The storm line: metres from a point to it, along the way it moves.
@@ -165,7 +165,7 @@ export function makeCloudVolume(T, {
             // and dark and it ends: beyond it the open sky stands bright behind the funnel.
             const to = pIn.xz.sub(funnel.shape.axis(float(1))).div(unit).toVar(), r = length(to).toVar();
             const inner = f.storm.z.sub(length(pIn.xz.sub(f.storm.xy)).div(unit)).add(macro.g.sub(0.5).mul(2400)).toVar();
-            const own = smoothstep(-200, 1500, inner).mul(f.storm.w).toVar();
+            const here = max(f.storm.w, f.wall).toVar(), own = smoothstep(-200, 1500, inner).mul(here).toVar();
             rim.assign(inner.add(f.storm.w.oneMinus().mul(40000)).mul(unit));      // (it draws in from the horizon)
             cover.assign(max(cover, own.mul(1.15)));
             // its base winds slowly around the tornado
@@ -188,7 +188,7 @@ export function makeCloudVolume(T, {
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
             open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15))).mul(own));
             gloom.assign(own.mul(0.85));
-            bulk.assign(smoothstep(200, 1700, inner).mul(f.storm.w).mul(460 * unit));
+            bulk.assign(smoothstep(200, 1700, inner).mul(here).mul(460 * unit));
             soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
         });
         const up = h.sub(sag).mul(level).toVar();
