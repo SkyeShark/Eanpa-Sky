@@ -18,6 +18,7 @@ export function snowShading(T, { glints = true } = {}) {
         crushed: uniform(new T.Vector3(0.80, 0.82, 0.86)),      // trampled: larger grains, more light lost
         deep: uniform(new T.Vector3(0.60, 0.755, 0.90)),         // what comes out of a hollow has gone through snow: red is lost first
         relief: uniform(1),
+        ripple: uniform(new T.Vector2()),                        // the way the wind blew that laid ripples, as long as they are strong (0..1)
         astray: uniform(0.22),                                   // how far light creeps round a lump
         forward: uniform(0.55),                                  // toward a low sun snow is brighter than white paper
         glint: uniform(1),
@@ -54,7 +55,7 @@ export function snowShading(T, { glints = true } = {}) {
     // somebody trod it is pressed smooth, and crumbs of the walls lie on it.
     //      metres, turned by, seed, height in metres, how far the size before pushes it aside
     const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0125, 0.8], [0.095, 0.28, -0.96, 4, 0.0068, 1.0],
-        [0.041, -0.5, 0.87, 8, 0.0032, 1.2], [0.0165, 0.72, 0.69, 5, 0.0015, 1.4], [0.0061, -0.35, 0.94, 6, 0.0007, 1.2]];
+        [0.041, -0.5, 0.87, 8, 0.0032, 1.2], [0.0165, 0.72, 0.69, 5, 0.0032, 1.4], [0.0061, -0.35, 0.94, 6, 0.0016, 1.2]];
     const relief = Fn(([xz, footprint, trampled, wind]) => {
         const slope = vec2(0).toVar(), high = float(0).toVar(), low = float(0).toVar(), last = float(0).toVar();
         const pressed = trampled.clamp().toVar(), soft = pressed.mul(-0.72).add(1).toVar();
@@ -65,7 +66,18 @@ export function snowShading(T, { glints = true } = {}) {
             last.assign(n.x.sub(0.5).mul(k));
             high.addAssign(last.mul(rise)); low.subAssign(last.mul(4 * rise / metres));
         };
-        add(SIZES[0], float(1)); add(SIZES[1], wind.mul(0.5).add(1));
+        add(SIZES[0], float(1));
+        const patch = smoothstep(-0.16, 0.12, high.div(0.13)).toVar();
+        add(SIZES[1], wind.mul(0.5).add(1));
+        // Ripples: long low waves across the way of the wind, in patches; their crests bend and end.
+        const strong = length(uniforms.ripple).toVar();
+        If(strong.greaterThan(0.01).and(footprint.lessThan(0.09)), () => {
+            const along = uniforms.ripple.div(strong).toVar(), across = vec2(along.y.negate(), along.x).toVar();
+            const n = noise(vec2(dot(xz, along).div(0.165).add(last.mul(2.6)), dot(xz, across).div(0.72).add(last)), float(9)).toVar();
+            const k = seen(0.165, footprint).mul(strong).mul(soft).mul(patch).mul(0.013).toVar();
+            slope.addAssign(along.mul(n.y.div(0.165)).add(across.mul(n.z.div(0.72))).mul(n.x.mul(2)).mul(k));
+            high.addAssign(n.x.mul(n.x).sub(0.33).mul(k)); low.addAssign(n.x.oneMinus().sub(0.5).mul(k.mul(4 / 0.165)));
+        });
         If(footprint.lessThan(0.10), () => { add(SIZES[2], soft); add(SIZES[3], soft); });
         If(footprint.lessThan(0.0185), () => { add(SIZES[4], soft); add(SIZES[5], soft); add(SIZES[6], float(1)); });
         // crumbs: round grains of snow that broke off, a few on every palm of trodden ground

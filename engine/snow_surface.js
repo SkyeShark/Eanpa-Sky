@@ -57,7 +57,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const ring = T.attribute('snowRing', 'vec4');       // corner by x and z, size of a cell, 0 upper side or 1 lower side
     const pass = (type, name) => T.varyingProperty(type, name);
     // Where in the field a corner was looked up (not quite where it stands, for a cover hangs over an edge),
-    // height and slope of the ground there, size of its cell, depth of snow, 1 beside an edge.
+    // height and slope of the ground there, size of its cell (negative on the lower side), depth of snow, 1 beside an edge.
     const vAt = pass('vec2', 'vSnowAt'), vSupport = pass('float', 'vSnowSupport'), vLean = pass('vec2', 'vSnowLean');
     const vCell = pass('float', 'vSnowCell'), vDeep = pass('float', 'vSnowDeep'), vEdge = pass('float', 'vSnowEdge');
     /** Depth as it is drawn: it runs out softly at the border of the field's window. */
@@ -77,11 +77,13 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         return sum.div(n.mul(wide));
     });
     const place = Fn(() => {
-        const size = ring.z.toVar(), flat = ring.xy.add(T.positionGeometry.xz.mul(size)).toVar();
+        // Counted in whole cells of the smallest size, so that squares and rings which share a corner
+        // get the very same numbers for it: a difference in the last digit shows as a row of dots.
+        const size = ring.z.toVar(), whole = T.round(ring.xy.add(T.positionGeometry.xz.mul(size)).div(cell)).toVar(), flat = whole.mul(cell).toVar();
         const away = max(abs(flat.x.sub(eye.x)), abs(flat.y.sub(eye.y)));
         const edge = size.mul(side * SQUARE / 2).sub(largest / 2).toVar();
-        const slide = clamp(away.sub(edge.mul(0.7)).div(edge.mul(0.3)), 0, 1).mul(size.lessThan(largest * 0.75).select(1, 0));
-        flat.subAssign(fract(T.positionGeometry.xz.mul(0.5)).mul(2).mul(size).mul(slide));
+        const slide = clamp(away.sub(edge.mul(0.7)).div(edge.mul(0.3)), 0, 1).mul(size.lessThan(largest * 0.75).select(1, 0)).toVar();
+        flat.assign(whole.sub(fract(T.positionGeometry.xz.mul(0.5)).mul(2).mul(T.round(size.div(cell))).mul(slide)).mul(cell));
 
         const own = field.support(flat).toVar(), height = own.toVar(), at = flat.toVar(), stand = flat.toVar(), limit = jumpOver(size).toVar();
         const deep = depthOf(field.lying(flat)).toVar();
@@ -111,7 +113,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                 beyond.assign(select(over, middle, beyond)); near.assign(select(over, near, middle));
             });
             const there = flat.add(line.mul(beyond)).toVar();
-            at.assign(there); height.assign(field.support(there)); deep.assign(depthOf(field.lying(there)));
+            // On its rim the upper side comes down to what it lies on; the depth in the field runs in steps there.
+            at.assign(there); height.assign(field.support(there)); deep.assign(depthOf(field.lying(there)).mul(lower));
             lean.assign(leanAt(there, height, wide));
             // The lower side goes on into the wall, which hides its end. The upper side ends at
             // the edge, or a little beyond it: thick snow creeps over the eaves.
@@ -119,8 +122,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             const over = clamp(thick.sub(0.05).mul(0.3), 0, 0.07).mul(lower.oneMinus()).toVar();
             stand.assign(mix(there.sub(inward.mul(over)), flat, lower));
         });
-        vSupport.assign(height); vCell.assign(size); vAt.assign(at); vDeep.assign(deep); vLean.assign(lean); vEdge.assign(beside);
-        return vec3(stand.x, height.add(deep).add(size.mul(0.012).add(0.002)), stand.y);
+        vSupport.assign(height); vCell.assign(size.mul(way)); vAt.assign(at); vDeep.assign(deep); vLean.assign(lean); vEdge.assign(beside);
+        return vec3(stand.x, height.add(deep).add(size.mul(slide.add(1)).mul(0.012).add(0.002)), stand.y);
     });
 
     // ---- what a pixel sees
@@ -144,7 +147,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const root = Fn(() => {
         const at = vAt.toVar(), fits = float(1).toVar();
         If(edgy(), () => {
-            const allowed = vCell.mul(0.6).add(0.05).toVar(), off = abs(field.support(at).sub(vSupport)).toVar();
+            const allowed = abs(vCell).mul(0.6).add(0.05).toVar(), off = abs(field.support(at).sub(vSupport)).toVar();
             // One texel beyond an edge the neighbour answers: the snow goes on up to the wall.
             If(off.greaterThan(allowed), () => {
                 const from = at.toVar(), d = vec2(1, 0).toVar();
@@ -154,7 +157,9 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                     quarter(d);
                 });
             });
-            fits.assign(select(off.lessThan(allowed), float(1), float(0)));
+            // Under eaves no wall hides where the lower side ends: there it stops along the edge, not in teeth.
+            const past = length(T.positionWorld.xz.sub(vAt));
+            fits.assign(select(off.lessThan(allowed).and(vCell.greaterThan(0).or(past.lessThan(texel * 1.8))), float(1), float(0)));
         });
         return vec3(at, fits);
     })().toVar();
@@ -259,10 +264,24 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const stats = { triangles: 0, squares: 0, allSquares: squares.length, cell, largest, reach };
     const frustum = new T.Frustum(), view = new T.Matrix4(), box = new T.Box3(), stand = new T.Vector3();
     let disposed = false;
+    // Ripples are laid by the wind that blows while snow comes down. They keep their direction and
+    // their places: a wind that turns later only wears them away.
+    const ripple = shading.uniforms?.ripple?.value ?? new T.Vector2(), air = new T.Vector2(1, 0);
+    let strength = 0, counted = 0, lay = false;
+    const ripples = () => {
+        const { wind, fallen, depth } = field.uniforms, speed = wind?.value.length() ?? 0, now = fallen?.value ?? 0, t = Math.max(0, Math.min(1, (speed - 4) / 6));
+        const lies = (depth?.value ?? 0) > 0.004, wanted = t * t * (3 - 2 * t);
+        if (strength < 0.02 && speed > 0.5) air.copy(wind.value).divideScalar(speed);
+        if (!lies) strength = 0;
+        else if (!lay) strength = wanted;
+        else strength += (wanted - strength) * (1 - Math.exp(-Math.max(0, now - counted) / 0.03));
+        lay = lies; counted = now; ripple.copy(air).multiplyScalar(strength);
+    };
     return {
         mesh, material, stats,
         update(camera) {
             if (disposed) return;
+            ripples();
             camera.updateWorldMatrix(true, false);
             stand.setFromMatrixPosition(camera.matrixWorld);
             eye.value.set(stand.x, stand.z);
