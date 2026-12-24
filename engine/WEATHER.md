@@ -88,7 +88,7 @@ weather.stormFront.pace = 2;             // twice as fast
 ```
 
 Another weather calls it off: halfway through the change the new clouds have grown, and the
-storm fades within about 20 seconds, faster in a change shorter than 26 seconds. `stormfront`
+storm fades within about 20 seconds, faster in a change shorter than 40 seconds. `stormfront`
 can be chosen again at any time. A storm that is still to come goes on from where it is; one
 whose rain has already reached the viewer leaves, and a new one comes from the horizon.
 `setWeather` with any other weather takes it away at once.

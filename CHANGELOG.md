@@ -13,7 +13,8 @@ overhead and air takes contrast, blue first, from the first metre on.
 **A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
 closer and becomes `storm`: a wall of towers under an anvil, a shelf cloud at its
 foot, then a gust and the rain. It grows tower by tower out of a flat base, and one that
-is called off breaks up into bright shreds.
+is called off breaks up into bright shreds. `sky.stormOver(x, z)` says how much of it stands
+over a place and how high its base hangs.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
 turning base and is drawn by the same walk and light. The part in front of the

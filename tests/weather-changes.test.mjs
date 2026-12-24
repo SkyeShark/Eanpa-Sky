@@ -225,3 +225,53 @@ test('Performance draws live clouds while a storm is near, keeps its panorama fr
     pass.dispose(); w.end();
 });
 test.after(() => { console.log = log; });
+
+test('a storm is gone before a change to an empty sky ends, and one called off half grown never grows on', async () => {
+    for (const seconds of [10, 20, 30]) {
+        const w = await world(); w.weather.setWeather('stormfront', 1); w.run(1); w.front.distance = 6000; w.run(.1); w.weather.transitionTo('clear', 1, seconds);
+        w.run(seconds - .1); assert.equal(w.u.front.value.w, 0, `${seconds} s`); w.end();
+    }
+    const w = await world(); w.weather.setWeather('fair', 1); w.run(1); w.weather.transitionTo('stormfront', 1, 45);
+    while (w.u.front.value.w < .5) w.step();
+    assert.equal(w.u.frontGrown.value, w.u.front.value.w); w.weather.transitionTo('fair', 1, 20); let tall = 0;
+    w.run(20, () => { tall = Math.max(tall, w.u.frontGrown.value); }); assert.ok(tall < .56, `${tall}`); assert.equal(w.u.front.value.w, 0); w.end();
+});
+
+test('a sandstorm brings no rain from the clouds, neither far off nor while it comes', async () => {
+    const w = await world(); w.weather.setWeather('fair', 1); w.run(1); w.weather.transitionTo('sandstorm', 1, 20);
+    w.run(40, () => assert.ok(w.u.precipK.value < 1e-6, `${w.u.precipK.value}`)); assert.ok(w.x.rainK.value > .5, 'its sand flies');
+    w.weather.setWeather('rain', 1); w.step(); const rain = w.u.precipK.value; assert.ok(rain > .3); let last = rain; w.weather.transitionTo('sandstorm', 1, 20);
+    w.run(21, () => { assert.ok(w.u.precipK.value <= last + 1e-9, 'the rain only leaves'); last = w.u.precipK.value; }); assert.ok(last < 1e-6); w.end();
+});
+
+test('far rain keeps its height when a storm line comes up below it, and the lowest decks have some too', async () => {
+    const w = await world();
+    for (const name of ['sunshower', 'overcast', 'lightsnow']) {
+        w.weather.setWeather(name, 1); w.run(.2); const floor = w.u.cloudFloor.value; let last = w.u.rainTop.value; w.weather.transitionTo('stormfront', 1, 45);
+        w.run(8, () => { assert.ok(Math.abs(w.u.rainTop.value - last) < 12, `${name}: from ${last} to ${w.u.rainTop.value} m`); last = w.u.rainTop.value; });
+        assert.ok(w.u.cloudFloor.value < floor - 100, 'the layer reaches down to the storm at once');
+    }
+    for (const name of ['cyclone', 'blizzard', 'darkstorm']) { w.weather.setWeather(name, 1); w.run(.2); assert.ok(w.u.rainTop.value > 100, `${name}: ${w.u.rainTop.value}`); }
+    w.end();
+});
+
+test('whoever asks finds the storm where it is drawn: its base, its shade, and its lightning inside it', async () => {
+    for (const ring of [false, true]) {
+        const w = await world(ring ? {sky:{ringCurve:5000}} : {}), {sky} = w, unit = sky.cloudUnit; w.weather.setWeather('stormfront', 1); w.run(.2);
+        w.front.pace = 0; w.front.distance = 9000 * unit; w.run(.1); const f = w.u.front.value, behind = (metres) => [f.x * (f.y - metres * unit), f.z * (f.y - metres * unit)], base = sky.stormOver(...behind(3000)).base;
+        assert.equal(sky.stormOver(...behind(3000)).share, 1); assert.equal(sky.stormOver(0, 0).share, 0); assert.ok(sky.weatherAt(...behind(3000)) >= 2);
+        assert.ok(Math.abs(base - (ring ? sky.cloudBaseAt(...behind(3000)) - 216 : 720)) < 1, `${base}`);          // (on the ring everything climbs with the band)
+        w.front.distance = -3000 * unit; w.run(.1); assert.ok(sky.sunCoverageDim(0, 0) < .35, 'the sun is behind it');
+        // the weather that takes over begins lower: the storm does not rise or sink with it
+        const start = w.u.cloudStart.value, now = sky.stormOver(0, 0).base; w.u.cloudStart.value = 780; assert.equal(sky.stormOver(0, 0).base, now); w.u.cloudStart.value = start;
+        // every channel begins inside the base (what is negative in it is the light around)
+        w.front.distance = 9000 * unit; let id = null, seen = 0; const bolt = w.scene.children.find(o => o.geometry?.attributes?.boltEnergy);
+        for (let k = 0; k < 60 * 240 && seen < 4; k++) {
+            w.step(1 / 10); const strike = w.weather.state.strike; if (!strike || strike.id === id || strike.local) continue; id = strike.id; seen++;
+            const {position:at, boltEnergy:power} = bolt.geometry.attributes, index = bolt.geometry.index.array; let top = -Infinity;
+            for (let i = 0; i < bolt.geometry.drawRange.count; i++) if (power.getX(index[i]) > .5) top = Math.max(top, at.getY(index[i]));
+            const over = sky.stormOver(strike.x, strike.z).base; assert.ok(top < over + 100 && top > over - 60, `${ring ? 'ring' : 'earth'}: a channel begins at ${top.toFixed(0)} m, the storm at ${over.toFixed(0)} m`);
+        }
+        assert.ok(seen); w.end();
+    }
+});

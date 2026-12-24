@@ -134,3 +134,10 @@ test('what presses the snow is measured against the snow, also right after the o
     }
     assert.ok(presses > 60); assert.ok([...against].every(name => /the cover|marks/.test(name)), [...against].join(', ')); snow.dispose();
 });
+
+test('reflections show the sky over the viewer, also far from the middle of the world', async () => {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), w = await makeWorld('earth'); w.weather.setWeather('stormfront', 1);
+    w.camera.position.set(3217, 2, -611); w.camera.updateMatrixWorld(true); await quietly(() => { w.sky.update(2, w.camera); w.weather.update(2, w.camera); });
+    gpu.draws.length = 0; await quietly(() => w.sky.bakeEnv(renderer));
+    assert.ok(gpu.draws.some(d => d.buffers.some(b => b.includes(3217) && b.includes(-611))), 'the baked sky knows where he stands'); w.dispose();
+});

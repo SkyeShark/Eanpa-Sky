@@ -749,10 +749,12 @@ import { makeSnowPaint } from './snow_paint.js';
             remoteEventsSinceLocalStrike = 0;
             darkstormHasLocalStrike = false;
         };
+        // (a coming storm has a lower base of its own: from higher up the channel would stand in front of its wall)
+        const baseOver = (x, z) => { const storm = sky?.stormOver?.(x, z); return storm?.share > 0.3 ? storm.base : Number(sky?.cloudBaseAt?.(x, z) ?? sky?.uniforms.cloudStart.value ?? 500); };
         const rebuildBolt = (I, camera, gx, gz, bottomY = 2) => {
             const rng = (i) => jsHash(I * 131.7 + i * 17.3);
             // start slightly INSIDE the deck — bolts come from the clouds
-            const topY = (sky?.cloudBaseAt?.(gx, gz) ?? 500) + 40;
+            const topY = baseOver(gx, gz) + 40;
             const pos = [], uvs = [], energies = [], idx = [];
             // pts: points of a line; metres: how wide it shows close by; pixels: the least it may
             // cover; power(t): its light along the way; flat: one direction across for all of it,
@@ -1920,8 +1922,10 @@ import { makeSnowPaint } from './snow_paint.js';
                     sky.uniforms.sunDiscI.value = 48 * Math.max(0.02, 1 - w.grey * k * 0.98);
                     sky.uniforms.celestialVisibility.value = 1 - (1 - (w.celestialVisibility ?? 1)) * k;
                     // world rain curtains under dense cells; virga is rain that dries up on the way down
-                    sky.uniforms.precipK.value = (w.rain + (w.virga ?? 0)) * k * (w.dense ?? 1);
-                    sky.uniforms.virgaK.value = (w.virga ?? 0) / Math.max(1e-6, w.rain + (w.virga ?? 0));
+                    // (what a sandstorm calls rain is its sand, and that comes from no cloud)
+                    const falls = Math.max(0, w.rain - (w.sand ?? 0) * WEATHER.sandstorm.rain), virga = w.virga ?? 0;
+                    sky.uniforms.precipK.value = (falls + virga) * k * (w.dense ?? 1);
+                    sky.uniforms.virgaK.value = virga / Math.max(1e-6, falls + virga);
                 }
                 u.rainK.value = w.rain * k;
                 u.wetTarget.value = w.wet * k;
@@ -2341,7 +2345,7 @@ import { makeSnowPaint } from './snow_paint.js';
                                 x: sx,
                                 y: bottomY,
                                 z: sz,
-                                cloudY: Number(sky.cloudBaseAt?.(sx, sz) ?? sky.uniforms.cloudStart.value),
+                                cloudY: baseOver(sx, sz),
                                 normal: hitNormal,
                                 kind: hitKind,
                                 colorKey: activeStrikeKey,

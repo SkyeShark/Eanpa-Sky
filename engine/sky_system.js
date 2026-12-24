@@ -24,7 +24,7 @@
 import { makeCloudShadowMap } from './cloud_shadow_map.js';
 import { createCloudMotion, createPatternDrift } from './cloud_motion.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
-import { makeCloudVolume } from './cloud_volume.js';
+import { makeCloudVolume, STORM_START } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
@@ -323,9 +323,11 @@ function weatherMapValues() {
             // is where it stands along that way. frontBase/frontTop: metres.
             front: uniform(new T3.Vector4(1, -30000, 0, 0)), frontBase: uniform(720), frontTop: uniform(8200),
             frontCalm: uniform(0),     // 1: the air in front of the line clears of small clouds
+            frontGrown: uniform(0),    // 0..1: how tall this storm has grown at the most
             fadeDist: uniform(opts.cloudFadeDist ?? 42000),   // farthest low cloud drawn (m)
             hazeDist: uniform(opts.cloudHazeDist ?? 38000),   // distance at which clear air has mostly swallowed a cloud (m)
             cloudFloor: uniform(700), cloudTop: uniform(2000), // lowest and highest point any low cloud reaches (m), derived
+            rainTop: uniform(700),     // where the far rain begins (m), derived
             tanHalfFov: uniform(0.6),
             // shape of the low layer, see PRESETS
             cellK: uniform(1), cellScale: uniform(1), lumpK: uniform(1), fineK: uniform(1),
@@ -804,7 +806,8 @@ function weatherMapValues() {
             const coming = RING_R ? null : u.front.w;             // rain below a storm line
             // (the ring keeps its rain columns off: they hide the deck's curve)
             If((RING_R ? u.shaftK.greaterThan(0.0005) : u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005))).and(dir.y.greaterThan(0.0)), () => {
-                const tEnd = min(enter, float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
+                // (not where the layer begins: a storm line or a low scud moves that in one frame)
+                const tEnd = min(RING_R || CLOUD_DBG ? enter : max(shellFar(org, dir, u.rainTop), 0), float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
                 // A ray that soon meets the clouds needs few steps. (Their number need not be whole: the
                 // last one is cut short, so no line shows where it changes.)
                 const RAIN_STEPS = 32, many = mix(float(9), float(RAIN_STEPS), smoothstep(1500, 15000, tEnd)).toVar(), tBefore = float(0).toVar();
@@ -1636,7 +1639,16 @@ function weatherMapValues() {
                 const uv = weatherUV(x, z), broad = Math.max(ramp(900 * UNIT, 2600 * UNIT, RING_R ? RING_THICK : u.cloudHeight.value) * 0.6, u.rollK.value);
                 const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...uv) * (1 - broad) + mapAt(wpix, WSZ, 2, ...uv) * broad - u.largeT.value) * u.largeA.value));
                 // (the map of heights reaches two texels past every cloud: that rim does not count)
-                return deck + (2 * ramp(80 * UNIT, 240 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
+                return Math.max(deck + (2 * ramp(80 * UNIT, 240 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value, 2 * sys.stormOver(x, z).share);
+            },
+            /** A storm that is coming, over a place: how much of it stands there (0..1) and how high its base hangs (m). */
+            stormOver(x, z) {
+                const f = u.front.value, across = x * f.z - z * f.x;
+                const base = RING_R ? _deckY(z) + (u.frontBase.value - STORM_START) * UNIT : u.frontBase.value;
+                if (!(f.w > 0.001)) return { share: 0, base };
+                // (its line is bent as it is drawn: lineAhead in cloud_volume.js)
+                const ahead = x * f.x + z * f.z - f.y + Math.sin(across / 5400) * 420 + Math.sin(across / 2300 + 1.7) * 190 + Math.sin(across / 11900 + 4.1) * 560;
+                return { share: f.w * (1 - ramp(900 * UNIT, 2400 * UNIT, ahead)), base };
             },
             // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
             // the same as tslShower. Decks answer 1: their rain is everywhere.
@@ -1795,7 +1807,12 @@ function weatherMapValues() {
                 // a deck shades from its base, a cumulus from its middle
                 const t = (sys.cloudBaseAt(x, z) + (RING_R ? RING_THICK : u.cloudHeight.value) * 0.3 * u.cellK.value) / dy;
                 const cov = sys.weatherAt(x + u.cloudLightDir.value.x * t, z + u.cloudLightDir.value.z * t);
-                const k = Math.min(1, Math.max(0, (cov - 0.35) / 1.05));
+                let k = Math.min(1, Math.max(0, (cov - 0.35) / 1.05));
+                // A coming storm stands kilometres high: the sun goes behind it long before it is overhead.
+                if (u.front.value.w > 0.001) for (const share of [0, 0.3, 0.6, 0.85]) {
+                    const way = u.cloudLightDir.value, to = (sys.stormOver(x, z).base + share * (u.frontTop.value - u.frontBase.value) * UNIT) / dy;
+                    k = Math.max(k, sys.stormOver(x + way.x * to, z + way.z * to).share);
+                }
                 return 1 - k * strength;
             },
             // TSL coverage node for shader-side gating (xz = world coords):
@@ -2090,13 +2107,15 @@ function weatherMapValues() {
                         // the sun/ring were quarter-turned and vertically inverted
                         // on metals while the live reflection hook stayed correct.
                         const dir = normalize(vec3(cl.mul(cos(lon)), sin(lat), cl.mul(sin(lon))));
+                        // (the sky over the viewer, not over the middle of the world: a storm may stand over one of them only)
+                        const org = u.camWorld.mul(vec4(0, 0, 0, 1)).xyz.toVar();
                         let bg = bgBody(dir).rgb;
                         if (rw && rw.map) {
                             const rt = ringEnvTrace(dir, rw);
                             bg = mix(bg, rt.col, rt.k);
                         }
                         // a panorama holds no ice once the host draws it apart: lay it behind, or reflections would miss it
-                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceAlone(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
+                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceAlone(dir, org).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
                         const cloud = !cloudsOn
                             ? vec4(0, 0, 0, 0)
                             : sys.cachedCloudDisplay
@@ -2105,10 +2124,10 @@ function weatherMapValues() {
                             // PMREM for an entire refresh interval. The visible
                             // cloud layer and bounded scene PointLight still flash;
                             // the persistent environment contains storm ambient.
-                            : cloudBody(dir, vec3(0, 2, 0), {
+                            : cloudBody(dir, org, {
                                 pixel: float(Math.PI / H), flash: float(0), steps: 64, part: 'all',      // (fewer run out in front of a coming storm)
                             });
-                        const cld = underMist(cloud, dir, vec3(0, 2, 0)).toVar();
+                        const cld = underMist(cloud, dir, org).toVar();
                         // premultiplied cloud over sky; below the horizon fade to a
                         // ground-bounce tone so floor reflections aren't sky-bright
                         const belowHorizon = float(1).sub(
@@ -2168,8 +2187,9 @@ function weatherMapValues() {
                 const ahead = patternDrift.shifts(u.cloudDisplacement.value, u.skyWind.value, scales());
                 for (const name of ['map', 'cell', 'lump', 'ice']) u[name + 'Shift'].value.set(...ahead[name]);
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
-                u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160
-                        - f.drop.value * f.wall.value,
+                const under = u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160 - f.drop.value * f.wall.value;
+                u.rainTop.value = Math.max(under, 0.5 * u.cloudStart.value);        // (the lowest decks reach down to the ground)
+                u.cloudFloor.value = Math.min(under,
                     front ? u.frontBase.value - 260 : Infinity,
                     f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
                 // Cumulus end at 1.3 of their layer's depth; a deck may be twice as deep as its number says.
@@ -2179,7 +2199,7 @@ function weatherMapValues() {
                 if (RING_R) {
                     // the same in the ring's smaller measure
                     const hangs = Math.max(u.relief.value * (0.5 + 0.3 * u.rollK.value) + 60 + Math.max(u.scudK.value, f.wall.value) * 160,
-                        front ? u.cloudStart.value - u.frontBase.value + 260 : 0) * UNIT;
+                        front ? STORM_START - u.frontBase.value + 260 : 0) * UNIT;
                     uSlabHi.value = Math.max(RING_SLAB_HI, front ? RING_BASE + u.frontTop.value * 1.2 * UNIT : 0);
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
                         f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);

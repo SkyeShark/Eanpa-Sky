@@ -17,7 +17,7 @@ export function makeStormFront(T, { sky, along = null }) {
     let live = false, place = 0, viewer = 0, distance = Infinity, before = 0, wish = null;
     let dropped = false, leaving = false, haste = 1;       // called off, on its way out, and how fast
     const put = () => u.front.value.set(way.x, place, way.z, u.front.value.w);
-    const off = () => { live = dropped = leaving = false; distance = Infinity; wish = null; u.front.value.w = u.frontCalm.value = 0; };
+    const off = () => { live = dropped = leaving = false; distance = Infinity; wish = null; u.front.value.w = u.frontCalm.value = u.frontGrown.value = 0; };
     const toward = (now, target, step) => now + Math.sign(target - now) * Math.min(Math.abs(target - now), step);
     const api = {
         /** seconds shorter or longer: 2 = twice as fast */
@@ -43,7 +43,7 @@ export function makeStormFront(T, { sky, along = null }) {
             if (along) way.copy(along).multiplyScalar(way.dot(along) < 0 ? -1 : 1);
             viewer = camera.position.x * way.x + camera.position.z * way.z;
             live = true; dropped = leaving = false; wish = null;
-            u.front.value.w = u.frontCalm.value = 0;
+            u.front.value.w = u.frontCalm.value = u.frontGrown.value = 0;
             api.distance = metres;
         },
         /** takes it away at once, for a cut */
@@ -72,13 +72,15 @@ export function makeStormFront(T, { sky, along = null }) {
             put();
             // It is called off by a weather that takes its place, not by one that is still on
             // its way in: a change to the storm front begins with a small `wanted` too.
-            if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 26 / seconds); }
+            if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 42 / seconds); }       // (it starts at half of the change and must be gone when that ends)
             else if (cut || (rising && dropped)) { leaving = !cut && passed; dropped = leaving; }
             // it comes up out of the haze, and leaves the same way
             const target = leaving ? 0 : 1, step = leaving ? dt * haste / 14 : dt / 9;
             u.frontCalm.value = toward(u.frontCalm.value, target, step * (leaving ? 2.4 : 1));
             // the clouds that take over grow first, hidden inside it
             if (!leaving || u.frontCalm.value < 0.02) u.front.value.w = toward(u.front.value.w, target, step);
+            // one that is called off half grown stays as low as it is and breaks up
+            u.frontGrown.value = Math.max(u.frontGrown.value, u.front.value.w);
             if (leaving && u.front.value.w <= 0) { off(); return null; }
             const d = distance / unit;
             return {
