@@ -1,6 +1,6 @@
 # Fitting the sky into a scene
 
-What each weather is and how to change one: [WEATHER.md](WEATHER.md). This page
+What each weather is and how to change one: [WEATHER.md](../engine/WEATHER.md). This page
 covers cloud shadows, fog, eclipses and the Performance tier.
 
 ## Cloud shadows on scene geometry
@@ -127,6 +127,10 @@ without jumping the blend weight. The next capture can start as a fade finishes.
 A capture freezes its uniforms until every band is
 complete. It publishes only then; unfinished bands never appear on screen or
 in an environment bake. The first full capture completes during shader warmup.
+
+While a tornado or a coming storm is near (`sky.needsLiveClouds`), the clouds are drawn
+live at the Balanced size and faded over to: those move too fast for a picture that is
+seconds old. The panorama takes over again once it holds a sky without them.
 
 The display looks up a world ray, so camera rotation remains immediate. Between
 captures, integrated wind, cloud stretch and observer

@@ -52,10 +52,11 @@ const profile = resolve(root, soft ? '.artifacts/look-soft-browser' : '.artifact
 await mkdir(profile, { recursive: true });
 await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
 const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     '--enable-unsafe-webgpu', ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
 { stdio: 'ignore', windowsHide: true });
+let browser = launch();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let socket;
 const pending = new Map();
@@ -78,8 +79,10 @@ const report = [];
 let failed = false;
 try {
     let port = null;
-    for (let i = 0; i < 160 && !port; i++) {
+    for (let i = 1; i < 480 && !port; i++) {
         await sleep(125);
+        // While an earlier browser with this profile is still closing, a new one gives up at once.
+        if (i % 80 === 0 && browser.exitCode !== null) browser = launch();
         port = (await readFile(resolve(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0] || null;
     }
     if (!port) throw new Error('The browser did not start');

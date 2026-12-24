@@ -40,7 +40,7 @@ corrections in [the September 10 report](REVIEW_2026-09-10.md).
   that rolls in from the horizon, a tornado, a cyclone, snow, a blizzard, and a
   sandstorm that arrives as a wall.
   The ⚡ button calls a lightning strike close by; it leaves a scorch mark.
-  Every weather and how to change it: [docs/WEATHER.md](docs/WEATHER.md)
+  Every weather and how to change it: [engine/WEATHER.md](engine/WEATHER.md)
 - **Time of day** slider and day/night cycle; the moon is NASA LROC imagery
 - **Walk** the desert: eroded mountain terrain, Mojave flora with wind and
   touch response, a climbable ziggurat temple

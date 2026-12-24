@@ -1,0 +1,156 @@
+# Clouds and weather
+
+How the sky's clouds are made, what each weather is, and how to change them or
+add your own.
+
+## Use
+
+```js
+const sky = await makeSkySystem({ scene, textures: { stars, moon } });
+const weather = await makeWeatherSystem({ scene, sky, opts: { textures, strikeHeightAt } });
+weather.wrapScene();                        // wetness, puddles and snow on your materials
+
+weather.setWeather('storm');                // at once
+weather.transitionTo('snow', 1, 45);        // a 45-second change; every value blends
+
+// Your haze and the weather's mist in one fog (create it before the first render):
+import { sharedGroundMist } from './engine/ground_mist.js';
+scene.fogNode = sharedGroundMist(THREE).fogNode({ color, density });
+```
+
+`strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
+and the dust wall stand on it. Without it they use y = 0.
+
+## The weathers
+
+| Name | What it is | See about |
+|---|---|---|
+| `clear` | open sky | everything |
+| `fair` | fair-weather cumulus: flat grey bases, round tops | everything |
+| `sunshower` | tall sunlit cumulus; showers fall from the largest. A rainbow stands opposite the sun while the sun is lower than 42° | 40 km |
+| `overcast` | a closed, folded grey deck | 20 km |
+| `fog` | drifting banks on the ground, the sun a pale patch | 150 m |
+| `rain` | low deck, steady rain | 4 km |
+| `storm` | deep dark deck, heavy rain, lightning | 10 km |
+| `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
+| `tornado` | a lowered, turning storm base with a funnel and its debris, brighter cloud behind | 15 km |
+| `cyclone` | racing low cloud, rain nearly sideways | 800 m |
+| `darkstorm` | a sealed, almost black sky lit by lightning | 1.7 km |
+| `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
+| `blizzard` | driven snow | 75 m |
+| `sandstorm` | arrives as a wall of dust from where the viewer is looking | 95 m |
+
+Rain, snow and lightning belong to places in the world, not to the camera: rain
+falls under dense cells of the weather map, and you can walk out of it.
+
+`cirrus` as a cloud type shows a 22° halo around the sun, with sun dogs beside a
+low one.
+
+### A storm that rolls in
+
+`setWeather('stormfront')` puts a storm on the horizon where the viewer looks, a
+little to one side. Its anvil spreads over the sky, the shelf cloud passes
+overhead with a gust, the rain follows a few hundred metres behind, and after
+about five minutes the weather is `storm`.
+
+```js
+weather.stormFront.distance;             // metres to its line, negative once it has passed
+weather.stormFront.distance = 6000;      // put it somewhere yourself
+weather.stormFront.pace = 2;             // twice as fast
+```
+
+### Tornado
+
+`setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. The storm's
+base sinks and turns, the funnel grows down out of it in about half a minute,
+crosses the view, and after three to five minutes thins to a rope and lifts.
+Leaving the weather ends it the same way.
+
+```js
+weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240 });
+weather.tornado.position;    // { x, z, radius, strength } or null
+weather.tornado.dismiss();
+```
+
+It is a picture and a position: it does not move your objects. `position` is
+there for a game to act on.
+
+## How the clouds work
+
+- **Shape** (`engine/cloud_shapes.js`): cumulus are heaps of bulbs, stored as the
+  distance to their surface in a small volume; two more volumes hold rounded
+  lumps for the relief. All are baked once per page. Broad decks and the coming
+  storm are formulas on top of the same lumps.
+- **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
+  strides by the distance that is known to be free, closes in on the surface from
+  both sides, and then looks at the same depths behind it as every other ray.
+  Lumps smaller than a pixel fade to their average. Edges are therefore smooth
+  without dither, and no frame holds anything of the frames before it.
+- **Tornado** (`engine/funnel.js`, `engine/column_pass.js`): the funnel is a part of
+  the cloud. Above the cloud base it is drawn with the clouds, below it by a pass
+  in front of the land; both share one density, so there is no edge between them.
+- **Ground mist** (`engine/ground_mist.js`): one formula for the sky and for your
+  objects, so a hill fades into the grey that stands behind it.
+- **Performance tier** (`engine/cached_cloud_display.js`): the same clouds, drawn
+  into a panorama of the upper sky a few rows per frame. A tornado or a coming
+  storm moves too fast for that, so the clouds are drawn live while one is near.
+- **Ringworld**: the deck follows the ring and hangs lower, so its clouds, lumps and
+  storms are smaller by the same measure (`sky.cloudUnit`).
+
+### Cloud settings
+
+A cloud preset or a weather's `over` may set:
+
+| Setting | Meaning |
+|---|---|
+| `largeT`, `largeA` | threshold and gain on the weather map. A lower `largeT` covers more sky |
+| `start`, `height` | base above the ground and depth of the layer, in metres |
+| `cellK` | 1 = separate cumulus, 0 = one broad deck |
+| `cellScale` | above 1 = smaller clouds, closer together |
+| `relief` | metres between the highest and the lowest part of the underside |
+| `lumpK`, `fineK` | how far large and fine lumps stand out, 1 = as in nature |
+| `edge` | metres from clear air to solid cloud |
+| `foldK` | 1 = long soft folds, as on a deck, instead of round lumps |
+| `scudK` | 1 = the underside hangs in shreds |
+| `finalMul` | density. 0.24 is a real fair-weather cumulus |
+| `wisp…` | the high sheet above |
+
+### Weather settings
+
+`visibility` (metres), `mistTop` (height over which mist thins), `mistTint`,
+`mistBanks` (0 even, 1 in banks), `hazeDist` (how far clouds stay clear), `rain`,
+`snow`, `sand` (what falls), `wet`, `windK`, `lightning`, `tornado`, `front`, `sunDim`,
+`cloudSun` (sunlight that reaches the clouds), `grey`, `dark` and `horMul` (how the sky's
+colours change).
+
+## Look at a weather
+
+`qa/weather-look.html` shows the engine's sky over open ground with a road, poles
+and a barn for scale. Open it through the local server:
+
+```
+http://127.0.0.1:8378/qa/weather-look.html?weather=storm&tod=16
+```
+
+`qa/weather-look-run.mjs` renders a list of views to pictures or clips in a hidden
+browser and measures each pass on the GPU:
+
+```sh
+node qa/weather-look-run.mjs views.json out-folder
+```
+
+```json
+[
+  { "name": "storm_noon", "weather": "storm", "tod": 12, "yaw": 75, "gpu": 40 },
+  { "name": "fair_drift", "weather": "fair", "tod": 15, "clip": { "seconds": 6, "fps": 30 } }
+]
+```
+
+`--soft` draws on the processor instead of a graphics card, for a quick look at small
+pictures (add `"query": "&lean=1"` to a view). In the page's console,
+`look.shadowCheck()` compares the shadows on the ground with the clouds above them, and
+`look.historyCheck()` proves that a frame holds nothing of the frames before it.
+
+Compare a weather with photographs of the real one, taken from the same kind of
+place at the same time of day, and look at it from three sides: toward the sun,
+away from it and across.

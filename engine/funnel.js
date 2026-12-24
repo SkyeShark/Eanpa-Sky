@@ -27,6 +27,7 @@ export function makeFunnelUniforms(T) {
         time: shared(0),
         handover: shared(110),                      // depth over which one pass gives way to the other
         dust: shared(0), dustRadius: shared(140), dustHeight: shared(190),
+        column: shared(0),                          // 0 debris in a bowl round a tornado's foot, 1 a dust devil that widens upward
         dustColor: shared(new T.Vector3(0.27, 0.23, 0.19)),
     };
 }
@@ -119,11 +120,14 @@ export function makeFunnel(T, { f, billows, detail }) {
         const c = cos(slow), s = sin(slow), size = f.dustRadius;
         const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.sub(f.time.mul(9)), from.x.mul(s).add(from.y.mul(c))).toVar();
         const large = billows.sample(turned.div(size.mul(3.1))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3))).level(0).toVar();
-        const wide = size.mul(mix(float(0.55), float(1), smoothstep(-0.05, 0.30, up)).sub(smoothstep(0.45, 1.5, up).mul(0.35)));
+        const bowl = mix(float(0.55), float(1), smoothstep(-0.05, 0.30, up)).sub(smoothstep(0.45, 1.5, up).mul(0.35));
+        const wide = size.mul(mix(bowl, smoothstep(0, 1.3, up).mul(0.66).add(0.34), f.column)).toVar();
         const lumps = large.a.mul(0.45).add(large.r.oneMinus().mul(0.33)).add(small.r.oneMinus().mul(0.22)).toVar();
         const near = float(1).sub(length(from).div(wide));
         const amount = smoothstep(0.05, 0.85, near.add(lumps.sub(0.56).mul(1.5))).mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(0.5))).oneMinus());
-        return vec2(amount.mul(f.dust).mul(2.1).div(max(size, 1)).mul(smoothstep(-0.12, 0.0, up)), lumps);
+        // a dust devil is densest where it lifts the dust, and thins out as it widens
+        const across = mix(size, wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
+        return vec2(amount.mul(f.dust).mul(2.1).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), lumps);
     };
 
     /** a stride that cannot step over the tube or over the debris */

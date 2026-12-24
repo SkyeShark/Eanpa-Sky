@@ -106,6 +106,23 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     proxy.renderOrder = -98;
     proxy.frustumCulled = false;
 
+    // How far the air is clear, one texel per block of pixels. It is drawn first and
+    // every ray then starts close to its cloud: the same picture in fewer steps.
+    let clearTarget = null, clearQuad = null;
+    const clearSize = () => [width(), height()].map((n) => Math.max(1, Math.ceil(n / sky.clearWay.BLOCK)));
+    const makeClearWay = () => {
+        clearTarget = new T3.RenderTarget(...clearSize(), {
+            depthBuffer: false, type: T3.HalfFloatType, format: T3.RedFormat, minFilter: T3.NearestFilter, magFilter: T3.NearestFilter,
+        });
+        clearTarget.texture.name = 'eanpa_clear_way';
+        clearTarget.texture.colorSpace = T3.NoColorSpace;
+        clearTarget.texture.generateMipmaps = false;
+        clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial());
+        clearQuad.name = 'clear_way_to_the_clouds';
+        sky.clearWay.use(clearTarget.texture);
+    };
+    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); clearQuad.render(renderer); };
+
     const savedClearColor = new T3.Color();
     let backgroundDome = null;
     let cloudDome = null;
@@ -121,7 +138,9 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     const compileLive = async () => {
         const state = T3.RendererUtils.saveRendererState(renderer), visible = cloudDome.visible;
         try {
-            cloudDome.visible = true; renderer.setMRT(null); renderer.setRenderTarget(cloudTarget);
+            cloudDome.visible = true; renderer.setMRT(null);
+            if (clearQuad) drawClearWay();
+            renderer.setRenderTarget(cloudTarget);
             const building = renderer.compileAsync(cloudScene, camera);
             cloudDome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
             await building;
@@ -159,6 +178,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             cloudDome = nextCloudDome;
             sky = skyRef;
             attachedScene = scene;
+            if (sky.clearWay) makeClearWay();
             if (sky.cloudCaptureOptions) {
                 cachedClouds = makeCachedCloudDisplay(T3,renderer,sky,camera,sky.cloudCaptureOptions);
                 sky.setCachedCloudDisplay(cachedClouds);
@@ -210,7 +230,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 renderer.setRenderTarget(backgroundTarget);
                 await renderer.compileAsync(backgroundScene,camera);
                 await renderer.renderAsync(backgroundScene,camera);
-                if(!cachedClouds){renderer.setRenderTarget(cloudTarget);
+                if(!cachedClouds){if(clearQuad)drawClearWay();
+                renderer.setRenderTarget(cloudTarget);
                 await renderer.compileAsync(cloudScene,camera);
                 // compileAsync alone does not exercise every final render
                 // context variant in the pinned renderer. Submit this exact
@@ -235,7 +256,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 renderer.setRenderTarget(backgroundTarget);
                 renderer.setClearColor(0x000000, 1);
                 await renderer.renderAsync(backgroundScene, camera);
-                if(drawLive){renderer.setRenderTarget(cloudTarget);
+                if(drawLive){if(clearQuad&&cloudDome.visible)drawClearWay();
+                renderer.setRenderTarget(cloudTarget);
                 renderer.setClearColor(0x000000, 0);
                 await renderer.renderAsync(cloudScene, camera);}
             } finally {
@@ -247,6 +269,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             if (!disposed) {
                 backgroundTarget.setSize(width(), height());
                 cloudTarget.setSize(width(), height());
+                clearTarget?.setSize(...clearSize());
                 targetSize.value.set(width(), height());
             }
         },
@@ -258,6 +281,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             divisor = resolved;
             backgroundTarget.setSize(width(), height());
             cloudTarget.setSize(width(), height());
+            clearTarget?.setSize(...clearSize());
             targetSize.value.set(width(), height());
             reduced.value = divisor > 1 ? 1 : 0;
             return true;
@@ -289,6 +313,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             }
             backgroundTarget.dispose();
             cloudTarget.dispose();
+            if (clearTarget) { sky.clearWay.use(null); clearTarget.dispose(); clearQuad.material.dispose(); clearTarget = clearQuad = null; }
             proxyGeometry.dispose();
             backgroundMaterial.dispose();
             proxyMaterial.dispose();

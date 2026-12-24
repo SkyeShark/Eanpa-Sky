@@ -91,6 +91,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0 }) {
 export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
     const u = pass.uniforms, view = new T.Vector3();
     let live = null, count = 0, next = null;
+    u.column.value = 1;
     return {
         get active() { return live !== null; },
         get position() { return live ? { x: live.x, z: live.z, radius: u.dustRadius.value } : null; },

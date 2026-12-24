@@ -130,7 +130,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
     // The high sheet belongs to the preset too: wispOpacity turns its coverage
     // into alpha, wispFilament 1 selects ice trails.
     const PRESETS = {
-        cumulus: { largeT: 0.36, largeA: 3.0, weatherT: 0.30, finalMul: 0.24, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 1.0,
+        cumulus: { largeT: 0.45, largeA: 3.0, weatherT: 0.30, finalMul: 0.24, wScale: 1.0, dScale: 1.0, start: 1150, height: 820, stretch: [1, 1, 1], lightK: 1.0,
             cellK: 1, cellScale: 1, lumpK: 1, fineK: 1.25, edge: 14, foldK: 0, scudK: 0, relief: 30,
             wispOn: 0.28, wispScale: 0.00125, wispThreshold: 0.48, wispStrength: 0.70, wispOpacity: 1.45, wispFloor: 0.0, wispStretch: [0.75, 0.35, 1.65], wispFilament: 0.18, wispTint: [1.0, 0.98, 0.94] },
         stratus: { largeT: 0.12, largeA: 2.0, weatherT: 0.08, finalMul: 0.16, wScale: 0.55, dScale: 0.7, start: 750, height: 260, stretch: [1, 0.7, 1], lightK: 0.7,
@@ -218,6 +218,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // weather transitions author and interpolate it explicitly.
             wispFloor: uniform(0),
             wispFilament: uniform(0.18),
+            clearWay: uniform(0),      // 1 while a picture of the clear way is handed in
             iceInDome: uniform(1),     // 0 when the host lays the ice sheet behind the clouds itself
             // Dark Thunderstorm renders only the lowest part of its semantic
             // ~19.3 km cumulonimbus system: a bounded 1.1-1.45 km core/scud
@@ -630,11 +631,14 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             )));
         };
 
+        /** metres inside the strip where clouds can be at all; negative beyond it */
+        const ringInside = RING_R ? (pIn) => min(uLocalHalf.mul(1.3).sub(pIn.x.abs()), float(RING_VISIBLE_END).sub(pIn.z.abs())) : null;
+
         const UNIT = RING_R ? RING_THICK / 620 : 1;      // the ring's clouds are as much smaller as they hang lower
         const cloudVolume = makeCloudVolume(T3, {
             u, weatherMap: weatherNode, altitude: atmoHeight,
             thickness: RING_R ? float(RING_THICK) : u.cloudHeight,
-            shear: ringZShear, containment: ringStrip, unit: UNIT,
+            shear: ringZShear, containment: ringStrip, within: ringInside, unit: UNIT,
             sunSamples: opts.lightSamples ?? 10,
             // a star many degrees wide lights a cloud from all over its disc
             soften: opts.cloudPhaseSoften ?? 0,
@@ -790,11 +794,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             return out;
         });
 
-        // Clouds along a ray, premultiplied. `pixel` is the angle of one pixel of
-        // the target (it decides how fine the detail may be); `flash` scales
-        // lightning (0 for captures that outlive a flash); `captureDistance`
-        // receives the clouds' distance for the Performance panorama.
-        const cloudBody = (dir, org, { pixel = screenPixel(), flash = float(1), captureDistance = null, steps = N_MARCH, part = 'sky', withIce = float(1) } = {}) => {
+        /** where a ray enters and leaves the layer that can hold low clouds */
+        const layerSpan = (dir, org) => {
             let t0, t1;
             if (RING_R) {
                 // The ring's deck climbs with the band: from the camera to the
@@ -813,10 +814,28 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             } else {
                 t0 = CLOUD_DBG ? float(0) : shellFar(org, dir, u.cloudFloor);
                 t1 = CLOUD_DBG ? u.fadeDist : min(shellFar(org, dir, u.cloudTop), u.fadeDist);
-                // a capture holds the whole tornado: it starts below the clouds
-                if (part === 'all') t0 = cloudVolume.funnel.uniforms.strength.greaterThan(0.001).select(min(t0, cloudVolume.funnel.span(org, dir).x), t0);
             }
+            return [t0, t1];
+        };
+
+        // A small picture of how far the air is clear, one texel for a block of pixels.
+        // Whoever draws the clouds may render it first and hand it in (`clearWay` below).
+        const noClearWay = new T3.DataTexture(new Uint8Array(4), 1, 1);
+        noClearWay.needsUpdate = true;
+        const clearWayMap = T3.texture(noClearWay);
+
+        // Clouds along a ray, premultiplied. `pixel` is the angle of one pixel of
+        // the target (it decides how fine the detail may be); `flash` scales
+        // lightning (0 for captures that outlive a flash); `captureDistance`
+        // receives the clouds' distance for the Performance panorama; `screen`: the ray
+        // belongs to this pixel, so the picture of the clear way holds for it.
+        const cloudBody = (dir, org, { pixel = screenPixel(), flash = float(1), captureDistance = null, steps = N_MARCH, part = 'sky', withIce = float(1), screen = false } = {}) => {
+            let [t0, t1] = layerSpan(dir, org);
+            // a capture holds the whole tornado: it starts below the clouds
+            if (part === 'all' && !RING_R) t0 = cloudVolume.funnel.uniforms.strength.greaterThan(0.001).select(min(t0, cloudVolume.funnel.span(org, dir).x), t0);
             const enter = t0.toVar(), leave = t1.toVar();
+            const start = enter.toVar();
+            if (screen) If(u.clearWay.greaterThan(0.5), () => { start.assign(max(enter, clearWayMap.sample(T3.screenUV).level(0).r)); });
             const mu = dot(u.cloudLightDir, dir);
             const air = skyGradient(dir).toVar();
             const col = vec3(0).toVar(), Tr = float(1).toVar(), stormy = float(0).toVar();
@@ -824,14 +843,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const marchVisible = CLOUD_DBG ? float(1).greaterThan(0) : dir.y.greaterThan(0.002).and(enter.lessThan(u.fadeDist));
             // finalMul is 0 for skies without low clouds: nothing below runs then.
             If(marchVisible.and(u.finalMul.greaterThan(0.0001)), () => {
-                const low = cloudVolume.march({ dir, org, t0: enter, t1: leave, pixel, steps, mu, flash, part });
+                const low = cloudVolume.march({ dir, org, t0: enter, t1: leave, start, pixel, steps, mu, flash, part });
                 const cover = float(1).sub(low.transmittance).toVar();
                 const distance = low.distance.div(cover.max(1e-4)).toVar();
                 // air takes contrast from the first metre on, and blue light first
                 const clear = exp(vec3(0.62, 0.86, 1.40).mul(distance.div(u.hazeDist)).negate())
                     .mul(float(1).sub(smoothstep(u.fadeDist.mul(0.72), u.fadeDist, distance))).toVar();
                 // the air in front of a storm lies in its shade: slate, not blue
-                const shade = low.gloom.div(cover.max(1e-4)).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
+                // (but not in the far distance, where a storm ends in the common haze)
+                const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
                 const between = mix(air, mix(air, dull, 0.45).mul(0.34), shade);
                 stormy.assign(low.gloom);
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
@@ -968,7 +988,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         const cloudOut = Fn(() => {
             const dir = screenRayDir().toVar();
-            return underMist(cloudBody(dir, cameraPosition, { withIce: u.iceInDome }), dir, cameraPosition);
+            return underMist(cloudBody(dir, cameraPosition, { withIce: u.iceInDome, screen: true }), dir, cameraPosition);
         });
         // analytic ringworld band along a ray — SHARED by the env bake and the
         // live reflection hook. The band mesh is depthless by design (local
@@ -1281,6 +1301,31 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             cloudBaseAt: (x, z) => RING_R ? _deckY(z) : u.cloudStart.value,
             /** shape and light of the low clouds, for passes that draw a part of them */
             cloudVolume,
+            /**
+             * For a pass that draws the cloud dome itself: render `material` into a target
+             * with one texel per block of pixels, give its texture to `use`, draw the dome.
+             * The picture is the same and takes a quarter fewer steps.
+             */
+            clearWay: {
+                BLOCK: 8,
+                use(texture) { clearWayMap.value = texture ?? noClearWay; u.clearWay.value = texture ? 1 : 0; },
+                createMaterial() {
+                    const material = new T3.NodeMaterial();
+                    material.name = 'Clear way to the clouds';
+                    material.depthTest = material.depthWrite = material.toneMapped = false;
+                    material.fragmentNode = Fn(() => {
+                        const dir = screenRayDir().toVar(), org = u.camWorld.mul(vec4(0, 0, 0, 1)).xyz.toVar(), block = screenPixel().toVar(), way = float(0).toVar();
+                        // blocks on the horizon hold rays of every length: those start by themselves
+                        If(dir.y.greaterThan(block.add(0.003)).and(u.finalMul.greaterThan(0.0001)), () => {
+                            // the upper rays of the block reach the clouds first
+                            const [first] = layerSpan(normalize(dir.add(vec3(0, block.mul(0.75), 0))), org), [, last] = layerSpan(dir, org);
+                            way.assign(cloudVolume.clearWay({ dir, org, t0: max(first, 0), t1: last, spread: block.mul(0.7072), pixel: block.div(8), steps: 64 }));
+                        });
+                        return vec4(way, 0, 0, 1);
+                    })();
+                    return material;
+                },
+            },
             createCloudCaptureMaterial(origin, { width = 4096, height = 640 } = {}) {
                 const snapshot = makeCloudUniformSnapshot(T3,u);
                 const material = new T3.NodeMaterial();

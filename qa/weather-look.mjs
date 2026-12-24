@@ -271,6 +271,26 @@ const timePasses = async (frames, dt) => {
     return { frames, medianMs: +median(totals).toFixed(3), maxMs: +Math.max(...totals).toFixed(3), passes };
 };
 
+/** Pictures of the canvas, and how far two of them differ (steps of 0..255, the largest of the three colours). */
+function pictures() {
+    const canvas = new OffscreenCanvas(renderer.domElement.width, renderer.domElement.height), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    return {
+        async grab(step) {
+            await frame(time + step);
+            const bitmap = await createImageBitmap(renderer.domElement);
+            ctx.drawImage(bitmap, 0, 0); bitmap.close();
+            return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        },
+        compare(a, b) {
+            const steps = new Uint32Array(256); let sum = 0;
+            for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); steps[d]++; sum += d; }
+            const n = a.length / 4; let seen = 0, most = 0, high = null;
+            for (let d = 0; d < 256; d++) { seen += steps[d]; if (steps[d]) most = d; if (high === null && seen >= n * 0.999) high = d; }
+            return { mean: Math.round(sum / n * 1000) / 1000, most, thousandth: high, different: n - steps[0] };
+        },
+    };
+}
+
 const look = globalThis.look = {
     T, renderer, scene, camera, sky, weather, spatial, active, errors, ready: false, kind, tier,
     get time() { return time; },
@@ -351,20 +371,7 @@ const look = globalThis.look = {
     // stopped: the same moment must give the same picture. `next`: how much one
     // more frame changes, for judging flicker.
     async historyCheck(frames = 60, dt = 1 / 30) {
-        const canvas = new OffscreenCanvas(renderer.domElement.width, renderer.domElement.height), ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const grab = async (step) => {
-            await frame(time + step);
-            const bitmap = await createImageBitmap(renderer.domElement);
-            ctx.drawImage(bitmap, 0, 0); bitmap.close();
-            return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        };
-        const compare = (a, b) => {
-            const steps = new Uint32Array(256); let sum = 0;
-            for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); steps[d]++; sum += d; }
-            const n = a.length / 4; let seen = 0, most = 0, high = null;
-            for (let d = 0; d < 256; d++) { seen += steps[d]; if (steps[d]) most = d; if (high === null && seen >= n * 0.999) high = d; }
-            return { mean: Math.round(sum / n * 1000) / 1000, most, thousandth: high, different: n - steps[0] };
-        };
+        const { grab, compare } = pictures();
         for (let i = 0; i < frames; i++) await frame(time + dt);
         const moving = await grab(0), turn = camera.quaternion.clone();
         camera.rotateY(Math.PI / 2); camera.updateMatrixWorld();
@@ -372,6 +379,15 @@ const look = globalThis.look = {
         camera.quaternion.copy(turn); camera.updateMatrixWorld();
         const again = await grab(0), next = await grab(dt);
         return { sameMoment: compare(moving, again), next: compare(again, next) };
+    },
+    // The pass that looks how far the air is clear may only save time: the same moment
+    // with and without it must give the same picture.
+    async clearWayCheck() {
+        const { grab, compare } = pictures(), on = sky.uniforms.clearWay, was = on.value;
+        if (!was) return 'not in use';
+        const withIt = await grab(0); on.value = 0;
+        const without = await grab(0); on.value = was;
+        return compare(withIt, without);
     },
     // Do the shadows on the ground belong to the clouds in the sky? For a square of
     // ground points: the light the shadow map lets through, beside the light the

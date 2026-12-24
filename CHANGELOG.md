@@ -31,7 +31,7 @@ Skies without low clouds skip the volume. A reflection refresh is spread over
 several frames. Performance still shows a panorama, and draws the clouds live only
 while a tornado or a storm line is near.
 
-See [docs/WEATHER.md](docs/WEATHER.md).
+See [engine/WEATHER.md](engine/WEATHER.md).
 
 ## 0.2.1 Three.js r186 update — 2026-09-12
 

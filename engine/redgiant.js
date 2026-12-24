@@ -306,20 +306,17 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 // aerial perspective: the rim toward the horizon dissolves
                 const horizon = smoothstep(float(0.03), float(0.38), dir.y);
                 const cellGlow = hits.add(shim.mul(faceK));
-                // clouds ALWAYS read in front of the lattice (Skye): draw
-                // order alone can't hide a bright emissive grid behind a
-                // translucent cloud, so the lattice is DIMMED by the cloud
-                // optical depth in its sight column — sample the deck where
-                // the view ray crosses the cloud layer
-                const deckP = dir.mul(sky.uniforms.cloudStart.div(tmax(dir.y, 0.06)));
-                const cloudOcc = sky.tslCloudShadow ? sky.tslCloudShadow(deckP, 0.92) : float(1);
+                // Clouds read in front of the lattice: they are drawn after it and
+                // hide it by their own opacity, exactly where they stand. (Their
+                // shadow map must not be used here. It follows the sun and not the
+                // eye, so it would leave dark patches beside the clouds.)
                 // Base hex-lattice emissive, times a live tint uniform so the
                 // shield can be recoloured without rebuilding the material.
                 // The authored cyan stays the default; setShieldColor swaps it.
                 shieldMat.colorNode = uShieldColor.mul(edge.add(cellGlow.mul(1.5)).add(0.15));
                 shieldMat.opacityNode = edge.mul(faceK).mul(0.05)
                     .add(cellGlow.mul(edge.mul(0.5).add(0.5)).mul(0.45))
-                    .mul(horizon).mul(cloudOcc);
+                    .mul(horizon);
             }
             shield = new T3.Mesh(new T3.SphereGeometry(opts.shieldRadius ?? 21000, 64, 32), shieldMat);
             shield.name = 'planet_shield';
