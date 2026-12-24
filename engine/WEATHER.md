@@ -105,7 +105,7 @@ there for a game to act on.
 
 While it snows, a sheet of snow with real depth grows on whatever the sky can see: ground,
 roofs, walls, cars, stones. No surface has to be named. Under a roof or a plank the ground
-stays bare. Afterwards it melts. `lightsnow` lays up to 3 cm, `snow` 25 cm, `blizzard` 45 cm.
+stays bare. Afterwards it melts. `lightsnow` lays up to 2 cm, `snow` 25 cm, `blizzard` 45 cm.
 
 ```js
 const { snow } = weather;

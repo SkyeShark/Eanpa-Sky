@@ -146,10 +146,13 @@ if (missing.length) console.warn('stand-ins for: ' + missing.join(', '));
 const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (lean ? 768 : 1536)) },
     surface: lean ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
 
-// Beyond the sheet the land is white as well: in the engine that is the paint of wrapMaterial.
+// Under and beyond the sheet lies a coat of white on whatever is open to the sky and fairly
+// level: in the engine that is the paint of wrapMaterial, here a plain stand-in for it.
 if (snow.field?.share) {
-    const p = T.positionWorld.xz, lies = snow.field.share(p).oneMinus().mul(T.smoothstep(0.4, 0.8, T.normalWorldGeometry.y)).mul(painted);
-    land.colorNode = T.mix(T.vec3(land.colorNode), T.vec3(...snow.white).mul(T.mx_noise_float(p.mul(0.31)).mul(0.05).add(0.97)), lies);
+    const p = T.positionWorld, up = T.smoothstep(0.4, 0.8, T.normalWorldGeometry.y), white = T.vec3(...snow.white);
+    const open = T.Fn(([at]) => T.max(T.smoothstep(0.10, 0.25, T.abs(at.y.sub(snow.field.support(at.xz)))).oneMinus(), snow.field.share(at.xz).oneMinus()));
+    const lies = open(p).mul(up).mul(painted);
+    for (const m of new Set(roots)) m.colorNode = T.mix(m.colorNode ? T.vec3(m.colorNode) : T.materialColor, m === land ? white.mul(T.mx_noise_float(p.xz.mul(0.31)).mul(0.05).add(0.97)) : white, lies);
 }
 
 // ---- trees, from a folder outside this repository: a fir and a bare oak

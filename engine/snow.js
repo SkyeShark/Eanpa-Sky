@@ -62,7 +62,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         /** metres on open, level ground */
         get depth() { return depth; },
         /** 0..1, how much of the ground is white at least: the paint around the sheet follows it */
-        get cover() { return smooth(0, 0.06, depth); },
+        get cover() { return smooth(0, 0.028, depth); },        // (the sheet closes between the tufts at two to three centimetres)
         get wind() { return wind; },
         get stats() { return { depth, growing, melting, limit: reaches(), field: field?.stats ?? null, surface: surface?.stats ?? null, plants: [...plants.values()].map((p) => p.stats ?? {}) }; },
         set(metres) { depth = enabled ? Math.max(0, metres) : 0; uniforms.depth.value = depth; field?.set(depth); },
