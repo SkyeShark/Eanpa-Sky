@@ -2076,7 +2076,7 @@ import { airAt, makeAir } from './sky_air.js';
                             // cloud layer and bounded scene PointLight still flash;
                             // the persistent environment contains storm ambient.
                             : cloudBody(dir, vec3(0, 2, 0), {
-                                pixel: float(Math.PI / H), flash: float(0), steps: 56, part: 'all',
+                                pixel: float(Math.PI / H), flash: float(0), steps: 64, part: 'all',      // (fewer run out in front of a coming storm)
                             });
                         const cld = underMist(cloud, dir, vec3(0, 2, 0)).toVar();
                         // premultiplied cloud over sky; below the horizon fade to a
