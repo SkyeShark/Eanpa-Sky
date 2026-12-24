@@ -16,7 +16,7 @@ export function makeFunnelUniforms(T) {
     return {
         wall: shared(0),                            // 0..1: a block of the storm's base has come down over it and turns
         drop: shared(0),                            // how far down, in metres
-        storm: shared(new T.Vector4(0, 0, 5400, 0)),    // the storm that carries it: x z of its middle, radius (m, Earth's measure), 0..1 how far it stands out
+        storm: shared(new T.Vector4(0, 0, 5400, 0)),    // the storm that carries it: x z of its middle, radius (m, Earth's measure), 0..1 how far it stands alone under the open sky
         side: shared(new T.Vector2(1, 0)),          // unit direction (x z) to the storm's open side, where the clear slot is
         core: shared(new T.Vector2(0, 0)),          // where its rain falls (x z)
         glow: shared(new T.Vector2(1, 0)),          // unit direction (x z) the light below the cloud comes from

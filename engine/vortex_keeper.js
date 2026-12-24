@@ -75,6 +75,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
                     life: 190 + pick(n, 6) * 140,
                 }).placed = false;
             }
+            if (!live && wanted < 0.05) storm = null;
             f.storm.value.w = storm ? ease(0.30, 0.95, wanted) : 0;
             if (!live) return rest();
             const age = now - live.born;
@@ -93,7 +94,6 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             const cloud = Math.min(1, sky.uniforms.finalMul.value / 0.06);
             const like = live.like, thin = ease(0.05, 0.8, rope), as = (name) => like[name] + (KINDS.rope[name] - like[name]) * thin;
             f.wall.value = ease(0, 0.5, form) * (1 - ease(0.45, 1, rope)) * cloud;
-            f.storm.value.w = Math.max(f.storm.value.w, f.wall.value);
             f.strength.value = ease(0.18, 0.40, form) * (1 - ease(0.6, 1, rope)) * cloud;
             f.tip.value = Math.max(1 - ease(0.20, 0.92, form) * (1 - live.tip), ease(0.25, 1, rope) * 1.2 - 0.5);
             f.dust.value = ease(0.62, 1, form) * (1 - ease(0.1, 0.7, rope)) * cloud;
