@@ -78,7 +78,8 @@ export function makeCloudVolume(T, {
      * slow: between full fields and clear sky lies a wide belt of small clouds. On a ring
      * there are fewer, so the ring itself is seen.
      */
-    const regionOf = (b) => clamp(b.sub(u.largeT).add(0.19 - (1 - unit) * 0.13).mul(u.largeA).mul(0.62), 0, 1);
+    const REGION = { lift: 0.19 - (1 - unit) * 0.13, gain: 0.62 };       // (showerAt and weatherAt count with the same numbers)
+    const regionOf = (b) => clamp(b.sub(u.largeT).add(REGION.lift).mul(u.largeA).mul(REGION.gain), 0, 1);
     /** place in the cumulus maps; the clouds lean a little with the wind aloft */
     const cellAt = (uv, up) => uv.add(vec2(u.skyWind.z, u.skyWind.x).mul(max(up, 0)).mul(0.012 * 0.00005).mul(u.wScale)).mul(u.cellScale).div(unit).add(u.cellShift);
     /** metres inside the nearest cumulus, `shrink` metres smaller all around */
@@ -966,5 +967,5 @@ export function makeCloudVolume(T, {
     /** light a falling drop sends on: nearly all of it straight ahead */
     const dropPhase = (mu) => lobe(0.85, mu).mul(0.92).add(lobe(-0.10, mu).mul(0.08));
 
-    return { dome, surface, march, clearWay, column, dropPhase, roughDepth, rainUnder, rainBehind, rainCore, lightBelow, drift: drift3, scattered, lineAhead, funnel, shapes, extinctionScale: EXTINCTION };
+    return { dome, surface, march, clearWay, column, dropPhase, roughDepth, rainUnder, rainBehind, rainCore, lightBelow, drift: drift3, scattered, lineAhead, funnel, shapes, region: REGION, extinctionScale: EXTINCTION };
 }

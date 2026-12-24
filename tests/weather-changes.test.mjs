@@ -202,7 +202,7 @@ test('showers fall under the cumulus that are drawn, on the processor too', asyn
     const w = await world(); w.weather.setWeather('sunshower', 1); w.run(1);
     const base = w.sky.cloudBaseAt(0, 0); let wet = 0, under = 0, cloudy = 0, n = 0;
     for (let x = -9900; x < 10000; x += 300) for (let z = -9900; z < 10000; z += 300) { n++; const covered = w.sky.weatherAt(x, z) > .5; if (covered) cloudy++; if (w.sky.showerAt(x, z, base) > .5) { wet++; if (covered) under++; } }
-    assert.ok(wet / n > .08 && wet / n < .25, `showers cover ${(wet / n * 100).toFixed(0)} % of the land`); assert.ok(under / wet > .9, 'each hangs from a cloud'); assert.ok(cloudy / n > wet / n && cloudy / n < .5);
+    assert.ok(wet / n > .08 && wet / n < .25, `showers cover ${(wet / n * 100).toFixed(0)} % of the land`); assert.ok(under / wet > .9, 'each hangs from a cloud'); assert.ok(cloudy / n > wet / n && cloudy / n < .6);
     let bright = 0, dim = 0; for (let x = -9900; x < 10000; x += 700) for (let z = -9900; z < 10000; z += 700) w.sky.sunCoverageDim(x, z) > .9 ? bright++ : dim++;
     assert.ok(bright > dim && dim > 0, 'sun between the clouds, shade below them');
     w.weather.setWeather('rain', 1); assert.equal(w.sky.showerAt(120, -4000), 1, 'a deck rains everywhere'); w.end();

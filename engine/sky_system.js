@@ -1125,7 +1125,7 @@ function weatherMapValues() {
         /** the cumulus over a place: how tall it stands there (m), how close to the core of a large one, and its age */
         const cumulusAt = (x, z) => {
             const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + u.cellShift.value.getComponent(i));
-            const region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value - (1 - UNIT) * 0.13) * u.largeA.value)), less = 1 - ramp(0, 0.8, region);
+            const { lift, gain } = cloudVolume.region, region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value + lift) * u.largeA.value * gain)), less = 1 - ramp(0, 0.8, region);
             const read = (channel) => mapAt(map.data, map.width, channel, ...at) / 255;
             return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
         };

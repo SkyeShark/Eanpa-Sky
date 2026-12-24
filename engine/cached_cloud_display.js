@@ -185,7 +185,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                 const line = T.float(1).div(q.sqrt()).sub(T.float(1).div(q.add(u.lightningStrike.y.mul(u.lightningStrike.y)).sqrt()));
                 const reach = line.mul(46).add(away.mul(-.0008).exp().mul(.13));
                 radiance = radiance.add(u.lightningFlashColor.mul(u.lightningStrike.w.clamp(0,1.15))
-                    .mul(reach).mul(rgba.a));
+                    .mul(reach).mul(.5).mul(rgba.a));      // (half of it stays in the creases and inside the cloud)
             }
             return T.vec4(radiance.mul(u.solarSkyVisibility),rgba.a);
         },
