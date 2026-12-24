@@ -127,8 +127,10 @@ snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 The sheet reaches about 17 m around the viewer; beyond it the snow is paint on your
 materials (`wrapScene`), without thickness. Things that move need a word: give them to
 `addPresser` if they plough through the snow, or `userData.noSnow` if they should take no
-part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards); whole
-forests in one instanced mesh get the paint only. Without snow it draws nothing.
+part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
+those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
+mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
+r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.
 
