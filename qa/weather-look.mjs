@@ -16,6 +16,7 @@ import { ditherToScreen } from '../src/screen_dither.js';
 import { makeReflectionEnvironment } from '../src/reflection_environment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { readsBeforeWrites } from './shader-assignments.mjs';
+import { makeTrees, makeYard } from './yard.mjs';
 
 const T = globalThis.THREE = { ...GPU, ...TSL };
 globalThis.GLTFLoader = GLTFLoader;       // the ring's parts are models
@@ -175,6 +176,23 @@ if (search.has('things')) {
     for (const side of [-1, 1]) {
         const roof = add(new T.BoxGeometry(4.6, 0.10, 2.1), tin, -18, 3.42, -13, 0.5, side * 0.5);
         roof.translateZ(side * 1.02);
+    }
+}
+// With &yard=1 a yard to the left ahead: shed, car, wall, steps, fence, stones. With &yard=/trees also a wood
+// behind it, from SeedThree in a folder that the runner mounts there (a view's "mount"); &bare=1: no leaves.
+const trees = [];
+if (search.has('yard')) {
+    scene.add(makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group);
+    if (search.get('yard').startsWith('/')) {
+        const bare = search.has('bare') ? { leavesPerBranch: 0 } : {}, list = [
+            { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
+        for (let row = 0; row < 3; row++) for (let i = 0; i < 11; i++) {
+            const pick = hash(i * 3.1 + 5, row * 7.7), a = hash(i + 0.5, row + 11), b = hash(i + 9.5, row + 3), level = row ? 'LOD2' : 'LOD1';
+            list.push({ x: -66 + i * 9.4 + a * 5, z: -36 - row * 10 - b * 6, turn: a * 6.28, level, ...(pick < 0.55 ? { species: 'douglasFir', height: b < 0.5 ? 15 : 19 }
+                : pick < 0.8 ? { species: 'paperBirch', height: 12, controls: bare } : { species: 'redMaple', height: 12, controls: bare }) });
+        }
+        trees.push(...await makeTrees(T, { base: search.get('yard'), heightAt: groundHeight, list }));
+        for (const tree of trees) scene.add(tree);
     }
 }
 // Radial haze like the demo's, but with an open country's visibility.
@@ -371,6 +389,7 @@ const look = globalThis.look = {
         snow?.clear();
         if (snow && view.snowDepth) {
             snow.set(view.snowDepth); weather.uniforms.snowCover.value = Math.max(weather.uniforms.snowCover.value, snow.cover);
+            for (const tree of trees.slice(0, 3)) snow.dressPlant(tree);        // (those close by; on the wood behind lies the paint)
             if (view.steps) {
                 const turn = (view.stepsYaw ?? yaw) * Math.PI / 180 + Math.atan2(light.z, light.x), ax = Math.cos(turn), az = Math.sin(turn);
                 for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, d = 1.4 + i * 0.7; snow.step({ x: x + ax * d - az * (0.5 + s * 0.1), z: z + az * d + ax * (0.5 + s * 0.1), heading: Math.atan2(-ax, -az), side: s > 0 ? 'right' : 'left' }); }
