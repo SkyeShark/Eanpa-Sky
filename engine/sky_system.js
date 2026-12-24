@@ -26,6 +26,7 @@ import { createCloudMotion } from './cloud_motion.js';
 import { makeAnalyticSkyNoise } from './sky_noise.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
 import { makeCloudVolume } from './cloud_volume.js';
+import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
 
@@ -126,6 +127,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
     //          edge              metres from clear air to solid cloud
     //          foldK             1 = long soft folds (decks) instead of round lumps
     //          scudK             1 = the base hangs in shreds
+    //          rollK             1 = a deck breaks into rolls and cells with thin seams
     // Density: finalMul          0.24 is a fair-weather cumulus
     // The high sheet belongs to the preset too: wispOpacity turns its coverage
     // into alpha, wispFilament 1 selects ice trails.
@@ -134,7 +136,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             cellK: 1, cellScale: 1, lumpK: 1, fineK: 1.25, edge: 14, foldK: 0, scudK: 0, relief: 30,
             wispOn: 0.28, wispScale: 0.00125, wispThreshold: 0.48, wispStrength: 0.70, wispOpacity: 1.45, wispFloor: 0.0, wispStretch: [0.75, 0.35, 1.65], wispFilament: 0.18, wispTint: [1.0, 0.98, 0.94] },
         stratus: { largeT: 0.12, largeA: 2.0, weatherT: 0.08, finalMul: 0.16, wScale: 0.55, dScale: 0.7, start: 750, height: 260, stretch: [1, 0.7, 1], lightK: 0.7,
-            cellK: 0, cellScale: 1, lumpK: 1, fineK: 1, edge: 34, foldK: 0.75, scudK: 0.35, relief: 150,
+            cellK: 0, cellScale: 1, lumpK: 1, fineK: 1, edge: 34, foldK: 0.75, scudK: 0.35, rollK: 0.8, relief: 150,
             wispOn: 0.72, wispScale: 0.00082, wispThreshold: 0.36, wispStrength: 0.82, wispOpacity: 1.05, wispFloor: 0.0, wispStretch: [0.90, 0.28, 1.15], wispFilament: 0.04, wispTint: [0.72, 0.79, 0.88] },
         // Cirrus is a sparse ice veil led by the filament layer.
         cirrus:  { largeT: 0.48, largeA: 2.0, weatherT: 0.34, finalMul: 0.0, wScale: 1.2, dScale: 1.0, start: 3400, height: 230, stretch: [0.55, 1.1, 1.8], lightK: 0.16,
@@ -234,6 +236,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             shaftDen: uniform(opts.shaftDensity ?? 3e-5),
             precipK: uniform(0),   // world rain: curtain density under dense weather cells (weather-system hook)
             precipLo: uniform(0.95), precipHi: uniform(1.55),
+            virgaK: uniform(0),    // the part of it that never reaches the ground
             cloudDisplacement: uniform(V(0, 0, 0)),
             skyWind: uniform(V(0, 0, 10.3)), // ONE wind drives cloud drift, weather-cell motion, and (via weather system) rain shear
             // A storm line: (x, position, z, strength). It moves along (x, z); position
@@ -246,7 +249,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             tanHalfFov: uniform(0.6),
             // shape of the low layer, see PRESETS
             cellK: uniform(1), cellScale: uniform(1), lumpK: uniform(1), fineK: uniform(1),
-            edge: uniform(28), foldK: uniform(0), scudK: uniform(0), relief: uniform(30), cloudSunK: uniform(1),
+            edge: uniform(28), foldK: uniform(0), scudK: uniform(0), rollK: uniform(0), relief: uniform(30), cloudSunK: uniform(1),
             cloudShadowStrength: uniform(1),
             projInv: uniform(new T3.Matrix4()),
             camWorld: uniform(new T3.Matrix4()),
@@ -318,7 +321,13 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
             // .b: only the broad regions. Cumulus shrink and grow by it, so gently
             // that the stored distances to their surfaces stay true.
-            wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2); wpix[k + 3] = 1;
+            wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
+        }
+        // .a: the rolls and cells of a broad deck, baked half as fine
+        const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
+        for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
+            const x = wx >> 1, y = wy >> 1, x1 = (x + (wx & 1)) % PSZ, y1 = (y + (wy & 1)) % PSZ;
+            wpix[(wy * WSZ + wx) * 4 + 3] = (rolls[y * PSZ + x] + rolls[y * PSZ + x1] + rolls[y1 * PSZ + x] + rolls[y1 * PSZ + x1]) / 4;
         }
         // half floats: with bytes, a deck kilometres deep would show their steps
         const weatherTex = new T3.DataTexture(Uint16Array.from(wpix, T3.DataUtils.toHalfFloat), WSZ, WSZ, T3.RGBAFormat, T3.HalfFloatType);
@@ -851,7 +860,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 // the air in front of a storm lies in its shade: slate, not blue
                 // (but not in the far distance, where a storm ends in the common haze)
                 const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
-                const between = mix(air, mix(air, dull, 0.45).mul(0.34), shade);
+                // (and under a closed deck it gets its light from the cloud: grey, and less of it)
+                const between = mix(mix(air, dull.mul(0.85), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(air, dull, 0.45).mul(0.34), shade);
                 stormy.assign(low.gloom);
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
@@ -917,10 +927,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                         // shapes are broader than a step, or the steps would show.
                         const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
                         const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
-                        const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
+                        const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar(), wide = stepH.div(4000).min(0.40);
+                        // It falls in shafts with light between them. Under the thin parts of a
+                        // deck they dry up on the way: they hang from the cloud and end in the air.
+                        const shafts = smoothstep(float(-0.25).sub(wide), float(0.38).add(wide), patches);
+                        const map = weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).toVar();
+                        const fallen = clamp(base.sub(altPhys).div(base), 0, 1), dry = exp(fallen.mul(fallen).mul(-9)), lasts = mix(float(1), mix(dry, float(1), smoothstep(0.35, 0.85, map.a).mul(u.virgaK.oneMinus())), u.rollK);
                         // the broad regions of the map: its small cells would show the steps
-                        const cover = clamp(weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).b.sub(u.largeT).mul(u.largeA), 0, 2);
-                        const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
+                        const cover = clamp(map.b.sub(u.largeT).mul(u.largeA), 0, 2);
+                        const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(mix(patches.add(0.75).max(0.15), shafts.mul(shafts).mul(4.0).add(0.12), u.rollK)).mul(lasts).mul(2.2e-4);
                         precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
                         precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
                     });
@@ -952,7 +967,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
                 const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
                 const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(0.30).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                const more = strands.mul(u.rollK.mul(0.30).add(0.30)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
@@ -964,7 +979,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const hazeLight = u.cloudLightColor.mul(cloudVolume.scattered(float(0), mu).mul(0.5)).mul(sunK).add(u.cloudAmbSky.mul(1.3).mul(skylight));
             const rainLight = u.cloudLightColor.mul(cloudVolume.dropPhase(mu)).mul(lit.div(wet.max(1e-4))).mul(sunK)
                 .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming ? coming.mul(0.35) : 0));
-            const shaftCol = mix(hazeLight.mul(shaft), rainLight.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
+            // Under a broad deck a curtain is as bright as the cloud and the ground beside it, and as grey.
+            const veil = mix(rainLight, vec3(dot(rainLight, vec3(0.2126, 0.7152, 0.0722))), u.cloudWeatherGrey.mul(u.rollK).mul(0.7)).mul(mix(float(1), mix(float(1), u.cloudDim.reciprocal(), 0.40), u.rollK));
+            const shaftCol = mix(hazeLight.mul(shaft), veil.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
                 shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.055).mul(horizon));
@@ -1209,7 +1226,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             'largeT', 'largeA', 'weatherT', 'finalMul', 'wScale', 'dScale',
             'cloudStart', 'cloudHeight', 'lightK', 'wispOn', 'wispScale',
             'wispThreshold', 'wispStrength', 'wispOpacity', 'wispFloor', 'wispFilament',
-            'stormCanopy', 'cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'relief',
+            'stormCanopy', 'cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'rollK', 'relief',
         ];
         const CLOUD_VECTOR_KEYS = ['stretch', 'wispStretch', 'wispTint'];
         const cloudTransitionInfo = {
@@ -1517,8 +1534,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 u.wScale.value = p.wScale; u.dScale.value = p.dScale;
                 u.cloudStart.value = p.start; u.cloudHeight.value = p.height;
                 u.stretch.value.set(...p.stretch);
-                for (const key of ['cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'relief']) {
-                    u[key].value = p[key] ?? PRESETS.cumulus[key];
+                for (const key of ['cellK', 'cellScale', 'lumpK', 'fineK', 'edge', 'foldK', 'scudK', 'rollK', 'relief']) {
+                    u[key].value = p[key] ?? PRESETS.cumulus[key] ?? 0;
                 }
                 u.lightK.value = p.lightK;
                 u.wispOn.value = p.wispOn;
@@ -2130,7 +2147,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 u.time.value = finiteT;
                 u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
-                u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * 0.5 - 60 - Math.max(u.scudK.value, f.wall.value) * 160
+                u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160
                         - f.drop.value * f.wall.value,
                     front ? u.frontBase.value - 260 : Infinity,
                     f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
@@ -2140,7 +2157,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     front ? u.frontTop.value * 1.2 : 0);
                 if (RING_R) {
                     // the same in the ring's smaller measure
-                    const hangs = Math.max(u.relief.value * 0.5 + 60 + Math.max(u.scudK.value, f.wall.value) * 160,
+                    const hangs = Math.max(u.relief.value * (0.5 + 0.3 * u.rollK.value) + 60 + Math.max(u.scudK.value, f.wall.value) * 160,
                         front ? u.cloudStart.value - u.frontBase.value + 260 : 0) * UNIT;
                     uSlabHi.value = Math.max(RING_SLAB_HI, front ? RING_BASE + u.frontTop.value * 1.2 * UNIT : 0);
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,

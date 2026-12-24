@@ -82,7 +82,8 @@ there for a game to act on.
 - **Shape** (`engine/cloud_shapes.js`): cumulus are heaps of bulbs, stored as the
   distance to their surface in a small volume; two more volumes hold rounded
   lumps for the relief. All are baked once per page. Broad decks and the coming
-  storm are formulas on top of the same lumps. Where a cumulus is small, old or thin
+  storm are formulas on top of the same lumps; the rolls and cells of a deck are baked into
+  the weather map (`engine/deck_pattern.js`). Where a cumulus is small, old or thin
   the lumps turn inside out: the seams between them remain as a web of shreds.
 - **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
   strides by the distance that is known to be free, closes in on the surface from
@@ -116,7 +117,8 @@ A cloud preset or a weather's `over` may set:
 | `lumpK`, `fineK` | how far large and fine lumps stand out, 1 = as in nature |
 | `edge` | metres from clear air to solid cloud |
 | `foldK` | 1 = long soft folds, as on a deck, instead of round lumps |
-| `scudK` | 1 = the underside hangs in shreds |
+| `scudK` | 1 = the underside hangs in shreds; from 0.55 on loose scud drifts below it where the deck is broken |
+| `rollK` | 1 = a deck breaks into long rolls and round cells, thin and bright along the seams between them (`deck_pattern.js`) |
 | `finalMul` | density. 0.24 is a real fair-weather cumulus |
 | `wisp…` | the high sheet above |
 
