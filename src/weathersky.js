@@ -379,7 +379,6 @@ export async function makeWeatherSky({
             hours,
             clouds: selectedPreset,
             skySamples: quality.skySamples,
-            lightSamples: quality.lightSamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             densityCache: quality.densityCache,
             cloudShadowResolution: quality.cloudShadowResolution,

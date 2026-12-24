@@ -69,7 +69,7 @@ export function makeCloudVolume(T, {
     // Cumulus are stored for one size; `tall` and `size` say how much bigger these are.
     const tall = () => thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
     /** steepness of a broad deck's sides */
-    const sides = () => max(thickness.div(900 * unit), 1);
+    const sides = () => sqrt(max(thickness.mul(u.largeA).div(DRAWN * unit), 1));
     /** 0..1: how well cumulus grow in a region. On a ring there are fewer, so the ring itself is seen. */
     const regionOf = (b) => clamp(b.sub(u.largeT).sub((1 - unit) * 0.13).mul(u.largeA), 0, 1);
     /** place in the cumulus maps; the clouds lean a little with the wind aloft */
@@ -222,6 +222,9 @@ export function makeCloudVolume(T, {
         });
         return body;
     };
+
+    /** How much faster than usual s changes at a place: at torn edges, and beside and over a deck, for rays that look into a hole. */
+    const haste = (body) => max(body.torn.mul(0.9), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
 
     // 1 while a lump covers several pixels, 0 once it could only flicker between them
     const seen = (size, pixel) => smoothstep(1.8, 4.6, float(size).div(pixel.max(1e-3)));
@@ -428,6 +431,7 @@ export function makeCloudVolume(T, {
             If(t.greaterThanEqual(t1).or(through.lessThan(0.005)), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), px = max(t.mul(pixel), hurry.mul(0.30)).toVar();
             const rate = float(1).toVar();
+            const grade = float(1).toVar();
             const s = float(-1e4).toVar(), ext = float(0).toVar(), crease = float(0.5).toVar(), slack = float(0).toVar(), close = float(0).toVar(), cut = float(0).toVar(), stands = float(0).toVar(), waves = float(0).toVar();
             const body = clouds ? dome(p) : null;
             if (clouds) {
@@ -440,6 +444,7 @@ export function makeCloudVolume(T, {
                     crease.assign(it.crease);
                     stands.assign(it.push);
                     waves.assign(it.waves);
+                    grade.assign(haste(body));
                     If(s.greaterThan(0), () => { ext.assign(extinction(p, s, body, px)); });
                     // A ray that skims the clouds until its steps run out ends in them;
                     // the bright sky behind would shine through as a dot. (One that is still
@@ -546,7 +551,7 @@ export function makeCloudVolume(T, {
                 // With its lumps known, s itself is the way that is free; without them,
                 // lumps may begin `slack` metres sooner. (They hardly ever reach that far: a
                 // third of it is safe, and keeps a ray that skims past from creeping.)
-                const go = (clouds ? close.greaterThan(0.5).select(s.negate().div(steep.mul(body.torn.mul(0.9).add(1))), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit).toVar();
+                const go = (clouds ? close.greaterThan(0.5).select(s.negate().div(steep.mul(grade)), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit).toVar();
                 If(leap.greaterThan(free.add(go).add(fine)), () => {
                     // The last stride was longer than what is clear at both of its ends: go
                     // back and take only what is safe.
@@ -555,7 +560,7 @@ export function makeCloudVolume(T, {
                 }).Else(() => {
                     // Clear here and clear there: where the two stretches meet, a stride may be
                     // as long as both. How long that will be follows from how s changes on the way.
-                    const pace = clamp(rate.div(clouds ? close.greaterThan(0.5).select(steep, float(1.25)) : float(1.25)), -0.5, 1);
+                    const pace = clamp(rate.div(clouds ? close.greaterThan(0.5).select(steep.mul(grade), float(1.25)) : float(1.25)), -0.5, 1);
                     const far = go.mul(pace.oneMinus().div(pace.add(1)).mul(0.9).add(1)).toVar();
                     // What stands out of a deck by a pixel is longer than four of them on a ray that
                     // grazes it. Cumulus have fringes everywhere: there it must be half of that.
@@ -565,6 +570,9 @@ export function makeCloudVolume(T, {
                     leap.assign(far.greaterThan(max(hurry, least)).select(min(far, limit), float(0)));
                     free.assign(max(go, 0));
                     next.assign(t.add(min(max(max(far, hurry), least), limit)));
+                    // A stride that is longer than what is surely clear must not leave the layer
+                    // unseen: look once more at its end.
+                    next.assign(min(next, max(t.add(max(go, least)), t1.sub(1))));
                     // Closing in from outside: halve the gap, and take the last piece in one go,
                     // or a surface right at its end would be approached for ever.
                     If(beyond.greaterThan(t), () => {
@@ -592,8 +600,8 @@ export function makeCloudVolume(T, {
             If(t.greaterThanEqual(t1), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), wide = t.mul(spread).toVar(), body = dome(p), slack = reachOf(body).toVar(), room = float(0).toVar();
             If(body.s.add(slack).greaterThan(0), () => {
-                // s falls by no more than 1.5 for every metre sideways or onward (2.7 where it is torn)
-                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(body.torn.mul(1.2).add(1.5)).sub(wide));
+                // s falls by no more than 1.5 for every metre sideways or onward, faster at some places
+                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(haste(body).mul(1.5)).sub(wide));
             }).Else(() => { room.assign(body.s.negate().sub(slack).mul(0.8).add(slack.mul(0.3)).sub(wide.mul(1.2))); });
             If(twisting().and(p.y.lessThan(f.foot.y.add(f.height.mul(1.7)))), () => { room.assign(min(room, funnel.stride(p, funnel.distance(p), t.mul(pixel)).sub(wide.mul(1.2)))); });
             // where the bundle comes close to a cloud its rays go on by themselves

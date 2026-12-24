@@ -139,11 +139,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         const state = T3.RendererUtils.saveRendererState(renderer), visible = cloudDome.visible;
         try {
             cloudDome.visible = true; renderer.setMRT(null);
-            if (clearQuad) drawClearWay();
+            const building = [];
+            if (clearQuad) { renderer.setRenderTarget(clearTarget); building.push(renderer.compileAsync(clearQuad, clearQuad.camera)); }
             renderer.setRenderTarget(cloudTarget);
-            const building = renderer.compileAsync(cloudScene, camera);
+            building.push(renderer.compileAsync(cloudScene, camera));
             cloudDome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
-            await building;
+            await Promise.all(building);
             liveReady = !disposed;
         } catch (error) { console.error('[clouds] live pass', error); cloudDome.visible = visible; }
     };

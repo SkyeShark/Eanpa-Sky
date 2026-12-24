@@ -639,7 +639,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             u, weatherMap: weatherNode, altitude: atmoHeight,
             thickness: RING_R ? float(RING_THICK) : u.cloudHeight,
             shear: ringZShear, containment: ringStrip, within: ringInside, unit: UNIT,
-            sunSamples: opts.lightSamples ?? 10,
             // a star many degrees wide lights a cloud from all over its disc
             soften: opts.cloudPhaseSoften ?? 0,
         });
@@ -2135,7 +2134,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                         - f.drop.value * f.wall.value,
                     front ? u.frontBase.value - 260 : Infinity,
                     f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
-                u.cloudTop.value = Math.max(u.cloudStart.value + u.cloudHeight.value * 1.45 + u.relief.value * 0.5,
+                // Cumulus end at 1.3 of their layer's depth; a deck may be twice as deep as its number says.
+                const deck = 1 - u.cellK.value;
+                u.cloudTop.value = Math.max(u.cloudStart.value + u.cloudHeight.value * (1.45 + 0.6 * deck) + u.relief.value * 0.5 + 100 * deck,
                     front ? u.frontTop.value * 1.2 : 0);
                 if (RING_R) {
                     // the same in the ring's smaller measure

@@ -3,6 +3,7 @@
 //
 //   node qa/weather-look-run.mjs views.json out-folder [--root folder] [--overlay folder]
 //
+// --profile: a browser profile of its own, for runs side by side
 // --overlay: files found there are served instead of the checkout's, so a run
 // can use a frozen copy of the code while the checkout is being edited.
 //
@@ -21,6 +22,7 @@ const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
 const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.url))));
 const overlay = option('--overlay', '');
+const ownProfile = option('--profile', '');
 const size = option('--size', '1920x1080').split('x').map(Number);
 const serveOnly = args.includes('--serve');
 const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
@@ -48,7 +50,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 if (serveOnly) { console.log(origin); await new Promise(() => {}); }
 
 // One profile is kept between runs: it holds only the browser's shader cache.
-const profile = resolve(root, soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser');
+const profile = resolve(root, ownProfile || (soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser'));
 await mkdir(profile, { recursive: true });
 await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
 const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';

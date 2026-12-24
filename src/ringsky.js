@@ -50,7 +50,6 @@ export async function makeRingworld({
             // value the band material receives as planetShineColor below).
             moonLightColor: [1.00, 0.92, 0.82],
             skySamples: quality.skySamples,
-            lightSamples: quality.lightSamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             densityCache: quality.densityCache,
             cloudShadowResolution: quality.cloudShadowResolution,

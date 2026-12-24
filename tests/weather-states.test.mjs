@@ -15,7 +15,7 @@ async function world() {
     camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardNodeMaterial());
     scene.add(ground);
-    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32, lightSamples:4}});
+    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32}});
     const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:200, splashCount:20, strikeHeightAt:()=>3}});
     weather.wrapScene({budget:Infinity});
     return {scene, camera, sky, weather, ground};
@@ -126,7 +126,7 @@ test('snow gathers while it falls and melts later than it came', async () => {
 });
 test('dust devils rise only on hot dry days, wander, and fall apart', async () => {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(); camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);
-    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32, lightSamples:4}});
+    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32}});
     const weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, dustDevils:true}});
     let t = 0, seen = 0, apart = 0, was = false;
     const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; sky.update(t, camera); weather.update(t, camera);
