@@ -97,6 +97,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     // ---- what a pixel sees
     const material = new T.MeshStandardNodeMaterial({ side: T.FrontSide });
     material.name = 'snow with thickness';
+    material.depthFunc = T.LessDepth;       // where both sides are the same, the second one is not shaded again
     material.positionNode = place();
     const texel = Math.max(0.02, quality.texel ?? 0.032);
     const footprint = shading.pixel();
