@@ -107,6 +107,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         }
     }
     // Every point moves toward the middle of its two neighbours, some times over; what belongs to it goes along.
+    const first = points.slice(0, n * POINT);
     let from = points, to = points.slice();
     for (let t = 0; t < smoothing; t++) {
         for (let p = 0; p < n; p++) {
@@ -127,25 +128,52 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         const a = links[p * 2] < 0 ? p : links[p * 2], b = links[p * 2 + 1] < 0 ? p : links[p * 2 + 1], x = square[p * 2] * 2 + square[a * 2] + square[b * 2], z = square[p * 2 + 1] * 2 + square[a * 2 + 1] + square[b * 2 + 1], l = Math.hypot(x, z);
         points[p * POINT + 2] = l > 0.5 ? x / l : square[p * 2]; points[p * POINT + 3] = l > 0.5 ? z / l : square[p * 2 + 1];
     }
-    // Where an edge begins, the line begins too. It runs on for a foot there without any drop: a strip along it lies
-    // flat on the snow and covers what the net leaves out around the end. Not where another line goes on.
+    // A line shorter than a foot with two loose ends is no edge, only two of them disagreeing.
+    const stray = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (links[p * 2] >= 0 && links[p * 2 + 1] < 0) {
+        const way = [p]; let last = p, on = links[p * 2], long = 0;
+        while (on >= 0 && long < 0.32) {
+            long += Math.hypot(points[on * POINT] - points[last * POINT], points[on * POINT + 1] - points[last * POINT + 1]); way.push(on);
+            const next = links[on * 2] === last ? links[on * 2 + 1] : links[on * 2]; last = on; on = next;
+        }
+        if (long < 0.32) for (const q of way) stray[q] = 1;
+    }
+    // Loose ends. Where a line stops short of another edge (the side of a tread before the next riser) it runs on up to
+    // that. Where an edge only begins, hardly deeper than the snow, it runs on for a foot without any drop: a strip along
+    // it lies flat on the snow and covers what the net leaves out around the end. Not where another line goes on.
     const traced = n;
     for (let p = 0; p < traced; p++) {
-        if (links[p * 2 + 1] >= 0 || links[p * 2] < 0) continue;
-        let back = links[p * 2], last = p; for (let i = 0; i < 2; i++) { const on = links[back * 2] === last ? links[back * 2 + 1] : links[back * 2]; if (on < 0) break; last = back; back = on; }
-        const x = points[p * POINT], z = points[p * POINT + 1], dx = x - points[back * POINT], dz = z - points[back * POINT + 1], l = Math.hypot(dx, dz); if (l < 1e-3) continue;
-        const c = sideOf[p]; let free = true;
-        for (let q = 0; q < traced && free; q++) if (q !== p && sideOf[q] === c) { const u = (points[q * POINT] - x) * dx / l + (points[q * POINT + 1] - z) * dz / l; if (u > 0.01 && u < 0.4 && Math.hypot(points[q * POINT] - x - dx / l * u, points[q * POINT + 1] - z - dz / l * u) < 0.12) free = false; }
+        if (links[p * 2 + 1] >= 0 || links[p * 2] < 0 || stray[p]) continue;
+        // (square on the way it had in the picture: the smoothing has bent the last pieces)
+        const back = links[p * 2], x = points[p * POINT], z = points[p * POINT + 1], wx = first[p * POINT + 2], wz = first[p * POINT + 3], on = (x - points[back * POINT]) * -wz + (z - points[back * POINT + 1]) * wx < 0 ? -1 : 1, dx = -wz * on, dz = wx * on;
+        const c = sideOf[p], ahead = (d) => at(c, (x + dx * d - left) / cell - 0.5, (z + dz * d - top) / cell - 0.5);
+        let d = cell; while (d < cell * 3.5 && ahead(d) < -cell * 0.12) d += cell * 0.1;
+        if (d > cell && d < cell * 3.5) {           // (it ends a little before the other edge, or it would climb it)
+            d -= cell * 0.8;
+            for (let k = 1, before = p; k <= 2; k++) {
+                grow(); const q = n * POINT; for (let i = 0; i < POINT; i++) points[q + i] = points[p * POINT + i];
+                points[q] = x + dx * d * k / 2; points[q + 1] = z + dz * d * k / 2; points[q + 2] = wx; points[q + 3] = wz; pieces.push(before, n, c); before = n++;
+            }
+            continue;
+        }
+        // (straight ahead the sign changes from texel to texel, for there is no side any more: the farthest of four counts)
+        let free = true;
+        for (let k = 1; k <= 4; k++) {
+            const i = Math.min(size - 2, Math.max(0, Math.floor((x + dx * 0.085 * k - left) / cell - 0.5))), j = Math.min(size - 2, Math.max(0, Math.floor((z + dz * 0.085 * k - top) / cell - 0.5))), m = j * stride + i * 4 + c;
+            if (Math.max(Math.abs(value[picture[m]]), Math.abs(value[picture[m + 4]]), Math.abs(value[picture[m + stride]]), Math.abs(value[picture[m + stride + 4]])) < 0.045 * k) free = false;
+        }
+        for (let q = 0; q < traced && free; q++) if (q !== p && sideOf[q] === c) { const u = (points[q * POINT] - x) * dx + (points[q * POINT + 1] - z) * dz; if (u > 0.01 && u < 0.4 && Math.hypot(points[q * POINT] - x - dx * u, points[q * POINT + 1] - z - dz * u) < 0.12) free = false; }
         if (!free) continue;
         for (let k = 1, before = p; k <= 4; k++) {
             grow(); const q = n * POINT;
             for (let i = 0; i < POINT; i++) points[q + i] = points[p * POINT + i];
-            points[q] = x + dx / l * 0.085 * k; points[q + 1] = z + dz / l * 0.085 * k; points[q + 4] *= Math.max(0, 1 - k / 2);
+            points[q] = x + dx * 0.085 * k; points[q + 1] = z + dz * 0.085 * k; points[q + 2] = wx; points[q + 3] = wz; points[q + 4] *= Math.max(0, 1 - k / 2);
             pieces.push(before, n, c); before = n++;
         }
     }
     let list = [];
     for (let i = 0; i < pieces.length; i += 3) {
+        if (stray[pieces[i]]) continue;
         const a = pieces[i] * POINT, b = pieces[i + 1] * POINT, away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
         if (away < reach) list.push([away, a, b, pieces[i + 2]]);
     }

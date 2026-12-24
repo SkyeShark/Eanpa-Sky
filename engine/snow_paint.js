@@ -42,14 +42,18 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
                 // On a steep face the pattern lies in the face: patches a little longer than wide, down the slope.
                 If(flat.lessThan(0.999), () => {
                     const w = n.x.mul(n.x).div(max(n.x.mul(n.x).add(n.z.mul(n.z)), 1e-4)).toVar(), y = positionWorld.y;
-                    const face = (along, down, seed) => mix(noise(vec2(at.x.mul(along), y.mul(down)), float(seed)).x, noise(vec2(at.y.mul(along), y.mul(down)), float(seed + 1)).x, w);
-                    streak.assign(face(8.5, 3.4, 44).mul(0.6).add(face(27, 13, 46).mul(0.4)));
+                    const face = (along, down, c, s, seed, by) => {
+                        const on = (v, more) => noise(turn(vec2(v, y), c, s).mul(vec2(along, down)).add(by), float(seed + more)).toVar();
+                        return mix(on(at.x, 0), on(at.y, 1), w).toVar();
+                    };
+                    const wide = face(7.5, 4, 0.94, 0.34, 44, vec2(0)), mean = face(19, 11, 0.87, -0.5, 46, wide.yz.mul(0.5)), fine = face(47, 31, 0.6, 0.8, 48, mean.yz.mul(0.4));
+                    streak.assign(wide.x.mul(0.42).add(mean.x.mul(0.33)).add(mix(float(0.5), fine.x, closest).mul(0.25)));
                 });
             });
             const drift = noise(turn(at, 0.8, 0.6).mul(0.31), float(40)).x;
             const level = drift.mul(0.42).add(mix(float(0.5), heap, mid).mul(0.33)).add(mix(float(0.5), tuft, close).add(mix(float(0.5), blade, closest)).mul(0.125));
             const ground = mix(mix(float(0.5), streak, close), level, flat).toVar();
-            const reaches = mix(float(-0.14), float(1.0), cover.mul(mix(holds, float(1), smoothstep(0.66, 0.74, up)))).toVar(), soft = mix(float(0.10), float(0.12), flat);
+            const reaches = mix(float(-0.14), float(1.0), cover.mul(mix(holds, float(1), smoothstep(0.66, 0.74, up)))).toVar(), soft = mix(float(0.07), float(0.12), flat);
             const covers = smoothstep(ground.sub(soft), ground.add(soft), reaches).toVar();
             If(covers.greaterThan(0.002), () => {
                 const relief = shading.relief(at, foot, float(0), windy).toVar(), thick = smoothstep(0.5, 1, covers.mul(cover)).toVar();
@@ -58,7 +62,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
         });
         return out;
     })().toVar();
-    const colour = (l) => shading.colour({ depth: float(0.2), hollow: clamp(l.z.mul(0.7), 0, 1) }).mul(echo);
+    const colour = (l) => shading.colour({ depth: float(0.2), hollow: clamp(l.z.mul(0.4), 0, 1) }).mul(echo);
     /** in view space */
     const normal = (l) => shading.normal(l.xy, normalWorldGeometry);
     const light = (material, l) => shading.light(material, { share: l.w, dip: l.z, footprint: footprint() });

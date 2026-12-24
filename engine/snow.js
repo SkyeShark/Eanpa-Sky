@@ -93,11 +93,10 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         /** For wrapped materials: does the sky see this place? Around the viewer the snow's own picture from
          *  above knows it to a hand's breadth; `beyond` is the answer for the rest of the world. */
         open(world, normal, beyond = T.float(1)) {
-            if (!field?.lowest) return beyond;
+            if (!field?.seenFrom) return beyond;
             // a steep face lies lower than the texel that saw its upper end
             const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2).add(0.05);
-            const own = T.smoothstep(slack, slack.add(0.10), field.lowest(world.xz).sub(world.y)).oneMinus();
-            return T.mix(beyond, own, field.share(world.xz));
+            return T.mix(beyond, field.seenFrom(world, slack), field.share(world.xz));
         },
         /** What will be drawn once snow lies, for compiling ahead. */
         meshes() { return surface ? [surface.mesh, surface.hem].filter(Boolean) : []; },

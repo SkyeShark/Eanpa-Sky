@@ -13,6 +13,7 @@ export const formulaField = () => {
     return {
         top:T.Fn(([xz]) => T.vec2(T.select(roof(xz), 2.5, bumps(xz)).add(0.2), 0.2)),
         edge:T.Fn(([xz]) => { const d = T.min(T.float(2).sub(xz.x.sub(6).abs()), T.float(1.5).sub(xz.y.abs())).clamp(-0.4, 0.4); return T.vec4(d, d.negate(), 2.5, d.abs()); }),
+        brink:T.Fn(([xz, way]) => T.vec2(1.25, 2.5)),
         hems:{data:new Float32Array([...piece(1), ...piece(-1)]), count:2, version:1},
         uniforms:{wind:T.uniform(new T.Vector2())},
         support:T.Fn(([xz]) => T.select(roof(xz), 2.5, bumps(xz))),
@@ -27,6 +28,7 @@ const nearly = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, `${what}: ${a}
 test('the shader of the snow reads nothing that was not written, and few textures', async () => {
     const w = await makeWorld('earth');
     const surface = makeSnowSurface(T, {field:formulaField(), shading:snowShading(T)});
+    w.camera.position.set(4, 2, 6); w.camera.lookAt(4, 0, 0); w.camera.updateMatrixWorld(true);
     w.scene.add(surface.mesh); surface.update(w.camera);
     const plain = shaderOf(w, surface.mesh, {lit:true}), alongEdges = shaderOf(w, surface.hem, {lit:true});
     w.sky.wrapCloudShadows(surface.mesh);
@@ -65,6 +67,10 @@ test('squares behind the viewer are not drawn', () => {
     camera.position.set(3, 1.7, -2); camera.lookAt(30, 0, -2); camera.updateMatrixWorld(true);
     surface.update(camera);
     assert.ok(surface.stats.squares < surface.stats.allSquares, `${surface.stats.squares} of ${surface.stats.allSquares}`);
+    camera.position.set(-4, 1.7, -2); camera.lookAt(30, 0, -2); camera.updateMatrixWorld(true); surface.update(camera);
+    assert.equal(surface.stats.hems, 2, 'the roof ahead has its rim');
+    camera.lookAt(-30, 0, -2); camera.updateMatrixWorld(true); surface.update(camera);
+    assert.equal(surface.stats.hems, 0, 'and behind the viewer nothing is spent on it');
     assert.ok(surface.stats.triangles < 130000, `${surface.stats.triangles} triangles`);
     surface.dispose();
 });

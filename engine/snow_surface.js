@@ -145,7 +145,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // (On the lower side farther away: a wheel or a sill may look out from under the edge.)
         const free = select(upper, round, room).toVar(), clear = select(upper, float(texel * 2.2), float(texel * 3.2)).toVar();
         const near1 = min(clear, free.mul(0.5)).toVar(), near2 = min(near1.add(texel * 2.5), free.mul(0.95).add(0.01)).toVar();
-        const g1 = field.support(p.add(into.mul(near1))).toVar(), g2 = field.support(p.add(into.mul(near2)));
+        const g1 = field.support(p.add(into.mul(near1))).toVar(), g2 = field.support(p.add(into.mul(near2))).toVar();
+        // Never from the other side: whatever lies beyond the height halfway down this edge belongs to something else.
+        const brink = field.brink(p, n).toVar(), known = brink.y.greaterThan(0.01).toVar(), own = select(upper, float(1), float(-1)).toVar();
+        const strays = (h) => known.and(h.sub(brink.x).mul(own).lessThan(0));
+        g1.assign(select(strays(g1), select(strays(g2), brink.x.add(own.mul(brink.y).mul(0.5)), g2), g1)); g2.assign(select(strays(g2), g1, g2));
         const lean = clamp(g2.sub(g1).div(max(near2.sub(near1), 0.01)), -0.9, 0.9).toVar();
         const swell = shading.noise(p.div(0.74), float(31)).x.sub(0.5).mul(1.5).add(shading.noise(p.div(0.27), float(32)).x.sub(0.5).mul(0.5)).toVar();
         // A strip too narrow for a cushion carries none.
@@ -158,7 +162,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // It goes on below the net: that begins at latest one and a half of its cells beyond the first corner that counts.
         const far = max(abs(p.x.sub(middle.x)), abs(p.y.sub(middle.y))).add(largest).toVar();
         const cells = float(cell).mul(T.exp2(clamp(T.ceil(T.log2(far.div(cell * SQUARE * side / 2 * 0.7))), 0, levels - 1))).toVar();
-        const last = min(max(cells.mul(0.75).add(0.03), select(upper, wide.mul(1.35), float(0))).add(cells.mul(1.5)).add(0.03), room).toVar();
+        const last = min(max(cells.mul(0.75).add(0.03), select(upper, wide.mul(1.35), float(0))).add(cells.mul(1.6)).add(0.05), room).toVar();
         const s = sin(a).toVar(), c = cos(a).toVar(), arc = wide.add(out).add(deep).sub(belly).mul(0.5).toVar();
         const x = float(0).toVar(), cut = float(0).toVar(), face = vec2(0, 1).toVar(), rolled = float(0).toVar();
         If(upper, () => {
@@ -179,6 +183,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         x.assign(select(x.lessThan(0), x.mul(rim), x)); face.assign(normalize(mix(vec2(0, 1), normalize(face.add(vec2(0, 1e-5))), rim)));
         // The height of the untouched snow: some way in as the net has it, close to the edge from the ground of its own side.
         const inside = mix(float(1), smoothstep(clear.sub(texel * 0.7), clear.add(texel), x), rim).toVar(), spot = p.add(into.mul(x)).toVar(), top = field.top(p.add(into.mul(max(x, 0)))).toVar();
+        inside.assign(select(strays(top.x.sub(top.y)).and(rim.greaterThan(0.12)), float(0), inside));
         const full = mix(g1.add(lean.mul(x.sub(near1))).add(deep), top.x.sub(top.y.mul(slim.oneMinus())), inside).toVar();
         const look = p.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(clamp(slopeAt(look, float(0.055)), -1.4, 1.4));
@@ -250,7 +255,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const relief = shading.relief(flat, shape.z, here.z, windy).toVar();
         // Thin snow is soft on bumps of the ground below it and has little of its own shape.
         const body = smoothstep(0.004, 0.05, here.x).toVar(), own = relief.xy.mul(body.mul(0.8).add(0.2)).toVar();
-        const slope = vSlope.add(shape.xy).toVar(), dip = relief.z.mul(body).toVar(), hollow = clamp(here.y.add(dip.mul(0.7)), 0, 1).toVar();
+        const slope = vSlope.add(shape.xy).toVar(), dip = relief.z.mul(body).toVar(), hollow = clamp(here.y.add(dip.mul(0.4)), 0, 1).toVar();
         // The face of a rim looks outward: the sheet bent over the edge, and its relief bent with it.
         const facing = Fn(() => {
             const n = vec3(outward.x.mul(rim.x), rim.y, outward.y.mul(rim.x)).sub(vec3(slope.x, 0, slope.y).mul(max(rim.y, 0))).toVar();
@@ -318,24 +323,41 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         else strength += (wanted - strength) * (1 - Math.exp(-Math.max(0, now - counted) / 0.03));
         lay = lies; counted = now; ripple.copy(air).multiplyScalar(strength);
     };
-    /** Takes over the outline when a new one has been traced. */
+    // The pieces of the outline by tiles of three metres. The buffer is filled anew only when a new outline has
+    // been traced or other tiles come into view.
+    const TILE = 3, tiles = new Map(); let shown = '';
     const follow = () => {
-        const { data, count = 0, version = 0 } = field.hems ?? {};
-        if (version === traced) return;
-        traced = version; const n = Math.min(count, mostHems);
-        if (n) { pieces.array.set(data.length === n * PIECE ? data : data.subarray(0, n * PIECE)); pieces.clearUpdateRanges(); pieces.addUpdateRange(0, n * PIECE); pieces.needsUpdate = true; }
-        hems.instanceCount = n; hem.visible = n > 0; stats.hems = n; stats.hemTriangles = n * (rows - 1) * 2;
+        const { data, count = 0, version = 0 } = field.hems ?? {}, fresh = version !== traced;
+        if (fresh) {
+            traced = version; tiles.clear();
+            for (let i = 0; i < Math.min(count, mostHems); i++) {
+                const o = i * PIECE, x = Math.floor(data[o] / TILE), z = Math.floor(data[o + 1] / TILE), key = x + ' ' + z;
+                if (!tiles.has(key)) tiles.set(key, { x: x * TILE, z: z * TILE, list: [] });
+                tiles.get(key).list.push(o);
+            }
+        }
+        let seen = ''; const inView = [];
+        for (const [key, tile] of tiles) {          // (a strip reaches up to a metre from its line)
+            box.min.set(tile.x - 1, stand.y - 40, tile.z - 1); box.max.set(tile.x + TILE + 1, stand.y + 25, tile.z + TILE + 1);
+            if (frustum.intersectsBox(box)) { inView.push(tile); seen += key + ','; }
+        }
+        if (!fresh && seen === shown) return;
+        shown = seen; let n = 0;
+        for (const { list } of inView) for (const o of list) { for (let k = 0; k < PIECE; k++) pieces.array[n + k] = data[o + k]; n += PIECE; }
+        if (n) { pieces.clearUpdateRanges(); pieces.addUpdateRange(0, n); pieces.needsUpdate = true; }
+        n /= PIECE; hems.instanceCount = n; hem.visible = n > 0; stats.hems = n; stats.hemTriangles = n * (rows - 1) * 2;
     };
     return {
         mesh, hem, material, materials: [material, hemMaterial], stats,
         update(camera) {
             if (disposed) return;
-            ripples(); follow();
+            ripples();
             camera.updateWorldMatrix(true, false);
             stand.setFromMatrixPosition(camera.matrixWorld);
             eye.value.set(stand.x, stand.z);
             view.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
             frustum.setFromProjectionMatrix(view, camera.coordinateSystem, camera.reversedDepth);
+            follow();
             const cx = Math.round(stand.x / largest) * largest, cz = Math.round(stand.z / largest) * largest;
             middle.value.set(cx, cz);
             let n = 0;

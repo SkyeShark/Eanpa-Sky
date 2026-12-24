@@ -50,20 +50,30 @@ test('strips laid from the line look upward on both sides', () => {
 });
 
 test('halfway between two things the sign of the distance changes, but no line runs there', () => {
-    // a tread 0.3 m deep: beside the riser it counts as outside of the next step, then as its own
-    const treads = (x, z) => { const u = z / 0.3 - Math.floor(z / 0.3), riser = (1 - u) * 0.3, edge = u * 0.3; return [Math.abs(x) > 1.5 || Math.abs(z) > 0.9 ? -0.4 : riser < 0.0875 ? -riser : edge, -0.4, 0.17]; };
-    const line = trace(treads).filter(p => p.side === 1 && Math.abs(p.a[0]) < 1.3 && Math.abs(p.a[1]) < 0.8 && Math.abs(p.b[1]) < 0.8);
+    // a flight of treads 0.3 m deep, open at x = 1.2: beside a riser a tread counts as outside of the next step, then as
+    // nobody's, then as its own, up to its front and its open side
+    const treads = (x, z) => {
+        if (Math.abs(z) > 0.9 || x > 1.2) return [Math.abs(z) > 0.9 ? -0.4 : -Math.max(0.004, x - 1.2), -0.4, 0.17];
+        const u = z / 0.3 - Math.floor(z / 0.3), riser = (1 - u) * 0.3, edge = Math.min(u * 0.3, 1.2 - x);
+        return [riser < CELL * 1.05 ? -riser : riser < CELL * 2.1 ? -0.4 : edge, -0.4, 0.17];
+    };
+    const line = trace(treads).filter(p => p.side === 1 && p.a[0] > -4 && Math.max(Math.abs(p.a[1]), Math.abs(p.b[1])) < 0.62);
     assert.ok(line.length > 80);
-    for (const {a} of line) { const u = a[1] / 0.3 - Math.round(a[1] / 0.3); assert.ok(Math.abs(u * 0.3) < 0.012, `${a} lies on the edge of a tread`); }
+    let sides = 0;
+    for (const {a, b} of line) for (const [x, z] of [a, b]) {
+        const front = Math.abs(z / 0.3 - Math.round(z / 0.3)) * 0.3, side = Math.abs(x - 1.2);
+        assert.ok(front < 0.05 || side < 0.05 || Math.hypot(front, side) < 0.11, `${[x, z]} lies on the front or on the open side of a tread`); if (side < 0.04) sides++;
+    }
+    assert.ok(sides > 10, 'the open side has its line too');
 });
 
 test('where an edge begins the line runs on flat for a foot, but not into another line', () => {
     // a bank that begins at x = 0 and falls deeper and deeper
-    const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.1);
+    const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, x < 0.4 ? 0.12 : 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.1);
     assert.ok(beyond.length >= 2 && beyond.every(p => Math.abs(p.a[1]) < 0.02 && p.drop < 0.5), `${beyond.length} pieces beyond the end`);
     assert.ok(Math.min(...bank.map(p => Math.min(p.a[0], p.b[0]))) > -0.5);
     // the same bank cut in two: each half finds the other going on
-    const gap = trace((x, z) => (Math.abs(x) < 0.1 ? [0.4, 0.4, 0] : [z, -z, 0.9])).filter(p => p.side === 1);
+    const gap = trace((x, z) => (Math.abs(x) < 0.1 ? [0.4, 0.4, 0] : [z, -z, 0.12])).filter(p => p.side === 1);
     assert.ok(gap.every(p => Math.abs(p.a[0]) > 0.05 || Math.abs(p.b[0]) > 0.05), 'nothing is laid across');
 });
 
