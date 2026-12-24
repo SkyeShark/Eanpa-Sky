@@ -435,8 +435,9 @@ export function makeCloudVolume(T, {
     const levelLight = (p, y, facing) => u.horizon.mul(facing.mul(facing).mul(0.36).add(0.075))
         .add(u.cloudLightColor.mul(u.cloudSunK).mul(smoothstep(-90, 90, f.sunlit.sub(y))).mul(facing).mul(0.075));
     /** What the funnel sends. `cloud` is the light of the cloud it grows from. */
-    const funnelLight = (p, at, sun, cloud) => mix(levelLight(p, p.y.sub(f.foot.y), funnel.lee(p, at.y, at.w, f.glow)).mul(smoothstep(0.10, 1.0, at.y).mul(-0.75).add(1))
-        .add(u.cloudAmbGround.mul(0.18)).add(sun.mul(0.4)).mul(at.z.mul(0.44).add(0.74)), cloud, smoothstep(0.55, 0.95, at.y));
+    // (It passes into that light evenly: darker than both in between, it would show a seam below the cloud.)
+    const funnelLight = (p, at, sun, cloud) => mix(levelLight(p, p.y.sub(f.foot.y), funnel.lee(p, at.y, at.w, f.glow)).add(u.cloudAmbGround.mul(0.18)).add(sun.mul(0.4))
+        .mul(at.z.mul(0.44).add(0.74)), cloud, smoothstep(0.15, 0.93, at.y));
     const debrisLight = (p, sun, lumps) => {
         const y = p.y.sub(f.foot.y), facing = funnel.lee(p, y.div(f.height), f.dustRadius.mul(0.8), f.glow);
         return f.dustColor.mul(levelLight(p, y, facing.mul(0.75).add(0.25)).mul(1.35).add(u.cloudAmbGround.mul(0.35)).add(sun.mul(0.3))).mul(lumps.mul(-1.25).add(1.65));
@@ -557,7 +558,9 @@ export function makeCloudVolume(T, {
                         // walk is needed to know how deep that is.
                         const here = clouds ? body : known(dome(p)), deck = max(here.inside, 0).add(here.bulk).div(max(u.cloudLightDir.y, 0.06)).mul(u.finalMul).mul(density()).mul(0.92);
                         const sun = clouds ? sunOn(p, body, stands, waves, mu, px).mul(cut.oneMinus()).toVar() : u.cloudLightColor.mul(scattered(deck, mu)).mul(u.cloudSunK).toVar();
-                        const lit = lightAt(p, here, crease, sun, flash).toVar();
+                        // (a funnel below the cloud is no crease of it: it would come out dark up here and light in the pass below)
+                        const fold = tube.greaterThan(1e-6).select(mix(float(0.5), crease, smoothstep(0, 12 * unit, s)), crease);
+                        const lit = lightAt(p, here, fold, sun, flash).toVar();
                         If(tube.add(debris).greaterThan(1e-6), () => {
                             lit.assign(lit.mul(ext).add(funnelLight(p, at, sun, lit).mul(tube)).add(debrisLight(p, sun, lumps).mul(debris)).div(whole));
                         });

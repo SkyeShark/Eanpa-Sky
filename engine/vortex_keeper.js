@@ -44,7 +44,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
                 open = heading + Math.PI + Math.max(-0.6, Math.min(0.6, Math.atan2(Math.sin(off), Math.cos(off))));
             }
             const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
-            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, tip: like !== KINDS.wedge && pick(n, 31) < 0.25 ? 0.04 + 0.18 * pick(n, 32) : -0.5 };
+            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, tip: (like === KINDS.trunk || like === KINDS.cone) && pick(n, 63) < 0.16 ? 0.04 + 0.16 * pick(n, 32) : -0.5, bush: pick(n, 33) };
             // the storm of the one before moves over
             const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
             const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
@@ -101,6 +101,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.curve.value = as('curve');
             f.hook.value = as('hook');
             f.ragged.value = as('ragged');
+            f.bush.value = live.bush;
             // the foot runs ahead of or behind the cloud; a dying rope is dragged far out
             const drag = f.height.value * (as('drag') + rope * 0.4), bend = Math.sin(now * 0.05 + live.seed * 3.7);
             f.lean.value.set(-Math.cos(way) * drag + Math.sin(now * 0.037) * 40, -Math.sin(way) * drag + bend * 50);
