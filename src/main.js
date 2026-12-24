@@ -1253,7 +1253,7 @@ function stepReflectionFilter() {
     if (filteredEnvironment.step()) reflectionFilterOwner = null;
 }
 
-async function rebakeReflections(force = false) {
+async function rebakeReflections(force = false, fade = 90) {
     if (!force && !reflectionDirty) return;
     if (force) { filteredEnvironment.cancel(); reflectionFilterOwner = null; }
     try {
@@ -1278,7 +1278,7 @@ async function rebakeReflections(force = false) {
         // render passes each (stepReflectionFilter); the first bake, a size
         // change and forced bakes (boot, sky switches) filter at once.
         // The new sky then flows into the old one, so nothing jumps in water or metal.
-        const sliced = !force && filteredEnvironment.begin(env, { fade: 90 });
+        const sliced = !force && filteredEnvironment.begin(env, { fade });
         if (sliced) reflectionFilterOwner = owner;
         const count = sliced
             ? (globalThis._reflectionStats?.materials ?? 0)
@@ -1847,7 +1847,7 @@ async function tick(now, dt) {
         stepReflectionFilter();
     } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged?150:1500)) {
         globalThis._frameStage = 'reflection-bake';
-        await rebakeReflections();
+        await rebakeReflections(false, eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
     }
     if (spatialClouds) {
         globalThis._frameStage = 'spatial-clouds';

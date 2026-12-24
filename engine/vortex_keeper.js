@@ -37,13 +37,17 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         /**
          * x, z: metres. radius: the size of a trunk at the ground; the other kinds go by it. heading: radians, speed: m/s.
          * life: seconds before it ropes out. age: start part-way. kind: rope, trunk, pipe, cone or wedge (chance decides).
-         * open: radians, where the storm's open side is (behind it).
+         * open: radians, where the storm's open side is (if not given: behind it, a little away from the viewer).
          */
-        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = heading + Math.PI } = {}) {
+        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = null } = {}) {
             const n = ++count, chance = pick(n, 8);
             const like = KINDS[kind] ?? (chance < 0.18 ? KINDS.rope : chance < 0.44 ? KINDS.trunk : chance < 0.60 ? KINDS.pipe : chance < 0.84 ? KINDS.cone : KINDS.wedge);
+            if (open === null) {      // behind it, and turned a little away from the viewer: there the sky is seen under the cloud
+                const off = Math.atan2(z - eye.z, x - eye.x) - heading - Math.PI;
+                open = heading + Math.PI + Math.max(-0.6, Math.min(0.6, Math.atan2(Math.sin(off), Math.cos(off))));
+            }
             const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
-            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, placed: true, tip: like !== KINDS.wedge && pick(n, 31) < 0.25 ? 0.04 + 0.18 * pick(n, 32) : -0.5 };
+            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, placed: true, tip: (like === KINDS.trunk || like === KINDS.cone) && pick(n, 63) < 0.16 ? 0.04 + 0.16 * pick(n, 32) : -0.5, bush: pick(n, 33) };
             // the storm of the one before moves over
             const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
             const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
@@ -107,6 +111,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.curve.value = as('curve');
             f.hook.value = as('hook');
             f.ragged.value = as('ragged');
+            f.bush.value = live.bush;
             // the foot runs ahead of or behind the cloud; a dying rope is dragged far out
             const drag = f.height.value * (as('drag') + rope * 0.4), bend = Math.sin(now * 0.05 + live.seed * 3.7);
             f.lean.value.set(-Math.cos(way) * drag + Math.sin(now * 0.037) * 40, -Math.sin(way) * drag + bend * 50);
@@ -114,7 +119,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.sway.value.set(Math.sin(now * 0.09 + live.seed) * swing, bend * swing);
             f.bend.value.set(Math.cos(now * 0.07 + live.seed * 1.9) * wind, Math.sin(now * 0.061 + live.seed * 0.7) * wind);
             f.dustRadius.value = (live.radius * 7.0 * like.dust + f.rGround.value * 0.6) * grown;
-            f.dustHeight.value = live.radius * (4 + 4.5 * like.dust) * grown;
+            f.dustHeight.value = live.radius * (3 + 3.6 * like.dust) * grown;
             // its storm stands to one side of it, so on the other the open sky is near
             const settle = Math.exp(-dt / 40), ox = Math.cos(live.open), oz = Math.sin(live.open);
             storm.dx *= settle; storm.dz *= settle;

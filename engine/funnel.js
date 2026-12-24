@@ -36,6 +36,7 @@ export function makeFunnelUniforms(T) {
         time: shared(0),
         handover: shared(110),                      // depth over which one pass gives way to the other
         dust: shared(0), dustRadius: shared(140), dustHeight: shared(190),
+        bush: shared(0.5),                          // its debris: 0 a plume, widest on the ground .. 1 thrown outward into a bush
         column: shared(0),                          // 0 debris in a bowl round a tornado's foot, 1 a dust devil that widens upward
         dustColor: shared(new T.Vector3(0.27, 0.23, 0.19)),
     };
@@ -156,8 +157,9 @@ export function makeFunnel(T, { f, billows, detail }) {
         const slow = f.spin.mul(0.42).add(y.div(size).mul(mix(float(0.9), float(0), f.column))).toVar(), c = cos(slow), s = sin(slow);
         const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(mix(float(0.7), float(1), f.column)).sub(f.time.mul(9)), from.x.mul(s).add(from.y.mul(c))).toVar();
         const large = billows.sample(turned.div(size.mul(3.1))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3))).level(0).toVar();
-        // wide on the ground, a ragged bush above it, a narrow sheath around the funnel at the top
-        const bowl = exp(up.max(0).mul(-7)).mul(0.34).add(mix(float(0.62), float(0.94), smoothstep(-0.05, 0.30, up))).sub(smoothstep(0.35, 1.35, up).mul(0.50));
+        // wide on the ground, ragged above it, a narrow sheath around the funnel at the top
+        const plume = exp(up.max(0).mul(-2.4)).mul(0.66).add(0.40), thrown = mix(float(0.72), float(0.96), smoothstep(-0.05, 0.35, up)).sub(smoothstep(0.40, 1.35, up).mul(0.50));
+        const bowl = mix(plume, thrown, f.bush);
         const wide = size.mul(mix(bowl, smoothstep(0, 1.3, up).mul(0.66).add(0.34), f.column)).toVar();
         const lumps = large.a.mul(0.45).add(large.r.oneMinus().mul(0.33)).add(small.r.oneMinus().mul(0.22)).toVar();
         const crumbs = small.g.oneMinus().sub(0.5).mul(0.34).add(small.b.oneMinus().sub(0.5).mul(0.20)).mul(f.column.oneMinus());
@@ -172,7 +174,7 @@ export function makeFunnel(T, { f, billows, detail }) {
         // a dust devil is densest where it lifts the dust, and thins out as it widens
         // (a tornado's debris is thickest near the ground too, where it is torn loose)
         const across = mix(size.mul(up.clamp(0, 1.2).mul(0.95).add(0.36)), wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
-        return vec2(amount.mul(f.dust).mul(mix(float(2.5), float(2.1), f.column)).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
+        return vec2(amount.mul(f.dust).mul(mix(float(1.9), float(2.1), f.column)).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
     };
 
     /** a stride that cannot step over the tube or over the debris */

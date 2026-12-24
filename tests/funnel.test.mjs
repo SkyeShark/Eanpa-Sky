@@ -69,6 +69,7 @@ test('its storm ends sooner on the open side, and a low sun on that side lights 
         assert.ok(rim(1) < 3000 && rim(-1) > 6000, `${rim(1)} m on the open side, ${rim(-1)} m on the other`);
         assert.equal(s.w, 1);
     }
-    // it moves along x, so its open side is behind it, at -x
+    // it moves along x, so its open side is behind it, at -x, and turned a little to where the viewer (at 0, 0) does not stand
+    const side = grow('trunk').u.side.value; assert.ok(side.x < -.7 && side.y < 0, `${side.x} ${side.y}`);
     assert.ok(grow('trunk', {sun: [-.99, .1, 0]}).u.sunlit.value > 400); assert.ok(grow('trunk', {sun: [.99, .1, 0]}).u.sunlit.value < 260); assert.ok(grow('trunk', {sun: [-.5, .8, 0]}).u.sunlit.value < 0);
 });
