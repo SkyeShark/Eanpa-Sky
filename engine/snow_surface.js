@@ -157,6 +157,9 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const open = (xz) => { const e = field.edge(xz).toVar(); return smoothstep(0, 0.03, select(upper, e.x, e.y)); };
         g1.assign(select(strays(g1), select(strays(g2), brink.x.add(own.mul(brink.y).mul(0.5)), g2), g1)); g2.assign(select(strays(g2), g1, g2));
         const lean = clamp(g2.sub(g1).div(max(near2.sub(near1), 0.01)), -0.9, 0.9).toVar();
+        // What it runs into may be no riser but a slope, a car's rear window: then the ground has risen partway already.
+        const climbs = float(0).toVar();
+        If(rooms.w.greaterThan(1.5), () => { const long = length(p.sub(from)).toVar(); climbs.assign(clamp(field.support(mix(from, p, 0.4).add(into.mul(near1))).sub(g1).mul(2.5), long.mul(-1.8), long.mul(1.8))); });
         const swell = shading.noise(p.div(0.74), float(31)).x.sub(0.5).mul(1.5).add(shading.noise(p.div(0.27), float(32)).x.sub(0.5).mul(0.5)).toVar();
         // On something narrow the snow lies as a loaf, hardly higher than it is wide.
         const lies = field.top(from.add(into.mul(min(near1.add(0.10), free.mul(0.9))))).y.toVar();
@@ -200,8 +203,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // (All of it softly: two strips that share an end must not decide differently about it. The next lower tread of a
         // stair is no other side yet.)
         const wrong = select(known, smoothstep(0.42, 0.26, top.x.sub(top.y).sub(brink.x).mul(own).div(max(brink.y, 0.01)).negate()).oneMinus(), float(0)).toVar();
+        // Below, what rises suddenly above the level of this side is the ramp of a texel at the thing.
+        const level = g1.add(lean.mul(select(upper, x, max(x, 0)).sub(near1))).add(deep).toVar(), snowed = top.x.sub(top.y.mul(slim.oneMinus())).toVar();
+        wrong.assign(max(wrong, select(upper, float(0), smoothstep(0.03, 0.07, snowed.sub(level).sub(max(x.sub(clear), 0).mul(0.35))))));
         inside.mulAssign(mix(float(1), min(wrong.oneMinus(), open(from.add(into.mul(max(x, 0))))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x))));
-        const full = mix(g1.add(lean.mul(select(upper, x, max(x, 0)).sub(near1))).add(deep), top.x.sub(top.y.mul(slim.oneMinus())), inside).toVar();
+        const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(slopeAt(look, float(0.055)), -1.4, 1.4), open(look)));
         vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled))); vWhole.assign(float(1));

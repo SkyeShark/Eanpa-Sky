@@ -244,11 +244,15 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             }
         }
         If(drop.greaterThan(0), () => {
-            const all = float(0).toVar(), up = vec2(0).toVar(), low = float(0).toVar(), spread = vec2(0).toVar(), way = vec2(0).toVar(), first = floor(at).toVar();
+            const all = float(0).toVar(), up = vec2(0).toVar(), low = float(0).toVar(), way = vec2(0).toVar(), first = floor(at).toVar();
+            // for both sides: weight, height, its square, height by place; place, place squared
+            const sides = [0, 1].map(() => ({ a: vec4(0).toVar(), h: vec2(0).toVar(), d: vec4(0).toVar(), xz: float(0).toVar() }));
             Loop(around * 2 + 1, around * 2 + 1, ({ i, j }) => {
                 const q = first.add(vec2(float(i), float(j))).sub(around).toVar(), d = q.add(0.5).sub(at).mul(texel / DISC).toVar(), w = max(dot(d, d).oneMinus(), 0).toVar();
                 w.mulAssign(w); const h = load(ownGround, q).r.toVar(), above = w.mul(step(mid, h)).toVar();
-                all.addAssign(w); up.addAssign(vec2(1, h.sub(mid)).mul(above)); low.addAssign(h.sub(mid).mul(w.sub(above))); spread.addAssign(h.sub(mid).mul(h.sub(mid)).mul(vec2(above, w.sub(above)))); way.addAssign(d.mul(above));
+                all.addAssign(w); up.addAssign(vec2(1, h.sub(mid)).mul(above)); low.addAssign(h.sub(mid).mul(w.sub(above))); way.addAssign(d.mul(above));
+                const e = h.sub(mid).toVar();
+                for (const [s, k] of [[sides[0], above], [sides[1], w.sub(above).toVar()]]) { s.a.addAssign(vec4(1, e, e.mul(e), 0).mul(k)); s.h.addAssign(d.mul(e).mul(k)); s.d.addAssign(vec4(d, d.mul(d)).mul(k)); s.xz.addAssign(d.x.mul(d.y).mul(k)); }
             });
             const part = up.x.div(all).toVar();
             If(part.greaterThan(0.02).and(part.lessThan(0.98)), () => {
@@ -256,9 +260,14 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 const s = part.mul(2).sub(1).toVar(), s2 = s.mul(s).toVar(), s6 = s2.mul(s2).mul(s2).toVar();
                 const off = s.mul(s2.mul(0.1175).add(s6.mul(0.0645)).add(s6.mul(s6).mul(s2).mul(0.1275)).add(0.4899)).mul(DISC);
                 const above = up.y.div(up.x).toVar(), under = low.div(max(all.sub(up.x), 1e-4)).toVar();
-                // Where three levels meet, at the corner of a tread, way and heights are only a mixture: one is added to the distance as a mark.
-                const falls = max(above.sub(under), 0.01).toVar(), uneven = sqrt(max(max(spread.x.div(up.x).sub(above.mul(above)), spread.y.div(max(all.sub(up.x), 1e-4)).sub(under.mul(under))), 0));
-                out.assign(vec4(normalize(way.add(vec2(1e-9, 0))).mul(falls), off.add(step(max(falls.mul(0.22), 0.05), uneven)), mid.sub(below).add(above.add(under).mul(0.5))));
+                // Where three levels meet, at the corner of a tread, way and heights are only a mixture: one is added to the distance
+                // as a mark. It shows in what the heights of a side still scatter when its slope is taken out (a gable, a window).
+                const scatter = ({ a, h, d, xz }) => {
+                    const n = max(a.x, 1e-4), m = d.xy.div(n).toVar(), e = a.y.div(n).toVar(), c = h.div(n).sub(m.mul(e)).toVar(), s = d.zw.div(n).sub(m.mul(m)).toVar(), k = xz.div(n).sub(m.x.mul(m.y)).toVar();
+                    return a.z.div(n).sub(e.mul(e)).sub(c.x.mul(c.x).mul(s.y).add(c.y.mul(c.y).mul(s.x)).sub(c.x.mul(c.y).mul(k).mul(2)).div(max(s.x.mul(s.y).sub(k.mul(k)), 1e-6)));
+                };
+                const falls = max(above.sub(under), 0.01).toVar(), uneven = sqrt(max(max(scatter(sides[0]), scatter(sides[1])), 0));
+                out.assign(vec4(normalize(way.add(vec2(1e-9, 0))).mul(falls), off.add(step(max(falls.mul(0.08), 0.022), uneven)), mid.sub(below).add(above.add(under).mul(0.5))));
             });
         });
         return out;
@@ -341,17 +350,21 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const bedPass = pass('Snow: how much stays', Fn(() => {
         const p = cellHere().toVar(), at = floor(p.add(0.5).mul(CELL)).toVar(), h = load(ownGround, at).r.toVar(), xz = p.add(0.5).div(lines).sub(0.5).mul(u.span).add(u.center).toVar();
         // the slope over some two feet: a roof or a bank sheds its snow, a stone or a car is too short for that.
-        // Beside an edge or a wall only the gentler side counts.
+        // What lies beyond an edge says nothing: on the way there the distance to the next one falls to nothing.
+        const near = atCell(outlineMap, p).toVar(), free = (x, z) => {
+            const least = float(1).toVar(), parts = Math.max(2, Math.ceil(Math.hypot(x, z) * texel / wide - 0.1));
+            for (let k = 1; k <= parts; k++) least.assign(min(least, atCell(outlineMap, floor(at.add(vec2(x, z).mul(k / parts)).div(CELL))).w));
+            return step(wide * 0.64, least);
+        };
         const reach = Math.max(2, Math.round(0.25 / texel)), slant = Math.max(1, Math.round(0.18 / texel));
         const lean = (x, z) => {
             const d = Math.hypot(x, z) * texel, a = load(ownGround, at.add(vec2(x, z))).r.sub(h).div(d).toVar(), b = h.sub(load(ownGround, at.sub(vec2(x, z))).r).div(d).toVar();
-            // (what falls or rises that much lies beyond an edge: it says nothing, and on something narrow neither side does)
-            const sa = smoothstep(1.8, 2.5, abs(a)).oneMinus().toVar(), sb = smoothstep(1.8, 2.5, abs(b)).oneMinus().toVar(), p = mix(b, a, sa).toVar(), q = mix(a, b, sb).toVar();
+            // (nor does what falls or rises that much; and on something narrow neither side does)
+            const sa = smoothstep(1.8, 2.5, abs(a)).oneMinus().mul(free(x, z)).toVar(), sb = smoothstep(1.8, 2.5, abs(b)).oneMinus().mul(free(-x, -z)).toVar(), p = mix(b, a, sa).toVar(), q = mix(a, b, sb).toVar();
             return mix(p.add(q).mul(0.5), select(abs(p).lessThan(abs(q)), p, q), smoothstep(1.2, 2.2, abs(p.sub(q)))).mul(max(sa, sb));
         };
         const s1 = lean(slant, slant).toVar(), s2 = lean(slant, -slant).toVar();
         const slope = vec2(lean(reach, 0), lean(0, reach)).add(vec2(s1.add(s2), s1.sub(s2)).mul(Math.SQRT1_2)).mul(0.5);
-        const near = atCell(outlineMap, p).toVar();
         // around a trunk or along a wall lies a shallow well
         const well = smoothstep(0, 0.32, near.x.negate()).oneMinus().mul(step(near.x, 0)).mul(smoothstep(0.35, 0.8, near.z)).mul(0.26).oneMinus();
         const blown = airMap.sample(T.screenUV).level(0).toVar();
