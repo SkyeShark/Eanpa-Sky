@@ -278,15 +278,15 @@ export function makeCloudVolume(T, {
         return body;
     };
 
-    /** How much faster than usual s changes at a place: at torn edges, among scud, in a coming storm, and beside and over a deck, for rays that look into a hole. */
-    const haste = (body) => max(max(max(body.torn.mul(0.9), body.loose.mul(0.8)), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
+    /** 1 where a place belongs to a cumulus, 0 in a deck or in the coming storm */
+    const heaped = (body) => u.cellK.mul(body.coming.oneMinus());
+
+    /** How much faster than usual s changes at a place: in a cumulus, whole or torn, among scud, in a coming storm, and beside and over a deck, for rays that look into a hole. */
+    const haste = (body) => max(max(max(heaped(body).mul(0.2), body.loose.mul(0.8)), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
 
     // 1 while a lump covers several pixels, 0 once it could only flicker between them
     const seen = (size, pixel) => smoothstep(1.8, 4.6, float(size).div(pixel.max(1e-3)));
     const faded = (texel, sizes, means, pixel) => ['r', 'g', 'b'].map((c, i) => mix(float(means[i]), texel[c], seen(sizes[i], pixel)).toVar());
-
-    /** 1 where a place belongs to a cumulus, 0 in a deck or in the coming storm */
-    const heaped = (body) => u.cellK.mul(body.coming.oneMinus());
 
     /** How far lumps can push the surface out of the plain body (m). */
     const reachOf = (body) => mix(float(190).sub(u.cellK.mul(75)), float(300), body.soft).mul(max(u.lumpK, 1)).add(25).add(body.loose.mul(110)).mul(unit);
@@ -360,7 +360,7 @@ export function makeCloudVolume(T, {
             const halo = frayed.mul(heaped(body)).mul(14).toVar();
             s.addAssign(halo);
             lace.assign(threads.sub(small.mul(frayed).mul(1.1)).mul(heaped(body)).sub(halo).mul(unit));
-            crease.addAssign(d.mul(0.45).add(e.mul(0.35)).add(g.mul(0.20)).sub(0.51).mul(0.5).mul(frayed.oneMinus()).mul(heaped(body)));
+            crease.addAssign(d.mul(0.45).add(e.mul(0.35)).add(g.mul(0.20)).sub(0.51).mul(0.5).mul(frayed.mul(-0.75).add(1)).mul(heaped(body)));
         });
         s.mulAssign(unit);
         return { s, crease, push: push.mul(unit), waves: long, lace };
@@ -473,11 +473,12 @@ export function makeCloudVolume(T, {
      * Deep inside, the light has come through the cloud, and no slope matters any more.
      */
     const scatteredBack = (depth, mu, facing) => {
-        const fell = mix(float(0.10), float(1.15), smoothstep(-0.25, 1.0, facing)).toVar(), near = exp(depth.mul(-0.12)).toVar();
+        // (most of a cloud in photographs lies well under its brightest heads: only those meet the light squarely)
+        const square = smoothstep(-0.25, 1.0, facing), fell = square.mul(square).mul(1.19).add(0.06).toVar(), near = exp(depth.mul(-0.12)).toVar();
         const behind = smoothstep(-0.2, 0.6, mu).toVar();     // (droplets throw little light straight back)
-        return phase(1, mu).mul(exp(depth.negate())).mul(mix(float(0.55), float(1), behind))
-            .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))).mul(mix(mix(float(0.35), float(1), fell), float(1), behind)))
-            .add(float(1 / FOUR_PI).mul(1.12).mul(mix(float(0.60), fell, near)).div(depth.mul(0.13).add(1))).mul(0.86);
+        return phase(1, mu).mul(exp(depth.negate())).mul(mix(float(0.45), float(1), behind))
+            .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))).mul(mix(mix(float(0.25), float(0.80), min(fell, 1)), float(1), behind)))
+            .add(float(1 / FOUR_PI).mul(0.75).mul(mix(float(0.75), fell, near)).div(depth.mul(0.13).add(1))).mul(0.86);
     };
     const sunOn = (p, s, body, push, waves, mu, pixel) => {
         const { depth, facing } = depthToLight(p, s, body, push, waves, pixel);
@@ -543,7 +544,7 @@ export function makeCloudVolume(T, {
             });
         });
         const bolt = u.lightningFlashColor.mul(lit);
-        return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(0.45))).add(sun.mul(between.mul(own.mul(-0.50).sub(0.32)).add(1)))
+        return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(0.45))).add(sun.mul(between.mul(own.mul(-0.28).sub(0.32)).add(1)))
             .mul(u.cloudRadiance).mul(u.cloudRadianceScale).add(bolt);
     };
 

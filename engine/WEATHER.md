@@ -105,7 +105,7 @@ there for a game to act on.
   lumps for the relief. All are baked once per page. Broad decks and the coming
   storm are formulas on top of the same lumps; the rolls and cells of a deck are baked into
   the weather map (`engine/deck_pattern.js`). Where a cumulus is small, old or thin
-  the lumps turn inside out: the seams between them remain as a web of shreds.
+  it holds less water, drifts apart in rags and is frayed by fine threads.
 - **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
   strides by the distance that is known to be free, closes in on the surface from
   both sides, and then looks at the same depths behind it as every other ray.
