@@ -160,7 +160,8 @@ try {
             const key = `demo|${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`, begun = Date.now();
             if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); }
             const info = await applyDemo(view);
-            await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'");
+            // (messages are reported below; in the picture they would hide a third of the scene)
+            await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'; for (const e of document.body.children) if (e.style?.zIndex === '99') e.style.visibility = 'hidden'");
             await writeFile(resolve(out, `${view.name}.png`), await shot());
             const entry = { name: view.name, ...info, fps: await evaluate("document.getElementById('fps').textContent + ' ' + document.getElementById('ms').textContent"),
                 errors: await evaluate("[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim().slice(0, 1500)).filter(Boolean)") };

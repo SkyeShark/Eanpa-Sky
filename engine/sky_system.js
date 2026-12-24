@@ -1254,6 +1254,8 @@ function weatherMapValues() {
              * Sunlit clouds and clear days are bright, so it is closed by half a stop, as in the
              * photographs they were compared with. At a low sun, in storms and at night it is open.
              */
+            /** how bright land fades into the distance beside a clear day; the weather sets it every frame */
+            farShare: 1,
             get exposure() { return 1 - 0.3 * ramp(6, 20, state.el) * ramp(0.1, 0.6, u.cloudDim.value) * u.solarSkyVisibility.value; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
@@ -1614,7 +1616,9 @@ function weatherMapValues() {
                     const F = SKY_COLOR.fog;
                     const h = u.horizon?.value;
                     // Air between here and a far hill sends nearly as much light as the sky behind it.
-                    const low = 0.52 + 0.26 * ramp(-9, -1, state.el), much = low + (0.5 + pal.int * 0.12 - low) * state.high;
+                    const low = 0.52 + 0.26 * ramp(-9, -1, state.el), open = low + (0.5 + pal.int * 0.12 - low) * state.high;
+                    // Under a closed cover the time of day counts for less, and the weather says how dark it is out there.
+                    const much = (open + (0.85 - open) * ramp(0.3, 0.6, grey)) * sys.farShare;
                     if (h) fog.color.setRGB(h.x * F[0], h.y * F[1], h.z * F[2]).multiplyScalar(much);
                     else fog.color.setRGB(pal.hor[0] * F[0], pal.hor[1] * F[1], pal.hor[2] * F[2]).multiplyScalar(0.5 + pal.int * 0.12);
                 }
