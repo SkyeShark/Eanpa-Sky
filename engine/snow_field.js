@@ -296,11 +296,12 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             });
         };
         // Close to an edge the texel below the place may still be one of the other side: step away from the line first.
-        // (The line of the piece that lies closest beside; one at a corner hardly knows where it runs.)
+        // (The line of the piece that lies closest beside; one at a corner hardly knows where it runs. And always to one of the
+        // sides: a wall on round numbers runs exactly through the middle of the cells.)
         const best = float(1e6).toVar(), away = vec2(0).toVar();
         Loop(5, 5, ({ i, j }) => { speak(vec2(float(i), float(j)).sub(2).toVar(), ({ n, s, along, mixed }) => {
             const far = abs(s).add(along.mul(0.35)).add(mixed.mul(0.12)).toVar();
-            If(far.lessThan(best), () => { best.assign(far); away.assign(n.mul(T.sign(s)).mul(max(float(1.5 * texel).sub(abs(s)), 0))); });
+            If(far.lessThan(best), () => { best.assign(far); away.assign(n.mul(select(s.greaterThan(0), 1, -1)).mul(max(float(1.5 * texel).sub(abs(s)), 0))); });
         }); });
         const own = load(ownGround, floor(at.add(away.div(texel)))).r.sub(below).toVar();
         // summed up: way, distance, weight

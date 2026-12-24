@@ -67,6 +67,16 @@ test('halfway between two things the sign of the distance changes, but no line r
     assert.ok(sides > 10, 'the open side has its line too');
 });
 
+test('a wall on round numbers, whose border runs exactly through the middle of the cells, has a whole outline', () => {
+    const wall = box(0, 0, 2.0625, 1.0625, 0), all = trace((x, z) => [wall(x, z), -wall(x, z)]);
+    for (const side of [1, -1]) {
+        const line = all.filter(p => p.side === side), ends = new Map(); assert.ok(line.length > 60, `${line.length} pieces`);
+        for (const p of line) for (const v of [...p.a, ...p.b, ...p.way, ...p.next, p.drop, p.round, p.room]) assert.ok(Number.isFinite(v));
+        for (const {a, b} of line) for (const e of [a, b]) { const key = e.map(v => v.toFixed(4)).join(); ends.set(key, (ends.get(key) ?? 0) + 1); assert.ok(Math.abs(wall(...e)) < 0.07, `${e} is off the wall`); }
+        assert.ok([...ends.values()].every(n => n === 2), 'closed');
+    }
+});
+
 test('at any angle, also along the axes, every piece of a flight of stairs faces the higher side', () => {
     // treads 0.31 m deep and 1.7 m wide, each 0.17 m above the last: beside a riser a tread counts as outside, then as nobody's, then as its own
     const DEEP = 0.31, HALF = 0.85, steps = (x, z) => {

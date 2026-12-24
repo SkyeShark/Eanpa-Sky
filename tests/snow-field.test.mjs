@@ -24,6 +24,9 @@ test('every shader of the snow field builds and reads nothing before it is writt
     assert.deepEqual(faults(shaders), []);
     assert.ok(shaders.reader.fragment.match(/textureSampleLevel/g)?.length >= 2, 'the cover is read with a filter from the first shader on');
     for (const [name, {fragment}] of Object.entries(shaders)) assert.ok(fragment.length > 200, name);
+    // On a wall that stands on round numbers the distance to its edge is exactly nothing in a whole row of cells: sign() of
+    // that is no side at all, and the wall had no outline.
+    assert.doesNotMatch(shaders['Snow: outlines'].fragment, /\bsign\s*\(/);
     if (process.env.SNOW_SHADERS) for (const [name, {vertex, fragment}] of Object.entries(shaders)) console.log(`---- ${name}\n${vertex}\n${fragment}`);
     field.dispose();
 });

@@ -76,7 +76,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
     const end = (c, i, j, along) => {
         const key = ((j * size + i) * 2 + along) * 2 + c, there = known.get(key);
         if (there !== undefined) return there;
-        const k = j * stride + i * 4 + c, next = along ? stride : 4, a = value[picture[k]], b = value[picture[k + next]], t = a / (a - b);
+        const k = j * stride + i * 4 + c, next = along ? stride : 4, a = value[picture[k]], b = value[picture[k + next]], t = a === b ? 0.5 : a / (a - b);
         const x = i + (along ? 0 : t), z = j + (along ? t : 0);
         let gx = slope(c, x, z, 1, 0), gz = slope(c, x, z, 0, 1); const l = Math.hypot(gx, gz);
         // (which way it rises between the two texels is certain)
