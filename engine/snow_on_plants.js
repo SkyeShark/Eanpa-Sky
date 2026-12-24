@@ -95,7 +95,7 @@ function leafPoints(T, mesh, toPlant, wanted) {
  * cell: distance of the sheet's vertices; bough: how much height one bough takes; full: thickness of a good pillow.
  * Returns typed arrays (rest, normal, lie = [thickness, 0 at the rim .. 1, how open to the sky, chance]) and `openAt(x, y, z)`.
  */
-export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 1.25, layers = 6 } = {}) {
+export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 2.4, layers = 5 } = {}) {
     const n = points.length / 3, low = [Infinity, Infinity], high = [-Infinity, -Infinity];
     for (let i = 0; i < n; i++) for (let a = 0; a < 2; a++) { const v = points[i * 3 + a * 2]; if (v < low[a]) low[a] = v; if (v > high[a]) high[a] = v; }
     if (!n) return null;
@@ -113,9 +113,10 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
         first[c] = Y.length;
         const from = begin[c], column = heights.subarray(from, begin[c + 1]).sort();
         for (let i = column.length - 1, layer = 0; i >= 0 && layer < layers; layer++) {
+            // One bough reaches down as long as its needles follow each other without a gap: hanging twigs are no new floor.
             const top = column[i]; let j = i, sum = 0, k = 0;
-            while (j >= 0 && column[j] > top - bough) { if (column[j] > top - bough * 0.4) { sum += column[j]; k++; } j--; }
-            Y.push(sum / k); W.push(i - j); C.push(c); i = j;
+            while (j >= 0 && (j === i || column[j + 1] - column[j] < bough * 0.6)) { if (column[j] > top - bough * 0.25) { sum += column[j]; k++; } j--; }
+            Y.push(sum / k); W.push(Math.min(9, i - j)); C.push(c); i = j;
         }
     }
     first[columns] = Y.length;
@@ -159,7 +160,15 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
             for (const to of sides) { const b = to[a]; if (b >= 0) { sum += y[b]; k++; load += w[b]; o += sky[b]; m++; } }
             y2[a] = sum / k; w2[a] = load / 6; o2[a] = o / m;
         }
-        y = y2; if (round < 2) { w = w2; sky = o2; }
+        // never below the needles that carry it, or they would show through
+        for (let a = 0; a < count; a++) y[a] = Math.max(y2[a], Y[a] - bough * 0.12);
+        if (round < 2) { w = w2; sky = o2; }
+    }
+    // It slides off what is steep: full up to some 40 degrees, gone at 68.
+    const holds = new Float32Array(count);
+    for (let a = 0; a < count; a++) {
+        const along = (p, q) => (p >= 0 && q >= 0 ? (y[p] - y[q]) / 2 : p >= 0 ? y[p] - y[a] : q >= 0 ? y[a] - y[q] : 0) / cell;
+        holds[a] = 1 - smooth(0.8, 2.5, Math.hypot(along(R[a], L[a]), along(U[a], D[a])));
     }
     // Snow stays where enough needles carry it; it lies in lumps, with gaps between them.
     const px = new Float32Array(count), pz = new Float32Array(count), lump = new Float32Array(count), kept = new Uint8Array(count);
@@ -167,7 +176,7 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
         const i = C[a] % nx, j = (C[a] / nx) | 0;
         px[a] = x0 + (i + 0.5 + (scatter(i, j, 3) - 0.5) * 0.5) * cell; pz[a] = z0 + (j + 0.5 + (scatter(i, j, 5) - 0.5) * 0.5) * cell;
         lump[a] = lumps(px[a] / 0.46, y[a] / 0.5, pz[a] / 0.46) * 0.62 + lumps(px[a] / 0.19 + 9, y[a] / 0.25, pz[a] / 0.19) * 0.38;
-        kept[a] = w[a] / usual * 0.8 + (lump[a] - 0.5) * 1.1 > 0.42 && sky[a] > 0.13 ? 1 : 0;
+        kept[a] = Math.min(1.1, w[a] / usual) * 0.7 + (lump[a] - 0.5) * 1.1 + holds[a] * 0.35 > 0.6 && holds[a] > 0.06 && sky[a] > 0.13 ? 1 : 0;
     }
     const inner = new Float32Array(count).fill(9);
     for (let a = 0; a < count; a++) { if (!kept[a]) inner[a] = 0; else for (const to of sides) if (to[a] < 0 || !kept[to[a]]) { inner[a] = 0; break; } }
@@ -175,7 +184,7 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
     let thick = new Float32Array(count); const rim = new Float32Array(count);
     for (let a = 0; a < count; a++) {
         if (!kept[a]) continue;
-        const good = full * Math.pow(sky[a], 0.55) * (0.5 + 1.0 * lump[a]) * Math.min(1.15, 0.5 + 0.55 * w[a] / usual);
+        const good = full * Math.pow(sky[a], 0.55) * (0.5 + 1.0 * lump[a]) * Math.min(1.1, 0.5 + 0.55 * w[a] / usual) * (0.4 + 0.6 * holds[a]);
         const t = Math.min(1, inner[a] * cell / Math.max(cell * 0.95, good * 0.8));
         rim[a] = t; thick[a] = good * Math.sqrt(1 - (1 - t) * (1 - t));
     }
@@ -211,19 +220,13 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
     // only the places that are used
     const id = new Int32Array(count).fill(-1); let used = 0;
     for (const a of faces) if (id[a] < 0) id[a] = used++;
-    const out = { rest: new Float32Array(used * 3), normal: new Float32Array(used * 3), lie: new Float32Array(used * 4), index: (used > 65535 ? Uint32Array : Uint16Array).from(faces, (a) => id[a]) };
+    const out = { rest: new Float32Array(used * 3), normal: null, lie: new Float32Array(used * 4), index: (used > 65535 ? Uint32Array : Uint16Array).from(faces, (a) => id[a]) };
     for (let a = 0; a < count; a++) if (id[a] >= 0) {
         out.rest.set([px[a], rest[a], pz[a]], id[a] * 3);
         out.lie.set([thick[a], rim[a], sky[a], scatter(Math.floor(px[a] / 0.55 + lump[a]), Math.floor(y[a] / 0.4), Math.floor(pz[a] / 0.55 + lump[a]))], id[a] * 4);
     }
-    const N = out.normal, P = out.rest, at = (i) => [P[i * 3], P[i * 3 + 1] + out.lie[i * 4], P[i * 3 + 2]];
-    for (let f = 0; f < out.index.length; f += 3) {
-        const [i, j, k] = [out.index[f], out.index[f + 1], out.index[f + 2]], a = at(i), b = at(j), c = at(k);
-        const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], g = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        const v = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]];
-        for (const o of [i, j, k]) { N[o * 3] += v[0]; N[o * 3 + 1] += v[1]; N[o * 3 + 2] += v[2]; }
-    }
-    for (let i = 0; i < used; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; }
+    out.way = new Float32Array(used * 3); for (let i = 0; i < used; i++) out.way[i * 3 + 1] = out.lie[i * 4];
+    out.normal = normalsOf(out.rest, out.way, out.index);
     /** how much of the falling snow reaches this place among the leaves, 0..1 */
     out.openAt = (x, h, z) => {
         const i = Math.floor((x - x0) / cell), j = Math.floor((z - z0) / cell);
@@ -233,6 +236,53 @@ export function layPillows(points, { cell = 0.09, bough = 0.24, full = 0.135, sl
         return best;
     };
     return out;
+}
+
+/**
+ * Snow on hanging sprays: a long lump on the upper side of every spray that sees the sky, so that a
+ * drooping bough wears fingers of snow down to its tips. Same arrays as layPillows; `way` is where a vertex moves.
+ */
+function layFingers(T, mesh, toPlant, bed, { most = 900, full = 0.1 } = {}) {
+    const g = mesh.geometry; g.computeBoundingBox();
+    const box = g.boundingBox, middle = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3());
+    const m = new T.Matrix4(), own = new T.Matrix4(), foot = new T.Vector3(), d = new T.Vector3(), n = new T.Vector3(), side = new T.Vector3(), p = new T.Vector3(), found = [];
+    if (middle.length() < 0.2 * Math.max(size.x, size.y, size.z)) return null;                 // no foot, no direction
+    for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, own); m.copy(toPlant).multiply(own);
+        foot.setFromMatrixPosition(m); d.copy(middle).multiplyScalar(2).applyMatrix4(m).sub(foot);
+        const long = d.length(); if (long < 0.2) continue;
+        const tip = foot.clone().addScaledVector(d, 0.55), open = bed.openAt(tip.x, tip.y + 0.05, tip.z), lump = lumps(tip.x / 0.55, tip.y / 0.55, tip.z / 0.55);
+        if (open < 0.24 || lump < 0.27) continue;
+        found.push({ foot: foot.clone(), d: d.clone().divideScalar(long), long, wide: long * Math.min(size.x, size.y) / Math.max(size.x, size.y), open, lump, rank: open + lump * 0.8 + scatter(i, 7, 1) * 0.3 });
+    }
+    found.sort((a, b) => b.rank - a.rank); found.length = Math.min(found.length, most);
+    const along = [0, 0.2, 0.5, 0.8, 1], broad = [0.5, 0.95, 1, 0.78, 0.3], tall = [0, 0.85, 1, 0.8, 0], across = [-1, -0.62, 0, 0.62, 1], round = [0, 0.8, 1, 0.8, 0];
+    const rest = [], way = [], lie = [], index = [];
+    for (const f of found) {
+        n.set(f.foot.x + f.d.x * f.long, 0, f.foot.z + f.d.z * f.long).normalize().multiplyScalar(0.3); n.y = 1; n.addScaledVector(f.d, -n.dot(f.d)).normalize(); side.crossVectors(f.d, n);
+        const base = rest.length / 3, chance = scatter(Math.floor(f.foot.x / 0.6), Math.floor(f.foot.y / 0.4), Math.floor(f.foot.z / 0.6)), H = full * (0.55 + 0.75 * f.lump) * Math.min(1, 0.35 + f.open), W = f.wide * (0.17 + 0.1 * f.lump), reach = 0.62 + 0.3 * scatter(base, 3, 9);
+        along.forEach((t, a) => across.forEach((c, b) => {
+            const bump = 0.62 + 0.76 * scatter(a + base, b, 11), half = W * broad[a] * (0.7 + 0.6 * scatter(a + base, c < 0 ? 1 : 2, 5));
+            p.copy(f.foot).addScaledVector(f.d, (0.05 + reach * t) * f.long).addScaledVector(side, c * half).addScaledVector(n, f.wide * 0.13 - Math.abs(c) * half * 0.45);
+            const h = H * tall[a] * round[b] * bump;
+            rest.push(p.x, p.y, p.z); way.push(n.x * h, n.y * h, n.z * h); lie.push(h, h > 0 ? Math.min(1, tall[a] * round[b]) : 0, f.open, chance);
+            if (a && b) { const q = base + a * 5 + b; index.push(q - 6, q - 5, q - 1, q - 5, q, q - 1); }
+        }));
+    }
+    return { rest, way, lie, index };
+}
+
+/** Normals of sheets at full thickness */
+function normalsOf(rest, way, index) {
+    const N = new Float32Array(rest.length), at = (i) => [0, 1, 2].map((c) => rest[i * 3 + c] + way[i * 3 + c]);
+    for (let f = 0; f < index.length; f += 3) {
+        const [i, j, k] = [index[f], index[f + 1], index[f + 2]], a = at(i), b = at(j), c = at(k);
+        const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], g = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const v = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]];
+        for (const o of [i, j, k]) { N[o * 3] += v[0]; N[o * 3 + 1] += v[1]; N[o * 3 + 2] += v[2]; }
+    }
+    for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+    return N;
 }
 
 /** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it. */
@@ -307,7 +357,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         if (leaves.length) {
             const box = new T.Box3(); for (const o of leaves) { o.isInstancedMesh ? o.computeBoundingBox() : o.geometry.computeBoundingBox(); box.union((o.boundingBox ?? o.geometry.boundingBox).clone().applyMatrix4(toPlant(o))); }
             const size = box.getSize(new T.Vector3()), area = Math.max(0.01, size.x * size.z);
-            const step = (cell ?? Math.max(0.02, Math.min(0.11, Math.sqrt(area / 15000)))) * coarse;
+            const step = (cell ?? Math.max(0.02, Math.min(0.13, Math.sqrt(area / 9000)))) * coarse;
             const parts = leaves.map((o) => leafPoints(T, o, toPlant(o), Math.min(420000, area / (step * step) * 14) / leaves.length));
             const all = new Float32Array(parts.reduce((s, p) => s + p.points.length, 0)); let o = 0;
             for (const p of parts) { all.set(p.points, o); o += p.points.length; }
@@ -315,15 +365,25 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             bed = layPillows(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62) });
             if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed));
             if (pillows && bed?.index.length) {
+                // sheet and fingers are one mesh
+                for (const mesh of leaves) {
+                    const more = mesh.isInstancedMesh ? layFingers(T, mesh, toPlant(mesh), bed, { most: Math.round(1000 / (coarse * coarse)) }) : null;
+                    if (!more?.index.length) continue;
+                    const first = bed.rest.length / 3, both = (a, b) => { const c = new Float32Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; };
+                    const index = new Uint32Array(bed.index.length + more.index.length); index.set(bed.index); index.set(more.index.map((i) => i + first), bed.index.length);
+                    for (const key of ['rest', 'way', 'lie']) bed[key] = both(bed[key], more[key]);
+                    bed.index = index; report.fingers = more.index.length / 3;
+                    bed.normal = normalsOf(bed.rest, bed.way, bed.index);
+                }
                 const g = new T.BufferGeometry();
                 g.setAttribute('position', new T.BufferAttribute(bed.rest, 3)); g.setAttribute('normal', new T.BufferAttribute(bed.normal, 3));
-                g.setAttribute('snowLie', new T.BufferAttribute(bed.lie, 4)); g.setIndex(new T.BufferAttribute(bed.index, 1));
+                g.setAttribute('snowLie', new T.BufferAttribute(bed.lie, 4)); g.setAttribute('snowWay', new T.BufferAttribute(bed.way, 3)); g.setIndex(new T.BufferAttribute(bed.index, 1));
                 const moved = trunk?.material.positionNode ? takeAlong(T, trunk, toPlant(trunk), bed.rest) : {};
                 for (const [name, a] of Object.entries(moved)) g.setAttribute(name, a);
                 g.computeBoundingSphere(); g.boundingSphere.radius += 0.5;
                 const lie = attribute('snowLie', 'vec4'), stays = smoothstep(thrown.sub(0.02), thrown.add(0.02), lie.w), rise = lie.x.mul(laid).mul(stays).toVarying('snowRise');
                 const place = Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal;
-                add(level, g, snowMaterial({ lies: rise, edge: varying(lie.y), open: varying(lie.z), position: place.add(vec3(0, lie.x.mul(laid).mul(stays), 0)) }), 'snow pillows');
+                add(level, g, snowMaterial({ lies: rise, edge: varying(lie.y), open: varying(lie.z), position: place.add(attribute('snowWay', 'vec3').mul(laid).mul(stays)) }), 'snow pillows');
                 report.pillows = bed.index.length / 3;
             }
         }
@@ -343,9 +403,9 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             shell.boundingSphere = (g.boundingSphere ?? (g.computeBoundingSphere(), g.boundingSphere)).clone(); shell.boundingSphere.radius += 0.3;
             const at = T.positionGeometry, n = T.normalGeometry, radius = center ? at.sub(attribute('aStemCenter', 'vec3')).length() : float(0.03);
             const clump = shade ? shade.noise(at.xz.add(at.y.mul(0.6)).div(0.17), float(33)).x : float(0.6);
-            const top = smoothstep(0.12, 0.82, n.y), tall = radius.mul(1.15).add(0.017).min(0.11).mul(laid).mul(clump.mul(0.6).add(0.7));
+            const top = smoothstep(0.14, 0.58, n.y), tall = radius.mul(1.5).add(0.02).min(0.15).mul(laid).mul(clump.mul(0.6).add(0.7));
             const height = tall.mul(top).mul(smoothstep(thrown.sub(0.02), thrown.add(0.02), clump));
-            const out = vec3(n.x, 0, n.z).mul(height.mul(0.3)), base = mesh.material.positionNode ?? T.positionLocal;
+            const out = vec3(n.x, 0, n.z).mul(height.mul(0.42)), base = mesh.material.positionNode ?? T.positionLocal;
             const body = add(mesh.parent, shell, snowMaterial({ lies: varying(height), edge: varying(top), open: float(1), position: base.add(vec3(0, height, 0)).add(out) }), 'snow ridges');
             body.position.copy(mesh.position); body.quaternion.copy(mesh.quaternion); body.scale.copy(mesh.scale);
             report.ridges += faces.length / 3;
