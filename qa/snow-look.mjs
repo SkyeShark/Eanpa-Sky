@@ -4,7 +4,7 @@
 //   node qa/weather-look-run.mjs views.json out --page qa/snow-look.html
 //
 //   look.apply({ light, snow, fresh, from, at, fov, marks, wind, t })
-//     light: 'low' (sun 8 degrees up) | 'day' (28) | 'grey' (overcast) | {height, from, warm, power, sky}
+//     light: 'low' (sun 16 degrees up) | 'day' (28) | 'grey' (overcast) | {height, from, warm, power, sky}
 //     snow:  metres lying (0.2); fresh: metres that fall after the tracks were made
 //     from:  [x, y, z], y above the ground; at: the point looked at (y above the ground too)
 //     yaw, pitch: instead of `at`; degrees, yaw 0 = into the sun
@@ -162,20 +162,22 @@ if (search.has('trees')) {
 }
 
 // ---- light
+// Measured on panoramas of snowy fields: on level snow the sun gives four fifths of the light and
+// the sky one fifth; lit snow stands at about 235 of 255, the low sky 0.7 stops under it, the zenith 2.5.
 const LIGHTS = {
-    low: { height: 8, from: 118, warm: [1, 0.76, 0.52], power: 3.1, zenith: [0.15, 0.27, 0.52], horizon: [0.62, 0.55, 0.50], glow: [1.0, 0.62, 0.30], air: 0.95 },
-    day: { height: 27, from: 118, warm: [1, 0.93, 0.83], power: 3.6, zenith: [0.13, 0.28, 0.62], horizon: [0.50, 0.62, 0.78], glow: [0.9, 0.85, 0.7], air: 1.15 },
-    grey: { height: 45, from: 118, warm: [1, 0.98, 0.95], power: 0.12, zenith: [0.52, 0.55, 0.60], horizon: [0.60, 0.62, 0.65], glow: [0, 0, 0], air: 2.1 },
+    low: { height: 16, from: 118, warm: [1.16, 1, 0.82], power: 13.4, zenith: [0.16, 0.243, 0.42], horizon: [0.78, 0.83, 0.92], glow: [1.1, 0.72, 0.38], air: 0.94, tint: [0.66, 1, 1.74] },
+    day: { height: 27, from: 118, warm: [1.08, 1, 0.92], power: 8.3, zenith: [0.15, 0.235, 0.42], horizon: [0.70, 0.83, 1.0], glow: [0.9, 0.85, 0.7], air: 0.94, tint: [0.66, 1, 1.74] },
+    grey: { height: 45, from: 118, warm: [1, 0.98, 0.95], power: 0.12, zenith: [0.52, 0.55, 0.60], horizon: [0.60, 0.62, 0.65], glow: [0, 0, 0], air: 2.3, tint: [0.96, 1, 1.06] },
 };
 const setLight = (wanted) => {
     const l = typeof wanted === 'object' && wanted ? { ...LIGHTS[wanted.like ?? 'day'], ...wanted } : LIGHTS[wanted ?? 'low'];
     const a = l.from * Math.PI / 180, h = l.height * Math.PI / 180, way = sky.way.value.set(Math.cos(a) * Math.cos(h), Math.sin(h), Math.sin(a) * Math.cos(h));
     sun.color.setRGB(...l.warm); sun.intensity = l.power; sun.position.copy(way).multiplyScalar(70); sun.target.position.set(0, 0, -4); sun.position.add(sun.target.position);
     sky.zenith.value.setRGB(...l.zenith); sky.horizon.value.setRGB(...l.horizon); sky.glow.value.setRGB(...l.glow);
-    // light from the sky above; from below what the snow throws back
-    hemi.color.setRGB(...l.zenith).lerp(new T.Color(...l.horizon), 0.4); const top = Math.max(hemi.color.r, hemi.color.g, hemi.color.b); hemi.color.multiplyScalar(1 / top); hemi.intensity = l.air;
-    const cover = Math.min(1, snow.depth / 0.02), back = new T.Color(...l.warm).multiplyScalar(l.power * Math.sin(h) * 0.32 / l.air).add(hemi.color.clone().multiplyScalar(0.8));
-    hemi.groundColor.setRGB(0.28, 0.23, 0.18).lerp(back, cover * 0.85);
+    // light from the sky above; from below half of what the snow throws back (things stand in their own shade)
+    hemi.color.setRGB(...l.tint); hemi.intensity = l.air;
+    const cover = Math.min(1, snow.depth / 0.02), back = new T.Color(...l.warm).multiplyScalar(l.power * Math.sin(h) / l.air).add(hemi.color).multiplyScalar(0.45);
+    hemi.groundColor.setRGB(0.28, 0.23, 0.18).lerp(back, cover);
     return l;
 };
 
