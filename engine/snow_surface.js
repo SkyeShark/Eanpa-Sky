@@ -143,16 +143,22 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         });
         return deep;
     };
+    // How badly the ground at a place agrees with the net. A round flank stands higher than the straight
+    // line of the net between two corners: that is still the same body, so it only counts on the lower side.
+    const misfit = (ground) => {
+        const under = vSupport.sub(ground).toVar();
+        return select(vCell.greaterThan(0), max(under, under.negate().sub(vDeep).sub(0.04)), abs(under));
+    };
     /** x y: where to look in the field, z: 1 where this side of the net belongs to the snow here */
     const root = Fn(() => {
         const at = vAt.toVar(), fits = float(1).toVar();
         If(edgy(), () => {
-            const allowed = abs(vCell).mul(0.6).add(0.05).toVar(), off = abs(field.support(at).sub(vSupport)).toVar();
+            const allowed = abs(vCell).mul(0.6).add(0.05).toVar(), off = misfit(field.support(at)).toVar();
             // One texel beyond an edge the neighbour answers: the snow goes on up to the wall.
             If(off.greaterThan(allowed), () => {
                 const from = at.toVar(), d = vec2(1, 0).toVar();
                 Loop(4, () => {
-                    const q = from.add(d.mul(texel * 1.3)).toVar(), o = abs(field.support(q).sub(vSupport)).toVar(), closer = o.lessThan(off).toVar();
+                    const q = from.add(d.mul(texel * 1.3)).toVar(), o = misfit(field.support(q)).toVar(), closer = o.lessThan(off).toVar();
                     at.assign(select(closer, q, at)); off.assign(select(closer, o, off));
                     quarter(d);
                 });
@@ -219,14 +225,23 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const slope = shape.xy.add(relief.xy.mul(body.mul(0.8).add(0.2))).toVar();
     const dip = relief.z.mul(body).toVar(), hollow = clamp(here.y.add(dip.mul(0.7)), 0, 1).toVar();
 
+    // Under the round face of a rim comes less and less light, and below it a line that is nearly dark.
+    const rim = Fn(() => {
+        const open = float(1).toVar();
+        If(edgy().and(vCell.greaterThan(0)).and(around.x.greaterThan(0.03)), () => {
+            const part = here.x.div(max(around.x, 0.03)).toVar();
+            open.assign(smoothstep(0.02, 0.85, part).mul(0.42).add(0.58).mul(smoothstep(0, 0.022, here.x).mul(0.6).add(0.4)));
+        });
+        return open;
+    })().toVar();
     // From below, the underside of a cover that hangs over the eaves: a dark, blue line.
     const under = select(T.frontFacing, vec3(1), vec3(0.30, 0.38, 0.50));
-    material.colorNode = vec4(shading.colour({ slope, depth: here.x, trampled: here.z, hollow, footprint: shape.z }).mul(under), 1);
+    material.colorNode = vec4(shading.colour({ slope, depth: here.x, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(mix(vec3(0.58, 0.66, 0.76), vec3(1), rim)), 1);
     material.roughnessNode = shading.roughness;
     material.metalnessNode = shading.metalness;
     material.normalNode = shading.normal(slope);
     // A hollow sees less of the sky, but white walls throw most of it back.
-    material.aoNode = mix(float(1), float(0.62), hollow);
+    material.aoNode = mix(float(1), float(0.52), hollow).mul(rim);
 
     // Which pixels are snow: those whose own support is the one the net stands on here, and
     // where the cover gets thin, those between the tufts and stones.
