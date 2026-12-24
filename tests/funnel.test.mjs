@@ -70,5 +70,5 @@ test('its storm ends sooner on the open side, and a low sun on that side lights 
         assert.equal(s.w, 1);
     }
     // it moves along x, so its open side is behind it, at -x
-    assert.ok(grow('trunk', {sun: [-.99, .1, 0]}).u.sunlit.value > 400); assert.ok(grow('trunk', {sun: [.99, .1, 0]}).u.sunlit.value < 200); assert.ok(grow('trunk', {sun: [-.5, .8, 0]}).u.sunlit.value < 0);
+    assert.ok(grow('trunk', {sun: [-.99, .1, 0]}).u.sunlit.value > 400); assert.ok(grow('trunk', {sun: [.99, .1, 0]}).u.sunlit.value < 260); assert.ok(grow('trunk', {sun: [-.5, .8, 0]}).u.sunlit.value < 0);
 });

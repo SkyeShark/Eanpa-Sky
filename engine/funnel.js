@@ -18,6 +18,7 @@ export function makeFunnelUniforms(T) {
         drop: shared(0),                            // how far down, in metres
         storm: shared(new T.Vector4(0, 0, 5400, 0)),    // the storm that carries it: x z of its middle, radius (m, Earth's measure), 0..1 how far it stands out
         side: shared(new T.Vector2(1, 0)),          // unit direction (x z) to the storm's open side, where the clear slot is
+        core: shared(new T.Vector2(0, 0)),          // where its rain falls (x z)
         glow: shared(new T.Vector2(1, 0)),          // unit direction (x z) the light below the cloud comes from
         sunlit: shared(-1e4),                       // height above the foot (m) up to which the sun shines in below the cloud
         strength: shared(0),                        // 0 no funnel .. 1 full
@@ -148,7 +149,9 @@ export function makeFunnel(T, { f, billows, detail }) {
     /** debris in the air, per metre: a skirt on the ground, thrown up in ragged, turning columns around the foot */
     const debris = (p, pixel) => {
         const y = p.y.sub(f.foot.y).toVar(), up = y.div(f.dustHeight).toVar();
-        const from = p.xz.sub(shape.axis(y.div(f.height))).toVar(), size = f.dustRadius;
+        // the bush stands on the ground and leans only a little after the funnel, whose lower end sways
+        const along = p.xz.sub(shape.axis(y.div(f.height))).toVar(), size = f.dustRadius;
+        const from = mix(p.xz.sub(f.foot.xz), along, max(smoothstep(0, 1.7, up), f.column)).toVar();
         // it climbs in a spiral, so its lumps lean
         const slow = f.spin.mul(0.42).add(y.div(size).mul(mix(float(0.9), float(0), f.column))).toVar(), c = cos(slow), s = sin(slow);
         const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(mix(float(0.7), float(1), f.column)).sub(f.time.mul(9)), from.x.mul(s).add(from.y.mul(c))).toVar();
@@ -157,13 +160,13 @@ export function makeFunnel(T, { f, billows, detail }) {
         const bowl = exp(up.max(0).mul(-7)).mul(0.34).add(mix(float(0.62), float(0.94), smoothstep(-0.05, 0.30, up))).sub(smoothstep(0.35, 1.35, up).mul(0.50));
         const wide = size.mul(mix(bowl, smoothstep(0, 1.3, up).mul(0.66).add(0.34), f.column)).toVar();
         const lumps = large.a.mul(0.45).add(large.r.oneMinus().mul(0.33)).add(small.r.oneMinus().mul(0.22)).toVar();
-        const crumbs = small.g.oneMinus().sub(0.5).mul(0.55).add(small.b.oneMinus().sub(0.5).mul(0.35)).mul(f.column.oneMinus());
+        const crumbs = small.g.oneMinus().sub(0.5).mul(0.34).add(small.b.oneMinus().sub(0.5).mul(0.20)).mul(f.column.oneMinus());
         const near = float(1).sub(length(from).div(wide));
-        const bush = smoothstep(0.08, mix(float(0.58), float(0.72), f.column), near.add(lumps.sub(0.56).mul(mix(float(2.5), float(1.5), f.column))).add(crumbs))
+        const bush = smoothstep(mix(float(0), float(0.08), f.column), mix(float(0.80), float(0.72), f.column), near.add(lumps.sub(0.56).mul(mix(float(2.5), float(1.5), f.column))).add(crumbs))
             .mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(mix(float(1.1), float(0.5), f.column)))).oneMinus());
         // and it winds up along the funnel itself, in torn puffs that grow rarer with height
-        const wrap = float(1).sub(length(from).div(shape.radius(y.div(f.height)).mul(1.15).add(size.mul(0.15))));
-        const sheath = smoothstep(0.05, 0.60, wrap.add(lumps.sub(0.56).mul(2.2)).add(crumbs).sub(up.max(0).mul(0.22))).mul(smoothstep(1.1, 2.5, up.add(lumps.sub(0.5).mul(1.8))).oneMinus()).mul(f.column.oneMinus());
+        const wrap = float(1).sub(length(along).div(shape.radius(y.div(f.height)).mul(1.15).add(size.mul(0.15))));
+        const sheath = smoothstep(0, 0.75, wrap.add(lumps.sub(0.56).mul(2.2)).add(crumbs).sub(up.max(0).mul(0.22))).mul(smoothstep(1.1, 2.5, up.add(lumps.sub(0.5).mul(1.8))).oneMinus()).mul(f.column.oneMinus());
         // (all of it ends below the cloud base, where the pass in front of the land ends)
         const amount = max(bush, sheath).mul(max(smoothstep(0.66, 0.97, y.div(f.height)).oneMinus(), f.column));
         // a dust devil is densest where it lifts the dust, and thins out as it widens

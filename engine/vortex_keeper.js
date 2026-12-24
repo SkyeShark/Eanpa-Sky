@@ -10,7 +10,7 @@
 // `radius`), the curve of its sides and of its axis, its bends, how far it is dragged along, how
 // torn it is and how much it throws up.
 const KINDS = {
-    rope:  { ground: 0.42, top: 1.5, curve: 2.1, hook: 1.0, sway: 2.6, bend: 2.2, drag: 0.42, ragged: 0.75, dust: 0.75 },
+    rope:  { ground: 0.42, top: 1.5, curve: 2.1, hook: 1.0, sway: 3.8, bend: 2.8, drag: 0.42, ragged: 0.75, dust: 0.75 },
     trunk: { ground: 0.95, top: 3.3, curve: 1.5, hook: 2.1, sway: 1.5, bend: 0.6, drag: 0.40, ragged: 0.90, dust: 1.00 },
     pipe:  { ground: 2.20, top: 6.2, curve: 2.2, hook: 1.7, sway: 0.7, bend: 0.3, drag: 0.18, ragged: 1.00, dust: 1.20 },
     cone:  { ground: 0.60, top: 8.4, curve: 1.35, hook: 1.3, sway: 0.7, bend: 0.2, drag: 0.16, ragged: 1.05, dust: 1.05 },
@@ -25,6 +25,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
     const f = pass.uniforms, view = new T.Vector3(), unit = sky.cloudUnit ?? 1;
     const FORMING = 34, ROPING = 24;
     let live = null, count = 0, quietUntil = 0, time = 0, storm = null;
+    const eye = { x: 0, z: 0 };
     const rest = () => { pass.mesh.visible = false; f.strength.value = f.dust.value = f.wall.value = 0; };
     const api = {
         get active() { return live !== null; },
@@ -42,7 +43,8 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, tip: like !== KINDS.wedge && pick(n, 31) < 0.25 ? 0.04 + 0.18 * pick(n, 32) : -0.5 };
             // the storm of the one before moves over
             const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
-            storm = { dx: storm ? (f.storm.value.x - sx) * late : 0, dz: storm ? (f.storm.value.y - sz) * late : 0 };
+            const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
+            storm = { beyond, dx: storm ? (f.storm.value.x - sx) * late : 0, dz: storm ? (f.storm.value.y - sz) * late : 0 };
             f.dustColor.value.set(...dust);
             return live;
         },
@@ -51,6 +53,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         clear() { live = storm = null; quietUntil = 0; f.storm.value.w = 0; rest(); },
         update(now, dt, camera, wanted) {
             time = now;
+            if (camera) { eye.x = camera.position.x; eye.z = camera.position.z; }
             if (!live && wanted > 0.35 && now >= quietUntil && camera) {
                 // ahead of the viewer, off to one side, crossing the view
                 camera.getWorldDirection(view);
@@ -100,13 +103,14 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             const swing = live.radius * as('sway') * (1 + rope * 1.2), wind = live.radius * as('bend') * (1 + rope * 0.8);
             f.sway.value.set(Math.sin(now * 0.09 + live.seed) * swing, bend * swing);
             f.bend.value.set(Math.cos(now * 0.07 + live.seed * 1.9) * wind, Math.sin(now * 0.061 + live.seed * 0.7) * wind);
-            f.dustRadius.value = live.radius * 7.0 * like.dust * grown;
+            f.dustRadius.value = (live.radius * 7.0 * like.dust + f.rGround.value * 0.6) * grown;
             f.dustHeight.value = live.radius * (4 + 4.5 * like.dust) * grown;
             // its storm stands to one side of it, so on the other the open sky is near
             const settle = Math.exp(-dt / 40), ox = Math.cos(live.open), oz = Math.sin(live.open);
             storm.dx *= settle; storm.dz *= settle;
             f.side.value.set(ox, oz);
             f.storm.value.set(live.x - ox * ASIDE * unit + storm.dx, live.z - oz * ASIDE * unit + storm.dz, STORM, f.storm.value.w);
+            f.core.value.set(f.storm.value.x - (ox * 500 + oz * 1500 * storm.beyond) * unit, f.storm.value.y - (oz * 500 - ox * 1500 * storm.beyond) * unit);
             // how far down the sun reaches in below the cloud, from the rim on its side
             const sun = sky.uniforms.cloudLightDir.value, flat = Math.max(1e-3, Math.hypot(sun.x, sun.z)), sx = sun.x / flat, sz = sun.z / flat;
             const along = (sx * ox + sz * oz) * ASIDE, rim = -along + Math.sqrt(Math.max(0, along * along - ASIDE * ASIDE + STORM * STORM));
