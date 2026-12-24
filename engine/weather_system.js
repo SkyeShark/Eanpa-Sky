@@ -1329,6 +1329,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 metalnessNode: mat.metalnessNode,
                 normalNode: mat.normalNode,
                 aoNode: mat.aoNode,
+                positionNode: mat.positionNode,
                 setupVariants: mat.setupVariants,
                 setupLightingModel: mat.setupLightingModel,
             };
@@ -1465,6 +1466,12 @@ import { makeSnowPaint } from './snow_paint.js';
             // costs nothing while there is none.
             const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y, above: thawed.z }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
+            // Caps on smooth, rounded things far out. (Seen from above they are as high as they are without snow.)
+            const caps = snows && !!mat.userData?.snowCaps, seenBare = caps && !mat.userData.rainCapturePositionNode;
+            if (caps) {
+                if (seenBare) mat.userData.rainCapturePositionNode = mat.positionNode ?? T3.positionLocal;
+                mat.positionNode = snowPaint.capped(mat.positionNode, { near: (xz) => snowDepth.near(xz), gate: snowGate });
+            }
             const snowed = (below, white) => snowLies ? mix(below, white, snowLies.w) : below;
             // (A shadow asks for the alpha alone. Without this its shader would hold all of the rest as well.)
             const seenColour = vec4(snowed(finalWetRgb, snowLies && snowPaint.colour(snowLies)), baseColor4.a);
@@ -1517,7 +1524,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 blendedSpecular.assign(mix(blendedSpecular, vec3(0.02037), puddle));
             };
             const after = Object.fromEntries(Object.keys(before).map(key => [key, mat[key]]));
-            wrappedRoots.set(mat, { before, after, snowShine, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
+            wrappedRoots.set(mat, { before, after, snowShine, seenBare, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
             mat.needsUpdate = true;
             wetnessStats.wrappedMaterials = wrapped.size;
             mat.addEventListener?.('dispose', letGo);
@@ -1525,7 +1532,8 @@ import { makeSnowPaint } from './snow_paint.js';
         };
         /** Gives a material its own look back, as far as nobody else has changed it since. */
         const unwrap = (mat) => {
-            const { before, after, snowShine } = wrappedRoots.get(mat);
+            const { before, after, snowShine, seenBare } = wrappedRoots.get(mat);
+            if (seenBare) delete mat.userData.rainCapturePositionNode;
             for (const key of Object.keys(before)) {
                 if (mat[key] !== after[key]) continue;
                 if (before[key] === undefined) delete mat[key];

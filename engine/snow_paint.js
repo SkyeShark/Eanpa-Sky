@@ -63,6 +63,14 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     const colour = (l = null) => (l ? mix(shading.uniforms.fresh, shading.uniforms.crushed.mul(shading.uniforms.deep), max(l.z, 0)) : shading.uniforms.fresh).mul(echo);
     /** in view space; what is buried has the slope of the snow over it */
     const normal = (l) => shading.normal(l.xy, mix(normalWorldGeometry, vec3(normalWorldGeometry.x.mul(0.6), 1, normalWorldGeometry.z.mul(0.6)), max(l.z.negate(), 0)));
+    /** The cap that a smooth, rounded thing wears where the sheet does not reach (a cactus, a statue, a round post): whatever faces
+     *  up is lifted by most of the snow's depth, for the material's positionNode. near: 1 where the sheet lays a cap of its own, a
+     *  function of x and z. Only for shapes whose faces agree about the normal at every seam; others would tear open there. */
+    const capped = (position, { near = () => float(0), gate = float(1) } = {}) => Fn(() => {
+        const p = vec3(position ?? T.positionLocal).toVar(), up = normalize(T.modelNormalMatrix.mul(T.normalLocal)).y;
+        const lift = float(deep ?? 0).mul(0.85).mul(smoothstep(0.15, 0.85, up)).mul(near(T.modelWorldMatrix.mul(vec4(p, 1)).xz).oneMinus()).mul(gate);
+        return p.add(T.modelWorldMatrixInverse.mul(vec4(0, lift, 0, 0)).xyz);
+    })();
     // (its lumps shade each other only on the mean, and no single crystal glints: that is for the sheet, close by)
     const light = (material, l) => shading.light(material, { share: l.w, mean: true, glints: false });
     /** Snow fills the cracks of the ground, and with them goes the shade that was baked for them. */
@@ -81,7 +89,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
         material.needsUpdate = true;
         return l;
     };
-    return { lies, colour, normal, light, fills, roughness: shading.roughness, coat };
+    return { lies, colour, normal, capped, light, fills, roughness: shading.roughness, coat };
 }
 
 const paintOf = oncePerPage((T) => {

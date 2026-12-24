@@ -478,6 +478,7 @@ export async function makeVegetationScene(THREE, {
             );
         }
         material.name = 'Saguaro_Skin_HealthyDamageBlend';
+        material.userData.snowCaps = true;          // one smooth skin: every tip may wear a cap of snow
         material.userData.vegetationMaterialRole = 'healthy_damage_skin';
         material.userData.damageBlend = {
             projection: 'plant-local-3d-intersection',

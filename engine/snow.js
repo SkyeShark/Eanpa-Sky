@@ -98,6 +98,8 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2.5).add(0.05);
             return field.seen(world, slack, beyond, foot);
         },
+        /** 1 where the sheet with thickness lies around the viewer, 0 beyond. */
+        near(xz) { return field?.share ? field.share(xz) : T.float(0); },
         /** What will be drawn once snow lies, for compiling ahead. */
         meshes() { return surface ? [surface.mesh, surface.hem].filter(Boolean) : []; },
         /**

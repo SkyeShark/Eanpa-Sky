@@ -176,3 +176,13 @@ test('a material that its host throws away gets its own look back and is let go'
     }
     assert.equal(typeof light, 'function'); await quietly(() => w.weather.wrapMaterial(material, box)); assert.notEqual(material.colorNode, own, 'it can be wrapped again'); w.dispose();
 });
+
+test('a smooth, rounded thing wears a cap of snow far out, is no higher for it when seen from above, and loses it with the weather', async () => {
+    const w = await makeWorld('earth'), own = T.positionLocal.add(T.vec3(0, 1, 0)), make = more => { const m = Object.assign(new T.MeshStandardNodeMaterial(), more); Object.assign(m.userData, {snowCaps:true}); return m; };
+    const plain = make({}), moved = make({positionNode:own}), other = new T.MeshStandardNodeMaterial(), shaders = {};
+    for (const [name, m] of Object.entries({plain, moved, other})) { const mesh = new T.Mesh(new T.SphereGeometry(), m); w.scene.add(mesh); w.weather.wrapMaterial(m, mesh); shaders[name] = shaderOf(w, mesh, {lit:true}); }
+    assert.deepEqual(faults(shaders), []);
+    const lifts = text => /smoothstep\( 0\.15, 0\.85/.test(text); assert.deepEqual(Object.values(shaders).map(s => lifts(s.vertex)), [true, true, false]);
+    assert.equal(moved.userData.rainCapturePositionNode, own); assert.equal(other.positionNode, null);
+    w.weather.dispose(); assert.equal(moved.positionNode, own); assert.equal(plain.positionNode, null); assert.deepEqual(plain.userData, {snowCaps:true}); w.sky.dispose();
+});
