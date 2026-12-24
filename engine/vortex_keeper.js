@@ -34,11 +34,15 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         /**
          * x, z: metres. radius: the size of a trunk at the ground; the other kinds go by it. heading: radians, speed: m/s.
          * life: seconds before it ropes out. age: start part-way. kind: rope, trunk, pipe, cone or wedge (chance decides).
-         * open: radians, where the storm's open side is (behind it).
+         * open: radians, where the storm's open side is (if not given: behind it, a little away from the viewer).
          */
-        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = heading + Math.PI } = {}) {
+        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = null } = {}) {
             const n = ++count, chance = pick(n, 8);
             const like = KINDS[kind] ?? (chance < 0.18 ? KINDS.rope : chance < 0.44 ? KINDS.trunk : chance < 0.60 ? KINDS.pipe : chance < 0.84 ? KINDS.cone : KINDS.wedge);
+            if (open === null) {      // behind it, and turned a little away from the viewer: there the sky is seen under the cloud
+                const off = Math.atan2(z - eye.z, x - eye.x) - heading - Math.PI;
+                open = heading + Math.PI + Math.max(-0.6, Math.min(0.6, Math.atan2(Math.sin(off), Math.cos(off))));
+            }
             const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
             live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, tip: like !== KINDS.wedge && pick(n, 31) < 0.25 ? 0.04 + 0.18 * pick(n, 32) : -0.5 };
             // the storm of the one before moves over
@@ -104,7 +108,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.sway.value.set(Math.sin(now * 0.09 + live.seed) * swing, bend * swing);
             f.bend.value.set(Math.cos(now * 0.07 + live.seed * 1.9) * wind, Math.sin(now * 0.061 + live.seed * 0.7) * wind);
             f.dustRadius.value = (live.radius * 7.0 * like.dust + f.rGround.value * 0.6) * grown;
-            f.dustHeight.value = live.radius * (4 + 4.5 * like.dust) * grown;
+            f.dustHeight.value = live.radius * (3 + 3.6 * like.dust) * grown;
             // its storm stands to one side of it, so on the other the open sky is near
             const settle = Math.exp(-dt / 40), ox = Math.cos(live.open), oz = Math.sin(live.open);
             storm.dx *= settle; storm.dz *= settle;
