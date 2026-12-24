@@ -12,10 +12,12 @@
 //   ?trees=/trees     SeedThree trees, from a folder the runner mounts there; &which=fir,oak,birch,pine
 //   ?only=field       the real field with a stand-in surface (or surface, or plants)
 //   ?full=1           the net and the pictures of High on the processor too (slower to start)
+//   ?tier=performance the settings of a quality preset
 import * as GPU from 'three';
 import * as TSL from 'three/tsl';
 import { makeSnow } from '../engine/snow.js';
 import { makeSnowPaint } from '../engine/snow_paint.js';
+import { skyQualityPresets } from '../engine/quality_presets.js';
 import { standInField, standInShading, standInSurface } from './snow-stand-ins.mjs';
 import { readsBeforeWrites } from './shader-assignments.mjs';
 
@@ -146,13 +148,14 @@ const take = async (name, file, key, instead) => {
 await Promise.all([take('field', 'snow_field.js', 'makeSnowField', standInField), take('surface', 'snow_surface.js', 'makeSnowSurface', standInSurface),
     take('shading', 'snow_shading.js', 'snowShading', standInShading), take('plants', 'snow_on_plants.js', 'dressPlant', null)]);
 if (missing.length) console.warn('stand-ins for: ' + missing.join(', '));
-const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (coarse ? 768 : 1536)) },
+const tier = skyQualityPresets()[search.get('tier')]?.weather.snow;
+const snow = makeSnow(T, { scene, parts, quality: tier ? { limit: 0.4, ...tier } : { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (coarse ? 768 : 1536)) },
     surface: coarse ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
 
 // Under and beyond the sheet lies the engine's own paint, the same that wrapMaterial gives to a host's materials.
 if (snow.field?.support) {
     const paint = makeSnowPaint(T, { shading: snow.shading?.relief ? snow.shading : undefined, cover: painted, pixelWorldScale, wind: snow.field.uniforms.wind });
-    for (const m of new Set(roots)) paint.coat(m, { open: () => snow.open(T.positionWorld, T.normalWorldGeometry), left: (world) => snow.left(world) });
+    for (const m of new Set(roots)) paint.coat(m, { open: () => snow.open(T.positionWorld, T.normalWorldGeometry) });
 }
 
 // ---- trees, from a folder outside this repository: a fir and a bare oak
@@ -173,15 +176,17 @@ if (search.has('trees')) {
 
 // ---- light
 // Measured on panoramas of snowy fields: on level snow the sun gives four fifths of the light and
-// the sky one fifth; lit snow stands at about 235 of 255, the low sky 0.7 stops under it, the zenith 2.5.
+// the sky one fifth; the low sky stands 0.7 stops under lit snow, the zenith 2.5. Exposed like photographs:
+// lit snow at 180 to 200 of 255 in a low sun, 215 in a high one. (At 240 its relief drowns.)
 const LIGHTS = {
-    low: { height: 16, from: 118, warm: [1.16, 1, 0.82], power: 13.4, zenith: [0.16, 0.243, 0.42], horizon: [0.78, 0.83, 0.92], glow: [1.1, 0.72, 0.38], air: 0.94, tint: [0.66, 1, 1.74] },
-    day: { height: 27, from: 118, warm: [1.08, 1, 0.92], power: 8.3, zenith: [0.15, 0.235, 0.42], horizon: [0.70, 0.83, 1.0], glow: [0.9, 0.85, 0.7], air: 0.94, tint: [0.66, 1, 1.74] },
+    low: { height: 16, from: 118, warm: [1.16, 1, 0.82], power: 13.4, zenith: [0.16, 0.243, 0.42], horizon: [0.78, 0.83, 0.92], glow: [1.1, 0.72, 0.38], exposure: 0.40, air: 0.94, tint: [0.66, 1, 1.74] },
+    day: { height: 27, from: 118, warm: [1.08, 1, 0.92], power: 8.3, zenith: [0.15, 0.235, 0.42], horizon: [0.70, 0.83, 1.0], glow: [0.9, 0.85, 0.7], exposure: 0.62, air: 0.94, tint: [0.66, 1, 1.74] },
     grey: { height: 45, from: 118, warm: [1, 0.98, 0.95], power: 0.12, zenith: [0.52, 0.55, 0.60], horizon: [0.60, 0.62, 0.65], glow: [0, 0, 0], air: 2.3, tint: [0.96, 1, 1.06] },
 };
 const setLight = (wanted) => {
     const l = typeof wanted === 'object' && wanted ? { ...LIGHTS[wanted.like ?? 'day'], ...wanted } : LIGHTS[wanted ?? 'low'];
     const a = l.from * Math.PI / 180, h = l.height * Math.PI / 180, way = sky.way.value.set(Math.cos(a) * Math.cos(h), Math.sin(h), Math.sin(a) * Math.cos(h));
+    renderer.toneMappingExposure = l.exposure ?? 1;
     sun.color.setRGB(...l.warm); sun.intensity = l.power; sun.position.copy(way).multiplyScalar(70); sun.target.position.set(0, 0, -4); sun.position.add(sun.target.position);
     sky.zenith.value.setRGB(...l.zenith); sky.horizon.value.setRGB(...l.horizon); sky.glow.value.setRGB(...l.glow);
     // light from the sky above; from below half of what the snow throws back (things stand in their own shade)

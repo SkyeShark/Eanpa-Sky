@@ -1408,14 +1408,16 @@ import { makeSnowPaint } from './snow_paint.js';
                 return masks;
             })();
             // Between patches of snow the ground is wet from what melts.
-            const thaw = Fn(() => {
+            // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures
+            const thawed = Fn(() => {
                 normalWorldGeometry.toVar();
-                const wet = float(0).toVar();
+                const wet = vec2(0, 1).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    wet.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(exposure()));
+                    wet.y.assign(exposure());
+                    wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;
-            })();
+            })().toVar(), thaw = thawed.x;
             const upMask = max(wetMasks.x, thaw).toVar(), puddle = wetMasks.y.mul(float(1).sub(baseMetal));
             // Porous dielectric surfaces darken when filled with water: light that
             // would have left the dry surface is thrown back into it by the film
@@ -1447,9 +1449,9 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snowPaint.lies({ open: () => snowDepth.open(positionWorld, normalWorldGeometry, exposure()), gate: wetGate, left: (world) => snowDepth.left(world) });
+            const snowLies = snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: wetGate, beyond: thawed.y });
             const snow = snowLies.w;
-            mat.colorNode = vec4(mix(finalWetRgb, snowPaint.colour(snowLies), snow), baseColor4.a);
+            mat.colorNode = vec4(mix(finalWetRgb, snowPaint.colour, snow), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),

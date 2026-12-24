@@ -88,15 +88,13 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             return handle;
         },
         shake(object, strength = 1) { plants.get(object)?.shake?.(strength); },
-        /** For wrapped materials: how much of the paint stays, 1 except where the snow was trodden to the ground. */
-        left(world) { return field?.trodden ? field.trodden(world.xz).oneMinus() : T.float(1); },
-        /** For wrapped materials: does the sky see this place? Around the viewer the snow's own picture from
-         *  above knows it to a hand's breadth; `beyond` is the answer for the rest of the world. */
+        /** For wrapped materials: does the sky see this place, and does snow still lie there? Around the viewer the snow's own
+         *  picture from above knows it to a hand's breadth, in one look; `beyond` is the answer for the rest of the world. */
         open(world, normal, beyond = T.float(1)) {
-            if (!field?.seenFrom) return beyond;
+            if (!field?.white) return beyond;
             // a steep face lies lower than the texel that saw its upper end
-            const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2).add(0.05);
-            return T.mix(beyond, field.seenFrom(world, slack), field.share(world.xz));
+            const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2.5).add(0.05);
+            return T.mix(beyond, field.white(world, slack), field.share(world.xz));
         },
         /** What will be drawn once snow lies, for compiling ahead. */
         meshes() { return surface ? [surface.mesh, surface.hem].filter(Boolean) : []; },

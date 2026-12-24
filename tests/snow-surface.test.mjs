@@ -13,6 +13,7 @@ export const formulaField = () => {
     return {
         top:T.Fn(([xz]) => T.vec2(T.select(roof(xz), 2.5, bumps(xz)).add(0.2), 0.2)),
         edge:T.Fn(([xz]) => { const d = T.min(T.float(2).sub(xz.x.sub(6).abs()), T.float(1.5).sub(xz.y.abs())).clamp(-0.4, 0.4); return T.vec4(d, d.negate(), 2.5, d.abs()); }),
+        away:T.Fn(([xz]) => T.min(T.float(2).sub(xz.x.sub(6).abs()).abs(), 0.5)),
         brink:T.Fn(([xz, way]) => T.vec2(1.25, 2.5)),
         hems:{data:new Float32Array([...piece(1), ...piece(-1)]), count:2, version:1},
         uniforms:{wind:T.uniform(new T.Vector2())},

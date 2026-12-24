@@ -385,6 +385,7 @@ const look = globalThis.look = {
         await frame(cached ? time + 0.05 : t);
         if (!lightless) await sky.prepareCloudShadows(renderer, camera, true);
         await bakeLight();
+        await snow?.field?.traced;          // (the outline of things that carry snow comes back from the graphics card)
         for (let i = 0; i < (lightless ? 0 : lean ? 1 : 4); i++) await frame(time + 1 / 60);
         await renderer.backend.device.queue.onSubmittedWorkDone();
         return { t: time, preset: sky.state.preset, errors: errors.length };

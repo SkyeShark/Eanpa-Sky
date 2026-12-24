@@ -3,18 +3,62 @@ import assert from 'node:assert/strict';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
 import {snowShading} from '../engine/snow_shading.js';
 import {makeSnowPaint} from '../engine/snow_paint.js';
+import {makeSnow} from '../engine/snow.js';
+import {dressPlant} from '../engine/snow_on_plants.js';
+
+const box = (w, material) => { const mesh = new T.Mesh(new T.BoxGeometry(), material); w.scene.add(mesh); return mesh; };
+/** What in the functions of a shader reaches past what they are handed. three writes such a function once and gives it
+ *  the names of the first material that uses it: in the next shader they belong to something else. */
+const reachesPast = shader => ['vertex', 'fragment'].flatMap(stage => shader[stage].split(/\n(?=fn |@)/).filter(part => /^fn (?!main\b)/.test(part))
+    .filter(part => /\bnodeUniform\d+|\b(?:object|render|frame)\.|\btexture(?:Sample|Load|Dimensions)/.test(part)).map(part => part.match(/^fn (\w+)/)[1])).filter(name => /^snow/i.test(name));
 
 test('the paint goes on any lit material and keeps its own way of throwing light back', async () => {
     const w = await makeWorld('earth'), paint = makeSnowPaint(T, {shading:snowShading(T), cover:T.uniform(1), pixelWorldScale:T.uniform(0.001)});
     const plain = new T.MeshStandardNodeMaterial(), lacquer = new T.MeshPhysicalNodeMaterial({clearcoat:1, clearcoatRoughness:0.1}), shaders = {};
     for (const [name, material] of Object.entries({plain, lacquer})) {
-        const mesh = new T.Mesh(new T.BoxGeometry(), material); w.scene.add(mesh);
+        const mesh = box(w, material);
         paint.coat(material, {open:() => T.smoothstep(0, 1, T.positionWorld.y)});
         shaders[name] = shaderOf(w, mesh, {lit:true});
     }
     assert.deepEqual(faults(shaders), []);
     assert.ok(/clearcoat/i.test(shaders.lacquer.fragment) && !/clearcoatSpecularDirect/i.test(shaders.plain.fragment), 'a car keeps its clear coat below the snow');
     assert.deepEqual(shaders.plain.textures.filter(name => !/DFG/i.test(name) && name !== 'without a name'), [], 'it needs no picture of its own');
-    for (const {fragment} of Object.values(shaders)) assert.ok(fragment.includes('snowRelief'), 'the same relief as the sheet');
+    // the lumps of the sheet: the same sizes and seeds, so that far off one passes into the other
+    for (const {fragment} of Object.values(shaders)) for (const [metres,,, seed] of snowShading(T).sizes.slice(0, 4)) assert.ok(fragment.includes(`${metres}`) && fragment.includes(`${seed}.0`), `lumps of ${metres} m`);
     w.dispose();
+});
+
+test('in the material of anything else snow takes one texture and less than twelve thousand signs', async () => {
+    const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
+    const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
+    for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
+        const bare = shaderOf(w, box(w, make()), {lit:true}), mesh = box(w, make());
+        paint.coat(mesh.material, {open:beyond => snow.open(T.positionWorld, T.normalWorldGeometry, beyond), beyond:T.float(1)});
+        const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
+        assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
+        // (the leaves of a plant get a dusting on top of that, for some 1500)
+        assert.ok(more < 10500, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.deepEqual(faults({white}), []);
+    }
+    // the same where the weather puts it on: beside the rain's own pictures there is one of the snow
+    const thing = box(w, new T.MeshStandardNodeMaterial()); w.weather.wrapMaterial(thing.material, thing);
+    const names = shaderOf(w, thing, {lit:true}).textures.filter(name => /snow|without a name/.test(name)); assert.ok(names.length <= 2, names.join());
+    snow.dispose(); w.dispose();
+});
+
+test('no function that several shaders share reaches past what it is handed', async () => {
+    const w = await makeWorld('earth'), snow = w.weather.snow, wrapped = box(w, new T.MeshStandardNodeMaterial()), shaders = {};
+    w.weather.wrapMaterial(wrapped.material, wrapped); shaders.wrapped = shaderOf(w, wrapped, {lit:true});
+    for (const mesh of snow.meshes()) shaders[mesh.name] = shaderOf(w, mesh, {lit:true});
+    const tree = new T.Group(), leaves = new T.InstancedMesh(new T.PlaneGeometry(0.4, 0.4).rotateX(-1.2), new T.MeshStandardNodeMaterial({alphaTest:0.4}), 300);
+    for (let i = 0; i < 300; i++) leaves.setMatrixAt(i, new T.Matrix4().makeRotationY(i * 2.4).setPosition(Math.cos(i * 2.4) * (0.3 + i % 30 / 20), 1.2 + i % 13 / 5, Math.sin(i * 2.4) * (0.3 + i % 30 / 20)));
+    tree.add(new T.Mesh(new T.CylinderGeometry(0.1, 0.12, 4, 8, 8).translate(0, 2, 0), new T.MeshStandardNodeMaterial()), leaves); w.scene.add(tree); tree.updateMatrixWorld(true);
+    const dressed = dressPlant(T, tree, {snow:{uniforms:{depth:T.uniform(0.2)}, shading:snow.shading}});
+    tree.traverse(o => { if (o.isMesh) shaders[o.name || o.type] = shaderOf(w, o, {lit:true}); });
+    assert.ok(Object.keys(shaders).length >= 6, Object.keys(shaders).join()); assert.ok(Object.values(shaders).some(s => /fn snowRelief/.test(s.fragment)) && /fn snowLaid/.test(shaders.wrapped.fragment));
+    for (const [name, shader] of Object.entries(shaders)) assert.deepEqual(reachesPast(shader), [], name);
+    // (and the search does find one that does)
+    const own = T.uniform(0.5), culprit = new T.MeshStandardNodeMaterial(); culprit.colorNode = T.vec3(T.Fn(([x]) => x.mul(own)).setLayout({name:'snowCulprit', type:'float', inputs:[{name:'x', type:'float'}]})(T.positionWorld.x));
+    assert.deepEqual(reachesPast(shaderOf(w, box(w, culprit), {lit:true})), ['snowCulprit']);
+    dressed.dispose(); w.dispose();
 });

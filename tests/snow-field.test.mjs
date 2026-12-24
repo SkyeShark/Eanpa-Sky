@@ -16,10 +16,10 @@ const place = () => {
 
 test('every shader of the snow field builds and reads nothing before it is written', () => {
     const {scene, camera, field} = place(), world = {scene, camera, lights:[]}, shaders = {};
-    for (const material of field.materials) shaders[material.name] = shaderOf(world, material === field.markMesh.material ? field.markMesh : quad(material), {target:field.pictures.cover});
+    for (const material of field.materials) shaders[material.name] = shaderOf(world, [field.markMesh, field.stripMesh].find(m => m.material === material) ?? quad(material), {target:field.pictures.cover});
     const reader = new T.MeshBasicNodeMaterial();
     reader.positionNode = T.positionLocal.add(T.vec3(0, field.height(T.positionWorld.xz), 0));
-    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.trodden(T.positionWorld.xz));
+    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.white(T.positionWorld, T.float(0.05)));
     shaders.reader = shaderOf(world, quad(reader));
     assert.deepEqual(faults(shaders), []);
     assert.ok(shaders.reader.fragment.match(/textureSampleLevel/g)?.length >= 2, 'the cover is read with a filter from the first shader on');
@@ -37,7 +37,7 @@ test('nothing is drawn while no snow lies, and prints are kept in a list', async
     assert.ok(Math.abs(field.uniforms.depth.value - 0.01) < 1e-9);
     field.step({x:0, z:0, heading:0, side:'left'}); renderer.drawn.length = 0;
     await field.prepare(renderer, camera, 1.01, {});
-    assert.deepEqual(renderer.drawn.map(d => d.what), ['Snow: marks', 'Snow: the cover', 'Snow: marks', 'Snow: trodden to the ground']);
+    assert.deepEqual(renderer.drawn.map(d => d.what), ['Snow: marks', 'Snow: the cover', 'Snow: marks', 'Snow: for the paint']);
     assert.equal(renderer.drawn[0].instances, 1);
     camera.position.x = 200; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 2, {});
     camera.position.x = 0; camera.updateMatrixWorld(true); renderer.drawn.length = 0;

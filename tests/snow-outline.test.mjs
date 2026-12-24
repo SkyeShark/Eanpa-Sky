@@ -67,14 +67,19 @@ test('halfway between two things the sign of the distance changes, but no line r
     assert.ok(sides > 10, 'the open side has its line too');
 });
 
-test('where an edge begins the line runs on flat for a foot, but not into another line', () => {
+test('where an edge begins the line runs on flat for a hand, but not into another line', () => {
     // a bank that begins at x = 0 and falls deeper and deeper
-    const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, x < 0.4 ? 0.12 : 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.1);
-    assert.ok(beyond.length >= 2 && beyond.every(p => Math.abs(p.a[1]) < 0.02 && p.drop < 0.5), `${beyond.length} pieces beyond the end`);
+    const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, x < 0.4 ? 0.12 : 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.05);
+    assert.ok(beyond.length >= 1 && beyond.every(p => Math.abs(p.a[1]) < 0.02 && p.drop < 0.5), `${beyond.length} pieces beyond the end`);
     assert.ok(Math.min(...bank.map(p => Math.min(p.a[0], p.b[0]))) > -0.5);
     // the same bank cut in two: each half finds the other going on
     const gap = trace((x, z) => (Math.abs(x) < 0.1 ? [0.4, 0.4, 0] : [z, -z, 0.12])).filter(p => p.side === 1);
     assert.ok(gap.every(p => Math.abs(p.a[0]) > 0.05 || Math.abs(p.b[0]) > 0.05), 'nothing is laid across');
+});
+
+test('a short steep place hardly deeper than the snow is no edge, a deep one is', () => {
+    const place = falls => (x, z) => (Math.abs(x) > 0.3 ? [0.4, 0.4, 0] : [z, -z, falls]), count = (falls, deep) => traceOutlines({picture:picture(place(falls)), size:SIZE, cell:CELL, left:LEFT, top:TOP, deep}).count;
+    assert.equal(count(0.3, 0.2), 0); assert.ok(count(0.9, 0.2) > 10); assert.ok(count(0.3, 0.05) > 10, 'under thin snow it shows');
 });
 
 test('what is far from the viewer is left out, the nearest first', () => {
