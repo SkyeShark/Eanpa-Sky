@@ -144,7 +144,8 @@ export function makeCloudVolume(T, {
         const isFace = smoothstep(-300, 500, under.sub(face)).toVar(), high = smoothstep(0.15, 0.7, lean).toVar();
         // The open sky ahead lights the face, the rim of the base and the front of the shelf.
         const shelfOpen = exp(nose.sub(run).max(0).div(-520)).mul(smoothstep(-220, 160, alt.sub(middle)).mul(0.80).add(0.20));
-        const open = mix(exp(max(face, 0).div(-750)).mul(high.mul(-0.35).add(0.9)), shelfOpen, isShelf).toVar();
+        // (the foot of the wall stands in the shade of its shelf)
+        const open = mix(exp(max(face, 0).div(-750)).mul(high.mul(-0.35).add(0.9)).mul(smoothstep(200, 750, under).mul(0.78).add(0.22)), shelfOpen, isShelf).toVar();
         return {
             s: max(main, shelf).mul(unit).sub(shrunk()), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
             // the anvil and the towers beside it take half of the sky from a wall, most of it from its foot and hollows
@@ -355,7 +356,7 @@ export function makeCloudVolume(T, {
             crease.assign(mix(crease, float(0.5).sub(wide.mul(calm.mul(-0.65).add(rough.mul(0.20)).add(0.9))).sub(near.mul(calm.mul(-0.2).add(rough.mul(0.35)).add(0.5)))
                 .add(b.sub(0.47).mul(0.16).add(c.sub(0.5).mul(0.08)).mul(rough)).sub(ripple.mul(0.07)), body.soft));
         });
-        crease.assign(mix(crease, float(0.45), body.coming.mul(body.hang.mul(-0.45).add(0.75))));       // a storm has its large hollows instead
+        crease.assign(mix(crease, float(0.45), body.coming.mul(max(body.hang.mul(0.45), body.layered.mul(0.60)).negate().add(0.75))));       // a storm has its large hollows instead, and its shelf streaks
         // (a cumulus is frayed only just over its base: higher up it buds)
         const low = smoothstep(0, mix(float(260), float(110), heaped(body)), high).oneMinus().toVar();
         push.mulAssign(u.lumpK);
@@ -539,14 +540,14 @@ export function makeCloudVolume(T, {
             const there = dome(p.add(last.select(out.sub(vec3(0, 0.12, 0)), out.mul(0.5).add(vec3(0, 0.85, 0))).mul(metres)));
             If(last, () => {
                 const change = surface(there, max(pixel, 30 * unit), false).s.sub(s).div(metres);
-                body.open.addAssign(pow(smoothstep(-0.45, 0.5, change).oneMinus().max(1e-4), 1.5).mul(under).mul(exp(min(ahead.sub(1500), 0).div(3600))).mul(body.layered.mul(-0.7).add(1)).mul(2.6));
+                body.open.addAssign(pow(smoothstep(-0.45, 0.5, change).oneMinus().max(1e-4), 1.5).mul(under).mul(exp(min(ahead.sub(1500), 0).div(3600))).mul(body.layered.mul(-0.5).add(1)).mul(2.6));
             }).Else(() => {
                 sky.addAssign(smoothstep(mix(float(-0.75), float(-0.70), far), mix(float(0.30), float(0.45), far), there.s.sub(plain).div(metres)).oneMinus().mul(mix(float(0.6), float(0.4), far)));
                 If(far.greaterThan(0.5), () => { body.open.mulAssign(sky.mul(0.53).add(0.72)); });
             });
         });
         // (the belly of a shelf is dark by its own thickness: a look up and ahead leaves it too soon)
-        body.above.assign(mix(mix(float(1500 * unit), float(60 * unit), sky), body.above, body.layered.mul(smoothstep(150 * unit, 450 * unit, body.up).oneMinus()).mul(0.8)));
+        body.above.assign(mix(mix(float(1500 * unit), float(60 * unit), sky), body.above, body.layered.mul(smoothstep(150 * unit, 450 * unit, body.up).oneMinus()).mul(0.7)));
         // the land below lies in the storm's shade, and what stands around a hollow hides the rest
         body.shaded.assign(vec2(smoothstep(-800, 3000, ahead).oneMinus().mul(0.55), mix(mix(float(0.02), float(0.42), under.div(0.85).min(1)), float(0), smoothstep(0, 0.9, sky))));
         return sky;
@@ -842,7 +843,7 @@ export function makeCloudVolume(T, {
                 notes.forEach((note, n) => { If(k.equal(n), () => { where.assign(note.where); what.assign(note.what); weight.assign(note.weight); }); });
                 const p = org.add(dir.mul(where.x)).toVar(), body = known(dome(p)), px = abs(what.x).toVar();
                 const sun = sunOn(p, what.w, body, where.y, where.z, mu, px).mul(T.step(0, what.x)).toVar();
-                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.55).add(0.45)); });
+                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.28).add(0.72)); });
                 const lit = lightAt(p, body, where.w, sun, flash, backlit(mu)).toVar();
                 const strange = what.y.add(what.z).toVar();
                 If(strange.greaterThan(1e-6), () => {
