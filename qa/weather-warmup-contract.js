@@ -8,6 +8,8 @@
  }
  const frames=async(n,dt)=>{for(let i=0;i<n;i++){await new Promise(requestAnimationFrame);await f.frame(f.time+dt);}};
  const check=(name,more={})=>{checks.push({name,pass:built.length===0&&f.errors.length===0,...built.length?{builds:built.length,first:[...new Set(built)].slice(0,4)}:{},...f.errors.length?{errors:f.errors.slice(0,2)}:{},...more});built=[];};
+ // (A refresh of the reflections has shaders of its own; it is not the weather's.)
+ const refresh=f.nextEnvironmentAt;f.nextEnvironmentAt=Infinity;
  try{
   for(const name of Object.keys(weather.WEATHER)){weather.setWeather(name);await frames(2,.05);check(name);}
   // The parts that come later in a weather: the storm's line overhead, a grown tornado, a strike close by.
@@ -17,5 +19,5 @@
   if(!f.impacts.length){checks.at(-1).pass=false;checks.at(-1).why='no strike came';}
   for(const clouds of ['clear','cumulus','stratus','cirrus']){weather.setWeather('clear');sky.setClouds(clouds);await frames(2,.05);check(`${clouds} without weather`);}
   return{pass:checks.every(c=>c.pass),checks};
- }finally{restore.forEach(fn=>fn());}
+ }finally{restore.forEach(fn=>fn());f.nextEnvironmentAt=refresh;}
 })()
