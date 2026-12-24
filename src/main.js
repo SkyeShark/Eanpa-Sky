@@ -1167,7 +1167,7 @@ const beginPipelineWarmup = () => {
 const SCENE_SELECTION_VALUES = Object.freeze({
     skybox: Object.freeze(['earth', 'ringworld', 'shieldworld']),
     cloudType: Object.freeze(['clear', 'cumulus', 'stratus', 'cirrus']),
-    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'snow', 'blizzard', 'sandstorm']),
+    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'lightsnow', 'snow', 'blizzard', 'sandstorm']),
 });
 // The old combined "Cumulus Day" default is preserved as two independent
 // defaults: Earth + Cumulus. Rebuilds read this durable selection rather than
@@ -1243,7 +1243,7 @@ function stepReflectionFilter() {
     if (filteredEnvironment.step()) reflectionFilterOwner = null;
 }
 
-async function rebakeReflections(force = false) {
+async function rebakeReflections(force = false, fade = 90) {
     if (!force && !reflectionDirty) return;
     if (force) { filteredEnvironment.cancel(); reflectionFilterOwner = null; }
     try {
@@ -1267,7 +1267,8 @@ async function rebakeReflections(force = false) {
         // A refresh in play filters its PMREM over the next frames, a few
         // render passes each (stepReflectionFilter); the first bake, a size
         // change and forced bakes (boot, sky switches) filter at once.
-        const sliced = !force && filteredEnvironment.begin(env);
+        // The new sky then flows into the old one, so nothing jumps in water or metal.
+        const sliced = !force && filteredEnvironment.begin(env, { fade });
         if (sliced) reflectionFilterOwner = owner;
         const count = sliced
             ? (globalThis._reflectionStats?.materials ?? 0)
@@ -1309,7 +1310,7 @@ const SKYBOX_FACTORIES = Object.freeze({
     shieldworld: (ctx, cloudPreset, weatherState) => makeShieldworld({ ...ctx, cloudPreset, weatherState }),
 });
 
-const QUALITY = skyQualityPresets(new URLSearchParams(location.search).get('cache') || 'all');
+const QUALITY = skyQualityPresets();
 let spatialClouds = null;
 let skyResolutionPolicy = null;
 
@@ -1836,7 +1837,7 @@ async function tick(now, dt) {
         stepReflectionFilter();
     } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged?150:1500)) {
         globalThis._frameStage = 'reflection-bake';
-        await rebakeReflections();
+        await rebakeReflections(false, eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
     }
     if (spatialClouds) {
         globalThis._frameStage = 'spatial-clouds';

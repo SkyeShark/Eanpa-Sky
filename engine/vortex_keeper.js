@@ -3,8 +3,11 @@
 // weather always makes the same tornado.
 //
 //   weather.setWeather('tornado')                    one forms ahead of the viewer
-//   weather.tornado.spawn({ x, z, radius, heading }) or place one yourself
+//   weather.tornado.spawn({ x, z, radius, heading }) or place one yourself, in any weather with low clouds
 //   weather.tornado.dismiss()                        it thins to a rope and lifts
+//
+// Time here is the sum of the steps it is given. The host's clock may start late,
+// jump or run backwards; that changes nobody's age.
 
 // Every tornado is one of these, a little changed. Radius at the ground and below the cloud (in
 // `radius`), the curve of its sides and of its axis, its bends, how far it is dragged along, how
@@ -44,7 +47,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
                 open = heading + Math.PI + Math.max(-0.6, Math.min(0.6, Math.atan2(Math.sin(off), Math.cos(off))));
             }
             const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
-            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, tip: (like === KINDS.trunk || like === KINDS.cone) && pick(n, 63) < 0.16 ? 0.04 + 0.16 * pick(n, 32) : -0.5, bush: pick(n, 33) };
+            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, placed: true, tip: (like === KINDS.trunk || like === KINDS.cone) && pick(n, 63) < 0.16 ? 0.04 + 0.16 * pick(n, 32) : -0.5, bush: pick(n, 33) };
             // the storm of the one before moves over
             const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
             const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
@@ -55,9 +58,15 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         dismiss() { if (live && live.ending === null) live.ending = time; },
         /** takes it away at once, for a cut */
         clear() { live = storm = null; quietUntil = 0; f.storm.value.w = 0; rest(); },
-        update(now, dt, camera, wanted) {
-            time = now;
+        /** wanted: 0..1, how much the weather asks for one. `cut`: it was set at once and not blended. */
+        update(dt, camera, wanted, cut = false) {
+            const now = time += dt;
             if (camera) { eye.x = camera.position.x; eye.z = camera.position.z; }
+            // the weather's own one goes with it, one that was placed by hand stays
+            if (wanted < 0.2) {
+                quietUntil = 0;
+                if (live && !live.placed) { if (cut) api.clear(); else live.ending ??= now; }
+            }
             if (!live && wanted > 0.35 && now >= quietUntil && camera) {
                 // ahead of the viewer, off to one side, crossing the view
                 camera.getWorldDirection(view);
@@ -68,9 +77,8 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
                     x: camera.position.x + Math.cos(at) * away, z: camera.position.z + Math.sin(at) * away,
                     radius: (15 + pick(n, 4) * 15) * (0.4 + 0.6 * unit), heading: at + side * (Math.PI / 2 - 0.12), speed: 6 + pick(n, 5) * 5,
                     life: 190 + pick(n, 6) * 140,
-                });
+                }).placed = false;
             }
-            if (live && wanted < 0.2 && live.ending === null) live.ending = now;
             if (!live && wanted < 0.05) storm = null;
             f.storm.value.w = storm ? ease(0.30, 0.95, wanted) : 0;
             if (!live) return rest();
@@ -86,11 +94,13 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.foot.value.set(live.x, y, live.z);
             // First the storm's base sinks and turns, then the funnel grows down out
             // of it, and dust rises before it has touched the ground.
+            // It hangs from the clouds: where those thin out, it does too.
+            const cloud = Math.min(1, sky.uniforms.finalMul.value / 0.06);
             const like = live.like, thin = ease(0.05, 0.8, rope), as = (name) => like[name] + (KINDS.rope[name] - like[name]) * thin;
-            f.wall.value = ease(0, 0.5, form) * (1 - ease(0.45, 1, rope));
-            f.strength.value = ease(0.18, 0.40, form) * (1 - ease(0.6, 1, rope));
+            f.wall.value = ease(0, 0.5, form) * (1 - ease(0.45, 1, rope)) * cloud;
+            f.strength.value = ease(0.18, 0.40, form) * (1 - ease(0.6, 1, rope)) * cloud;
             f.tip.value = Math.max(1 - ease(0.20, 0.92, form) * (1 - live.tip), ease(0.25, 1, rope) * 1.2 - 0.5);
-            f.dust.value = ease(0.62, 1, form) * (1 - ease(0.1, 0.7, rope));
+            f.dust.value = ease(0.62, 1, form) * (1 - ease(0.1, 0.7, rope)) * cloud;
             f.height.value = Math.max(120, base * 0.80);
             // the lowered base swallows the top tenth of the funnel
             f.drop.value = Math.max(0, base - f.height.value * 0.90);
@@ -139,13 +149,13 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
  */
 export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
     const u = pass.uniforms, view = new T.Vector3();
-    let live = null, count = 0, next = null;
+    let live = null, count = 0, now = 0, next = 18;
     u.column.value = 1;
     return {
         get active() { return live !== null; },
         get position() { return live ? { x: live.x, z: live.z, radius: u.dustRadius.value } : null; },
         /** lets one rise now, at x, z or a little ahead of the viewer */
-        spawn(now, camera, { x, z } = {}) {
+        spawn(camera, { x, z } = {}) {
             const n = ++count;
             camera.getWorldDirection(view);
             const at = Math.atan2(view.z, view.x) + (pick(n, 11) - 0.5) * 0.9, away = 55 + pick(n, 12) * 85;
@@ -155,9 +165,9 @@ export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
                 heading: at + (pick(n, 15) < 0.5 ? -1 : 1) * (1.2 + pick(n, 16) * 0.7),
             };
         },
-        update(now, dt, camera, wind, allowed) {
-            if (next === null || now < next - 400) next = now + 18;
-            if (!live && allowed && camera && now >= next) this.spawn(now, camera);
+        update(dt, camera, wind, allowed) {
+            now += dt;
+            if (!live && allowed && camera && now >= next) this.spawn(camera);
             if (!live) { pass.mesh.visible = false; u.dust.value = 0; return; }
             const age = now - live.born, left = (allowed ? live.life : Math.min(live.life, age + 3)) - age;
             if (!allowed) live.life = Math.min(live.life, age + 3);

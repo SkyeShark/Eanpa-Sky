@@ -51,9 +51,9 @@ test('it is slim: a tenth as wide at the ground as it is long, and no trumpet at
 const V = class { constructor(x = 0, y = 0, z = 0, w = 0) { this.set(x, y, z, w); } set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; } length() { return Math.hypot(this.x, this.y); } };
 const grow = (kind, {unit = 1, base = 820, sun = [0.8, 0.6, 0], heading = 0, age = 90} = {}) => {
     const u = makeFunnelUniforms({uniform: value => ({value}), Vector2: V, Vector3: V, Vector4: V});
-    const pass = {uniforms: u, mesh: {visible: false}, place: () => true}, sky = {cloudUnit: unit, cloudBaseAt: () => base, uniforms: {cloudLightDir: {value: {x: sun[0], y: sun[1], z: sun[2]}}}};
+    const pass = {uniforms: u, mesh: {visible: false}, place: () => true}, sky = {cloudUnit: unit, cloudBaseAt: () => base, uniforms: {finalMul: {value: .26}, cloudLightDir: {value: {x: sun[0], y: sun[1], z: sun[2]}}}};
     const keeper = makeTornadoKeeper({Vector3: V}, {pass, sky});
-    keeper.spawn({x: 300, z: -900, radius: 20, heading, kind, age}); keeper.update(0, 0, null, 1);
+    keeper.spawn({x: 300, z: -900, radius: 20, heading, kind, age}); keeper.update(0, null, 1);
     return {u, keeper, width: h => 2 * v(funnelShape(T, {...u, foot: {xz: new P(300, -900)}, lean: new P(u.lean.value.x, u.lean.value.y), sway: new P(0, 0), bend: new P(0, 0),
         rGround: new N(u.rGround.value), rTop: new N(u.rTop.value), curve: new N(u.curve.value), hook: new N(u.hook.value), tip: new N(u.tip.value), height: new N(u.height.value), handover: new N(u.handover.value)}).radius(new N(h)))};
 };

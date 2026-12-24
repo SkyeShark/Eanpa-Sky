@@ -8,7 +8,7 @@
     const p=T.vec3(T.uv().x.sub(.5).mul(80),height,T.uv().y.sub(.5).mul(80).sub(70));
     const material=new T.MeshBasicNodeMaterial();
     material.fragmentNode=T.vec4(w.surfaceField.visibilityAt(p,T.float(.15)),w.surfaceField.impactAt(p).y,
-        T.smoothstep(w.uniforms.cellLo,w.uniforms.cellHi,_sky.tslCoverage(p.xz)),1);
+        w.rainCellAt(p),1);
     const quad=new T.QuadMesh(material),saved={target:r.getRenderTarget(),mrt:r.getMRT(),context:r.contextNode};
     const results=[];
     try{

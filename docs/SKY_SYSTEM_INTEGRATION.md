@@ -7,8 +7,9 @@ covers cloud shadows, fog, eclipses and the Performance tier.
 
 Cloud shadows do not need a terrain object, terrain name, height callback, or
 Eanpa temple. They attenuate the celestial direct light on PBR materials in the
-scene supplied by the host. Sky light, emissive materials, and local lamps keep
-their separate lighting response.
+scene supplied by the host. Below a separate cumulus the light of the sky loses
+about a quarter as well, because the cloud also covers the bright glow around the
+sun. Emissive materials and local lamps keep their own lighting response.
 
 ```js
 const sky = await makeSkySystem({scene, textures, opts});
@@ -36,8 +37,10 @@ map, refreshed at 10 Hz. Receivers project their actual world position along
 the light direction onto its reference plane. That plane is a coordinate
 system, not a terrain proxy: a roof 200 metres up samples a different cloud
 column from the ground directly below it. Each material then uses one filtered
-texture lookup. The outer map border fades smoothly; applications with longer
-visible distances should configure an appropriate shadow extent and resolution.
+texture lookup, and a second while a new map fades in over the old one. Another, coarser field of 24,576 metres (12,288 on a ring) in the
+same texture takes over beyond the first one's border, so the hills on the horizon
+lie under the shadows of the clouds above them. It is refreshed every two seconds,
+in a frame in which the first one rests, and mirrored beyond its own border.
 Above the cloud deck, attenuation fades out. Within-cloud receivers use a
 height-weighted column approximation.
 
@@ -52,15 +55,18 @@ calls `await ring.prepareFrame(renderer)` before rendering. Local buildings and
 props still use the ordinary world-space shadow map above; the band's near
 section receives that local field too.
 
-`opts.cloudShadowResolution`, `opts.cloudShadowExtent`, and
-`opts.cloudShadowRefreshSeconds` configure the shared map. A capture failure
+`opts.cloudShadowResolution`, `opts.cloudShadowExtent`, `opts.cloudShadowFarExtent`
+(0 leaves the distant field out) and `opts.cloudShadowRefreshSeconds` configure the
+shared map. A capture failure
 restores renderer state and retains the last complete map. No scene-wide
 material scan or cloud march runs for each receiver on each frame.
 
 Cloud visibility and the map use the same wind, extinction, celestial light
 direction, weather transition, and high-cloud field. Cirrus uses a periodic
-linear-opacity texture from `assets/weather/cirrus_ice_trails.png`; supply
-`textures.cirrus` to override it. A supplied texture remains host-owned.
+texture from `assets/weather/cirrus_ice_trails.png`: how much light the trails (red)
+and the thin veil between them (green) stop, looking straight up. Supply
+`textures.cirrus` to override it, with both channels; a grey picture would count
+twice. A supplied texture remains host-owned.
 
 ## Fog
 
@@ -78,6 +84,10 @@ Your own haze stays: `density` is that of an exponential-squared fog measured fr
 the viewer. Create the node before the first render. The mist adds no texture to
 your materials. Transparent materials that blend premultiplied colour should set
 `fog = false`, as Three's fog does not fit them.
+
+The page has one mist. With two skies at a time, give each its own, or the fog of one
+scene stands in the other: `makeSkySystem({ scene, opts: { mist: makeGroundMist(THREE) } })`,
+and build that scene's fog from `sky.mist`.
 
 ## Ring eclipses on local surfaces
 
@@ -130,7 +140,9 @@ in an environment bake. The first full capture completes during shader warmup.
 
 While a tornado or a coming storm is near (`sky.needsLiveClouds`), the clouds are drawn
 live at the Balanced size and faded over to: those move too fast for a picture that is
-seconds old. The panorama takes over again once it holds a sky without them.
+seconds old. The panorama is kept up to date behind them, since reflections are made
+from it, and takes over again 10 to 20 seconds after they have gone, once every
+picture of it that still shows is a sky without them.
 
 The display looks up a world ray, so camera rotation remains immediate. Between
 captures, integrated wind, cloud stretch and observer
@@ -180,6 +192,11 @@ Custom hosts can instead import `makeCachedCloudDisplay` from
 `sky.setCachedCloudDisplay(display)`, await `display.ensureReady()`, call
 `display.update()` once per frame, and composite
 `display.sample(worldDirection, observerPosition)` as premultiplied cloud RGBA.
+The panorama holds no mist: lay it over with
+`sky.tslUnderMist(rgba, worldDirection, observerPosition)`, or fog, snow and dust
+end at the horizon. While `sky.needsLiveClouds` is true, draw the cloud dome itself:
+a tornado or a storm line in a panorama is seconds old. `display.stats.oldestTime`
+says when the oldest picture that still shows was taken, so you know when to return.
 Keep capture/render work serialized on the renderer. Detach with
 `sky.setCachedCloudDisplay(null)` and dispose the display when changing paths.
 The provider exposes capture counters through `stats`; the spatial adapter
