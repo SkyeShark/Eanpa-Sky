@@ -252,15 +252,15 @@ function layFingers(T, mesh, toPlant, bed, { most = 900, full = 0.1 } = {}) {
         foot.setFromMatrixPosition(m); d.copy(middle).multiplyScalar(2).applyMatrix4(m).sub(foot);
         const long = d.length(); if (long < 0.2) continue;
         const tip = foot.clone().addScaledVector(d, 0.55), open = bed.openAt(tip.x, tip.y + 0.05, tip.z), lump = lumps(tip.x / 0.55, tip.y / 0.55, tip.z / 0.55);
-        if (open < 0.24 || lump < 0.27) continue;
-        found.push({ foot: foot.clone(), d: d.clone().divideScalar(long), long, wide: long * Math.min(size.x, size.y) / Math.max(size.x, size.y), open, lump, rank: open + lump * 0.8 + scatter(i, 7, 1) * 0.3 });
+        if (open < 0.13 || lump < 0.22) continue;
+        found.push({ foot: foot.clone(), d: d.clone().divideScalar(long), long, wide: long * Math.min(size.x, size.y) / Math.max(size.x, size.y), open, lump, rank: open * 0.7 + lump * 0.8 + scatter(i, 7, 1) * 0.3 });
     }
     found.sort((a, b) => b.rank - a.rank); found.length = Math.min(found.length, most);
     const along = [0, 0.2, 0.5, 0.8, 1], broad = [0.5, 0.95, 1, 0.78, 0.3], tall = [0, 0.85, 1, 0.8, 0], across = [-1, -0.62, 0, 0.62, 1], round = [0, 0.8, 1, 0.8, 0];
     const rest = [], way = [], lie = [], index = [];
     for (const f of found) {
         n.set(f.foot.x + f.d.x * f.long, 0, f.foot.z + f.d.z * f.long).normalize().multiplyScalar(0.3); n.y = 1; n.addScaledVector(f.d, -n.dot(f.d)).normalize(); side.crossVectors(f.d, n);
-        const base = rest.length / 3, chance = scatter(Math.floor(f.foot.x / 0.6), Math.floor(f.foot.y / 0.4), Math.floor(f.foot.z / 0.6)), H = full * (0.55 + 0.75 * f.lump) * Math.min(1, 0.35 + f.open), W = f.wide * (0.17 + 0.1 * f.lump), reach = 0.62 + 0.3 * scatter(base, 3, 9);
+        const base = rest.length / 3, chance = scatter(Math.floor(f.foot.x / 0.6), Math.floor(f.foot.y / 0.4), Math.floor(f.foot.z / 0.6)), H = full * (0.55 + 0.75 * f.lump) * Math.min(1, 0.35 + f.open), W = f.wide * (0.22 + 0.16 * f.lump), reach = 0.62 + 0.3 * scatter(base, 3, 9);
         along.forEach((t, a) => across.forEach((c, b) => {
             const bump = 0.62 + 0.76 * scatter(a + base, b, 11), half = W * broad[a] * (0.7 + 0.6 * scatter(a + base, c < 0 ? 1 : 2, 5));
             p.copy(f.foot).addScaledVector(f.d, (0.05 + reach * t) * f.long).addScaledVector(side, c * half).addScaledVector(n, f.wide * 0.13 - Math.abs(c) * half * 0.45);
@@ -367,7 +367,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             if (pillows && bed?.index.length) {
                 // sheet and fingers are one mesh
                 for (const mesh of leaves) {
-                    const more = mesh.isInstancedMesh ? layFingers(T, mesh, toPlant(mesh), bed, { most: Math.round(1000 / (coarse * coarse)) }) : null;
+                    const more = mesh.isInstancedMesh ? layFingers(T, mesh, toPlant(mesh), bed, { most: Math.round(1250 / (coarse * coarse)) }) : null;
                     if (!more?.index.length) continue;
                     const first = bed.rest.length / 3, both = (a, b) => { const c = new Float32Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; };
                     const index = new Uint32Array(bed.index.length + more.index.length); index.set(bed.index); index.set(more.index.map((i) => i + first), bed.index.length);
@@ -403,10 +403,11 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             shell.boundingSphere = (g.boundingSphere ?? (g.computeBoundingSphere(), g.boundingSphere)).clone(); shell.boundingSphere.radius += 0.3;
             const at = T.positionGeometry, n = T.normalGeometry, radius = center ? at.sub(attribute('aStemCenter', 'vec3')).length() : float(0.03);
             const clump = shade ? shade.noise(at.xz.add(at.y.mul(0.6)).div(0.17), float(33)).x : float(0.6);
-            const top = smoothstep(0.14, 0.58, n.y), tall = radius.mul(1.5).add(0.02).min(0.15).mul(laid).mul(clump.mul(0.6).add(0.7));
+            const top = smoothstep(0.14, 0.58, n.y), tall = radius.mul(1.3).add(0.028).min(0.15).mul(laid).mul(clump.mul(0.6).add(0.7));
             const height = tall.mul(top).mul(smoothstep(thrown.sub(0.02), thrown.add(0.02), clump));
-            const out = vec3(n.x, 0, n.z).mul(height.mul(0.42)), base = mesh.material.positionNode ?? T.positionLocal;
-            const body = add(mesh.parent, shell, snowMaterial({ lies: varying(height), edge: varying(top), open: float(1), position: base.add(vec3(0, height, 0)).add(out) }), 'snow ridges');
+            // It stands square on the branch, also on a steep one, and a little wider than the branch.
+            const away = T.normalize(n.add(vec3(0, 0.45, 0))).mul(height), base = mesh.material.positionNode ?? T.positionLocal;
+            const body = add(mesh.parent, shell, snowMaterial({ lies: varying(height), edge: varying(top), open: float(1), position: base.add(away) }), 'snow ridges');
             body.position.copy(mesh.position); body.quaternion.copy(mesh.quaternion); body.scale.copy(mesh.scale);
             report.ridges += faces.length / 3;
         }
