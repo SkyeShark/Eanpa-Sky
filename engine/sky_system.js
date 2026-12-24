@@ -2156,13 +2156,14 @@ import { airAt, makeAir } from './sky_air.js';
                 }
             },
             update(t, camera) {
-                const finiteT = Number.isFinite(t) ? t : 0;
+                const finiteT = Number.isFinite(t) ? t : 0, back = Math.min(0, finiteT - u.time.value);
                 u.time.value = finiteT;
                 u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
                 sys.fitLayer();
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;
                     if (transition.t0 === null) transition.t0 = finiteT;
+                    else transition.t0 += back;     // a clock that jumps back does not undo it
                     const raw = Math.max(0, Math.min(
                         1,
                         (finiteT - transition.t0) / transition.duration,

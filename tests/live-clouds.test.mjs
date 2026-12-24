@@ -81,6 +81,16 @@ test('the panorama comes back only when one from after the storm is fully up', a
     w.pass.dispose();
 });
 
+test('a weather chosen while the clock stands still is shown; otherwise a moment keeps its picture', async () => {
+    const w = world(); await w.start(); await w.go(120); const s = w.pass.captureStats, before = [s.captures, s.blend, s.band];
+    await w.go(100, 0); assert.deepEqual([s.captures, s.blend, s.band], before);
+    w.uniforms.finalMul.value = .5; await w.go(400, 0);
+    assert.ok(s.captures > before[0] && s.blend === 1, 'a new panorama is taken and faded in'); const taken = s.captures;
+    await w.go(100, 0); assert.equal(s.captures, taken, 'one is enough');
+    w.sky.needsLiveClouds = true; await w.go(2, 0); await w.finish(); assert.equal((await w.go(95, 0)).live, 95, 'and a storm comes up too');
+    w.pass.dispose();
+});
+
 test('if the live clouds cannot be built the panorama goes on', async () => {
     const w = world(), error = console.error, said = []; await w.start();
     console.error = (...args) => said.push(args.join(' '));
