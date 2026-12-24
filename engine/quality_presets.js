@@ -14,20 +14,20 @@ export function skyQualityPresets(cacheMode = 'all') {
         high: {
             name: 'high', label: 'High / Insane', fpsTarget: 30,
             skySamples: 200, cloudDiv: 1, cloudShadowResolution: 384, densityCache,
-            reflectionBake: { width: 512, height: 256 }, cloudReflectionRefreshSeconds: 10,
+            reflectionBake: { width: 512, height: 256 }, cloudReflectionRefreshSeconds: 6,
             weather: { rainCount: 44000, splashCount: 1100, transitionSeconds: 45, surfaceResolution: 1024, surfaceRefreshHz: 12 },
         },
         balanced: {
             name: 'balanced', label: 'Balanced', fpsTarget: 60,
             skySamples: 160, cloudDiv: 2, cloudShadowResolution: 384, densityCache,
-            reflectionBake: { width: 384, height: 192 }, cloudReflectionRefreshSeconds: 16,
+            reflectionBake: { width: 384, height: 192 }, cloudReflectionRefreshSeconds: 8,
             weather: { rainCount: 28000, splashCount: 700, transitionSeconds: 45, surfaceResolution: 768, surfaceRefreshHz: 8 },
         },
         performance: {
             name: 'performance', label: 'Performance', fpsTarget: 120,
             cloudDisplayCapture: { width: 4096, height: 640, bands: 40, refreshSeconds: 9, blendSeconds: 9 },
             skySamples: 180, cloudDiv: 2, cloudShadowResolution: 384, densityCache,
-            reflectionBake: { width: 384, height: 192 }, cloudReflectionRefreshSeconds: 16,
+            reflectionBake: { width: 384, height: 192 }, cloudReflectionRefreshSeconds: 8,
             weather: { rainCount: 28000, splashCount: 700, transitionSeconds: 45, surfaceResolution: 768, surfaceRefreshHz: 8 },
         },
     };

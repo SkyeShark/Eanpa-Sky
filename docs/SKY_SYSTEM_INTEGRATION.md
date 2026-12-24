@@ -7,8 +7,9 @@ covers cloud shadows, fog, eclipses and the Performance tier.
 
 Cloud shadows do not need a terrain object, terrain name, height callback, or
 Eanpa temple. They attenuate the celestial direct light on PBR materials in the
-scene supplied by the host. Sky light, emissive materials, and local lamps keep
-their separate lighting response.
+scene supplied by the host. Below a separate cumulus the light of the sky loses
+about a quarter as well, because the cloud also covers the bright glow around the
+sun. Emissive materials and local lamps keep their own lighting response.
 
 ```js
 const sky = await makeSkySystem({scene, textures, opts});
@@ -36,8 +37,10 @@ map, refreshed at 10 Hz. Receivers project their actual world position along
 the light direction onto its reference plane. That plane is a coordinate
 system, not a terrain proxy: a roof 200 metres up samples a different cloud
 column from the ground directly below it. Each material then uses one filtered
-texture lookup. The outer map border fades smoothly; applications with longer
-visible distances should configure an appropriate shadow extent and resolution.
+texture lookup. A second, coarser field of 24,576 metres (12,288 on a ring) in the
+same texture takes over beyond the first one's border, so the hills on the horizon
+lie under the shadows of the clouds above them. It is refreshed every two seconds,
+in a frame in which the first one rests, and mirrored beyond its own border.
 Above the cloud deck, attenuation fades out. Within-cloud receivers use a
 height-weighted column approximation.
 
@@ -52,8 +55,9 @@ calls `await ring.prepareFrame(renderer)` before rendering. Local buildings and
 props still use the ordinary world-space shadow map above; the band's near
 section receives that local field too.
 
-`opts.cloudShadowResolution`, `opts.cloudShadowExtent`, and
-`opts.cloudShadowRefreshSeconds` configure the shared map. A capture failure
+`opts.cloudShadowResolution`, `opts.cloudShadowExtent`, `opts.cloudShadowFarExtent`
+(0 leaves the distant field out) and `opts.cloudShadowRefreshSeconds` configure the
+shared map. A capture failure
 restores renderer state and retains the last complete map. No scene-wide
 material scan or cloud march runs for each receiver on each frame.
 

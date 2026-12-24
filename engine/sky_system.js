@@ -1653,8 +1653,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // the same moving density field as the visible clouds. Apply this
             // to direct light, never to the material's albedo or ambient light.
             // This same-density reference is used by the cached shadow pass
-            // and the numerical height/projection review.
-            tslCloudTransmittance(pWorld) {
+            // and the numerical height/projection review. `pixel`: metres below
+            // which the relief of the clouds fades to its mean.
+            tslCloudTransmittance(pWorld, pixel = float(9)) {
                 return Fn(() => {
                     const dy = max(u.cloudLightDir.y, 0.001);
                     const enter = RING_R ? max(ringDeckY(pWorld.z).sub(pWorld.y), 0).div(dy)
@@ -1664,7 +1665,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const depth = float(0).toVar();
                     // A settled dark storm has no sun or moon left to shade.
                     If(u.celestialVisibility.greaterThan(0.001).and(u.finalMul.greaterThan(0.0001)), () => {
-                        depth.assign(cloudVolume.column(pWorld, u.cloudLightDir, enter, span, N_CLOUD_SHADOW, float(9)));
+                        depth.assign(cloudVolume.column(pWorld, u.cloudLightDir, enter, span, N_CLOUD_SHADOW, pixel));
                     });
                     const lowTransmission = exp(depth.negate());
                     const iceOpacity = float(0).toVar();
@@ -1687,6 +1688,25 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 return float(1).sub(float(1).sub(transmittance).mul(strength)
                     .mul(u.cloudShadowStrength).mul(daylight).mul(belowDeck));
             },
+            /**
+             * What clouds leave of the sky's own light at a place, for each colour.
+             * `open`: the share of the sun that reaches it (tslCloudShadow).
+             */
+            tslSkylight(pWorld, open) {
+                return Fn(() => {
+                    // A cumulus before the sun also covers the glow around it, the brightest
+                    // part of the sky. The light of a closed deck is in the baked sky already.
+                    const covered = open.oneMinus().mul(clamp(u.cellK, 0, 1)).mul(clamp(u.celestialVisibility, 0, 1)).mul(clamp(u.moonLightK, 0, 1).oneMinus());
+                    const left = mix(vec3(1), vec3(0.70, 0.72, 0.755), covered).toVar();
+                    // The baked sky is that of the viewer. Land below a storm that still
+                    // stands at a distance sees far less of it.
+                    If(u.front.w.greaterThan(0.001), () => {
+                        const below = (p) => smoothstep(-500, 5500, cloudVolume.lineAhead(p).div(UNIT)).oneMinus();
+                        left.mulAssign(mix(float(1), float(0.36), max(below(pWorld).sub(below(cameraPosition)), 0).mul(u.front.w)));
+                    });
+                    return left;
+                })();
+            },
             async prepareCloudShadows(renderer, camera, force = false) {
                 return cloudShadowMap.prepare(renderer, camera, force);
             },
@@ -1700,9 +1720,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 for (const material of cloudShadowRoots.keys()) material.needsUpdate = true;
                 sys.wrapCloudShadows(scene);
             },
-            // Preserve native material response, including indirect sky light,
-            // emissive, wetness and alpha tests. Only the scene's celestial key
-            // receives cloud attenuation; flashlights and temple lights remain local.
+            // Preserve native material response, including emissive, wetness and
+            // alpha tests. The scene's celestial key receives cloud attenuation, and
+            // the light of the sky a small part of it; flashlights and temple lights
+            // remain local.
             wrapCloudShadows(sceneRoot, strength = 1) {
                 const done = new Set();
                 let n = 0;
@@ -1731,12 +1752,18 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                             : T3.MeshStandardNodeMaterial.prototype.setupLightingModel);
                         const wrapped = function (builder) {
                             const model = setup.call(this, builder);
-                            const direct = model.direct;
+                            const direct = model.direct, indirect = model.indirect;
+                            // one look at the shadow map for the sun and the sky
+                            let shadow = null;
+                            const cloudShadow = () => {
+                                if (shadow === null) { shadow = sys.tslCloudShadow(T3.positionWorld, strength); shadow = shadow.toVar?.() ?? shadow; }
+                                return shadow;
+                            };
                             model.direct = function (lightData, lightBuilder) {
                                 if (lightData.lightNode?.light === cloudShadowSun) {
                                     const flags = lightBuilder.object?.userData;
                                     let color = lightData.lightColor;
-                                    if (!flags?.noCloudShadow) color = color.mul(sys.tslCloudShadow(T3.positionWorld, strength));
+                                    if (!flags?.noCloudShadow) color = color.mul(cloudShadow());
                                     if (sys._solarOcclusion && !flags?.noSolarShadow) {
                                         const visibility = T3.mix(sys._solarOcclusion(T3.positionWorld), 1, u.moonLightK);
                                         color = color.mul(visibility);
@@ -1744,6 +1771,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                                     if (color !== lightData.lightColor) lightData = { ...lightData, lightColor: color };
                                 }
                                 return direct.call(this, lightData, lightBuilder);
+                            };
+                            if (typeof indirect === 'function') model.indirect = function (lightBuilder) {
+                                const { irradiance, iblIrradiance } = lightBuilder.context;
+                                if (cloudShadowSun && irradiance && iblIrradiance && !lightBuilder.object?.userData?.noCloudShadow) {
+                                    const left = sys.tslSkylight(T3.positionWorld, cloudShadow()).toVar();
+                                    irradiance.mulAssign(left);
+                                    iblIrradiance.mulAssign(left);
+                                }
+                                return indirect.call(this, lightBuilder);
                             };
                             return model;
                         };
@@ -2223,10 +2259,19 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             },
         };
         cloudShadowMap = makeCloudShadowMap(T3, {
-            transmittance: p => sys.tslCloudTransmittance(p),
+            transmittance: (p, pixel) => sys.tslCloudTransmittance(p, pixel),
             lightDirection: u.cloudLightDir, time: u.time, displacement: u.cloudDisplacement,
             resolution: opts.cloudShadowResolution ?? 384,
             extent: opts.cloudShadowExtent ?? 6144,
+            // the country beyond, out to where the haze takes over
+            farExtent: opts.cloudShadowFarExtent ?? (RING_R ? 12288 : 24576),
+            // The disc of the sun, or of a giant star or a planet at night, seen from the
+            // distance of the clouds; and some light that leaks around their edges.
+            softness: () => {
+                const star = SRC_R_DEG * Math.PI / 180 || sys._celestialModule?.angularRadius || 0.0047, planet = (opts.moonAngularDeg ?? 1.6) * Math.PI / 180;
+                const up = RING_R ? RING_BASE + RING_THICK * 0.35 : u.cloudStart.value + u.cloudHeight.value * 0.35;
+                return 12 + Math.tan(star + (planet - star) * u.moonLightK.value) * Math.min(up / Math.max(0.08, u.cloudLightDir.value.y), 12000);
+            },
             verticalSpan: opts.cloudShadowVerticalSpan ?? 1024,
             refreshSeconds: opts.cloudShadowRefreshSeconds ?? .1,
         });
