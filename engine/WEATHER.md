@@ -29,7 +29,7 @@ and the dust wall stand on it. Without it they use y = 0.
 | `fair` | fair-weather cumulus: flat grey bases, round tops | everything |
 | `sunshower` | tall sunlit cumulus; showers fall from the largest. A rainbow stands opposite the sun while the sun is lower than 42° | 40 km |
 | `overcast` | a closed, folded grey deck | 20 km |
-| `fog` | drifting banks on the ground, the sun a pale patch | 150 m |
+| `fog` | drifting banks, thickest on the ground; tops of trees stand out of it, the sun a pale patch | 130 m on the ground, 400 m above |
 | `rain` | low deck, steady rain | 4 km |
 | `storm` | deep dark deck, heavy rain, lightning | 10 km |
 | `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
@@ -37,8 +37,8 @@ and the dust wall stand on it. Without it they use y = 0.
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
 | `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
-| `blizzard` | driven snow | 75 m |
-| `sandstorm` | arrives as a wall of dust from where the viewer is looking | 95 m |
+| `blizzard` | driven snow, streaming low over the ground | 70 m |
+| `sandstorm` | arrives as a wall of dust from where the viewer is looking; sand streams over the ground | 80 m |
 
 Rain, snow and lightning belong to places in the world, not to the camera, and you
 can walk out of a shower. Under separate cumulus it rains exactly where the sky draws
@@ -116,7 +116,11 @@ there for a game to act on.
   the cloud. Above the cloud base it is drawn with the clouds, below it by a pass
   in front of the land; both share one density, so there is no edge between them.
 - **Ground mist** (`engine/ground_mist.js`): one formula for the sky and for your
-  objects, so a hill fades into the grey that stands behind it.
+  objects, so a hill fades into the grey that stands behind it. Its banks are plane
+  waves with a known mean along a ray: no steps, no noise.
+- **Rain and snow** are one mesh of soft strokes, each as long as a drop travels while
+  a shutter is open; close ones are out of focus. `engine/ground_drift.js` adds what
+  a gale drives along the ground.
 - **Performance tier** (`engine/cached_cloud_display.js`): the same clouds, drawn
   into a panorama of the upper sky a few rows per frame. A tornado or a coming
   storm moves too fast for that, so the clouds are drawn live while one is near.
@@ -144,7 +148,7 @@ A cloud preset or a weather's `over` may set:
 ### Weather settings
 
 `visibility` (metres), `mistTop` (height over which mist thins), `mistTint`,
-`mistBanks` (0 even, 1 in banks), `hazeDist` (how far clouds stay clear), `rain`,
+`mistBanks` (0 even, 1 in banks with a thick layer on the ground), `hazeDist` (how far clouds stay clear), `rain`,
 `snow`, `sand` (what falls), `wet`, `windK`, `lightning`, `tornado`, `front`, `sunDim`,
 `cloudSun` (sunlight that reaches the clouds), `grey`, `dark` and `horMul` (how the sky's
 colours change).
