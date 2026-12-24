@@ -154,14 +154,15 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     };
     /** Decides which picture shows; true while the live one has to be drawn. */
     const chooseLive = () => {
-        const time = sky.uniforms.time.value, dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, time - lastTime));
+        const time = sky.uniforms.time.value, still = time === lastTime, dt = lastTime === null ? 0 : Math.max(0, Math.min(0.1, time - lastTime));
         lastTime = time;
         const needed = sky.needsLiveClouds;
         if (needed) { calmSince = null; livePipeline ??= compileLive(); }
         else calmSince = live.value > 0 ? Math.min(calmSince ?? time, time) : null;     // (the clock may jump back)
         // back to the panorama once every picture that shows there is from after the storm
         const oldest = cachedClouds.stats.oldestTime, fresh = calmSince !== null && oldest !== null && oldest > calmSince && oldest <= time;
-        if (needed && liveReady) live.value = Math.min(1, live.value + dt / 1.5);
+        // (a storm chosen while the clock stands still comes up frame by frame)
+        if (needed && liveReady) live.value = Math.min(1, live.value + (still ? 1 / 60 : dt) / 1.5);
         else if (fresh) live.value = Math.max(0, live.value - dt / 1.5);
         return live.value > 0;
     };

@@ -47,7 +47,7 @@ export function makeGroundDrift(T, { uniforms: u, surfaceField, thickness, light
     const across = uv().y, ends = uv().x.mul(uv().x.oneMinus()).mul(4);
     const outline = smoothstep(0, 0.30, across).mul(smoothstep(0.30, 1, across).oneMinus()).mul(ends.mul(ends.mul(-1).add(2)));
     material.opacityNode = smoothstep(0.30, 0.88, body).mul(outline).mul(strength).mul(0.55);
-    material.colorNode = varying(mix(u.rainColor.mul(u.rainLight), light, u.snowK));
+    material.colorNode = varying(mix(light, u.rainColor.mul(u.rainLight), u.sandK));
 
     const mesh = Object.assign(new T.Mesh(new T.PlaneGeometry(1, 1, 7, 1), material), { count, name: 'weather_ground_drift', frustumCulled: false, renderOrder: 1 });
     Object.assign(mesh.userData, { noWet: true, noSupportCheck: true, noCloudShadow: true, noSSR: true, noSSRSource: true });

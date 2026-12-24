@@ -28,7 +28,58 @@ import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
-import { airAt, makeAir } from './sky_air.js';
+import { airAt, goldAt, makeAir } from './sky_air.js';
+
+// Tileable 1/f weather map. Thresholding white noise gives fuzz and not cloud masses
+// (equal power at all scales); masses need the large scales to rule. r: where clouds
+// stand, g: a field of its own on the scale of puffs, b: the broad regions, a: rolls and
+// cells of a deck. It depends on nothing but these numbers, so it is made once and every
+// sky of the page reads the same values.
+const WSZ = 512;
+let weatherValues = null;
+function weatherMapValues() {
+    if (weatherValues) return weatherValues;
+    const wpix = new Float32Array(WSZ * WSZ * 4);     // 0..1
+    const wHash = (i, j, s) => {
+        let n = (i * 374761393 + j * 668265263 + s * 2246822519) >>> 0;
+        n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+        return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+    const fbmAt = (uu, vv, seedBase, baseCells = 8, octaves = 5) => {
+        let val = 0, amp = 0.5, cells = baseCells, norm = 0;
+        for (let o = 0; o < octaves; o++) {
+            const x = uu * cells, y = vv * cells;
+            const xi = Math.floor(x), yi = Math.floor(y);
+            const xf = x - xi, yf = y - yi;
+            const sx = xf * xf * xf * (xf * (xf * 6 - 15) + 10), sy = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
+            const w = (a, b) => wHash(((a % cells) + cells) % cells, ((b % cells) + cells) % cells, seedBase + o);
+            const n0 = w(xi, yi) + (w(xi + 1, yi) - w(xi, yi)) * sx;
+            const n1 = w(xi, yi + 1) + (w(xi + 1, yi + 1) - w(xi, yi + 1)) * sx;
+            val += amp * (n0 + (n1 - n0) * sy);
+            norm += amp; amp *= 0.55; cells *= 2;
+        }
+        return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
+    };
+    for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
+        const k = (wy * WSZ + wx) * 4;
+        wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
+        // .g starts 4 octaves up (cells 32..512): same puff feature sizes as
+        // before but the tile is the full 20 km — the old 5 km repeat put ~5
+        // copies of the same puff layout across the visible deck (read as
+        // seams/pinches where the pattern met itself)
+        wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
+        // .b: only the broad regions. Cumulus shrink and grow by it, so gently
+        // that the stored distances to their surfaces stay true.
+        wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
+    }
+    // .a: the rolls and cells of a broad deck, baked half as fine
+    const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
+    for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
+        const x = wx >> 1, y = wy >> 1, x1 = (x + (wx & 1)) % PSZ, y1 = (y + (wy & 1)) % PSZ;
+        wpix[(wy * WSZ + wx) * 4 + 3] = (rolls[y * PSZ + x] + rolls[y * PSZ + x1] + rolls[y1 * PSZ + x] + rolls[y1 * PSZ + x1]) / 4;
+    }
+    return weatherValues = wpix;
+}
 
 (function () {
     const T3 = globalThis.THREE;
@@ -194,12 +245,14 @@ import { airAt, makeAir } from './sky_air.js';
             horizon: uniform(V(0.62, 0.78, 0.92)),
             sunColor: uniform(V(1, 0.95, 0.9)),
             airPlace: uniform(0.5),    // where in the volume of clear skies the sun stands
+            airDay: uniform(1),        // 1 under a high sun, 0 under a low one
             nightAir: uniform(0),      // 1 once the sky holds only the light of the night
             moonPlace: uniform(0.5), moonAir: uniform(V(0, 0, 0)),   // the same air lit by the moon: a faint day
             // the computed sky's own zenith and horizon: palette and weather change it by the difference
             clearZenith: uniform(V(0.15, 0.38, 0.82)), clearHorizon: uniform(V(0.62, 0.78, 0.92)),
             iceLightColor: uniform(V(1, 0.9, 0.8)),        // light at the height of the ice clouds: it lasts longest
             cloudLightHigh: uniform(V(1, 0.9, 0.8)),       // light on the tops of deep clouds
+            cloudGlow: uniform(V(0, 0, 0)),                // the glow around a low sun, seen through thin edges of cloud
             coverOpen: uniform(1),                         // a camera set for a clear sunset is opened again under a closed cover
             coverTint: uniform(V(1, 1, 1)),                // colour of all light that falls on a closed deck, strongest channel 1
             sunDiscI: uniform(48),
@@ -305,50 +358,7 @@ import { airAt, makeAir } from './sky_air.js';
             const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
             return noiseNode.sample(i.add(sm).add(0.5).div(NSZ)).level(0).r;   // EANPA: explicit LOD — Chrome/Tint forbids implicit-derivative sampling in divergent flow
         };
-        // tileable 1/f WEATHER map — thresholding white noise gives fuzz, not
-        // cloud MASSES (equal power at all scales); masses need low-frequency
-        // dominance. 5-octave fbm, .r = macro coverage field, .g = independent
-        // puff-scale field. One-time startup fill (~ms), not per-frame work.
-        const WSZ = 512;
-        const wpix = new Float32Array(WSZ * WSZ * 4);     // 0..1, kept for weatherAt()
-        const wHash = (i, j, s) => {
-            let n = (i * 374761393 + j * 668265263 + s * 2246822519) >>> 0;
-            n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
-            return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-        };
-        const fbmAt = (uu, vv, seedBase, baseCells = 8, octaves = 5) => {
-            let val = 0, amp = 0.5, cells = baseCells, norm = 0;
-            for (let o = 0; o < octaves; o++) {
-                const x = uu * cells, y = vv * cells;
-                const xi = Math.floor(x), yi = Math.floor(y);
-                const xf = x - xi, yf = y - yi;
-                const sx = xf * xf * xf * (xf * (xf * 6 - 15) + 10), sy = yf * yf * yf * (yf * (yf * 6 - 15) + 10);
-                const w = (a, b) => wHash(((a % cells) + cells) % cells, ((b % cells) + cells) % cells, seedBase + o);
-                const n0 = w(xi, yi) + (w(xi + 1, yi) - w(xi, yi)) * sx;
-                const n1 = w(xi, yi + 1) + (w(xi + 1, yi + 1) - w(xi, yi + 1)) * sx;
-                val += amp * (n0 + (n1 - n0) * sy);
-                norm += amp; amp *= 0.55; cells *= 2;
-            }
-            return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
-        };
-        for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
-            const k = (wy * WSZ + wx) * 4;
-            wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
-            // .g starts 4 octaves up (cells 32..512): same puff feature sizes as
-            // before but the tile is the full 20 km — the old 5 km repeat put ~5
-            // copies of the same puff layout across the visible deck (read as
-            // seams/pinches where the pattern met itself)
-            wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
-            // .b: only the broad regions. Cumulus shrink and grow by it, so gently
-            // that the stored distances to their surfaces stay true.
-            wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
-        }
-        // .a: the rolls and cells of a broad deck, baked half as fine
-        const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
-        for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
-            const x = wx >> 1, y = wy >> 1, x1 = (x + (wx & 1)) % PSZ, y1 = (y + (wy & 1)) % PSZ;
-            wpix[(wy * WSZ + wx) * 4 + 3] = (rolls[y * PSZ + x] + rolls[y * PSZ + x1] + rolls[y1 * PSZ + x] + rolls[y1 * PSZ + x1]) / 4;
-        }
+        const wpix = weatherMapValues();      // 0..1, read by weatherAt() too
         // half floats: with bytes, a deck kilometres deep would show their steps
         const weatherTex = new T3.DataTexture(Uint16Array.from(wpix, T3.DataUtils.toHalfFloat), WSZ, WSZ, T3.RGBAFormat, T3.HalfFloatType);
         weatherTex.wrapS = weatherTex.wrapT = T3.RepeatWrapping;
@@ -497,11 +507,11 @@ import { airAt, makeAir } from './sky_air.js';
         let RING_SLAB_LO = 0, RING_SLAB_HI = 0;
         if (RING_R) {
             RING_SLAB_LO = RING_BASE - 20;
-            RING_SLAB_HI = RING_BASE + RING_THICK + 20;
+            RING_SLAB_HI = RING_BASE + RING_THICK * 1.35 + 20;      // (the tallest cumulus reach 1.3)
             for (let z = 0; z <= Math.min(RING_ZEND, RING_R); z += 25) {
                 // draped layer: vertical extent = thick·√(1+slope²)
                 const sl = (_deckY(z + 50) - _deckY(z - 50)) / 100;
-                RING_SLAB_HI = Math.max(RING_SLAB_HI, _deckY(z) + RING_THICK * Math.sqrt(1 + sl * sl) + 20);
+                RING_SLAB_HI = Math.max(RING_SLAB_HI, _deckY(z) + RING_THICK * 1.35 * Math.sqrt(1 + sl * sl) + 20);
             }
         }
         // TSL mirror of the deck profile — used by atmoHeight AND by the
@@ -630,7 +640,7 @@ import { airAt, makeAir } from './sky_air.js';
             If(u.moonAir.y.greaterThan(1e-5), () => { clear.addAssign(clearAir.light(dir, u.moonDir, u.moonPlace).mul(u.moonAir)); });
             // Haze lies in thin uneven sheets: without them the foot of the sky is too clean.
             const sheet = (size) => cloudVolume.drift(dir.x.mul(size), dir.y.mul(21 * size), dir.z.mul(size)), sheets = sheet(0.55).mul(1.5).add(sheet(1.4).mul(0.75));
-            clear.mulAssign(sheets.mul(exp(abs(dir.y).mul(-13))).mul(0.17).add(1));
+            clear.mulAssign(sheets.mul(exp(abs(dir.y).mul(-13))).mul(0.17).add(1).mul(clearAir.foot(dir.y, u.airDay)));
             return mix(clear.mul(changed), even, u.cloudWeatherGrey);
         };
 
@@ -848,7 +858,7 @@ import { airAt, makeAir } from './sky_air.js';
                 const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
                 const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
                 const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(u.rollK.mul(0.30).add(0.30)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                const more = strands.mul(u.rollK.mul(0.20).add(0.30)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
@@ -861,7 +871,9 @@ import { airAt, makeAir } from './sky_air.js';
             const rainLight = u.cloudLightColor.mul(cloudVolume.dropPhase(mu)).mul(lit.div(wet.max(1e-4))).mul(sunK)
                 .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming ? coming.mul(0.35) : 0));
             // Under a broad deck a curtain is as bright as the cloud and the ground beside it, and as grey.
-            const veil = mix(rainLight, vec3(dot(rainLight, vec3(0.2126, 0.7152, 0.0722))), u.cloudWeatherGrey.mul(u.rollK).mul(0.7)).mul(mix(float(1), mix(float(1), u.cloudDim.reciprocal(), 0.40), u.rollK));
+            // Little light gets into the heart of a dense shaft: it stands darker before the deck. Far off the air takes that away again.
+            const heart = smoothstep(0.25, 0.90, wet).mul(exp(wetFar.div(wet.max(1e-4)).div(-14000))).mul(u.rollK).mul(0.36);
+            const veil = mix(rainLight, vec3(dot(rainLight, vec3(0.2126, 0.7152, 0.0722))), u.cloudWeatherGrey.mul(u.rollK).mul(0.7)).mul(mix(float(1), mix(float(1), u.cloudDim.reciprocal(), 0.40), u.rollK)).mul(heart.oneMinus());
             const shaftCol = mix(hazeLight.mul(shaft), veil.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
@@ -1187,7 +1199,8 @@ import { airAt, makeAir } from './sky_air.js';
             const { palette: pal, air, high, el } = state;
             const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
             const moonGain = 2.3 * moonShare(el) * moonUp * moonUp * (3 - 2 * moonUp);
-            const sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (opts.cloudLightScale ?? 1);
+            // (in the golden hour less of a richer light: at full strength a camera shows it white)
+            const gold = goldAt(el), sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (1 - 0.30 * gold) * (opts.cloudLightScale ?? 1);
             const moonTint = opts.moonLightColor ?? [0.45, 0.55, 0.85];
             const tint = opts.cloudLightTint ?? [1, 1, 1], star = opts.paletteTint?.sun ?? [1, 1, 1];
             // The light of a low sun changes with height: deep red at the foot of a cloud, gold on a
@@ -1198,6 +1211,8 @@ import { airAt, makeAir } from './sky_air.js';
             const at = (low, noon) => low.map((v, i) => (((v * lowGain + air.toward[i] * glow) * star[i] * (1 - high) + noon[i] * high) * tint[i] + moonTint[i] * moonGain) * SKY_COLOR.cloud[i]);
             u.cloudLightColor.value.set(...at(air.low, key));
             u.cloudLightHigh.value.set(...at(air.high, key));
+            // Thin edges in front of the glow around a low sun burn brighter than the glow itself.
+            u.cloudGlow.value.set(...air.toward.map((v, i) => v * 3.6 * star[i] * tint[i] * SKY_COLOR.cloud[i] * ramp(13, 5, el) * ramp(-6, -2, el)));
             u.iceLightColor.value.set(...at(air.high, key.map((v) => (v + most) / 2)));
             u.moonPlace.value = clearAir.place(Math.asin(Math.max(-1, Math.min(1, sys.moonDir.y))) * 180 / Math.PI);
             u.moonAir.value.set(...moonTint).multiplyScalar(0.075 * moonGain / 2.3);
@@ -1324,7 +1339,7 @@ import { airAt, makeAir } from './sky_air.js';
                 const dark = u.nightAir.value = ramp(-4, -16, elDeg);
                 u.clearZenith.value.set(...lerpA(air.zenith.map((v, i) => v + NIGHT.zen[i] * dark), plain.zen.map((v, i) => v / DEEP.zen[i]), high));
                 u.clearHorizon.value.set(...lerpA(air.horizon.map((v, i) => v + NIGHT.hor[i] * dark), plain.hor.map((v, i) => v / DEEP.hor[i]), high));
-                u.airPlace.value = clearAir.place(elDeg);
+                u.airPlace.value = clearAir.place(elDeg); u.airDay.value = high;
                 // the foot of the sky toward the sun, beside it and opposite, as shares of its mean
                 state.foot = [air.toward, air.beside, air.away].map((c) => c.map((v, i) => (v + NIGHT.hor[i] * dark) / u.clearHorizon.value.getComponent(i)));
                 // Low down the sun is a dim red disc with little glare, high up it blinds.
@@ -1570,9 +1585,12 @@ import { airAt, makeAir } from './sky_air.js';
                     // horizon and blue from above. A camera opens for it, so grass and roads stay
                     // visible until the sky itself is dark.
                     const open = Math.PI * (0.35 + 0.7 * ramp(20, 8, el) + 0.95 * ramp(8, 0, el) - 1.2 * ramp(-5, -16, el));
+                    // By day too the land is lit by the whole sky, its pale foot and the clouds with
+                    // it. The top alone, as bright, is several times as blue: roads in the shade turned navy.
+                    const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = 0.8 * lum(zen) / Math.max(lum(hor), 1e-6);
                     const sky = air.dome.map((v, i) => {
                         const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open;
-                        return low + (zen[i] * 2.2 * full - low) * high;
+                        return low + ((zen[i] * 0.2 + hor[i] * pale) * 2.2 * full - low) * high;
                     });
                     const land = sky.map((v, i) => { const low = v * [0.24, 0.20, 0.13][i] + pal.sun[i] * pal.int * Math.max(0, sys.sunDir.y) * [0.2, 0.17, 0.11][i]; return low + (hor[i] * [0.25, 0.2, 0.18][i] * full - low) * high; });
                     hemi.color.setRGB(...sky.map((v) => v / full));
@@ -1628,9 +1646,10 @@ import { airAt, makeAir } from './sky_air.js';
             tslCloudTransmittance(pWorld, pixel = float(9)) {
                 return Fn(() => {
                     const dy = max(u.cloudLightDir.y, 0.001);
-                    const enter = RING_R ? max(ringDeckY(pWorld.z).sub(pWorld.y), 0).div(dy)
+                    // (on a ring from what hangs lowest to what stands highest now, a coming storm too)
+                    const enter = RING_R ? max(ringDeckY(pWorld.z).sub(uSlabLo.negate().add(RING_BASE)).sub(pWorld.y), 0).div(dy)
                         : max(shellFar(pWorld, u.cloudLightDir, u.cloudFloor), 0);
-                    const span = RING_R ? float(RING_THICK).div(dy)
+                    const span = RING_R ? uSlabHi.sub(uSlabLo).div(dy)
                         : max(shellFar(pWorld, u.cloudLightDir, u.cloudTop).sub(enter), 0);
                     const depth = float(0).toVar();
                     // A settled dark storm has no sun or moon left to shade.
@@ -2154,13 +2173,14 @@ import { airAt, makeAir } from './sky_air.js';
                 }
             },
             update(t, camera) {
-                const finiteT = Number.isFinite(t) ? t : 0;
+                const finiteT = Number.isFinite(t) ? t : 0, back = Math.min(0, finiteT - u.time.value);
                 u.time.value = finiteT;
                 u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
                 sys.fitLayer();
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;
                     if (transition.t0 === null) transition.t0 = finiteT;
+                    else transition.t0 += back;     // a clock that jumps back does not undo it
                     const raw = Math.max(0, Math.min(
                         1,
                         (finiteT - transition.t0) / transition.duration,

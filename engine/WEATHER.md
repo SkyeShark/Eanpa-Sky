@@ -69,9 +69,11 @@ weather.stormFront.distance = 6000;      // put it somewhere yourself
 weather.stormFront.pace = 2;             // twice as fast
 ```
 
-Another weather calls it off: the storm fades once the new clouds have grown, about 20
-seconds after half of the change, also when the change itself is shorter. Its rain, light
-and wind lie over the weather below them, so `stormfront` can be chosen again at any time.
+Another weather calls it off: halfway through the change the new clouds have grown, and the
+storm fades within about 20 seconds, faster in a change shorter than 26 seconds. `stormfront`
+can be chosen again at any time. A storm that is still to come goes on from where it is; one
+whose rain has already reached the viewer leaves, and a new one comes from the horizon.
+`setWeather` with any other weather takes it away at once.
 
 ### Tornado
 
@@ -143,7 +145,7 @@ A cloud preset or a weather's `over` may set:
 | `lumpK`, `fineK` | how far large and fine lumps stand out, 1 = as in nature |
 | `edge` | metres from clear air to solid cloud |
 | `foldK` | 1 = long soft folds, as on a deck, instead of round lumps |
-| `scudK` | 1 = the underside hangs in shreds; from 0.55 on loose scud drifts below it where the deck is broken |
+| `scudK` | 1 = the underside hangs in shreds; from 0.55 on hardly any stretch of it is even |
 | `rollK` | 1 = a deck breaks into long rolls and round cells, thin and bright along the seams between them (`deck_pattern.js`) |
 | `finalMul` | density. 0.24 is a real fair-weather cumulus |
 | `wisp…` | the high sheet above |
