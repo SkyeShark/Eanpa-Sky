@@ -2183,6 +2183,18 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     cloudDome.position.set(camera.position.x, 0, camera.position.z);
                 }
             },
+            /** Frees what the domes hold on the graphics card once the sky is gone; again after a compile that outlived it. */
+            releaseDomes() {
+                if (!disposed) return;
+                cloudDome.geometry.dispose();
+                bgDome.geometry.dispose();
+                cloudMat.dispose();
+                bgMat.dispose();
+                noiseTex.dispose();
+                weatherTex.dispose();
+                noClearWay.dispose();
+                if (ownsCirrusTexture) cirrusTex.dispose();
+            },
             dispose() {
                 if (disposed) return;
                 disposed = true;
@@ -2213,13 +2225,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 sys._solarOcclusion = null;
                 cloudShadowMap.dispose();
                 scene.remove(bgDome, cloudDome);
-                cloudDome.geometry.dispose();
-                bgDome.geometry.dispose();
-                cloudMat.dispose();
-                bgMat.dispose();
-                noiseTex.dispose();
-                weatherTex.dispose();
-                if (ownsCirrusTexture) cirrusTex.dispose();
+                sys.releaseDomes();
                 sys._envTarget?.dispose?.();
                 sys._envTarget = null;
                 sys._envBake?.dispose();
