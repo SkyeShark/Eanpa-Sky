@@ -59,8 +59,10 @@ material scan or cloud march runs for each receiver on each frame.
 
 Cloud visibility and the map use the same wind, extinction, celestial light
 direction, weather transition, and high-cloud field. Cirrus uses a periodic
-linear-opacity texture from `assets/weather/cirrus_ice_trails.png`; supply
-`textures.cirrus` to override it. A supplied texture remains host-owned.
+texture from `assets/weather/cirrus_ice_trails.png`: how much light the trails (red)
+and the thin veil between them (green) stop, looking straight up. Supply
+`textures.cirrus` to override it, with both channels; a grey picture would count
+twice. A supplied texture remains host-owned.
 
 ## Fog
 
@@ -78,6 +80,10 @@ Your own haze stays: `density` is that of an exponential-squared fog measured fr
 the viewer. Create the node before the first render. The mist adds no texture to
 your materials. Transparent materials that blend premultiplied colour should set
 `fog = false`, as Three's fog does not fit them.
+
+The page has one mist. With two skies at a time, give each its own, or the fog of one
+scene stands in the other: `makeSkySystem({ scene, opts: { mist: makeGroundMist(THREE) } })`,
+and build that scene's fog from `sky.mist`.
 
 ## Ring eclipses on local surfaces
 
