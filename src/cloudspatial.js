@@ -118,10 +118,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         clearTarget.texture.colorSpace = T3.NoColorSpace;
         clearTarget.texture.generateMipmaps = false;
         clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial());
+        // QuadMesh.render would swap the vertex graph, and what was compiled ahead would be built again.
+        clearQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
         clearQuad.name = 'clear_way_to_the_clouds';
         sky.clearWay.use(clearTarget.texture);
     };
-    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); clearQuad.render(renderer); };
+    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); renderer.render(clearQuad, clearQuad.camera); };
 
     const savedClearColor = new T3.Color();
     let backgroundDome = null;
