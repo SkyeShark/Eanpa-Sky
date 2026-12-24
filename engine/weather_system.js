@@ -53,7 +53,7 @@ import { makeDustFront } from './dust_front.js';
     const {
         uniform, Fn, vec2, vec3, vec4, float, instanceIndex, positionLocal,
         uv, fract, floor, mix, clamp, smoothstep, dot, normalize, max, min,
-        pow, abs, exp, sin, cos, length, cameraPosition, normalWorldGeometry, positionWorld,
+        pow, sqrt, abs, exp, sin, cos, length, cameraPosition, normalWorldGeometry, positionWorld,
         materialColor, materialRoughness, materialMetalness,
     } = T3;
     const atan2w = T3.atan2 || T3.atan;
@@ -392,6 +392,8 @@ import { makeDustFront } from './dust_front.js';
         const rainCellAt=Fn(([world])=>sky?rainWhere(world,sky.tslShower(world)):float(1));
         const listener=makeWeatherListener(T3,{surfaceField,cellAt:rainCellAt,rain:u.rainK});
         const accumulation=makeRainAccumulationField(T3,{cellAt:rainCellAt,rain:u.rainK,wetTarget:u.wetTarget,
+            // showers from single clouds wet about a third of the land, a deck all of it
+            beyond:vec2(u.wetness,u.surfaceWater).mul(sky?.uniforms?.cellK?mix(float(1),float(0.35),clamp(sky.uniforms.cellK,0,1)):float(1)),
             radius:opts.moistureRadius??1024,resolution:opts.moistureResolution??((opts.surfaceResolution??768)<=512?128:256)});
 
         // ---------------- world-space rain (instanced streaks) ----------------
@@ -1278,6 +1280,16 @@ import { makeDustFront } from './dust_front.js';
             const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
             return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
         };
+        /** the same noise with its slope: x and y the slope, z the value */
+        const vnoise2Slope = Fn(([p]) => {
+            const i = floor(p).toVar(), f = fract(p).toVar();
+            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar();
+            const steep = f.mul(f).mul(f.mul(f.sub(2)).add(1)).mul(30).toVar();
+            const a = hash2(i).toVar(), b = hash2(i.add(vec2(1, 0))).sub(a).toVar(), c = hash2(i.add(vec2(0, 1))).sub(a).toVar();
+            const twist = hash2(i.add(vec2(1, 1))).sub(a).sub(b).sub(c).toVar();
+            return vec3(steep.x.mul(b.add(twist.mul(sm.y))), steep.y.mul(c.add(twist.mul(sm.x))),
+                a.add(b.mul(sm.x)).add(c.mul(sm.y)).add(twist.mul(sm.x).mul(sm.y)));
+        });
         const wrapped = new Set();
         const wrappedRoots = new Map();
         const receiverMeshes = new Set();
@@ -1320,38 +1332,19 @@ import { makeDustFront } from './dust_front.js';
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
-            const incidence = clamp(dot(normalWorldGeometry, surfaceField.uniforms.sourceDirection), 0, 1);
-            const exposure = surfaceField.visibilityAt(positionWorld,
-                float(0.06).add(float(1).sub(incidence).mul(0.28)));
-            const moisture=accumulation.sample(positionWorld).toVar();
-            const wetAmount = incidence.pow(0.75).mul(moisture.x).mul(wetGate).mul(exposure);
-            const flat = smoothstep(0.985, 0.998, normalWorldGeometry.y);
-            // puddle mask: threshold value noise near its MIDDLE, never its
-            // max — near-max iso-contours of value noise are blobs centered
-            // on the lattice points in a grid arrangement (square puddles,
-            // regardless of hash quality). The coarse octave also WARPS the
-            // fine octave's domain so outlines meander instead of gridding.
-            const warp = vec2(
-                vnoise2(positionWorld.xz.mul(0.045)),
-                vnoise2(positionWorld.xz.mul(0.045).add(vec2(37.7, 11.3)))
-            ).sub(0.5).mul(2.2);   // gentle wobble only — strong warp smears puddles into stripes
-            const pn = vnoise2(positionWorld.xz.mul(0.35).add(warp))
-                .add(vnoise2(positionWorld.xz.mul(0.09)).mul(0.6));
-            // distance-faded: procedural puddle detail aggregates at grazing
-            // distance into a merged swamp read (no mips on procedural
-            // noise) — far wet ground should read as uniform sheen instead
-            const pDist = length(positionWorld.sub(cameraPosition));
-            // SHAPE and AMPLITUDE are separate: the shape mask sharpens on
-            // its own (crisp water edges), wetness then gates how much of
-            // it applies. Sharpening AFTER the wetness multiply zeroes all
-            // puddles in any state below full wet — shape × gate, always.
-            // Authored cavity masks can replace the procedural fallback on
-            // arbitrary assets; 1 marks a depression that fills first.
-            const cavity = mat.userData?.puddleMaskNode ?? clamp(pn.div(1.6), 0, 1);
-            const fillLevel = mix(float(0.79), float(0.56), moisture.y);
-            const pShape = smoothstep(fillLevel, fillLevel.add(0.055), cavity)
-                .mul(flat).mul(u.puddleK).mul(puddleGate).mul(wetGate).mul(exposure)
-                .mul(float(1).sub(smoothstep(160, 450, pDist)));
+            // (Functions: rain and snow ask in branches of their own, and a shared
+            // node would be computed in the first of them only.)
+            const incidence = () => clamp(dot(normalWorldGeometry, surfaceField.uniforms.sourceDirection), 0, 1);
+            const exposure = () => surfaceField.visibilityAt(positionWorld,
+                float(0.06).add(float(1).sub(incidence()).mul(0.28)));
+            const viewDistance = () => length(positionWorld.sub(cameraPosition));
+            // Metres of ground that one pixel covers, longer where it is seen at a low angle.
+            const footprint = () => {
+                const away = positionWorld.sub(cameraPosition), far = length(away);
+                return far.mul(u.pixelWorldScale).div(sqrt(clamp(abs(dot(away, normalWorldGeometry)).div(max(far, 0.01)), 0.02, 1)));
+            };
+            // A pattern of `size` metres is drawn while a pixel is clearly smaller than it.
+            const seen = (size, foot) => smoothstep(size * 0.16, size * 0.5, foot).oneMinus();
             // Normalize color roots to RGBA once. TSL supplies alpha=1 for a
             // vec3 root and retains atlas alpha for a vec4 root, so every wet
             // color operation can remain RGB without accidentally promoting a
@@ -1361,24 +1354,73 @@ import { makeDustFront } from './dust_front.js';
             const baseRough = mat.roughnessNode ?? materialRoughness;
             const baseMetal = mat.metalnessNode ?? materialMetalness;
             const baseNormal = mat.normalNode ?? T3.materialNormal;
-            const puddleAmount = pShape.mul(smoothstep(0.06, 0.42, moisture.y))
-                .mul(float(1).sub(baseMetal));
+            // x how wet, y standing water, z how thick the film is on wet ground, w how deep the water
             const wetMasks = Fn(() => {
                 // Keep shared geometric-normal evaluation outside the dry
                 // branch, including derivative normals on flat-shaded meshes.
                 normalWorldGeometry.toVar();
-                const masks = vec2(0).toVar();
+                const masks = vec4(0).toVar();
                 T3.If(u.wetness.greaterThan(0.001).or(u.surfaceWater.greaterThan(0.06)), () => {
-                    masks.assign(vec2(wetAmount, puddleAmount));
+                    const moisture = accumulation.sample(positionWorld).toVar(), at = positionWorld.xz.toVar(), foot = footprint().toVar();
+                    const open = wetGate.mul(exposure()).toVar();
+                    // Ground takes water up and gives it off unevenly: halfway between dry and
+                    // soaked its hollows are dark and the grains between them are pale.
+                    const grain = mix(float(0.5), vnoise2(at.mul(0.83)), seen(1.2, foot)).mul(0.55)
+                        .add(mix(float(0.5), vnoise2(at.mul(6.1)), seen(0.16, foot)).mul(0.45)).mul(0.5).toVar();
+                    const damp = smoothstep(grain, grain.add(0.5), moisture.x).mul(incidence().pow(0.75)).toVar();
+                    // puddle mask: threshold value noise near its MIDDLE, never its
+                    // max — near-max iso-contours of value noise are blobs centered
+                    // on the lattice points in a grid arrangement (square puddles,
+                    // regardless of hash quality). The coarse octave also WARPS the
+                    // fine octave's domain so outlines meander instead of gridding.
+                    const warp = vec2(
+                        vnoise2(at.mul(0.045)),
+                        vnoise2(at.mul(0.045).add(vec2(37.7, 11.3)))
+                    ).sub(0.5).mul(2.2);   // gentle wobble only — strong warp smears puddles into stripes
+                    // Authored cavity masks can replace the procedural fallback on
+                    // arbitrary assets; 1 marks a depression that fills first.
+                    const cavity = (mat.userData?.puddleMaskNode ?? clamp(vnoise2(at.mul(0.35).add(warp))
+                        .add(vnoise2(at.mul(0.09)).mul(0.6)).div(1.6), 0, 1)
+                        // the small unevenness of the ground frays the water's edge
+                        .add(vnoise2(at.mul(2.3)).sub(0.5).mul(0.11).mul(seen(0.45, foot)))
+                        .add(vnoise2(at.mul(8.9)).sub(0.5).mul(0.035).mul(seen(0.11, foot)))
+                        // and grains stand out of the shallows
+                        .add(vnoise2(at.mul(34)).sub(0.5).mul(0.05).mul(seen(0.03, foot)))).toVar();
+                    // The water stands at a level: it falls as a puddle dries, so the
+                    // puddle shrinks and leaves a dark rim instead of turning pale.
+                    const level = mix(float(1.04), float(0.64), pow(max(moisture.y, 0.0001), 0.45)).toVar();
+                    // distance-faded: procedural puddle detail aggregates at grazing
+                    // distance into a merged swamp read (no mips on procedural
+                    // noise) — far wet ground should read as uniform sheen instead
+                    const holds = smoothstep(0.985, 0.998, normalWorldGeometry.y).mul(u.puddleK).mul(puddleGate).mul(open)
+                        .mul(smoothstep(160, 450, viewDistance()).oneMinus()).mul(smoothstep(0.015, 0.09, moisture.y)).toVar();
+                    const water = smoothstep(level, level.add(clamp(foot.mul(0.30), 0.02, 0.20)), cavity).mul(holds);
+                    const shore = smoothstep(level.sub(0.16), level, cavity).mul(holds).toVar();
+                    const wet = max(damp.mul(open), shore).toVar();
+                    masks.assign(vec4(wet, water, clamp(shore.mul(0.85).add(moisture.y.mul(0.45)), 0, 1),
+                        smoothstep(0, 0.16, cavity.sub(level))));
                 });
                 return masks;
             })();
-            const upMask = wetMasks.x, puddle = wetMasks.y;
-            // Porous dielectric surfaces darken when filled with water. Metal
-            // keeps its authored conductor response; it does not turn black.
+            // Between patches of snow the ground is wet from what melts.
+            const thaw = Fn(() => {
+                normalWorldGeometry.toVar();
+                const wet = float(0).toVar();
+                T3.If(u.snowCover.greaterThan(0.002), () => {
+                    wet.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(exposure()));
+                });
+                return wet;
+            })();
+            const upMask = max(wetMasks.x, thaw).toVar(), puddle = wetMasks.y.mul(float(1).sub(baseMetal));
+            // Porous dielectric surfaces darken when filled with water: light that
+            // would have left the dry surface is thrown back into it by the film
+            // (Angstrom's rule for an index of 1.33). Dark colours lose more than
+            // pale ones, so wet ground is also richer in colour. Metal keeps its
+            // authored conductor response; it does not turn black.
             const porosity = Math.max(0, Math.min(1, mat.userData?.wetPorosity ?? 0.65));
-            const darkened = baseRgb.mul(float(1).sub(upMask.mul(porosity * 0.50).mul(float(1).sub(baseMetal))));
-            const wetCol = darkened.mul(mix(vec3(1, 1, 1), u.wetTint, upMask.mul(0.6)));
+            const soaked = baseRgb.div(max(baseRgb.mul(-0.77).add(1.77), 0.5)).mul(0.90);
+            const wetCol = mix(baseRgb, soaked, upMask.mul(Math.min(1, porosity * 1.45)).mul(float(1).sub(baseMetal)))
+                .mul(mix(vec3(1, 1, 1), u.wetTint, upMask.mul(0.6)));
             // Puddles receive sky through Three's native cloud PMREM/IBL and
             // local geometry through SSR. The metalness/roughness TSL
             // registers carry the final mapped values into the shared scene
@@ -1393,27 +1435,48 @@ import { makeDustFront } from './dust_front.js';
             // dielectric BRDF already supplies angle-dependent PMREM/SSR.
             // The former near-white injection plus metalness=fresnel could
             // saturate broad wet terrain during a lightning flash.
-            const pDepth = smoothstep(0.3, 1.0, puddle);
-            const waterFloor = wetCol.mul(mix(float(.98),float(1-porosity*.28),pDepth));
+            const waterFloor = wetCol.mul(mix(float(0.92), float(0.66), wetMasks.w));
             const finalWetRgb = mix(wetCol, waterFloor, puddle);
             // Weather color must not replace the alpha channel used by
             // foliage/decals for cutout silhouettes. Losing it turns distant
             // crossed cards into solid rectangular planes.
-            // Snow lies on open, fairly level surfaces: first in patches, then
-            // everywhere. Like the water masks it costs nothing while there is none.
-            const snow = Fn(() => {
-                const lying = float(0).toVar(), up = normalWorldGeometry.y.toVar();
+            // Snow lies on open, fairly level surfaces. It fills the hollows first,
+            // while tufts and stones stand out of it, and then draws its own soft
+            // surface over everything. Like the water masks it costs nothing while
+            // there is none.  x, y its slope, z its shade, w how much covers the ground
+            const snowLies = Fn(() => {
+                const lies = vec4(0, 0, 1, 0).toVar(), up = normalWorldGeometry.y.toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    const patches = vnoise2(positionWorld.xz.mul(0.42)).mul(0.55)
-                        .add(vnoise2(positionWorld.xz.mul(2.9)).mul(0.28)).add(vnoise2(positionWorld.xz.mul(17)).mul(0.17));
-                    lying.assign(smoothstep(patches.mul(0.92), patches.mul(0.92).add(0.20), u.snowCover.mul(1.15))
-                        .mul(smoothstep(0.40, 0.80, up)).mul(exposure).mul(wetGate));
+                    const at = positionWorld.xz.toVar(), foot = footprint().toVar();
+                    const mid = seen(0.6, foot).toVar(), close = seen(0.10, foot).toVar(), closest = seen(0.045, foot).toVar();
+                    // Each size is turned against the others, or the squares of the noise show.
+                    const turn = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
+                    const drift = vnoise2Slope(turn(at, 0.8, 0.6).mul(0.31)).toVar(), heap = vnoise2Slope(turn(at, 0.96, -0.28).mul(1.7).add(5.3)).toVar();
+                    const tuft = vnoise2Slope(turn(at, 0.6, 0.8).mul(9.3).add(heap.xy.mul(0.45)).add(2.9)).toVar();
+                    const blade = vnoise2Slope(turn(at, 0.28, -0.96).mul(23).add(vec2(heap.y, heap.x.negate()).mul(0.8))).toVar();
+                    const slope = turn(drift.xy, 0.8, -0.6).mul(0.31).toVar(), bump = turn(heap.xy, 0.96, 0.28).mul(1.7).mul(mid).toVar();
+                    const grain = turn(tuft.xy, 0.6, -0.8).mul(close.mul(9.3 / 2)).add(turn(blade.xy, 0.28, 0.96).mul(closest.mul(23 / 2))).toVar();
+                    const ground = drift.z.mul(0.42).add(mix(float(0.5), heap.z, mid).mul(0.33))
+                        .add(mix(float(0.5), tuft.z, close).add(mix(float(0.5), blade.z, closest)).mul(0.125)).toVar();
+                    const cover = smoothstep(ground.sub(0.12), ground.add(0.12), mix(float(-0.12), float(0.96), u.snowCover)).toVar();
+                    // where the cover ends it rounds off toward the ground
+                    const rim = cover.mul(cover.oneMinus()).mul(4 * 0.05);
+                    const rise = slope.mul(0.42).add(bump.mul(0.33)).add(grain.mul(0.25));
+                    lies.assign(vec4(slope.mul(0.30).add(bump.mul(0.055)).add(grain.mul(0.0028)).sub(rise.mul(rim)),
+                        drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.24).add(0.84),
+                        cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate)));
                 });
-                return lying;
+                return lies;
             })().toVar();
-            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.74, 0.78, 0.84).mul(vnoise2(positionWorld.xz.mul(0.13)).mul(0.18).add(0.90)), snow), baseColor4.a);
-            mat.roughnessNode = mix(mix(mix(baseRough, max(float(0.045), baseRough.mul(0.48)), upMask),
-                float(0.045).add(u.rainK.mul(0.025)), puddle), float(0.72), snow);
+            const snow = snowLies.w;
+            // Under a closed cover light goes to and fro between snow and cloud: in photographs
+            // a snowy field is about half as bright again as the sky above the horizon.
+            const echo = sky?.uniforms?.celestialVisibility ? mix(float(1.34), float(1), clamp(sky.uniforms.celestialVisibility, 0, 1)) : float(1);
+            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.945, 0.935, 0.91).mul(echo).mul(snowLies.z), snow), baseColor4.a);
+            // A film of water levels the grain of a surface; it never roughens a smooth one.
+            const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
+            mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
+                float(0.045).add(u.rainK.mul(0.06)), puddle), float(0.88), snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
             mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
@@ -1441,10 +1504,11 @@ import { makeDustFront } from './dust_front.js';
                     if (sky) result.mulAssign(rainWhere(positionWorld, accumulation.supply(positionWorld)));
                 });
                 return result;
-            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, pDist)));
+            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
-            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), T3.normalViewGeometry, snow.mul(0.65)));
+            const snowViewNormal = T3.cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.sub(vec3(snowLies.x, 0, snowLies.y))), 0)).xyz;
+            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), snowViewNormal, snow.mul(0.9)));
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.
@@ -1457,7 +1521,7 @@ import { makeDustFront } from './dust_front.js';
                 blendedSpecular.assign(mix(blendedSpecular, vec3(0.02037), puddle));
             };
             const after = Object.fromEntries(Object.keys(before).map(key => [key, mat[key]]));
-            wrappedRoots.set(mat, { before, after, response:{wetness:upMask,puddle,exposure,rippleSlope} });
+            wrappedRoots.set(mat, { before, after, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
             mat.needsUpdate = true;
             wetnessStats.wrappedMaterials = wrapped.size;
             return true;
@@ -1521,6 +1585,7 @@ import { makeDustFront } from './dust_front.js';
         };
 
         const state = { name: 'clear', k: 1, def: WEATHER.clear };
+        const snowGlow = Object.assign(new T3.Color(), { addScaledColor(c, k) { this.r += c.r * k; this.g += c.g * k; this.b += c.b * k; return this; } });
         let disposed = false;
         let lastMotionT = null;
         let totalFallDistance = 0;
@@ -1921,6 +1986,18 @@ import { makeDustFront } from './dust_front.js';
                 const ordinary = 0.5 + (state.def.sunDim ?? 1) * 0.5;
                 const target = state.def.hemiDim ?? ordinary;
                 return Math.max(0.08, 1 - (1 - target) * state.k);
+            },
+            /**
+             * Snow on the ground throws the light of sky and sun back up, so walls and
+             * undersides are bright. Call it once the lights of the frame are set.
+             */
+            snowLight({ sun, hemi } = {}) {
+                const cover = u.snowCover.value;
+                if (!(cover > 0.002) || !hemi?.groundColor) return;
+                snowGlow.copy(hemi.color).multiplyScalar(0.8);
+                const high = Math.max(0, sky?.sunDir?.y ?? 0);
+                if (sun && hemi.intensity > 1e-4) snowGlow.addScaledColor(sun.color, 0.4 * high * sun.intensity / hemi.intensity);
+                hemi.groundColor.lerp(snowGlow, cover * 0.85);
             },
             wrapMaterial, wrapScene,
             surfaceField,listener,accumulation,

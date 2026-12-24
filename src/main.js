@@ -1267,7 +1267,8 @@ async function rebakeReflections(force = false) {
         // A refresh in play filters its PMREM over the next frames, a few
         // render passes each (stepReflectionFilter); the first bake, a size
         // change and forced bakes (boot, sky switches) filter at once.
-        const sliced = !force && filteredEnvironment.begin(env);
+        // The new sky then flows into the old one, so nothing jumps in water or metal.
+        const sliced = !force && filteredEnvironment.begin(env, { fade: 90 });
         if (sliced) reflectionFilterOwner = owner;
         const count = sliced
             ? (globalThis._reflectionStats?.materials ?? 0)

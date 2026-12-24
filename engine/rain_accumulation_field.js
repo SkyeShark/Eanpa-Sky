@@ -1,8 +1,10 @@
 // World-aligned rainfall history. Thin wetness and pooled water integrate the
 // same local cloud supply as drops/audio, then dry independently of that supply.
 // No terrain identification or per-receiver CPU updates are required.
+// beyond: wetness and water (a vec2 node) of the land outside the field, so the
+// country in the distance is as dark in the rain as the ground nearby.
 export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
-    radius=1024, resolution=256, refreshSeconds=.25}={}) {
+    radius=1024, resolution=256, refreshSeconds=.25, beyond=null}={}) {
     const size=Math.max(64,Math.round(resolution)),span=radius*2,texel=span/size;
     const targets=[0,1].map(()=>new T.RenderTarget(size,size,{
         type:T.HalfFloatType,depthBuffer:false,generateMipmaps:false,
@@ -61,13 +63,13 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
     };
     return {stats,
         sample(world){return T.Fn(()=>{
-            const value=T.vec2(0).toVar(),uv=uvAt(world,center);
+            const value=T.vec2(beyond??0).toVar(),uv=uvAt(world,center);
             T.If(ready.greaterThan(0).and(inside(uv)),()=>{
                 // Advance from the last published state every displayed frame;
                 // the 4 Hz history update never makes wetness step at 4 Hz.
                 const state=filtered(published,uv).toVar();
                 const edge=T.max(T.abs(uv.x.sub(.5)),T.abs(uv.y.sub(.5)));
-                value.assign(advance(state,elapsedBlend).mul(T.smoothstep(.4,.5,edge).oneMinus()));
+                value.assign(T.mix(value,advance(state,elapsedBlend),T.smoothstep(.4,.5,edge).oneMinus()));
             });return value;
         })();},
         // 0..1: does rain reach the ground here? As of the last update, and with no

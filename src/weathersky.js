@@ -318,6 +318,7 @@ export async function makeLazyWeatherAttachment({
             if (sun) sun.intensity *= dim;
             const skylightDim = weather.hemiDim?.() ?? (0.5 + dim * 0.5);
             if (hemi) hemi.intensity *= skylightDim;
+            weather.snowLight?.({ sun, hemi });
             // Fog is scattered skylight. applyToLights repaints it from the
             // clear-sky palette every frame; without this dim a sealed storm
             // left the bright daytime horizon color on the fog, painting
