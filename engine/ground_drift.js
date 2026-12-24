@@ -11,7 +11,7 @@
 export function makeGroundDrift(T, { uniforms: u, surfaceField, thickness, light, tile = 45, count = 260 }) {
     const { Fn, vec2, vec3, float, uint, instanceIndex, positionGeometry, uv, mix, max, abs, fract, floor, smoothstep, clamp, exp, sin, cos, normalize, length, varying } = T;
     const hash = (k) => T.hash(uint(instanceIndex).add(uint(Math.imul(k + 40, 0x9e3779b9) >>> 0)));
-    const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T.DoubleSide });
+    const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T.DoubleSide, forceSinglePass: true });
     material.name = 'weather_ground_drift';
 
     const [a, b, c, d, e] = [1, 2, 3, 4, 5].map(hash);

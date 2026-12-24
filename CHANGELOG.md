@@ -41,7 +41,8 @@ their cloud. Skies without low clouds skip the volume. A reflection refresh is s
 several frames. Performance still shows a panorama, and draws the clouds live only
 while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
-without puddles.
+without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
+out the colour of wet ground.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
@@ -56,7 +57,8 @@ instead of jumping. A gale drives sand, loose snow and spray along the ground.
 `opts.dustDevils` lets one rise on hot, still days.
 
 **For hosts of 0.2.1.** Give `scene.fogNode` the weather's mist, or land stands out of fog and
-rain. Take `skySamples` from `skyQualityPresets()`: 160 to 200, where 44 to 64 were right
+rain. Multiply `scene.fog.color` by `weather.hemiDim()` in every frame, or far land shines under a
+dark storm. Take `skySamples` from `skyQualityPresets()`: 160 to 200, where 44 to 64 were right
 before. `textures.cirrus` needs two channels. `sky.createCloudCaptureMaterial()` draws the
 upper half of the sky (`engine/cloud_panorama_map.js`). Gone: `sky.prepareOptimizedCaches()`,
 `sky.invalidateOptimizedCaches()`, `sky.stormCanopyInfo`, `engine/sky_noise.js`,

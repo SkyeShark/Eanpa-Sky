@@ -128,8 +128,8 @@ out to patches). Out of that paint grows a sheet with real depth wherever there 
 it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
 car's roof it ends in a round rim; toward steep places it dives back into the paint. What is
 hardly higher than the snow is deep is swallowed: stones become mounds, steps become waves.
-Under a roof the ground stays bare. Afterwards it melts. `lightsnow` lays about 1 cm, `snow`
-25 cm, `blizzard` 45 cm.
+Under a roof the ground stays bare. `lightsnow` lays about 1 cm, `snow` 25 cm, `blizzard` 45 cm.
+Afterwards it melts, in three minutes to a quarter of an hour.
 ```js
 const { snow } = weather;
 snow.depth;                                    // metres on open, level ground now
@@ -151,6 +151,8 @@ should take no part in it. `dressPlant` is for single trees (a trunk and instanc
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
+Behind a loading screen, `await weather.prepareFrame(renderer, camera, { force: true })` builds the
+shaders of its passes as well, or the first flake stops the picture for a moment.
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.
 

@@ -7,14 +7,14 @@ const source = await readFile(new URL('../engine/sky_system.js', import.meta.url
 const start = source.indexOf('setSolarOcclusion(nodeFactory');
 const end = source.indexOf('// JS: sun dimming factor', start);
 assert.ok(start >= 0 && end > start);
-const makeWrapper = Function('scene', 'sys', 'T3', 'cloudShadowSun', 'cloudShadowRoots', 'console', 'u',
+const makeWrapper = Function('scene', 'sys', 'T3', 'cloudShadowSun', 'cloudShadowRoots', 'console', 'u', 'disposed = false',
     `return ({ ${source.slice(start, end)} });`);
 const restoreStart = source.indexOf('for (const [material, roots] of cloudShadowRoots)');
 const restoreEnd = source.indexOf('cloudShadowRoots.clear();', restoreStart) + 'cloudShadowRoots.clear();'.length;
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart);
 const restore = Function('cloudShadowRoots', source.slice(restoreStart, restoreEnd));
 
-function harness() {
+function harness(gone = false) {
     const colorNode = {}, alphaTestNode = {}, emissiveNode = {};
     const material = { isMeshStandardNodeMaterial: true, userData: {}, colorNode, alphaTestNode, emissiveNode,
         setupLightingModel() {
@@ -24,7 +24,7 @@ function harness() {
     const celestial = {}, localLight = {}, roots = new Map();
     const sys = { domes: [], tslCloudShadow: () => 0.4 }, u = {moonLightK:{value:0}};
     const T3 = {positionWorld:{x:0,y:1.82,z:96}, mix:(a,b,k)=>a*(1-k.value)+b*k.value};
-    const wrapper = makeWrapper(root, sys, T3, celestial, roots, { log() {} }, u);
+    const wrapper = makeWrapper(root, sys, T3, celestial, roots, { log() {} }, u, gone);
     Object.assign(sys,wrapper);
     const original = material.setupLightingModel;
     wrapper.wrapCloudShadows(root, 1);
@@ -91,6 +91,11 @@ test('sky disposal restores its direct-light wrapper without overwriting a later
     restore(other.roots);
     assert.equal(other.material.setupLightingModel, laterOwner);
     assert.equal(other.roots.size, 0);
+});
+
+test('a sky that is gone dims nothing, also where another hook still calls its own', () => {
+    const h = harness(true), input = h.data(h.celestial);
+    assert.equal(h.model.direct(input, { object: { userData: {} } }), input);
 });
 
 test('imported PBR materials carry cloud lighting through renderer node conversion and restore cleanly', () => {

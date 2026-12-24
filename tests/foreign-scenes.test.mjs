@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {THREE as T, makeWorld, quad, shaderOf, faults} from './fixtures/real-shaders.mjs';
+import {pretendGPU} from './fixtures/pretend-gpu.mjs';
+
+// Weather in scenes that were made elsewhere: loaded models, trees with levels of detail, copies packed
+// by view, land that comes and goes, and a weather that is taken away and replaced.
+globalThis.requestAnimationFrame ??= () => 0; globalThis.cancelAnimationFrame ??= () => {};
+const {makeSnow} = await import('../engine/snow.js');
+
+const quietly = async work => { const log = console.log; console.log = () => {}; try { return await work(); } finally { console.log = log; } };
+const twice = text => { const names = [...text.matchAll(/^\s*fn (\w+)/gm)].map(m => m[1]); return names.filter((n, i) => names.indexOf(n) !== i); };
+const ofWeather = text => [...new Set([...text.matchAll(/^\s*fn ((?:snow|weather)\w+)/gm)].map(m => m[1]))];
+const look = (w, mesh) => quietly(() => shaderOf(w, mesh, {lit:true}));
+const land = () => new T.Mesh(new T.PlaneGeometry(800, 800).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial({name:'ground'}));
+const nextWeather = w => quietly(() => globalThis.makeWeatherSystem({scene:w.scene, sky:w.sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:() => 0}}));
+const run = (w, weather, from, frames) => { for (let i = 0; i < frames; i++) weather.update(from + i * 0.016, w.camera); };
+
+test('a plain material, as a model loader makes it, takes wetness and snow in whatever order it is wrapped', async () => {
+    const orders = {
+        'behind a loading screen': (w) => w.weather.wrapScene({budget:Infinity}),
+        'a model that comes later': (w, mesh) => w.weather.wrapMaterial(mesh.material, mesh),
+        'clouds first': (w) => { w.sky.wrapCloudShadows(w.scene); w.weather.wrapScene({budget:Infinity}); },
+        'without cloud shadows': (w, mesh) => { mesh.material.userData.noCloudShadow = true; w.weather.wrapScene({budget:Infinity}); },
+    };
+    for (const make of [() => new T.MeshStandardMaterial(), () => new T.MeshPhysicalMaterial({clearcoat:1})]) for (const [how, wrap] of Object.entries(orders)) {
+        const w = await makeWorld('earth'), mesh = quad(make()); w.scene.add(mesh); await quietly(() => wrap(w, mesh));
+        const shader = await look(w, mesh);
+        assert.ok(ofWeather(shader.fragment).includes('snowLaid'), `${mesh.material.type}, ${how}: no snow`); assert.deepEqual(faults({shader}), [], how); w.dispose();
+    }
+});
+
+test('a weather that is taken away leaves nothing in the materials, and the next one finds them clean', async () => {
+    for (const wrap of [(w, weather) => weather.wrapScene({budget:Infinity}), (w, weather) => { weather.wrapScene(); run(w, weather, 2, 40); }, (w, weather, mesh) => { weather.wrapMaterial(mesh.material, mesh); weather.wrapScene({budget:Infinity}); }]) {
+        const w = await makeWorld('earth'), mesh = quad(new T.MeshStandardNodeMaterial()); w.scene.add(mesh);
+        const bare = await look(w, mesh); await quietly(() => wrap(w, w.weather, mesh)); const first = await look(w, mesh);
+        assert.deepEqual(twice(first.fragment), []); w.weather.dispose();
+        assert.deepEqual(ofWeather((await look(w, mesh)).fragment), [], 'nothing stays');
+        const second = await nextWeather(w); await quietly(() => wrap(w, second, mesh)); const next = await look(w, mesh);
+        // (a function that stands in a shader twice is no shader: the thing would not be drawn at all)
+        assert.deepEqual(twice(next.fragment), []); assert.ok(Math.abs(next.fragment.length - first.fragment.length) < 60, `the second weather costs what the first did: ${bare.fragment.length}, ${first.fragment.length}, ${next.fragment.length}`);
+        second.dispose(); w.sky.dispose(); assert.equal((await look(w, mesh)).fragment.length, bare.fragment.length);
+    }
+});
+
+test('leaves with snow on them get their own colour back, and two scenes may share a material', async () => {
+    const w = await makeWorld('earth'), tree = new T.Group(), leaves = new T.InstancedMesh(new T.PlaneGeometry(0.4, 0.4).rotateX(-1.2), new T.MeshStandardNodeMaterial({alphaTest:0.4}), 200);
+    for (let i = 0; i < 200; i++) leaves.setMatrixAt(i, new T.Matrix4().makeRotationY(i * 2.4).setPosition(Math.cos(i * 2.4) * (0.3 + i % 30 / 20), 1.2 + i % 13 / 5, Math.sin(i * 2.4) * (0.3 + i % 30 / 20)));
+    tree.add(new T.Mesh(new T.CylinderGeometry(0.1, 0.12, 4, 8, 8).translate(0, 2, 0), new T.MeshStandardNodeMaterial()), leaves); w.scene.add(tree); tree.updateMatrixWorld(true);
+    const own = leaves.material.colorNode;
+    await quietly(() => { w.weather.wrapScene(); run(w, w.weather, 2, 40); }); const wrapped = leaves.material.colorNode;
+    await quietly(() => { w.weather.snow.dressPlant(tree); w.weather.snow.set(0.2); w.weather.setWeather('snow', 1); run(w, w.weather, 4, 5); });
+    assert.notEqual(leaves.material.colorNode, wrapped, 'they are dusted'); w.weather.dispose();
+    assert.equal(leaves.material.colorNode, own); assert.deepEqual(ofWeather((await look(w, leaves)).fragment), []); w.sky.dispose();
+    const one = await makeWorld('earth'), two = await makeWorld('earth'), shared = new T.MeshStandardNodeMaterial(), here = quad(shared), there = quad(shared); one.scene.add(here); two.scene.add(there);
+    await quietly(() => { one.weather.wrapScene({budget:Infinity}); two.weather.wrapScene({budget:Infinity}); });
+    assert.deepEqual(twice((await look(two, there)).fragment), []); one.dispose(); two.dispose();
+});
+
+test('the shadow of a wrapped thing does not work out its colours', async () => {
+    const w = await makeWorld('earth'), gpu = pretendGPU(), make = gpu.device.createShaderModule, texts = [];
+    gpu.device.createShaderModule = d => { texts.push(d.code); return make(d); };
+    const renderer = await gpu.renderer(T); renderer.shadowMap.enabled = true;
+    const shadowOf = async (material, wrap) => {
+        const scene = new T.Scene(), camera = new T.PerspectiveCamera(50, 1, 0.1, 100), sun = new T.DirectionalLight(0xffffff, 3), mesh = new T.Mesh(new T.BoxGeometry(), material);
+        camera.position.set(0, 2, 6); camera.lookAt(0, 0, 0); sun.position.set(3, 8, 2); sun.castShadow = mesh.castShadow = mesh.receiveShadow = true; scene.add(sun, sun.target, mesh);
+        if (wrap) await quietly(() => w.weather.wrapMaterial(material, mesh)); texts.length = 0; await quietly(() => renderer.render(scene, camera));
+        return texts.filter(t => /@fragment/.test(t) && !/lightDirection|directDiffuse/i.test(t)).sort((a, b) => b.length - a.length)[0];
+    };
+    const bare = await shadowOf(new T.MeshStandardNodeMaterial(), false), wall = await shadowOf(new T.MeshStandardNodeMaterial(), true), leaf = await shadowOf(new T.MeshStandardNodeMaterial({alphaTest:0.5}), true);
+    assert.ok(bare && wall && leaf); assert.ok(wall.length < bare.length + 400, `${wall.length} signs instead of ${bare.length}`);
+    assert.deepEqual(ofWeather(wall), []); assert.deepEqual(ofWeather(leaf), []); assert.match(leaf, /discard/, 'a leaf keeps its outline'); w.dispose();
+});
+
+test('whatever falls is drawn once, and not at all where there is nothing to see', async () => {
+    const w = await makeWorld('earth'), gpu = pretendGPU(), renderer = await quietly(() => gpu.renderer(T)), scene = new T.Scene(); scene.add(w.weather.rain, w.weather.splashes); let t = 2;
+    const drawn = {};
+    for (const name of ['clear', 'rain', 'storm', 'lightsnow', 'snow', 'blizzard', 'cyclone']) {
+        w.weather.setWeather(name, 1); await quietly(() => w.weather.update(t += 1, w.camera)); gpu.draws.length = 0; await quietly(() => renderer.render(scene, w.camera));
+        drawn[name] = gpu.draws.filter(d => d.instances > 1).length;
+    }
+    // strokes and splashes; flakes alone; flakes and the ribbons that a gale drives over the ground; all three
+    assert.deepEqual(drawn, {clear:0, rain:2, storm:2, lightsnow:1, snow:1, blizzard:2, cyclone:3}); w.dispose();
+});
+
+test('a tree with levels of detail shows the snow and the rain the level that the visitor sees', async () => {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), w = await makeWorld('earth'), {scene, camera, weather, sky} = w, own = new Set();
+    const level = name => { const g = new T.Group(); g.add(new T.Mesh(new T.CylinderGeometry(0.2, 0.2, 4, 8).translate(0, 2, 0), new T.MeshStandardNodeMaterial({name:`wood of ${name}`}))); return g; };
+    const tree = new T.LOD(); tree.addLevel(level('near'), 0); tree.addLevel(level('far'), 60); tree.position.set(0, 0, -4); scene.add(land(), tree);
+    camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); weather.setWeather('clear', 1); weather.snow.thaw = 0; weather.snow.set(0.2); let t = 10;
+    const frames = async n => { for (let i = 0; i < n; i++) { t += 1 / 60; await quietly(() => { sky.update(t, camera); weather.update(t, camera); }); gpu.draws.length = 0; await weather.prepareFrame(renderer, camera); for (const d of gpu.draws) if (/wood of/.test(d.pipeline) && !/snow-|rain-/.test(d.pipeline)) own.add(`${d.pipeline} -> ${d.target}`); tree.update(camera); } };
+    await frames(40); const before = weather.snow.field.stats.heightPictures; await frames(120);
+    assert.deepEqual([...own], [], 'no level is drawn in its own material'); assert.equal(weather.snow.field.stats.heightPictures, before, 'nothing moved, nothing is drawn again');
+    assert.equal(tree.autoUpdate, true); w.dispose();
+});
+
+test('copies that a host packs anew for every view do not make the snow look again; one that moves does', async () => {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 16 / 9, 0.2, 6000), batch = new T.InstancedMesh(new T.IcosahedronGeometry(0.8, 1), new T.MeshStandardNodeMaterial(), 64);
+    const at = Array.from({length:64}, (_, i) => new T.Matrix4().setPosition(Math.cos(i / 64 * Math.PI * 2) * (i % 2 ? 60 : 8), 0.2, Math.sin(i / 64 * Math.PI * 2) * (i % 2 ? 60 : 8))); batch.frustumCulled = false; scene.add(land(), batch);
+    // all that stand near, in another order each time, and those far off only while they are in view
+    const pack = turn => { batch.count = 0; for (let i = 0; i < 64; i++) { const k = (i + turn * 7) % 64; if (k % 2 === 0 || (k + turn) % 5 < 2) batch.setMatrixAt(batch.count++, at[k]); } batch.instanceMatrix.needsUpdate = true; };
+    camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); pack(0); scene.updateMatrixWorld(true);
+    const snow = makeSnow(T, {scene}); snow.thaw = 0; snow.set(0.2);
+    const frames = async n => { const before = snow.field.stats.heightPictures; for (let i = 0; i < n; i++) { pack(i); snow.update(1 / 60, camera, {fall:0}); await snow.prepare(renderer, camera); } return snow.field.stats.heightPictures - before; };
+    assert.equal(await frames(1), 1); assert.equal(await frames(120), 0);
+    at[4].setPosition(6, 0.2, 5); assert.equal(await frames(60), 1, 'a stone that rolled'); snow.dispose();
+});
+
+test('the first flake and the first step build no shader that could have been built behind the loading screen', async () => {
+    const gpu = pretendGPU(), built = []; for (const k of ['createRenderPipeline', 'createRenderPipelineAsync']) { const make = gpu.device[k]; gpu.device[k] = d => { built.push(d.label); return make(d); }; }
+    const renderer = await gpu.renderer(T), w = await makeWorld('earth'), {scene, camera, weather, sky} = w; scene.add(land()); let t = 10;
+    camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); await quietly(() => weather.wrapScene({budget:Infinity})); weather.setWeather('clear', 1);
+    const frame = async (more = {}) => { t += 1 / 60; await quietly(() => { sky.update(t, camera); weather.update(t, camera); }); const n = built.length; await weather.prepareFrame(renderer, camera, more); return built.slice(n).filter(name => !/rain|receiver|accumulation/i.test(name)); };
+    assert.ok((await frame({force:true})).length > 10); assert.equal(weather.snow.depth, 0); assert.equal(weather.snow.field.stats.active, false, 'none lies, and its pictures take no memory');
+    weather.setWeather('snow', 1); for (let i = 0; i < 5; i++) assert.deepEqual(await frame(), [], `frame ${i + 1} of the snowfall`);
+    weather.snow.set(0.2); await frame(); weather.snow.step({x:0, z:-1}); weather.snow.depthAt(0, 0); for (let i = 0; i < 3; i++) assert.deepEqual(await frame(), [], 'the first step'); w.dispose();
+});
+
+test('while snow only lies the scene is not drawn over and over to see what the sky sees', async () => {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), w = await makeWorld('earth'), {scene, camera, weather, sky} = w; scene.add(land()); let t = 10;
+    camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); weather.snow.thaw = 0; weather.snow.set(0.2);
+    const seconds = async n => { const before = weather.surfaceField.stats.updates; for (let i = 0; i < n * 60; i++) { t += 1 / 60; await quietly(() => { sky.update(t, camera); weather.update(t, camera); }); await weather.prepareFrame(renderer, camera); } return weather.surfaceField.stats.updates - before; };
+    weather.setWeather('clear', 1); await seconds(1); const idle = await seconds(6); assert.ok(idle >= 2 && idle <= 5, `${idle} pictures in six seconds`);
+    weather.setWeather('snow', 1); const busy = await seconds(2); assert.ok(busy >= 10, `${busy} in two seconds of snowfall`); w.dispose();
+});
+
+test('what presses the snow is measured against the snow, also right after the outline was made anew', async () => {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 200), car = new T.Mesh(new T.BoxGeometry(1.8, 1, 4), new T.MeshStandardNodeMaterial());
+    camera.position.set(0, 1.8, 0); camera.lookAt(0, 0, -4); camera.updateMatrixWorld(true); car.position.set(3, 1.2, 0); scene.add(land(), car); scene.updateMatrixWorld(true);
+    const snow = makeSnow(T, {scene}), against = new Set(); snow.addPresser(car); let presses = 0, holds = null;
+    for (let i = 0; i < 60 * 40; i++) {
+        car.position.z = Math.sin(i / 60) * 5; car.updateMatrixWorld(true); gpu.draws.length = 0; snow.update(1 / 60, camera, {fall:0.8, limit:0.25}); await snow.prepare(renderer, camera);
+        for (const d of gpu.draws) { if (/pressed by objects/.test(d.pipeline)) { presses++; against.add(holds); } if (d.target === 'snow-cover') holds = d.pipeline.replace(/_\d+$/, ''); }
+    }
+    assert.ok(presses > 60); assert.ok([...against].every(name => /the cover|marks/.test(name)), [...against].join(', ')); snow.dispose();
+});

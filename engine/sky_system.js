@@ -1747,6 +1747,7 @@ function weatherMapValues() {
                             : T3.MeshStandardNodeMaterial.prototype.setupLightingModel);
                         const wrapped = function (builder) {
                             const model = setup.call(this, builder);
+                            if (disposed) return model;         // (somebody else's hook may still lie over this one)
                             const direct = model.direct, indirect = model.indirect;
                             // one look at the shadow map for the sun and the sky
                             let shadow = null;

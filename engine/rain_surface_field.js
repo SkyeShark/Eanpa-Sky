@@ -38,19 +38,20 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     const inBounds = (p) => p.x.greaterThan(0.001).and(p.x.lessThan(0.999))
         .and(p.y.greaterThan(0.001)).and(p.y.lessThan(0.999))
         .and(p.z.greaterThan(0)).and(p.z.lessThan(1));
-    const visibilityAt = Fn(([world, biasMeters]) => {
+    /** leaves: 1 if they hide nothing. Rain drips from a crown; snow finds its way past it. */
+    const visibilityAt = Fn(([world, biasMeters, leaves = float(0)]) => {
         const p = project(world).toVar();
         const sampleUV = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution);
         const d = depth.sample(sampleUV).level(0).r.toVar();
-        const n = normalize(normals.sample(sampleUV).level(0).rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0)));
+        const seen = normals.sample(sampleUV).level(0).toVar(), n = normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0)));
         const hit = u.inverseViewProjection.mul(vec4(sampleUV.x.mul(2).sub(1),
             float(1).sub(sampleUV.y.mul(2)), d, 1));
         // Compare against the captured surface plane, not its texel-centre
         // depth. The old comparison classified opposite halves of a sloping
         // texel as wet/dry, revealing a square grid in glossy flashlight pools.
         const separation = T3.dot(world.sub(hit.xyz.div(hit.w)), n);
-        const exposed = T3.smoothstep(biasMeters.negate().sub(0.025),
-            biasMeters.negate().add(0.025), separation);
+        const exposed = T3.max(T3.smoothstep(biasMeters.negate().sub(0.025),
+            biasMeters.negate().add(0.025), separation), leaves.mul(seen.a.oneMinus()));
         const border = T3.max(T3.abs(p.x.sub(.5)),T3.abs(p.y.sub(.5))).mul(2);
         const weight = T3.smoothstep(.85,1,border).oneMinus();
         // The field is intentionally local. Outside it retain the host's
@@ -80,7 +81,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     const sourceDisposals = new Map();
     const sourceVersions = new Map();
     const invisible = new T3.MeshBasicNodeMaterial({ visible: false });
-    const changes = [];
+    const changes = [], levels = [];
     const center = new T3.Vector3();
     const lastCenter = new T3.Vector3(Infinity, Infinity, Infinity);
     const direction = new T3.Vector3(0, 1, 0);
@@ -113,6 +114,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             material.alphaTest = source.alphaTest;
             material.alphaTestNode = source.alphaTestNode;
             material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
+            material.outputNode = vec4(T3.output.rgb, 0);          // (marks a leaf)
         }
         materials.set(source, material);
         sourceVersions.set(source, source.version);
@@ -140,7 +142,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     return {
         uniforms: u, target, camera, stats, project, visibilityAt, impactAt, normalAt,
         invalidate() { lastUpdate = -Infinity; },
-        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false } = {}) {
+        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, refreshHz = stats.refreshHz } = {}) {
             if (disposed || !viewCamera || (!active && !force)) return false;
             direction.set(-(wind?.x ?? 0), Math.max(1, fallSpeed), -(wind?.z ?? 0)).normalize();
             viewCamera.getWorldPosition(center);
@@ -155,7 +157,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             const recenter = !u.enabled.value || center.distanceToSquared(lastCenter) > (radius * .2) ** 2;
             if (!recenter) center.copy(lastCenter);
             if (!force && u.enabled.value && time >= lastUpdate
-                && time - lastUpdate < 1 / stats.refreshHz
+                && time - lastUpdate < 1 / refreshHz
                 && !recenter
                 && direction.dot(lastDirection) > 0.999) return false;
             camera.coordinateSystem = renderer.coordinateSystem;
@@ -175,6 +177,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             try {
                 stats.occluderMeshes = 0;
                 scene.traverseVisible((object) => {
+                    if (object.isLOD && object.autoUpdate) { object.autoUpdate = false; levels.push(object); }     // (it keeps the level the visitor sees)
                     if (!object.isMesh && !object.isLine && !object.isPoints && !object.isSprite) return;
                     const original = object.material;
                     if (!object.isMesh || excluded(object)) {
@@ -219,7 +222,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                     object.material = material;
                     object.visible = visible;
                 }
-                changes.length = 0;
+                for (const lod of levels) lod.autoUpdate = true;
+                changes.length = levels.length = 0;
                 renderer.shadowMap.enabled = shadowEnabled;
                 T3.RendererUtils.restoreSceneState(scene, sceneState);
                 T3.RendererUtils.restoreRendererState(renderer, rendererState);

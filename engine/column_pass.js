@@ -39,7 +39,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
         return out;
     });
     const material = new T.MeshBasicNodeMaterial({
-        transparent: true, depthWrite: false, depthTest: true, fog: false, side: T.DoubleSide, premultipliedAlpha: false,
+        transparent: true, depthWrite: false, depthTest: true, fog: false, side: T.DoubleSide, forceSinglePass: true, premultipliedAlpha: false,
         blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor,
         blendEquationAlpha: T.AddEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor,
     });

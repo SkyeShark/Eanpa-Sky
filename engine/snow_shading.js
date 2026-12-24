@@ -12,8 +12,11 @@
 //
 // footprint: size of a pixel on the ground in metres. Whatever is smaller is left out: nothing flickers.
 // Nothing here needs a texture.
+/** Shader functions have a name, and a name may stand in a shader once: whoever makes snow on this page gets the same ones. */
+export const oncePerPage = (make, made = new WeakMap()) => (T) => made.get(T.Vector3) ?? made.set(T.Vector3, make(T)).get(T.Vector3);
 export function snowShading(T, { glints = true } = {}) {
     const { Fn, If, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, min, normalize, dot, length, uniform } = T;
+    const { scatter, noise, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar } = functions(T);
     const uniforms = {
         fresh: uniform(new T.Vector3(0.90, 0.92, 0.95)),        // light thrown back by new snow
         crushed: uniform(new T.Vector3(0.69, 0.725, 0.78)),     // trampled: larger grains, more light lost, a little ground in it
@@ -26,6 +29,92 @@ export function snowShading(T, { glints = true } = {}) {
     };
 
     // ---- noise that is the same everywhere, also ten kilometres from the origin
+    /** x: 0..1, y z: its slope */
+
+    // Every size is turned against the others, or the squares of the noise show.
+    /** 1 while a pattern of this length in metres is larger than some pixels, 0 when it is lost between them */
+
+    // Heaps, lumps, dimples, clumps, grains: the last ones only close by. In photographs new snow
+    // is smooth: long soft waves, and only a breath of clumps and grain on them. Where
+    // somebody trod it is pressed smoother still, and crumbs of the walls lie on it.
+    //      metres, turned by, seed, height in metres, how far the size before pushes it aside
+    // (A function that several materials share gets its uniforms handed in: three writes its text only once,
+    // with the names they have in the first of them.)
+    const relief = (xz, footprint, trampled = float(0), wind = float(0)) => shapes(xz, footprint, trampled, wind, uniforms.ripple, uniforms.relief);
+    /** far off, where clumps are smaller than a pixel, the shade they throw on each other stays as a mean */
+    /** What of the sun reaches a place that lies `dip` between its clumps. l: the way to the sun, in the world */
+
+    /** The paint: what a level white sheet of this snow would throw back. */
+    const colour = ({ slope = 0, depth = 0.2, trampled = 0, hollow = 0, footprint = 0 } = {}) => {
+        // A thin cover lets the ground shine through, before it frays out.
+        const thick = smoothstep(0.0, 0.035, float(depth));
+        const white = mix(uniforms.fresh, uniforms.crushed, clamp(float(trampled), 0, 1));
+        return white.mul(mix(vec3(1), uniforms.deep, clamp(float(hollow), 0, 1))).mul(mix(float(0.80), float(1), thick));
+    };
+
+    /** slope: how the height grows by x and by z. base: normal of the surface it lies on, in the world */
+    const toView = (world) => T.cameraViewMatrix.mul(vec4(world, 0)).xyz.normalize();
+    const normal = (slope, base = null) => toView(normalize((base ?? vec3(0, 1, 0)).sub(vec3(slope.x, 0, slope.y))));
+
+    // ---- glints: single crystals that mirror the sun. They lie still in the world; each shows
+    // for as long as the eye is in its narrow beam. Two sizes of cells are blended by distance.
+
+    // How much of the light that comes from l goes astray in the snow and comes out toward v, and in which colour.
+
+    // ---- light
+    // Snow is not a painted surface: light goes a centimetre or two into it and comes out beside.
+    // So a lump has no hard dark side, a low sun makes the snow in front of it glow, and what
+    // comes round a corner is bluer.
+    const lit = ({ share, sunlit, dip, mean, footprint, glints: sparkle }, data, usual) => {
+            const light = data.lightColor, l = data.lightDirection, n = T.normalView, v = T.positionViewDirection;
+            const far = data.lightNode?.light?.isDirectionalLight === true;
+            const toWorld = way => T.cameraWorldMatrix.mul(vec4(way, 0)).xyz.normalize();
+            const way = toWorld(l).toVar(), inside = [];
+            if (far && sunlit) inside.push(typeof sunlit === 'function' && !sunlit.isNode ? sunlit(way) : sunlit);
+            if (far && dip) inside.push(between(dip, footprint, way));
+            if (far && mean) inside.push(shadedFar(way));
+            const reaches = float(1).toVar(), snowed = share.greaterThan(0);
+            if (inside.length) If(snowed, () => { reaches.assign(mix(float(1), inside.reduce((a, b) => a.mul(b)), share)); });
+            usual({ ...data, lightColor: light.mul(reaches) });
+            If(snowed, () => { data.reflectedLight.directDiffuse.addAssign(light.mul(reaches).mul(T.diffuseContribution ?? T.diffuseColor.rgb).mul(stray(n, l, v, uniforms.astray, uniforms.forward)).mul(1 / Math.PI).mul(share)); });
+            if (far && sparkle && glints) {
+                const world = T.positionWorld.xz, half = toWorld(l.add(v));
+                data.reflectedLight.directSpecular.addAssign(light.mul(reaches).mul(dot(n, l).mul(4).clamp())
+                    .mul(crystals(world, half, footprint)).mul(uniforms.glint).mul(share).mul(2.2));
+            }
+    };
+    /** Lights a standard node material as snow. share: how much of the pixel is snow (0..1).
+     *  sunlit: what of the sun reaches the place inside the snow, for prints and tracks: a node,
+     *  or a function that gets the way to the light in the world and returns a node. dip: relief().z; mean: the shade
+     *  between the clumps only as it is on the whole, for paint */
+    const light = (material, { share = float(1), sunlit = null, dip = null, mean = false, footprint = null, glints: sparkle = true } = {}) => {
+        const what = { share: float(share), sunlit, dip, mean, footprint: footprint ?? pixel(), glints: sparkle };
+        // (the plain material of a loaded model gets its light only once three has turned it into a node material)
+        const own = material.setupLightingModel ?? (material.isMeshPhysicalMaterial ? T.MeshPhysicalNodeMaterial : T.MeshStandardNodeMaterial).prototype.setupLightingModel;
+        let on = true;
+        // (the material keeps its own model, with its clear coat or sheen; the snow is added to every direct light)
+        material.setupLightingModel = function (builder) {
+            const model = own.call(this, builder), direct = model.direct;
+            if (!on) return model;
+            model.direct = function (data, b) { lit(what, data, (changed) => direct.call(this, changed, b)); };
+            return model;
+        };
+        // (who hooked in after this still calls it: taken away, it does nothing any more)
+        return { off() { on = false; material.needsUpdate = true; } };
+    };
+    /** size of a pixel on the surface, in metres */
+    const pixel = () => max(length(T.dFdx(T.positionWorld)), length(T.dFdy(T.positionWorld)));
+
+    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
+}
+
+const functions = oncePerPage((T) => {
+    const { Fn, If, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, normalize, dot, length } = T;
+    const turned = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
+    const seen = (metres, footprint) => smoothstep(metres * 0.12, metres * 0.45, footprint).oneMinus();
+    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0058, 0.8], [0.095, 0.28, -0.96, 4, 0.0032, 1.0],
+        [0.041, -0.5, 0.87, 8, 0.0017, 1.2], [0.0165, 0.72, 0.69, 5, 0.0010, 1.4], [0.0061, -0.35, 0.94, 6, 0.0006, 1.2]];
+    const shadedFar = l => T.exp(max(l.y.div(max(length(l.xz), 0.02)), 0).mul(-7)).mul(-0.25).add(1);
     const scatter = Fn(([cell, seed]) => {
         const x = uint(int(cell.x)), y = uint(int(cell.y));
         const n = x.mul(uint(0x27d4eb2d)).bitXor(y.mul(uint(0x165667b1))).add(uint(int(seed)).mul(uint(0x9e3779b1))).toVar();
@@ -34,7 +123,6 @@ export function snowShading(T, { glints = true } = {}) {
         n.assign(n.bitXor(n.shiftRight(uint(16))));
         return vec2(float(n.bitAnd(uint(0xffff))), float(n.shiftRight(uint(16)))).div(65535);
     }).setLayout({ name: 'snowScatter', type: 'vec2', inputs: [{ name: 'cell', type: 'vec2' }, { name: 'seed', type: 'float' }] });
-    /** x: 0..1, y z: its slope */
     const noise = Fn(([p, seed]) => {
         const i = floor(p).toVar(), f = fract(p).toVar();
         const u = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar();
@@ -45,20 +133,6 @@ export function snowShading(T, { glints = true } = {}) {
         return vec3(a.add(kb.mul(u.x)).add(kc.mul(u.y)).add(ke.mul(u.x).mul(u.y)),
             d.x.mul(kb.add(ke.mul(u.y))), d.y.mul(kc.add(ke.mul(u.x))));
     }).setLayout({ name: 'snowNoise', type: 'vec3', inputs: [{ name: 'p', type: 'vec2' }, { name: 'seed', type: 'float' }] });
-
-    // Every size is turned against the others, or the squares of the noise show.
-    const turned = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
-    /** 1 while a pattern of this length in metres is larger than some pixels, 0 when it is lost between them */
-    const seen = (metres, footprint) => smoothstep(metres * 0.12, metres * 0.45, footprint).oneMinus();
-
-    // Heaps, lumps, dimples, clumps, grains: the last ones only close by. In photographs new snow
-    // is smooth: long soft waves, and only a breath of clumps and grain on them. Where
-    // somebody trod it is pressed smoother still, and crumbs of the walls lie on it.
-    //      metres, turned by, seed, height in metres, how far the size before pushes it aside
-    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0058, 0.8], [0.095, 0.28, -0.96, 4, 0.0032, 1.0],
-        [0.041, -0.5, 0.87, 8, 0.0017, 1.2], [0.0165, 0.72, 0.69, 5, 0.0010, 1.4], [0.0061, -0.35, 0.94, 6, 0.0006, 1.2]];
-    // (A function that several materials share gets its uniforms handed in: three writes its text only once,
-    // with the names they have in the first of them.)
     const shapes = Fn(([xz, footprint, trampled, wind, ripple, high0]) => {
         const slope = vec2(0).toVar(), high = float(0).toVar(), low = float(0).toVar(), last = float(0).toVar();
         const pressed = trampled.clamp().toVar(), soft = pressed.mul(-0.72).add(1).toVar();
@@ -93,31 +167,12 @@ export function snowShading(T, { glints = true } = {}) {
         });
         return vec4(slope, max(low, 0), high).mul(high0);
     }).setLayout({ name: 'snowRelief', type: 'vec4', inputs: [{ name: 'xz', type: 'vec2' }, { name: 'footprint', type: 'float' }, { name: 'trampled', type: 'float' }, { name: 'wind', type: 'float' }, { name: 'ripple', type: 'vec2' }, { name: 'high0', type: 'float' }] });
-    const relief = (xz, footprint, trampled = float(0), wind = float(0)) => shapes(xz, footprint, trampled, wind, uniforms.ripple, uniforms.relief);
-    /** far off, where clumps are smaller than a pixel, the shade they throw on each other stays as a mean */
-    const shadedFar = l => T.exp(max(l.y.div(max(length(l.xz), 0.02)), 0).mul(-7)).mul(-0.25).add(1);
-    /** What of the sun reaches a place that lies `dip` between its clumps. l: the way to the sun, in the world */
     const between = Fn(([dip, footprint, l]) => {
         const rise = l.y.div(max(length(l.xz), 0.02)).toVar();
         // (snow lets light through: a dimple is soft and never black)
         const near = smoothstep(rise.sub(0.05), rise.add(0.55), dip).mul(-0.55).add(1);
         return mix(near, shadedFar(l), smoothstep(0.012, 0.045, footprint));
     }).setLayout({ name: 'snowBetween', type: 'float', inputs: [{ name: 'dip', type: 'float' }, { name: 'footprint', type: 'float' }, { name: 'l', type: 'vec3' }] });
-
-    /** The paint: what a level white sheet of this snow would throw back. */
-    const colour = ({ slope = 0, depth = 0.2, trampled = 0, hollow = 0, footprint = 0 } = {}) => {
-        // A thin cover lets the ground shine through, before it frays out.
-        const thick = smoothstep(0.0, 0.035, float(depth));
-        const white = mix(uniforms.fresh, uniforms.crushed, clamp(float(trampled), 0, 1));
-        return white.mul(mix(vec3(1), uniforms.deep, clamp(float(hollow), 0, 1))).mul(mix(float(0.80), float(1), thick));
-    };
-
-    /** slope: how the height grows by x and by z. base: normal of the surface it lies on, in the world */
-    const toView = (world) => T.cameraViewMatrix.mul(vec4(world, 0)).xyz.normalize();
-    const normal = (slope, base = null) => toView(normalize((base ?? vec3(0, 1, 0)).sub(vec3(slope.x, 0, slope.y))));
-
-    // ---- glints: single crystals that mirror the sun. They lie still in the world; each shows
-    // for as long as the eye is in its narrow beam. Two sizes of cells are blended by distance.
     const crystals = Fn(([xz, half, footprint]) => {
         const sum = float(0).toVar();
         const level = max(footprint.div(0.0022).log2(), 0).toVar(), first = floor(level).toVar();
@@ -135,8 +190,6 @@ export function snowShading(T, { glints = true } = {}) {
         // Farther than some fifteen metres they melt into the general shine.
         return sum.mul(smoothstep(0.006, 0.018, footprint).oneMinus());
     }).setLayout({ name: 'snowCrystals', type: 'float', inputs: [{ name: 'xz', type: 'vec2' }, { name: 'half_', type: 'vec3' }, { name: 'footprint', type: 'float' }] });
-
-    // How much of the light that comes from l goes astray in the snow and comes out toward v, and in which colour.
     const stray = Fn(([n, l, v, a, forward]) => {
         const facing = dot(n, l).toVar(), round = facing.add(a).div(a.add(1)).clamp().toVar();
         const more = max(round.mul(round).mul(1.04).sub(facing.clamp()), 0).toVar();
@@ -145,45 +198,5 @@ export function snowShading(T, { glints = true } = {}) {
         const ahead = toward.mul(toward).mul(graze.mul(graze).mul(graze)).mul(facing.clamp().oneMinus().pow(2)).mul(forward);
         return mix(vec3(1), vec3(0.80, 0.92, 1.06), more.mul(3).clamp()).mul(more).add(ahead.mul(facing.add(0.12).clamp()));
     }).setLayout({ name: 'snowStray', type: 'vec3', inputs: [{ name: 'n', type: 'vec3' }, { name: 'l', type: 'vec3' }, { name: 'v', type: 'vec3' }, { name: 'a', type: 'float' }, { name: 'ahead_', type: 'float' }] });
-
-    // ---- light
-    // Snow is not a painted surface: light goes a centimetre or two into it and comes out beside.
-    // So a lump has no hard dark side, a low sun makes the snow in front of it glow, and what
-    // comes round a corner is bluer.
-    const lit = ({ share, sunlit, dip, mean, footprint, glints: sparkle }, data, usual) => {
-            const light = data.lightColor, l = data.lightDirection, n = T.normalView, v = T.positionViewDirection;
-            const far = data.lightNode?.light?.isDirectionalLight === true;
-            const toWorld = way => T.cameraWorldMatrix.mul(vec4(way, 0)).xyz.normalize();
-            const way = toWorld(l).toVar(), inside = [];
-            if (far && sunlit) inside.push(typeof sunlit === 'function' && !sunlit.isNode ? sunlit(way) : sunlit);
-            if (far && dip) inside.push(between(dip, footprint, way));
-            if (far && mean) inside.push(shadedFar(way));
-            const reaches = float(1).toVar(), snowed = share.greaterThan(0);
-            if (inside.length) If(snowed, () => { reaches.assign(mix(float(1), inside.reduce((a, b) => a.mul(b)), share)); });
-            usual({ ...data, lightColor: light.mul(reaches) });
-            If(snowed, () => { data.reflectedLight.directDiffuse.addAssign(light.mul(reaches).mul(T.diffuseContribution ?? T.diffuseColor.rgb).mul(stray(n, l, v, uniforms.astray, uniforms.forward)).mul(1 / Math.PI).mul(share)); });
-            if (far && sparkle && glints) {
-                const world = T.positionWorld.xz, half = toWorld(l.add(v));
-                data.reflectedLight.directSpecular.addAssign(light.mul(reaches).mul(dot(n, l).mul(4).clamp())
-                    .mul(crystals(world, half, footprint)).mul(uniforms.glint).mul(share).mul(2.2));
-            }
-    };
-    /** Lights a standard node material as snow. share: how much of the pixel is snow (0..1).
-     *  sunlit: what of the sun reaches the place inside the snow, for prints and tracks: a node,
-     *  or a function that gets the way to the light in the world and returns a node. dip: relief().z; mean: the shade
-     *  between the clumps only as it is on the whole, for paint */
-    const light = (material, { share = float(1), sunlit = null, dip = null, mean = false, footprint = null, glints: sparkle = true } = {}) => {
-        const what = { share: float(share), sunlit, dip, mean, footprint: footprint ?? pixel(), glints: sparkle }, own = material.setupLightingModel;
-        // (the material keeps its own model, with its clear coat or sheen; the snow is added to every direct light)
-        material.setupLightingModel = function (builder) {
-            const model = own.call(this, builder), direct = model.direct;
-            model.direct = function (data, b) { lit(what, data, (changed) => direct.call(this, changed, b)); };
-            return model;
-        };
-        return material;
-    };
-    /** size of a pixel on the surface, in metres */
-    const pixel = () => max(length(T.dFdx(T.positionWorld)), length(T.dFdy(T.positionWorld)));
-
-    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
-}
+    return { scatter, noise, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar };
+});

@@ -60,6 +60,21 @@ import { makeSnowPaint } from './snow_paint.js';
     } = T3;
     const atan2w = T3.atan2 || T3.atan;
     const V = (x, y, z) => new T3.Vector3(x, y, z);
+    // (Shader functions of their own: every material calls them two dozen times, and written
+    // out each time they made up a third of its text. They may read nothing but their inputs.)
+    const at2 = (name, body) => Fn(body).setLayout({ name, type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
+    const hash2 = at2('weatherHash', ([p]) => {
+        const a = fract(vec3(p.x, p.y, p.x).mul(0.1031)).toVar();
+        const b = a.add(dot(a, vec3(a.y, a.z, a.x).add(33.33))).toVar();
+        return fract(b.x.add(b.y).mul(b.z));
+    });
+    const vnoise2 = at2('weatherNoise', ([p]) => {
+        const i = floor(p).toVar(), f = fract(p).toVar();
+        const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar(); // quintic: C2, no lattice creases
+        const a = hash2(i), b = hash2(i.add(vec2(1, 0)));
+        const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
+        return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
+    });
 
     // Lightning color is selected from the event seed rather than runtime RNG.
     // A captured event therefore reproduces the same bolt, scene light,
@@ -426,7 +441,7 @@ import { makeSnowPaint } from './snow_paint.js';
         const airAround = sky?.mist ?? sharedGroundMist(T3);
         const airThickness = airAround.uniforms.thickness;
         const snowlight = sky ? airAround.uniforms.color.mul(u.rainColor).mul(1.12) : u.rainColor.mul(u.rainLight);
-        const rainMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide }));
+        const rainMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide, forceSinglePass: true }));
         {
             // In a picture of rain nearly every pixel of a dark wood holds a short dim
             // stroke, and none of them stands out: many drops, each one faint. A single
@@ -547,7 +562,7 @@ import { makeSnowPaint } from './snow_paint.js';
         splashGeo.setAttribute('uv',new T3.Float32BufferAttribute(splashUV,2));
         splashGeo.setAttribute('impactPart',new T3.Float32BufferAttribute(splashParts,1));
         splashGeo.setIndex(splashIndices);
-        const splashMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false,side:T3.DoubleSide }));
+        const splashMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide, forceSinglePass: true }));
         {
             const s3 = hashI(instanceIndex, 13);
             // New locations and independent ejecta for every event. Reusing
@@ -671,7 +686,7 @@ import { makeSnowPaint } from './snow_paint.js';
         ));
         const boltMat = noGBuffer(new T3.MeshBasicNodeMaterial({
             transparent: true, depthWrite: false, fog: false,
-            blending: T3.AdditiveBlending, side: T3.DoubleSide,
+            blending: T3.AdditiveBlending, side: T3.DoubleSide, forceSinglePass: true,
         }));
         {
             // The channel is far brighter than any picture can hold, so it is white with a
@@ -1281,24 +1296,9 @@ import { makeSnowPaint } from './snow_paint.js';
         // Hoskins-style hash: fract-product hashes correlate along the
         // lattice at large world coordinates — puddle shapes turned into
         // grid-aligned blocks that read as low-res (same fix as the waves)
-        // (Shader functions of their own: every material calls them two dozen times, and written
-        // out each time they made up a third of its text. They may read nothing but their inputs.)
-        const at2 = (name, body) => Fn(body).setLayout({ name, type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
-        const hash2 = at2('weatherHash', ([p]) => {
-            const a = fract(vec3(p.x, p.y, p.x).mul(0.1031)).toVar();
-            const b = a.add(dot(a, vec3(a.y, a.z, a.x).add(33.33))).toVar();
-            return fract(b.x.add(b.y).mul(b.z));
-        });
-        const vnoise2 = at2('weatherNoise', ([p]) => {
-            const i = floor(p).toVar(), f = fract(p).toVar();
-            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar(); // quintic: C2, no lattice creases
-            const a = hash2(i), b = hash2(i.add(vec2(1, 0)));
-            const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
-            return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
-        });
         const wrapped = new Set();
         const wrappedRoots = new Map();
-        const receiverMeshes = new Set();
+        const receiverMeshes = new WeakSet();       // (weak: land that a host streams in must be let go when it leaves)
         const receiverNames = [];
         const wetnessStats = {
             projection: 'per-fragment-world-position-and-world-normal',
@@ -1313,7 +1313,7 @@ import { makeSnowPaint } from './snow_paint.js';
             if (!receiver?.isMesh || receiverMeshes.has(receiver)) return;
             receiverMeshes.add(receiver);
             if (receiverNames.length < 96) receiverNames.push(receiver.name || receiver.uuid || '(unnamed mesh)');
-            wetnessStats.receiverMeshes = receiverMeshes.size;
+            wetnessStats.receiverMeshes++;
         };
         const wrapMaterial = (mat, receiver = null) => {
             if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial
@@ -1343,7 +1343,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // gets a shader without any.
             const snows = !(mat.userData?.noSnow || mat.userData?.noWet);
             const spared = (object) => { for (let o = object; o; o = o.parent) if (o.userData.noSnow) return true; return object.userData.noWet === true; };
-            const snowGate = uniform(1).onObjectUpdate(({ object }) => spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
+            const snowGate = uniform(1).onObjectUpdate(({ object }) => mat.userData?.noSnow || mat.userData?.noWet || spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
@@ -1426,7 +1426,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 T3.If(u.snowCover.greaterThan(0.002), () => {
                     // (Snow is judged more kindly than rain: what lies less than half a metre below its surroundings is
                     // open. On uneven land the finer rule for rain left streaks of bare ground in deep snow.)
-                    wet.y.assign(surfaceField.visibilityAt(positionWorld, float(0.5)));
+                    wet.y.assign(surfaceField.visibilityAt(positionWorld, float(0.5), float(1)));
                     wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;
@@ -1465,7 +1465,9 @@ import { makeSnowPaint } from './snow_paint.js';
             const snowLies = snows ? snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: snowGate, beyond: thawed.y }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
             const snowed = (below, white) => snowLies ? mix(below, white, snowLies.w) : below;
-            mat.colorNode = vec4(snowed(finalWetRgb, snowPaint.colour), baseColor4.a);
+            // (A shadow asks for the alpha alone. Without this its shader would hold all of the rest as well.)
+            const seenColour = vec4(snowed(finalWetRgb, snowPaint.colour), baseColor4.a);
+            mat.colorNode = Fn((builder) => builder.material?.isShadowPassMaterial ? vec4(0, 0, 0, baseColor4.a) : seenColour)();
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = snowed(mix(mix(baseRough, wetRough, upMask),
@@ -1501,7 +1503,7 @@ import { makeSnowPaint } from './snow_paint.js';
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
             mat.normalNode = normalize(snowed(mix(baseNormal, waterViewNormal, puddle), snowLies && snowPaint.normal(snowLies)));
-            if (snowLies) snowPaint.light(mat, snowLies);
+            const snowShine = snowLies ? snowPaint.light(mat, snowLies) : null;
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.
@@ -1514,7 +1516,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 blendedSpecular.assign(mix(blendedSpecular, vec3(0.02037), puddle));
             };
             const after = Object.fromEntries(Object.keys(before).map(key => [key, mat[key]]));
-            wrappedRoots.set(mat, { before, after, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
+            wrappedRoots.set(mat, { before, after, snowShine, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
             mat.needsUpdate = true;
             wetnessStats.wrappedMaterials = wrapped.size;
             return true;
@@ -1550,6 +1552,8 @@ import { makeSnowPaint } from './snow_paint.js';
                 const mats = Array.isArray(o.material) ? o.material : [o.material];
                 for (const m of mats) queue.push([m, o]);
             });
+            // (first the sky, then the weather: they hook into the same light, always in this order)
+            if (sky && sky.wrapCloudShadows) sky.wrapCloudShadows(scene);
             wetWrappedCount = 0;
             if (budget === Infinity || !(budget > 0)) {
                 for (const [m, o] of queue) if (wrapMaterial(m, o)) wetWrappedCount++;
@@ -1559,7 +1563,6 @@ import { makeSnowPaint } from './snow_paint.js';
                 wetPending = queue;
                 console.log(`[weather] wetness wrapping ${queue.length} materials at ${budget}/frame`);
             }
-            if (sky && sky.wrapCloudShadows) sky.wrapCloudShadows(scene);
             return wetWrappedCount;
         };
 
@@ -2008,8 +2011,11 @@ import { makeSnowPaint } from './snow_paint.js';
                     active: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06 || u.snowCover.value > 0.002,
                     wind: u.windVec.value,
                     // Flakes and sand drift almost level. Shelter is judged from at
-                    // most 40 degrees off the vertical, or flat ground would hide itself.
-                    fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * 1.2),
+                    // most 40 degrees off the vertical, or flat ground would hide itself, and for
+                    // snow from 15: it comes to lie behind a wall too, there most of all.
+                    fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * (1.2 + 2.6 * u.snowK.value)),
+                    // (Snow that only lies: the land under it hardly changes.)
+                    refreshHz: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06 ? undefined : 0.5,
                     ...captureOptions,
                 });
                 await accumulation.prepare(renderer,camera,u.time.value,{
@@ -2019,6 +2025,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 if(u.rainK.value>.001||captureOptions.force){
                     await listener.prepare(renderer,camera,u.time.value,!!captureOptions.force);
                 }
+                if (captureOptions.force) await snowDepth.warm(renderer, camera);
                 await snowDepth.prepare(renderer, camera);
                 return updated;
             },
@@ -2031,7 +2038,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // and restores.
             pipelineWarmupObjects() {
                 return [
-                    rainInst, splashInst, boltMesh, ...(tornado ? [tornado.mesh, dustFront.mesh] : []), ...(devil ? [devil.mesh] : []),
+                    rainInst, drift, splashInst, boltMesh, ...(tornado ? [tornado.mesh, dustFront.mesh] : []), ...(devil ? [devil.mesh] : []),
                     ...impactObjects,
                     ...scorchSlots.map((slot) => slot.mesh), ...snowDepth.meshes(),
                 ];
@@ -2094,6 +2101,10 @@ import { makeSnowPaint } from './snow_paint.js';
                     rainInst.visible = u.rainK.value > 0.001;
                     splashInst.visible = rainInst.visible && N_SPLASH > 0;
                 }
+                // The ribbons of a gale and the splashes are drawn only where there is something of them to see.
+                const dry = Math.max(u.snowK.value, u.sandK.value);
+                drift.visible = u.windVec.value.length() > 9 - 4 * dry;
+                if (dry > 0.999) splashInst.visible = false;
                 if (coming?.over && front > 0 && !sys._trans) sys.transitionTo('storm', state.k, 26);
                 // A weather front changes the supply of water. Thin wetness
                 // arrives first; puddles fill later and outlast the rain.
@@ -2549,15 +2560,19 @@ import { makeSnowPaint } from './snow_paint.js';
                 sys._trans = null;
                 // Terrain and the reflection probe survive skybox rebuilds;
                 // restore their original roots so wrappers cannot stack.
-                for (const [mat, { before, after }] of wrappedRoots) {
-                    for (const key of Object.keys(before)) {
-                        if (mat[key] !== after[key]) continue;
-                        if (before[key] === undefined) delete mat[key];
-                        else mat[key] = before[key];
+                const unwrap = () => {
+                    for (const [mat, { before, after }] of wrappedRoots) {
+                        for (const key of Object.keys(before)) {
+                            if (mat[key] !== after[key]) continue;
+                            if (before[key] === undefined) delete mat[key];
+                            else mat[key] = before[key];
+                        }
+                        mat.needsUpdate = true;
                     }
-                    mat.needsUpdate = true;
-                }
-                snowDepth.dispose();
+                };
+                // Leaves with snow on them may have been dusted before they were wrapped or after it.
+                unwrap(); snowDepth.dispose(); unwrap();
+                for (const { snowShine } of wrappedRoots.values()) snowShine?.off();
                 surfaceField.dispose();
                 listener.dispose();
                 accumulation.dispose();
@@ -2566,7 +2581,6 @@ import { makeSnowPaint } from './snow_paint.js';
                 // stops holding references to the scene's materials
                 wetPending = null;
                 wrappedRoots.clear();
-                receiverMeshes.clear();
                 receiverNames.length = 0;
                 bolt.intensity = 0;
                 boltK.value = 0;

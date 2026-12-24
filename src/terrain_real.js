@@ -3091,13 +3091,14 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             if (useProjection) {
                 rockVisibilitySphere.center.copy(state.visibilityCenter);
                 rockVisibilitySphere.radius = state.radius;
-                if (!rockFrustum.intersectsSphere(rockVisibilitySphere)) {
+                const close = state.distance < 48;          // the snow looks at these from above
+                if (!close && !rockFrustum.intersectsSphere(rockVisibilitySphere)) {
                     frustumCulled++;
                     continue;
                 }
                 rockViewCenter.copy(state.visibilityCenter)
                     .applyMatrix4(camera.matrixWorldInverse);
-                const viewDepth = -rockViewCenter.z;
+                const viewDepth = close ? state.distance : -rockViewCenter.z;
                 if (viewDepth <= 1e-4) {
                     frustumCulled++;
                     continue;
