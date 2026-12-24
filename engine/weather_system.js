@@ -288,7 +288,7 @@ import { makeDustFront } from './dust_front.js';
         // clear holes open between the volume clouds).
         // A supercell: one dark, turning base with the funnel under it, and
         // broken cloud beyond, so bright sky stands behind the tornado.
-        tornado:   { clouds: 'cumulus', over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00, wispOn: 0.40, wispScale: 0.00096, wispThreshold: 0.40, wispStrength: 0.80, wispOpacity: 1.00, wispFilament: 0.30, wispStretch: [0.45, 0.22, 2.00], wispTint: [0.62, 0.67, 0.74] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.30, dark: 0.95, greyTint: [0.92, 0.99, 1.08], visibility: 15000, mistTop: 160, mistShade: 2500, mistShadeLight: 0.35, hazeDist: 30000, rain: 0.18, wet: 0.45, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.0, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
+        tornado:   { clouds: 'cumulus', over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00, wispOn: 0.90, wispScale: 0.00096, wispThreshold: 0.18, wispStrength: 0.90, wispOpacity: 1.00, wispFilament: 0.10, wispStretch: [0.70, 0.24, 1.40], wispTint: [1.35, 1.35, 1.35] }, sunDim: 0.30, cloudRadiance: 0.70, grey: 0.48, dark: 1.00, greyTint: [0.98, 1.00, 1.03], visibility: 26000, mistTop: 160, mistShade: 5000, mistShadeLight: 0.35, hazeDist: 34000, rain: 0.05, wet: 0.40, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.25, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
         // A storm on the horizon, coming closer: fair weather in front of its line. It
         // brings the storm's own weather with it and becomes `storm` (storm_front.js).
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700, wispOn: 0.30, wispThreshold: 0.50, wispStrength: 0.55, wispOpacity: 1.05, wispFilament: 0.30, wispStretch: [0.60, 0.30, 1.80], wispTint: [0.98, 0.98, 1.00] }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
@@ -1681,7 +1681,7 @@ import { makeDustFront } from './dust_front.js';
         const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
-        const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt }) : null;
+        const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt, dustColor: opts.groundColor ?? opts.dustColor }) : null;
         // Only where the host asks for them: they belong to dry open land.
         const devil = sky && opts.dustDevils ? makeDustPass(T3, { sky, mist, funnel: makeFunnel(T3, {
             f: makeFunnelUniforms(T3), billows: T3.texture3D(sky.cloudVolume.shapes.billows), detail: T3.texture3D(sky.cloudVolume.shapes.detail),

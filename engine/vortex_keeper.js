@@ -9,31 +9,55 @@
 // Time here is the sum of the steps it is given. The host's clock may start late,
 // jump or run backwards; that changes nobody's age.
 
+// Every tornado is one of these, a little changed. Radius at the ground and below the cloud (in
+// `radius`), the curve of its sides and of its axis, its bends, how far it is dragged along, how
+// torn it is and how much it throws up.
+const KINDS = {
+    rope:  { ground: 0.42, top: 1.5, curve: 2.1, hook: 1.0, sway: 3.8, bend: 2.8, drag: 0.42, ragged: 0.75, dust: 0.75 },
+    trunk: { ground: 0.95, top: 3.3, curve: 1.5, hook: 2.1, sway: 1.5, bend: 0.6, drag: 0.40, ragged: 0.90, dust: 1.00 },
+    pipe:  { ground: 2.20, top: 6.2, curve: 2.2, hook: 1.7, sway: 0.7, bend: 0.3, drag: 0.18, ragged: 1.00, dust: 1.20 },
+    cone:  { ground: 0.60, top: 8.4, curve: 1.35, hook: 1.3, sway: 0.7, bend: 0.2, drag: 0.16, ragged: 1.05, dust: 1.05 },
+    wedge: { ground: 5.50, top: 11.5, curve: 1.0, hook: 1.2, sway: 0.4, bend: 0.1, drag: 0.08, ragged: 1.25, dust: 2.00 },
+};
+const STORM = 4100, ASIDE = 2000;               // radius of its storm's base, and how far the tornado stands from its middle (m, on Earth)
+
 const ease = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const pick = (n, salt) => { const x = Math.sin(n * 91.7 + salt * 47.3) * 43758.5453; return x - Math.floor(x); };
 
-export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0 }) {
-    const f = pass.uniforms, view = new T.Vector3();
+export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor = [0.27, 0.235, 0.21] }) {
+    const f = pass.uniforms, view = new T.Vector3(), unit = sky.cloudUnit ?? 1;
     const FORMING = 34, ROPING = 24;
-    let live = null, count = 0, quietUntil = 0, time = 0;
+    let live = null, count = 0, quietUntil = 0, time = 0, storm = null;
+    const eye = { x: 0, z: 0 };
     const rest = () => { pass.mesh.visible = false; f.strength.value = f.dust.value = f.wall.value = 0; };
     const api = {
         get active() { return live !== null; },
         /** where it stands, or null */
         get position() { return live ? { x: live.x, z: live.z, radius: f.rGround.value, strength: f.strength.value } : null; },
-        /** x, z: metres. radius: at the ground. heading: radians, speed: m/s. life: seconds before it ropes out. age: start part-way. */
-        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = [0.27, 0.235, 0.21] } = {}) {
-            count++;
-            live = { x, z, radius, heading, speed, life, born: time - age, ending: null, seed: count, placed: true };
+        /**
+         * x, z: metres. radius: the size of a trunk at the ground; the other kinds go by it. heading: radians, speed: m/s.
+         * life: seconds before it ropes out. age: start part-way. kind: rope, trunk, pipe, cone or wedge (chance decides).
+         * open: radians, where the storm's open side is (behind it).
+         */
+        spawn({ x, z, radius = 20, heading = 0, speed = 9, life = 240, age = 0, dust = dustColor, kind = null, open = heading + Math.PI } = {}) {
+            const n = ++count, chance = pick(n, 8);
+            const like = KINDS[kind] ?? (chance < 0.18 ? KINDS.rope : chance < 0.44 ? KINDS.trunk : chance < 0.60 ? KINDS.pipe : chance < 0.84 ? KINDS.cone : KINDS.wedge);
+            const own = Object.fromEntries(Object.entries(like).map(([name, value], i) => [name, value * (0.86 + 0.28 * pick(n, 20 + i))]));
+            live = { x, z, radius, heading, speed, life, open, like: own, born: time - age, ending: null, seed: count, placed: true, tip: like !== KINDS.wedge && pick(n, 31) < 0.25 ? 0.04 + 0.18 * pick(n, 32) : -0.5 };
+            // the storm of the one before moves over
+            const sx = x - Math.cos(open) * ASIDE * unit, sz = z - Math.sin(open) * ASIDE * unit, late = Math.exp(-age / 40);
+            const beyond = (x - eye.x) * -Math.sin(open) + (z - eye.z) * Math.cos(open) < 0 ? -1 : 1;      // the side away from the viewer
+            storm = { beyond, dx: storm ? (f.storm.value.x - sx) * late : 0, dz: storm ? (f.storm.value.y - sz) * late : 0 };
             f.dustColor.value.set(...dust);
             return live;
         },
         dismiss() { if (live && live.ending === null) live.ending = time; },
         /** takes it away at once, for a cut */
-        clear() { live = null; quietUntil = 0; rest(); },
+        clear() { live = storm = null; quietUntil = 0; f.storm.value.w = 0; rest(); },
         /** wanted: 0..1, how much the weather asks for one. `cut`: it was set at once and not blended. */
         update(dt, camera, wanted, cut = false) {
             const now = time += dt;
+            if (camera) { eye.x = camera.position.x; eye.z = camera.position.z; }
             // the weather's own one goes with it, one that was placed by hand stays
             if (wanted < 0.2) {
                 quietUntil = 0;
@@ -47,10 +71,11 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0 }) {
                 const side = pick(n, 3) < 0.5 ? -1 : 1;
                 api.spawn({
                     x: camera.position.x + Math.cos(at) * away, z: camera.position.z + Math.sin(at) * away,
-                    radius: 15 + pick(n, 4) * 15, heading: at + side * (Math.PI / 2 - 0.12), speed: 6 + pick(n, 5) * 5,
+                    radius: (15 + pick(n, 4) * 15) * (0.4 + 0.6 * unit), heading: at + side * (Math.PI / 2 - 0.12), speed: 6 + pick(n, 5) * 5,
                     life: 190 + pick(n, 6) * 140,
                 }).placed = false;
             }
+            f.storm.value.w = storm ? ease(0.30, 0.95, wanted) : 0;
             if (!live) return rest();
             const age = now - live.born;
             if (live.ending === null && age > live.life) live.ending = now;
@@ -66,23 +91,42 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0 }) {
             // of it, and dust rises before it has touched the ground.
             // It hangs from the clouds: where those thin out, it does too.
             const cloud = Math.min(1, sky.uniforms.finalMul.value / 0.06);
+            const like = live.like, thin = ease(0.05, 0.8, rope), as = (name) => like[name] + (KINDS.rope[name] - like[name]) * thin;
             f.wall.value = ease(0, 0.5, form) * (1 - ease(0.45, 1, rope)) * cloud;
+            f.storm.value.w = Math.max(f.storm.value.w, f.wall.value);
             f.strength.value = ease(0.18, 0.40, form) * (1 - ease(0.6, 1, rope)) * cloud;
-            f.tip.value = Math.max(1 - ease(0.20, 0.92, form) * 1.12, ease(0.25, 1, rope) * 0.7);
+            f.tip.value = Math.max(1 - ease(0.20, 0.92, form) * (1 - live.tip), ease(0.25, 1, rope) * 1.2 - 0.5);
             f.dust.value = ease(0.62, 1, form) * (1 - ease(0.1, 0.7, rope)) * cloud;
-            f.height.value = Math.max(120, base * 0.68);
-            // the lowered base swallows the top ninth of the funnel
-            f.drop.value = Math.max(0, base - f.height.value * 0.89);
+            f.height.value = Math.max(120, base * 0.80);
+            // the lowered base swallows the top tenth of the funnel
+            f.drop.value = Math.max(0, base - f.height.value * 0.90);
             f.handover.value = f.height.value * 0.2;
             const grown = 0.55 + 0.45 * form, pulse = 1 + Math.sin(now * 0.31 + live.seed) * 0.06;
-            f.rGround.value = live.radius * grown * (1 - rope * 0.72) * pulse;
-            f.rTop.value = live.radius * (4.0 + 0.9 * form) * (1 - rope * 0.6);
+            f.rGround.value = live.radius * as('ground') * grown * (1 - rope * 0.35) * pulse;
+            f.rTop.value = live.radius * as('top') * (0.82 + 0.18 * form) * (1 - rope * 0.35);
+            f.curve.value = as('curve');
+            f.hook.value = as('hook');
+            f.ragged.value = as('ragged');
             // the foot runs ahead of or behind the cloud; a dying rope is dragged far out
-            const drag = f.height.value * (0.30 + rope * 0.5), bend = Math.sin(now * 0.05 + live.seed * 3.7);
+            const drag = f.height.value * (as('drag') + rope * 0.4), bend = Math.sin(now * 0.05 + live.seed * 3.7);
             f.lean.value.set(-Math.cos(way) * drag + Math.sin(now * 0.037) * 40, -Math.sin(way) * drag + bend * 50);
-            f.sway.value.set(Math.sin(now * 0.09 + live.seed) * live.radius * (1.4 + rope * 5), bend * live.radius * (1.4 + rope * 5));
-            f.dustRadius.value = live.radius * 8.0 * grown;
-            f.dustHeight.value = live.radius * 9.5 * grown;
+            const swing = live.radius * as('sway') * (1 + rope * 1.2), wind = live.radius * as('bend') * (1 + rope * 0.8);
+            f.sway.value.set(Math.sin(now * 0.09 + live.seed) * swing, bend * swing);
+            f.bend.value.set(Math.cos(now * 0.07 + live.seed * 1.9) * wind, Math.sin(now * 0.061 + live.seed * 0.7) * wind);
+            f.dustRadius.value = (live.radius * 7.0 * like.dust + f.rGround.value * 0.6) * grown;
+            f.dustHeight.value = live.radius * (4 + 4.5 * like.dust) * grown;
+            // its storm stands to one side of it, so on the other the open sky is near
+            const settle = Math.exp(-dt / 40), ox = Math.cos(live.open), oz = Math.sin(live.open);
+            storm.dx *= settle; storm.dz *= settle;
+            f.side.value.set(ox, oz);
+            f.storm.value.set(live.x - ox * ASIDE * unit + storm.dx, live.z - oz * ASIDE * unit + storm.dz, STORM, f.storm.value.w);
+            f.core.value.set(f.storm.value.x - (ox * 500 + oz * 1500 * storm.beyond) * unit, f.storm.value.y - (oz * 500 - ox * 1500 * storm.beyond) * unit);
+            // how far down the sun reaches in below the cloud, from the rim on its side
+            const sun = sky.uniforms.cloudLightDir.value, flat = Math.max(1e-3, Math.hypot(sun.x, sun.z)), sx = sun.x / flat, sz = sun.z / flat;
+            const along = (sx * ox + sz * oz) * ASIDE, rim = -along + Math.sqrt(Math.max(0, along * along - ASIDE * ASIDE + STORM * STORM));
+            f.sunlit.value = sun.y > 0 ? base - rim * unit * sun.y / flat : -1e4;
+            const gx = sx + ox * 0.7, gz = sz + oz * 0.7, g = Math.hypot(gx, gz);
+            f.glow.value.set(g > 0.1 ? gx / g : ox, g > 0.1 ? gz / g : oz);
             // a 60 m/s wall of wind on this radius, slowed for the eye by the size
             f.spin.value = (f.spin.value - dt * 38 / Math.max(14, f.rGround.value)) % (Math.PI * 2000);
             f.time.value = now % 3600;

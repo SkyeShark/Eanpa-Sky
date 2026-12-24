@@ -49,7 +49,7 @@ test('a quiet sky rests on the panorama; the live clouds are neither drawn nor b
     w.pass.dispose();
 });
 
-test('a storm is drawn live once its shader is built, and the panorama rests meanwhile', async () => {
+test('a storm is drawn live once its shader is built, and the panorama goes on for the reflections', async () => {
     const w = world(); await w.start(); await w.go(5);
     w.sky.needsLiveClouds = true;
     const waiting = await w.go(30);
@@ -59,20 +59,20 @@ test('a storm is drawn live once its shader is built, and the panorama rests mea
     assert.equal(fading.live, 16); assert.equal(fading.clear, 16);
     assert.ok(fading.order.indexOf('eanpa_clear_way') < fading.order.indexOf('eanpa_current_spatial_clouds'), 'the way is looked up before the clouds are drawn');
     const full = await w.go(200);
-    assert.equal(full.live, 200); assert.equal(full.bands, 0, 'one picture is enough');
+    assert.equal(full.live, 200); assert.ok(full.bands > 0, 'reflections are made from the panorama: it may not grow old');
     w.pass.dispose();
 });
 
-test('the panorama comes back only when one from after the storm is fully up', {todo:'chooseLive in src/cloudspatial.js waits for the end of a fade, and the next fade begins in that same frame'}, async () => {
+test('the panorama comes back only when one from after the storm is fully up', async () => {
     const w = world(); await w.start(); w.sky.needsLiveClouds = true; await w.go(2); await w.finish(); await w.go(60);
     w.sky.needsLiveClouds = false;
     const over = w.uniforms.time.value, stats = w.pass.captureStats;
     let seconds = 0;
     while ((await w.go(1)).live && seconds < 60) {
         seconds += .1;
-        if (stats.publishedTime <= over || stats.blend < 1) assert.equal((await w.go(1)).live, 1, 'the live clouds stay until then');
+        if (stats.oldestTime <= over) assert.equal((await w.go(1)).live, 1, 'the live clouds stay until then');
     }
-    assert.ok(seconds < 40, 'and it does come back'); assert.ok(stats.publishedTime > over && stats.blend === 1);
+    assert.ok(seconds < 40, 'and it does come back'); assert.ok(stats.oldestTime > over);
     const calm = await w.go(120); assert.equal(calm.live, 0); assert.ok(calm.bands > 0);
     // the second storm needs no building
     w.sky.needsLiveClouds = true; assert.equal((await w.go(5)).live, 5); assert.equal(w.building.length, 0);

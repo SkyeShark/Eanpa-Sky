@@ -33,7 +33,7 @@ and the dust wall stand on it. Without it they use y = 0.
 | `rain` | low deck, steady rain | 4 km |
 | `storm` | deep dark deck, heavy rain, lightning | 10 km |
 | `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
-| `tornado` | a lowered, turning storm base with a funnel and its debris, brighter cloud behind | 15 km |
+| `tornado` | one dark storm base with an end, a turning wall cloud and a clear slot under it, a funnel with its debris against the open sky beyond | 26 km |
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
 | `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
@@ -74,13 +74,20 @@ and wind lie over the weather below them, so `stormfront` can be chosen again at
 
 ### Tornado
 
-`setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. The storm's
-base sinks and turns, the funnel grows down out of it in about half a minute,
-crosses the view, and after three to five minutes thins to a rope and lifts.
+`setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. A block of
+the storm's base sinks and turns, the funnel grows down out of it in about half a
+minute, crosses the view, and after three to five minutes thins to a rope and lifts.
 Leaving the weather ends it the same way.
 
+No two are alike: chance makes it a `rope`, a `trunk`, a `pipe`, a `cone` or a
+`wedge`. The storm's base ends sooner behind it than ahead of it, so one side of the
+sky is bright and the other dark; rain falls on the dark side. The funnel is pale on
+the side that faces the light and dark on the other, and a sun lower than the rim of
+the storm lights it from below. Give the weather your ground's colour
+(`opts.groundColor`, linear) and the debris takes it.
+
 ```js
-weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240 });
+weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240, kind: 'cone' });
 weather.tornado.position;    // { x, z, radius, strength } or null
 weather.tornado.dismiss();
 ```

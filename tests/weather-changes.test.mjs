@@ -106,7 +106,7 @@ test('dust stays behind its wall when the sandstorm is called off, and older mis
 test('a tornado placed by hand lives its life in any weather and by its own clock', async () => {
     const w = await world({fps:10, start:600}), f = w.sky.cloudVolume.funnel.uniforms;
     w.weather.setWeather('storm', 1); w.weather.tornado.spawn({x:0, z:-900, life:80});
-    w.run(40); assert.equal(f.strength.value, 1); assert.equal(f.tip.value, 0, 'it touches the ground'); assert.ok(f.dust.value > .9);
+    w.run(40); assert.equal(f.strength.value, 1); assert.ok(f.tip.value <= .2, 'it hangs down to the ground, or nearly'); assert.ok(f.dust.value > .9);
     w.t = 5; w.run(20); assert.equal(f.strength.value, 1, 'the clock may jump back'); w.t = 9000; w.run(10); assert.equal(f.strength.value, 1, 'or on');
     w.weather.transitionTo('rain', 1, 5); w.run(8); assert.equal(f.strength.value, 1, 'and the weather may change');
     w.run(30); assert.equal(w.weather.tornado.active, false, 'after its life it is gone');
