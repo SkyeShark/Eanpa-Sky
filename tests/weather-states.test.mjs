@@ -51,7 +51,7 @@ test('every weather applies, and every change between two of them stays finite',
 test('mist follows the weather and leaves with it', async () => {
     const w = await world();
     w.weather.setWeather('fog', 1); w.sky.update(1, w.camera); w.weather.update(1, w.camera);
-    assert.ok(Math.abs(w.weather.mist.visibility - 150) < 1);
+    assert.ok(Math.abs(w.weather.mist.visibility - w.weather.WEATHER.fog.visibility) < 1);
     w.weather.setWeather('clear', 1); w.weather.update(2, w.camera);
     assert.equal(w.weather.mist.visibility, Infinity);
     w.weather.setWeather('rain', .5); w.weather.update(3, w.camera);
@@ -112,7 +112,7 @@ test('a sandstorm arrives behind a moving front and stands evenly afterwards', a
     }
     assert.ok(ahead[0] > 2000); assert.ok(ahead.every((v, i) => !i || v <= ahead[i-1] + 1e-6), 'the wall only comes closer');
     assert.ok(ahead.at(-1) < 0, 'it passes the viewer'); assert.equal(front().w, 0, 'then the dust stands everywhere');
-    assert.ok(w.weather.mist.visibility < 110); assert.equal(w.weather.dustFront.mesh.visible, false);
+    assert.ok(w.weather.mist.visibility < w.weather.WEATHER.sandstorm.visibility + 1); assert.equal(w.weather.dustFront.mesh.visible, false);
     w.weather.dispose(); w.sky.dispose();
 });
 
@@ -134,6 +134,27 @@ test('dust devils rise only on hot dry days, wander, and fall apart', async () =
     sky.setTime(12); weather.setWeather('clear', 1); run(240);
     assert.ok(seen > 200 && apart >= 1, `${seen} steps with one, ${apart} fell apart`);
     weather.setWeather('rain', 1); run(8); seen = 0; run(150); assert.equal(seen, 0, 'none in the rain');
+    weather.dispose(); sky.dispose();
+});
+// Changing the weather changes the wind, and some weathers bring theirs from a side of their
+// own. The clouds may then turn, but never jump, and never run against the wind that drives them.
+test('through every change of weather the clouds follow their wind without a jump', async () => {
+    const w = await world(), {sky, weather, camera} = w, {cloudDisplacement:{value:place}, skyWind} = sky.uniforms;
+    let t = 1;
+    camera.rotation.y = 2.4; camera.updateMatrixWorld(true);
+    for (const name of Object.keys(weather.WEATHER)) {
+        const before = place.clone(); weather.transitionTo(name, 1, 45);
+        assert.equal(before.distanceTo(place), 0, `${name}: nothing moves in the moment of the change`);
+        const last = place.clone(), wind = skyWind.value.clone();
+        for (let i = 0; i < 92; i++) {
+            t += .5; sky.update(t, camera); weather.update(t, camera);
+            const step = place.clone().sub(last), blew = wind.add(skyWind.value).multiplyScalar(.5);
+            assert.ok(step.dot(blew) >= -1e-6, `${name}: against the wind after ${i / 2} s`);
+            assert.ok(step.length() <= Math.max(blew.length(), skyWind.value.length()) * .5 + 1.5, `${name}: a jump of ${step.length().toFixed(1)} m after ${i / 2} s`);
+            last.copy(place); wind.copy(skyWind.value);
+        }
+        assert.equal(weather.diagnostics.transition.active, false, `${name}: the change ends in time`);
+    }
     weather.dispose(); sky.dispose();
 });
 test.after(() => { console.log = quiet; });

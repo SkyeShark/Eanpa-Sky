@@ -51,7 +51,6 @@ export async function makeRingworld({
             moonLightColor: [1.00, 0.92, 0.82],
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
-            densityCache: quality.densityCache,
             cloudShadowResolution: quality.cloudShadowResolution,
         },
     });

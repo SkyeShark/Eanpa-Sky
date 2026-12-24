@@ -47,6 +47,24 @@ test('cloud shadows attenuate the celestial direct light and preserve native mat
     assert.equal(h.model.indirect, 'native indirect response');
 });
 
+test('the light of the sky loses what the clouds take, once, before the native indirect response', () => {
+    const h = harness(), order = [];
+    h.material.setupLightingModel = h.original;
+    h.roots.clear();
+    h.material.setupLightingModel = () => ({ direct: (data) => data, indirect() { order.push('native'); } });
+    h.sys.tslCloudShadow = () => { order.push('shadow'); return 0.4; };
+    h.sys.tslSkylight = (place, open) => { assert.equal(open, 0.4); return { toVar: () => 0.8 }; };
+    h.wrapper.wrapCloudShadows(h.root, 1);
+    const model = h.material.setupLightingModel({}), light = (name) => ({ mulAssign(k) { order.push(name + k); } });
+    const context = { irradiance: light('sky '), iblIrradiance: light('bake ') };
+    model.direct(h.data(h.celestial), { object: { userData: {} } });
+    model.indirect({ context, object: { userData: {} } });
+    assert.deepEqual(order, ['shadow', 'sky 0.8', 'bake 0.8', 'native'], 'the shadow map is read once');
+    order.length = 0;
+    h.material.setupLightingModel({}).indirect({ context, object: { userData: { noCloudShadow: true } } });
+    assert.deepEqual(order, ['native']);
+});
+
 test('local lights and objects excluded from cloud shadows keep their direct light', () => {
     const h = harness();
     const local = h.data(h.localLight), excluded = h.data(h.celestial);

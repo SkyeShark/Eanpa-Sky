@@ -59,7 +59,13 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     const stats = {mode:'banded-world-direction-cloud-panorama',width,height,bands,
         refreshSeconds,blendSeconds,activeBlendSeconds:blendSeconds,captures:0,bandDraws:0,fullDraws:0,failures:0,
         distanceReprojection:true,textureBytes:width*height*10*3,
-        publishedTime:null,captureTime:null,band:-1,blend:1,liveCloudShadows:true,liveLocalReflections:true};
+        publishedTime:null,captureTime:null,band:-1,blend:1,liveCloudShadows:true,liveLocalReflections:true,
+        /** when the oldest picture that still shows was taken; the outgoing one counts until its fade is over */
+        oldestTime:null};
+    const setBlend = value => {
+        stats.blend = blend.value = value;
+        stats.oldestTime = value<1 ? previous.time : current.time;
+    };
     const publishView = (view, record) => {
         view.texture.value = record.target.texture;
         view.distance.value = record.target.textures[1];
@@ -112,10 +118,10 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     const publish = time => {
         const recycled = previous;previous = current;current = staging;staging = recycled;
         publishView(newView,current);publishView(oldView,previous);
-        publishedAt = ready ? time : time-blendSeconds;blend.value = ready ? 0 : 1;
+        publishedAt = ready ? time : time-blendSeconds;setBlend(ready ? 0 : 1);
         lastUpdateTime = time;
         ready = true;band = -1;stats.band = -1;stats.captures++;
-        stats.publishedTime = current.time;stats.blend = blend.value;
+        stats.publishedTime = current.time;
     };
     const release = () => {
         if(!disposed || released || initialization || updating)return;
@@ -210,10 +216,10 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                 // Continuous interpolation, not a held image followed by a
                 // half-second catch-up pulse. Changing weather may accelerate
                 // the fade, but never jumps its weight or replaces a live slot.
-                blend.value = Math.min(1,blend.value+dt/duration);
+                const rewound = time<publishedAt;
+                if(rewound){band=-1;publishedAt=time-blendSeconds;}
+                setBlend(rewound ? 1 : Math.min(1,blend.value+dt/duration));
                 lastUpdateTime = time;stats.activeBlendSeconds=duration;
-                if(time<publishedAt){band=-1;blend.value=1;publishedAt=time-blendSeconds;}
-                stats.blend = blend.value;
                 const lead = Math.min(bandSeconds,cadence*.5);
                 if(band<0 && (1-blend.value)*duration<=lead && (age>=cadence-lead || age<0)) {
                     if(!await begin())return;
