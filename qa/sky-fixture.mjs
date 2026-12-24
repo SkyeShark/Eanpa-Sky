@@ -61,9 +61,8 @@ const active=await factory({THREE:T,scene,camera,renderer,sun,hemi,loadEngine,qu
     weatherOptions:{strikeTargets:()=>[host],strikeHeightAt:null,onLocalStrike:impact=>impacts.push(impact)}});
 await active.preloadWeather();const sky=active.sky,weather=__eanpaWeatherByScene.get(scene);
 weather.wrapScene();for(let i=0;i<30;i++)weather.update(i*.01,camera);
-weather.setWeather(search.get('weather')??'rain');
-weather.uniforms.wetness.value=weather.uniforms.wetTarget.value;
-weather.uniforms.surfaceWater.value=Math.pow(weather.uniforms.wetTarget.value,1.8);
+const soak=()=>{const u=weather.uniforms;u.wetness.value=u.wetTarget.value;u.surfaceWater.value=Math.pow(u.wetTarget.value,1.8);};
+weather.setWeather(search.get('weather')??'rain');soak();
 active.update(0);sky.wrapCloudShadows(scene);
 const spatial=makeSpatialCloudPass(T,renderer,camera,{div:quality.cloudDiv});spatial.attach(scene,sky);
 const environment=makeReflectionEnvironment(T,renderer);
@@ -100,6 +99,17 @@ const fixture=globalThis.__skyFixture={renderer,scene,camera,host,sky,weather,pi
         await spatial.render();globalThis._frameStage='reflection-pipeline';
         await pipeline.render();state.completedFrames++;
     },
+    // A known picture to begin a check with, whatever the one before it left behind.
+    // The clock stands still afterwards; a check draws its own frames.
+    async reset({weather:name='rain',clouds=null,tod=11}={}){
+        state.pauseAfterFrame=true;while(!state.paused)await new Promise(done=>setTimeout(done,10));state.pauseAfterFrame=false;
+        this.animateCamera=false;host.position.set(0,0,0);
+        camera.position.set(0,2.2,13);camera.fov=62;camera.updateProjectionMatrix();camera.lookAt(0,1,-8);
+        active.setTime(tod);weather.tornado?.clear();weather.stormFront?.clear();
+        weather.setWeather(clouds?'clear':name);if(clouds)sky.setClouds(clouds);soak();
+        for(let i=0;i<2;i++){await new Promise(requestAnimationFrame);await this.frame();}
+        await renderer.backend.device.queue.onSubmittedWorkDone();return{weather:weather.state.name,clouds:sky.state.preset,time:this.time};
+    },
 };
 document.getElementById('progress').textContent='Compiling sky, weather and reflection passes…';
 const warm=active.weatherWarmupObjects(),visibility=warm.map(o=>o.visible);warm.forEach(o=>o.visible=true);
@@ -110,7 +120,7 @@ await spatial.compileAsync();await pipeline.compileAsync();
 await pipeline.render();
 for(let i=0;i<3;i++)await fixture.frame(i/60);
 warm.forEach((o,i)=>o.visible=visibility[i]);await renderer.backend.device.queue.onSubmittedWorkDone();
-fixture.ready=true;state.paused=false;
+fixture.ready=true;state.paused=search.has('automated');       // run-contracts.mjs draws every frame itself
 document.getElementById('progress').textContent=`${kind} · ${tier} · reusable effects with generic surfaces`;
 let busy=false;const started=performance.now();
 function frame(){requestAnimationFrame(frame);if(busy||state.paused)return;busy=true;

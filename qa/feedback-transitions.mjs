@@ -24,7 +24,8 @@ try{
   const cases=[['weather','none'],['cloud-type','clear'],['cloud-type','cirrus'],
     ['cloud-type','cumulus'],['cloud-type','stratus'],['weather','sunshower'],
     ['weather','rain'],['weather','overcast'],['weather','storm'],
-    ['weather','cyclone'],['weather','darkstorm'],['weather','fair'],['weather','none'],['cloud-type','clear']];
+    ['weather','cyclone'],['weather','darkstorm'],['weather','fog'],['weather','stormfront'],['weather','tornado'],
+    ['weather','snow'],['weather','blizzard'],['weather','sandstorm'],['weather','fair'],['weather','none'],['cloud-type','clear']];
   for(const [id,value]of cases){
     const start=Date.now();
     const before=await c.evaluate('_eanpaTest.completedFrames');
