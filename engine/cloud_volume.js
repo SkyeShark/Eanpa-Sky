@@ -224,7 +224,10 @@ export function makeCloudVolume(T, {
         // ---- one broad deck
         const uneven = mix(macro.g.mul(1.1).add(0.55), macro.g.mul(0.35).add(0.92), u.rollK);     // (small cells of the map would stand on top as spikes)
         // (thin at a rim, and open like a crater over a clear slot, so light falls in)
-        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(rolls.add(u.rollK.mul(-0.28)).add(1)), slot.mul(sides()).mul(0.9)).toVar(), inside = min(depth, rim.mul(2)).toVar();
+        // (a roll is some hundred metres thicker than the seam beside it, however deep the deck:
+        // a seam cut right through a deep one would be a shaft of light)
+        const carved = rolls.add(u.rollK.mul(-0.28)).mul(min(float(900 * unit).div(thickness), 1));
+        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), slot.mul(sides()).mul(0.9)).toVar(), inside = min(depth, rim.mul(2)).toVar();
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)
         const over = inside.sub(max(up, 0)).toVar(), s = min(depth.sub(max(up, 0)).div(sides()), rim.mul(2).sub(max(up, 0)).mul(0.447)).toVar(), deep = max(inside, 0).toVar(), above = max(over, 0).toVar();
@@ -263,12 +266,10 @@ export function makeCloudVolume(T, {
         // Where a ring has no air there must be no shape either: a ray would creep through
         // a cloud that cannot be seen until its steps run out.
         if (within) s.assign(min(s, within(pIn)));
-        // under some stretches the deck is even and smooth
-        const even = smoothstep(0.50, 0.80, macro.b).mul(u.rollK).toVar();
+        // under some stretches the deck is even and smooth, in a storm hardly anywhere
+        const even = smoothstep(0.50, 0.80, macro.b).mul(u.rollK).mul(smoothstep(0.55, 0.90, u.scudK).mul(-0.75).add(1)).toVar();
         hang.mulAssign(even.mul(-0.7).add(1));
-        // ... and where it is broken, loose shreds drift below it
-        const loose = smoothstep(0.35, 0.75, macro.b).oneMinus().mul(smoothstep(0.55, 1.0, u.scudK)).mul(u.rollK).mul(coming.oneMinus()).toVar();
-        return { s, above, up, deep, age, torn, hang, soft, thin, coming, gloom, open, layered, shaded, even, loose, grain: macro.g, p, uv, sag, inside, shrink, bulk };
+        return { s, above, up, deep, age, torn, hang, soft, thin, coming, gloom, open, layered, shaded, even, p, uv, sag, inside, shrink, bulk };
     };
     /** Fills in how tall and how old the cloud at this place is. */
     const known = (body) => {
@@ -288,15 +289,15 @@ export function makeCloudVolume(T, {
     /** 1 where a place belongs to a cumulus, 0 in a deck or in the coming storm */
     const heaped = (body) => u.cellK.mul(body.coming.oneMinus());
 
-    /** How much faster than usual s changes at a place: in a cumulus, whole or torn, among scud, in a coming storm, and beside and over a deck, for rays that look into a hole. */
-    const haste = (body) => max(max(max(heaped(body).mul(0.2), body.loose.mul(0.8)), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
+    /** How much faster than usual s changes at a place: in a cumulus, whole or torn, in a coming storm, and beside and over a deck, for rays that look into a hole. */
+    const haste = (body) => max(max(heaped(body).mul(0.2), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
 
     // 1 while a lump covers several pixels, 0 once it could only flicker between them
     const seen = (size, pixel) => smoothstep(1.8, 4.6, float(size).div(pixel.max(1e-3)));
     const faded = (texel, sizes, means, pixel) => ['r', 'g', 'b'].map((c, i) => mix(float(means[i]), texel[c], seen(sizes[i], pixel)).toVar());
 
     /** How far lumps can push the surface out of the plain body (m). */
-    const reachOf = (body) => mix(float(190).sub(u.cellK.mul(75)), float(300), body.soft).mul(max(u.lumpK, 1)).add(25).add(body.loose.mul(110)).mul(unit);
+    const reachOf = (body) => mix(float(190).sub(u.cellK.mul(75)), float(300), body.soft).mul(max(u.lumpK, 1)).add(25).mul(unit);
 
     /** s with its lumps, the crease between them (0 on a lump, 1 between) and how far they stand out.
      *  `waves`: the long folds, where they are known from close by. */
@@ -325,7 +326,9 @@ export function makeCloudVolume(T, {
             const wide = waves ?? drift3(at.x.add(torn.x).div(5200), at.y.add(torn.y.mul(0.5)).div(mix(float(5200), float(760), body.layered)).add(0.2), at.z.add(torn.z).div(5200)).toVar();
             long.assign(wide);
             const near = texel.a.sub(0.5).mul(body.layered.mul(-0.75).add(1)).toVar();
-            const folds = wide.mul(body.layered.mul(-230).add(420).sub(u.rollK.mul(120))).add(near.mul(body.even.mul(-95).add(190)))
+            // (a calm deck shows its rolls; under a storm folds of every size hang between them, each with its shade)
+            const calm = u.rollK.mul(smoothstep(0.35, 0.85, body.hang).oneMinus()).toVar(), rough = u.rollK.sub(calm).toVar();
+            const folds = wide.mul(body.layered.mul(-230).add(420).sub(calm.mul(120))).add(near.mul(body.even.mul(-95).add(190)))
                 .add(float(0.49).sub(b).mul(155 * 0.46).add(float(0.5).sub(c).mul(74 * 0.52)).mul(max(body.layered.mul(0.8), body.even.mul(0.75)).oneMinus())).toVar();
             // fine ripples run across the rolls, clearest where the deck is even
             const ripple = float(0).toVar();
@@ -334,7 +337,8 @@ export function makeCloudVolume(T, {
                 folds.addAssign(ripple.mul(30));
             });
             push.assign(mix(push, folds, body.soft));
-            crease.assign(mix(crease, float(0.5).sub(wide.mul(u.rollK.mul(-0.65).add(0.9))).sub(near.mul(u.rollK.mul(-0.2).add(0.5))).sub(ripple.mul(0.07)), body.soft));
+            crease.assign(mix(crease, float(0.5).sub(wide.mul(calm.mul(-0.65).add(rough.mul(0.20)).add(0.9))).sub(near.mul(calm.mul(-0.2).add(rough.mul(0.35)).add(0.5)))
+                .add(b.sub(0.47).mul(0.16).add(c.sub(0.5).mul(0.08)).mul(rough)).sub(ripple.mul(0.07)), body.soft));
         });
         crease.assign(mix(crease, float(0.45), body.coming.mul(body.hang.mul(-0.45).add(0.75))));       // a storm has its large hollows instead
         const low = smoothstep(0, 260, high).oneMinus().toVar();
@@ -343,11 +347,6 @@ export function makeCloudVolume(T, {
         // Below: nearly flat under fair clouds, hanging in shreds under storms.
         const shreds = texel.a.sub(0.5).mul(230).add(float(0.5).sub(a).mul(120)).add(float(0.5).sub(b).mul(78)).add(float(0.5).sub(c).mul(44));
         s.assign(min(s, high.mul(mix(float(1.5), float(1.15), body.hang)).add(mix(float(0.5).sub(c).mul(20), shreds, body.hang))));
-        If(body.loose.greaterThan(0.01), () => {      // scud: dark shreds of their own, 30 to 250 m below the base
-            const bits = body.grain.sub(0.5).mul(210).add(texel.a.sub(0.5).mul(260)).add(float(0.5).sub(a).mul(120)).add(float(0.5).sub(b).mul(60)).sub(body.loose.mul(-90).add(115));
-            const off = abs(high.add(140));
-            s.assign(max(s, min(bits.sub(off.mul(0.6)), float(110).sub(off).mul(0.9))));
-        });
         const lace = float(0).toVar();
         if (fine) If(abs(s).lessThan(u.cellK.mul(40).add(70)).and(pixel.lessThan(FINE[0] / 1.8)), () => {
             // (the larger lumps stir the small ones, so their pattern never shows)

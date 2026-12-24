@@ -145,7 +145,7 @@ A cloud preset or a weather's `over` may set:
 | `lumpK`, `fineK` | how far large and fine lumps stand out, 1 = as in nature |
 | `edge` | metres from clear air to solid cloud |
 | `foldK` | 1 = long soft folds, as on a deck, instead of round lumps |
-| `scudK` | 1 = the underside hangs in shreds; from 0.55 on loose scud drifts below it where the deck is broken |
+| `scudK` | 1 = the underside hangs in shreds; from 0.55 on hardly any stretch of it is even |
 | `rollK` | 1 = a deck breaks into long rolls and round cells, thin and bright along the seams between them (`deck_pattern.js`) |
 | `finalMul` | density. 0.24 is a real fair-weather cumulus |
 | `wisp…` | the high sheet above |

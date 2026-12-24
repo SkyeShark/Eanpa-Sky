@@ -856,7 +856,7 @@ function weatherMapValues() {
                 const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
                 const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
                 const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(u.rollK.mul(0.30).add(0.30)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                const more = strands.mul(u.rollK.mul(0.20).add(0.30)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
@@ -869,7 +869,9 @@ function weatherMapValues() {
             const rainLight = u.cloudLightColor.mul(cloudVolume.dropPhase(mu)).mul(lit.div(wet.max(1e-4))).mul(sunK)
                 .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming ? coming.mul(0.35) : 0));
             // Under a broad deck a curtain is as bright as the cloud and the ground beside it, and as grey.
-            const veil = mix(rainLight, vec3(dot(rainLight, vec3(0.2126, 0.7152, 0.0722))), u.cloudWeatherGrey.mul(u.rollK).mul(0.7)).mul(mix(float(1), mix(float(1), u.cloudDim.reciprocal(), 0.40), u.rollK));
+            // Little light gets into the heart of a dense shaft: it stands darker before the deck. Far off the air takes that away again.
+            const heart = smoothstep(0.25, 0.90, wet).mul(exp(wetFar.div(wet.max(1e-4)).div(-14000))).mul(u.rollK).mul(0.36);
+            const veil = mix(rainLight, vec3(dot(rainLight, vec3(0.2126, 0.7152, 0.0722))), u.cloudWeatherGrey.mul(u.rollK).mul(0.7)).mul(mix(float(1), mix(float(1), u.cloudDim.reciprocal(), 0.40), u.rollK)).mul(heart.oneMinus());
             const shaftCol = mix(hazeLight.mul(shaft), veil.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
