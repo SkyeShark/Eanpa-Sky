@@ -112,19 +112,21 @@ export function makeCloudVolume(T, {
         const lean = clamp(alt.sub(top.mul(0.52)).div(rise), 0, 1).toVar();
         const reach = foot.add(pow(lean.max(1e-5), 1.7).mul(5600)), slope = pow(lean.max(1e-5), 0.7).mul(1.7 * 5600).div(rise);
         const front = reach.sub(ahead).toVar(), hollow = float(0).toVar(), streak = float(0).toVar();
-        If(lean.greaterThan(0.4).and(abs(front).lessThan(3500)), () => {
-            streak.assign(lumpsAt(vec3(across.div(3900).add(ahead.div(40000)), alt.div(30000).add(0.71), ahead.div(21000))).a.sub(0.5).mul(smoothstep(0.4, 1.0, lean)));
-            front.addAssign(streak.mul(3400));
+        If(lean.greaterThan(0.3).and(abs(front).lessThan(3500)), () => {
+            // (streaks of every width in one look: of one width alone the rim would be a saw)
+            const comb = lumpsAt(vec3(across.div(7800).add(ahead.div(60000)), alt.div(30000).add(0.71), ahead.div(30000))).toVar();
+            streak.assign(comb.a.sub(0.5).add(float(0.45).sub(comb.r).mul(0.50)).add(float(0.47).sub(comb.g).mul(0.30)).add(float(0.5).sub(comb.b).mul(0.16)).mul(smoothstep(0.3, 1.0, lean)));
+            front.addAssign(streak.mul(1500));
         });
         // towers: great swellings of the whole wall, and on them the lumps of every cloud, four
-        // times as large, slowly climbing. All of them are longest along the way the storm moves,
-        // and high up the lumps belong to a swelling: nothing stands loose before the wall.
+        // times as large and as round as those, slowly climbing.
         If(abs(front).lessThan(3200), () => {
-            const big = lumpsAt(vec3(across.div(5600), alt.sub(u.time.mul(4)).div(5600), ahead.div(9000))).toVar();
-            const great = float(0.47).sub(broad.r).mul(1700).add(float(0.48).sub(broad.g).mul(1500)).toVar();
-            const bulge = great.add(float(0.45).sub(big.r).mul(1050).add(float(0.47).sub(big.g).mul(400)).mul(max(smoothstep(-600, 450, great).mul(0.75).add(0.25), smoothstep(1200, 3000, under).oneMinus()))).toVar();
-            // (behind the shelf the wall stays even, or its lumps would look through)
-            const k = mix(float(1), float(0.16), smoothstep(0.1, 0.7, lean)).mul(smoothstep(200, 800, under).mul(0.65).add(0.35)).toVar();
+            const big = lumpsAt(vec3(across.div(5600), alt.sub(u.time.mul(4)).div(5600), ahead.div(5600))).toVar();
+            const great = float(0.47).sub(broad.r).mul(1020).add(float(0.48).sub(broad.g).mul(900));
+            const bulge = great.add(float(0.45).sub(big.r).mul(1050)).add(float(0.47).sub(big.g).mul(430)).add(float(0.5).sub(big.b).mul(160)).toVar();
+            // (behind the shelf no lump may stand out far, or it would push through the shelf's belly)
+            bulge.assign(mix(bulge.min(150), bulge, smoothstep(300, 1100, under)));
+            const k = mix(float(1), float(0.16), smoothstep(0.1, 0.7, lean)).toVar();
             const pouches = smoothstep(0.02, 0.22, big.a.sub(0.5).add(wide.mul(0.5))).mul(smoothstep(0.12, 0.45, lean)).mul(smoothstep(0.75, 0.98, lean).oneMinus());
             front.addAssign(bulge.mul(k).add(float(0.62).sub(big.g).max(0).mul(620).mul(pouches)));
             hollow.assign(float(260).sub(bulge).max(0).mul(k));
@@ -147,7 +149,7 @@ export function makeCloudVolume(T, {
             s: max(main, shelf).mul(unit).sub(shrunk()), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
             // the anvil and the towers beside it take half of the sky from a wall, most of it from its foot and hollows
             above: min(top.sub(alt).max(0), mix(max(face, 0).mul(1.5).add(hollow.mul(1.8)).add(top.sub(alt).max(0).mul(0.16)).add(150), mix(float(5200), float(900), shelfOpen), isShelf)).mul(unit), deep: float(4000 * unit),
-            thin: clamp(smoothstep(0.45, 0.95, lean).mul(0.86).sub(streak.mul(0.35)), 0, 1), open, gloom: open.mul(isShelf.oneMinus()).mul(-0.75).add(1),
+            thin: clamp(smoothstep(0.45, 0.95, lean).mul(0.86).sub(streak.mul(0.30)), 0, 1), open, gloom: open.mul(isShelf.mul(-0.5).add(1)).mul(-0.75).add(1),
             soft: max(isFace.oneMinus(), max(high.mul(0.9), isShelf)), layered: max(isShelf, high.mul(0.3)),
             // smooth where the shelf begins, torn below everything behind it
             hang: smoothstep(-900, -100, run.sub(nose)).oneMinus().mul(0.85),
@@ -395,7 +397,8 @@ export function makeCloudVolume(T, {
 
     /** extinction per metre */
     const extinction = (pIn, s, body, pixel, torn = body.torn) => {
-        const edge = u.edge.mul(unit).mul(body.age.mul(body.age).mul(1.2).add(0.8)).mul(torn.mul(1.5).add(1)).add(pixel.mul(0.8));
+        // (ice thins out over hundreds of metres: an anvil has a soft rim that glows)
+        const edge = u.edge.mul(unit).mul(body.age.mul(body.age).mul(1.2).add(0.8)).mul(torn.mul(1.5).add(body.thin.mul(6)).add(1)).add(pixel.mul(0.8));
         const x = clamp(s.div(edge), 0, 1);
         return x.mul(x.mul(0.5).add(0.5)).mul(water(body, torn))
             .mul(max(u.finalMul, u.front.w.mul(0.20))).mul(body.thin.mul(-0.90).add(1)).mul(density()).mul(containment(pIn));
@@ -534,15 +537,16 @@ export function makeCloudVolume(T, {
             const there = dome(p.add(last.select(out.sub(vec3(0, 0.12, 0)), out.mul(0.5).add(vec3(0, 0.85, 0))).mul(metres)));
             If(last, () => {
                 const change = surface(there, max(pixel, 30 * unit), false).s.sub(s).div(metres);
-                body.open.addAssign(pow(smoothstep(-0.45, 0.5, change).oneMinus().max(1e-4), 1.5).mul(under).mul(exp(min(ahead.sub(1500), 0).div(3600))).mul(2.6));
+                body.open.addAssign(pow(smoothstep(-0.45, 0.5, change).oneMinus().max(1e-4), 1.5).mul(under).mul(exp(min(ahead.sub(1500), 0).div(3600))).mul(body.layered.mul(-0.7).add(1)).mul(2.6));
             }).Else(() => {
                 sky.addAssign(smoothstep(mix(float(-0.75), float(-0.70), far), mix(float(0.30), float(0.45), far), there.s.sub(plain).div(metres)).oneMinus().mul(mix(float(0.6), float(0.4), far)));
-                If(far.greaterThan(0.5), () => { body.open.mulAssign(sky.add(0.25)); });
+                If(far.greaterThan(0.5), () => { body.open.mulAssign(sky.mul(0.53).add(0.72)); });
             });
         });
-        body.above.assign(mix(float(4000 * unit), float(60 * unit), sky));
+        // (the belly of a shelf is dark by its own thickness: a look up and ahead leaves it too soon)
+        body.above.assign(mix(mix(float(1500 * unit), float(60 * unit), sky), body.above, body.layered.mul(smoothstep(150 * unit, 450 * unit, body.up).oneMinus()).mul(0.8)));
         // the land below lies in the storm's shade, and what stands around a hollow hides the rest
-        body.shaded.assign(vec2(smoothstep(-800, 3000, ahead).oneMinus().mul(0.55), mix(float(0.42), float(0.0), smoothstep(0, 0.9, sky))));
+        body.shaded.assign(vec2(smoothstep(-800, 3000, ahead).oneMinus().mul(0.55), mix(mix(float(0.02), float(0.42), under.div(0.85).min(1)), float(0), smoothstep(0, 0.9, sky))));
         return sky;
     };
 
@@ -583,7 +587,7 @@ export function makeCloudVolume(T, {
             });
         });
         const bolt = u.lightningFlashColor.mul(lit);
-        return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(0.55))).add(sun.mul(between.mul(own.mul(against.mul(0.40).sub(0.24)).sub(0.32)).add(1)).mul(mist)).mul(fall)
+        return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(body.coming.mul(-0.25).add(0.55)))).add(sun.mul(between.mul(own.mul(against.mul(0.40).sub(0.24)).sub(0.32)).add(1)).mul(mist)).mul(fall)
             .mul(u.cloudRadiance).mul(u.cloudRadianceScale).mul(mix(float(1), u.coverOpen, u.cloudWeatherGrey)).add(bolt);
     };
 
