@@ -23,7 +23,6 @@
 //   // per frame: sky.update(t, camera)
 import { makeCloudShadowMap } from './cloud_shadow_map.js';
 import { createCloudMotion } from './cloud_motion.js';
-import { makeAnalyticSkyNoise } from './sky_noise.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
 import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
@@ -278,14 +277,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
             return noiseNode.sample(i.add(sm).add(0.5).div(NSZ)).level(0).r;   // EANPA: explicit LOD — Chrome/Tint forbids implicit-derivative sampling in divergent flow
         };
-        const noise3 = (p) => {
-            const i = floor(p), f = fract(p);
-            const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
-            const uvx = i.x.add(float(37).mul(i.z)).add(sm.x);
-            const uvy = i.y.add(float(17).mul(i.z)).add(sm.y);
-            const t = noiseNode.sample(vec2(uvx, uvy).add(0.5).div(NSZ)).level(0);   // EANPA: explicit LOD
-            return mix(t.r, t.g, sm.z);
-        };
         // tileable 1/f WEATHER map — thresholding white noise gives fuzz, not
         // cloud MASSES (equal power at all scales); masses need low-frequency
         // dominance. 5-octave fbm, .r = macro coverage field, .g = independent
@@ -356,18 +347,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         }
         const cirrusNode = T3.texture(cirrusTex);
 
-        const m0 = vec3(0.0, 0.8, 0.6), m1 = vec3(-0.8, 0.36, -0.48), m2 = vec3(-0.6, -0.48, 0.64);
-        const applyM = (p) => vec3(dot(p, m0), dot(p, m1), dot(p, m2));
-        const fbm3 = (p) => {
-            const pp = p.toVar();
-            const f = noise3(pp).mul(0.5).toVar();
-            pp.assign(applyM(pp).mul(2.02));
-            f.addAssign(noise3(pp).mul(0.25));
-            pp.assign(applyM(pp).mul(2.03));
-            f.addAssign(noise3(pp).mul(0.125));
-            return f;
-        };
-        const hash11 = (n) => fract(sin(n).mul(43758.5453));
         // Pixel jitter needs a genuine 2D decorrelating hash. Feeding screen
         // XY plus a constant Z through hash3 leaves one factor constant and
         // exposes product-hash ridges as intermittent diagonal/line grain in
@@ -379,77 +358,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const b = a.add(d);
             return fract(b.x.add(b.y).mul(b.z));
         };
-        // analytic 3D value noise — the texture-slice noise3 (uv = xy + (37,17)·z)
-        // carries a periodic diagonal correlation lattice; inside the cloud march
-        // it's integrated away, but painted bare (wisp layer, one sample/pixel)
-        // it renders as parallelogram shards. ALU hash + trilinear is artifact-free
-        // and only runs once per pixel. The hash must be sin-FREE: the wisp domain
-        // reaches ±250 lattice units and GPU sin() argument reduction breaks down
-        // there, banding fract(sin(big)*43758) into straight-edged plates (bisect-
-        // verified with wispOn=0). Bounded products only.
-        const {noise3A, fbm3A} = makeAnalyticSkyNoise(T3);
-        // Optional optimized-tier 3D density BASIS. This caches the random
-        // lattice used by the erosion FBM, not the animated cloudsAt result:
-        // weather, height, wind, both erosion stages, and all FBM octaves stay
-        // live. Cinematic never constructs or samples this texture.
-        const densityCacheOpts = opts.densityCache || null;
-        const densityCacheSize = densityCacheOpts ? Math.max(32, densityCacheOpts.size ?? 128) : 0;
-        let densityBasisTex = null;
-        let fbm3Cached = null;
-        if (densityCacheSize) {
-            const basisStore = globalThis._eanpaDensityBasisCache ??= new Map();
-            densityBasisTex = basisStore.get(densityCacheSize);
-            if (!densityBasisTex) {
-                const P = densityCacheSize;
-                const data = new Uint8Array(P * P * P);
-                const fractJS = (v) => v - Math.floor(v);
-                let k = 0;
-                for (let z = 0; z < P; z++) for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
-                    const qx = fractJS(x * 0.3183099 + 0.10) * 17;
-                    const qy = fractJS(y * 0.3183099 + 0.17) * 17;
-                    const qz = fractJS(z * 0.3183099 + 0.13) * 17;
-                    data[k++] = Math.min(255, Math.max(0, Math.floor(fractJS(qx * qy * qz * (qx + qy + qz)) * 256)));
-                }
-                densityBasisTex = new T3.Data3DTexture(data, P, P, P);
-                densityBasisTex.format = T3.RedFormat;
-                densityBasisTex.type = T3.UnsignedByteType;
-                densityBasisTex.wrapS = densityBasisTex.wrapT = densityBasisTex.wrapR = T3.RepeatWrapping;
-                densityBasisTex.minFilter = densityBasisTex.magFilter = T3.LinearFilter;
-                densityBasisTex.generateMipmaps = false;
-                densityBasisTex.flipY = false;
-                densityBasisTex.unpackAlignment = 1;
-                densityBasisTex.colorSpace = T3.NoColorSpace;
-                densityBasisTex.name = `eanpa_density_basis_${P}`;
-                densityBasisTex.needsUpdate = true;
-                basisStore.set(P, densityBasisTex);
-            }
-            const P = densityCacheSize;
-            const basisNode = T3.texture3D(densityBasisTex);
-            const noise3Cached = (p) => {
-                const i = floor(p), f = fract(p);
-                const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
-                const uvw = fract(i.div(P)).add(sm.add(0.5).div(P));
-                return basisNode.sample(uvw).level(0).r;
-            };
-            fbm3Cached = (p) => {
-                const pp = p.toVar();
-                const f = noise3Cached(pp).mul(0.5).toVar();
-                pp.assign(applyM(pp).mul(2.02));
-                f.addAssign(noise3Cached(pp).mul(0.25));
-                pp.assign(applyM(pp).mul(2.03));
-                f.addAssign(noise3Cached(pp).mul(0.125));
-                return f;
-            };
-        }
-        // EROSION NOISE: true-3D ALU noise, NOT the texture-slice fbm3. The
-        // slice noise's diagonal correlation lattice prints PARALLELOGRAM
-        // PLATES through the density field wherever the march can't integrate
-        // it away — bare in thin night cloud, and the long-parked daytime
-        // "lines rolling over the clouds" share its geometry. fbm3A is the
-        // same octave structure with an artifact-free lattice (wisp-proven).
-        // opts.texSliceNoise = legacy path for A/B.
-        const fbmE = fbm3Cached ?? (opts.texSliceNoise ? fbm3 : fbm3A);
-
         // ---------------- weather map lookups shared by clouds, rain and lightning ----------------
         // One .r tile spans 20 km / wScale. Fragments pick an explicit level:
         // Chrome forbids implicit derivatives in branching code.
@@ -666,8 +574,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         // debug. Proper any-vantage rendering is future work.
         const CLOUD_DBG = opts.cloudDebug === true;
         const SHAFTS = (opts.shafts ?? 0) > 0;
-        // One high-cloud field drives both visible coverage and celestial
-        // transmittance. A shadow never invents a second, unrelated noise map.
         // Ice: the texture holds how much of the light the trails (r) and the thin
         // veil between them (g) stop, looking straight up; it is read as optical depth.
         const iceUV = (pC) => {
@@ -675,67 +581,13 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             return vec2(dot(at, shear).negate(), dot(at, vec2(shear.y.negate(), shear.x))).div(18000).add(vec2(.24, .47));
         };
         const iceDepth = (texel) => T3.log(min(texel.rg, 0.985).oneMinus()).negate().mul(vec2(0.17, 0.24));
-        const highCloudAlphaAt = Fn(([pC]) => {
-            // Broad sheets retain the filtered, domain-warped 3D field.
-            // Cirrus below samples the separate mipmapped ice-trail atlas.
-            // Both advect with the common world-space wind and supply the
-            // same opacity field to visibility and celestial shadows.
-            const wispAdvected = pC.add(vec3(
-                u.cloudDisplacement.x.negate(), 0, u.cloudDisplacement.z.negate(),
-            ));
-            const wispPatch = fbmE(wispAdvected.mul(0.00016).add(vec3(4.7, 1.3, -2.1)));
-            const wispWarp = fbmE(wispAdvected.mul(0.00031).add(vec3(-1.7, 3.1, 5.3))).sub(0.44);
-            const wispBend = fbmE(wispAdvected.mul(0.00009).add(vec3(8.2, -1.4, 2.7))).sub(0.44);
-            const wispP = wispAdvected.mul(u.wispStretch).mul(u.wispScale)
-                .add(vec3(
-                    wispWarp.mul(1.8).add(wispBend.mul(1.4)),
-                    wispWarp.mul(0.35),
-                    wispWarp.mul(-1.2).add(wispBend.mul(0.7)),
-                ));
-            const wispN = fbmE(wispP);
-            const authoredSheet = smoothstep(u.wispThreshold, u.wispThreshold.add(0.24), wispN)
-                .mul(smoothstep(0.30, 0.62, wispPatch));
-            const sheet = authoredSheet;
-            // The atlas records irregular emitter families and their curved
-            // fall trails. Advect and orient the entire field with the wind;
-            // its phase is shared by sky radiance and cloud transmittance.
-            const iceStraight = iceDepth(cirrusNode.sample(iceUV(pC)));
-            const fibers = exp(iceStraight.x.add(iceStraight.y).negate()).oneMinus();
-            // Do not execute the cirrus plume graph for ordinary cumulus,
-            // stratus, Ringworld, or storm sheets. A narrow transition band
-            // still crossfades both fields when weather morphs to/from High
-            // Cirrus, so there is no hard visual swap. This restores the
-            // optimized tiers' budget without removing either cloud element.
-            const wispShape = float(0).toVar();
-            If(u.wispFilament.lessThan(0.55), () => {
-                wispShape.assign(sheet);
-            }).Else(() => {
-                If(u.wispFilament.greaterThan(0.85), () => {
-                    wispShape.assign(fibers);
-                }).Else(() => {
-                    wispShape.assign(mix(sheet, fibers, smoothstep(0.55, 0.85, u.wispFilament)));
-                });
-            });
-            // Severe weather needs broad coverage, not a constant-opacity card.
-            // Treat wispFloor as the strength of a second low-frequency organic
-            // canopy so Dark Storm keeps holes, folds, and soft boundaries.
-            const canopyField = smoothstep(
-                0.18, 0.56,
-                wispPatch.mul(0.72).add(wispBend.add(0.44).mul(0.28)),
-            );
-            // Keep broad severe-weather coverage while preserving internal
-            // cloud structure.  Multiplying the low-frequency canopy by the
-            // already-filtered authored noise prevents its dense interiors
-            // from reading as one flat grey card overhead.
-            const canopyDetail = smoothstep(0.20, 0.82, wispN).mul(0.45).add(0.55);
-            const canopyShape = max(wispShape, canopyField.mul(u.wispFloor).mul(canopyDetail));
-            return min(canopyShape.mul(u.wispOn).mul(u.wispStrength).mul(u.wispOpacity), 0.88);
-        });
-        const highCloudHit = Fn(([org, dir]) => {
-            // One continuous atmospheric cap for every preset, ring included.
-            const flatY = u.cloudStart.add(u.cloudHeight).add(1000);
-            return vec2(shellFar(org,dir,flatY),1);
-        });
+        /** How much of the sun's light the ice trails take on their way down (0..1). */
+        const iceShade = (org) => {
+            const far = shellFar(org, u.cloudLightDir, u.cloudStart.add(u.cloudHeight).add(1000));
+            const depth = iceDepth(cirrusNode.sample(iceUV(org.add(u.cloudLightDir.mul(far)))).level(0));
+            return exp(depth.x.add(depth.y).negate()).oneMinus().mul(smoothstep(0.55, 0.85, u.wispFilament))
+                .mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).min(0.88).mul(mix(0.22, 0.42, u.wispFilament.oneMinus()));
+        };
         // The clear sky behind the clouds, without sun disc, moon or stars. Far
         // clouds take this colour as air fills the space in front of them.
         const skyGradient = (dir) => {
@@ -751,14 +603,20 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
 
         const DEGREES = 180 / Math.PI;
         const bandAt = (deg, centre, width) => { const x = deg.sub(centre).div(width); return exp(x.mul(x).negate()); };
-        // Rainbow: light leaves a drop bent back by 42 degrees (red outside) and,
-        // after one more bounce, by 51 (red inside). Between them the sky is dark.
+        // Rainbow: light leaves a drop bent back by 42 degrees (red outside) and, after one
+        // more bounce, by 51 (red inside), a sixth as bright. Each colour piles up at its own
+        // edge and trails off on the far side of it, so the sky is pale within the bow and
+        // dark between the two. Numbers: rays through water spheres in sunlight, summed over
+        // the spectrum and the sun's disc; 1 = the brightest place.
         const rainbow = (dir) => {
             const deg = acos(clamp(dot(dir, u.sunDir).negate(), -1, 1)).mul(DEGREES).toVar();
-            const first = vec3(bandAt(deg, 42.15, 0.62), bandAt(deg, 41.5, 0.58), bandAt(deg, 40.8, 0.62));
-            const second = vec3(bandAt(deg, 50.5, 0.95), bandAt(deg, 51.6, 0.90), bandAt(deg, 52.9, 1.0)).mul(0.34);
-            const inside = smoothstep(38, 42.4, deg).oneMinus().mul(0.10).add(smoothstep(50.6, 55, deg).mul(0.03));
-            return first.add(second).add(inside);
+            const bow = (side, peak, at, width, tail, edge, reach, rest) => {
+                const x = deg.sub(vec3(...at)).div(vec3(...width)), beyond = vec3(...edge).sub(deg).mul(side);
+                return exp(x.mul(x).negate()).mul(vec3(...peak))
+                    .add(smoothstep(-0.35, 0.35, beyond).mul(exp(max(beyond, 0).div(vec3(...reach)).negate()).mul(vec3(...tail)).add(vec3(...rest))));
+            };
+            return bow(1, [1.232, 1.158, 1.061], [41.96, 41.57, 40.96], [0.326, 0.371, 0.352], [0.393, 0.414, 0.546], [41.94, 41.30, 40.72], [5.52, 2.05, 1.46], [0.05, 0.10, 0.12])
+                .add(bow(-1, [0.230, 0.166, 0.131], [51.10, 51.71, 52.73], [0.448, 0.505, 0.446], [0.056, 0.078, 0.102], [51.38, 52.08, 53.01], [7.10, 2.49, 1.86], [0, 0.015, 0.021]));
         };
         // Ice halo: hexagonal plates bend sunlight by 22 degrees at the least, so a
         // ring stands there, sharp and reddish inside. Plates that float level
@@ -788,9 +646,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         /** The ice sheet alone along a ray, premultiplied. One texture look: cheap enough for every pixel. */
         const iceLayer = Fn(([dir, org]) => {
-            const far = shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)).toVar(), uvIce = iceUV(org.add(dir.mul(far))).toVar();
+            const away = shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)).toVar(), far = max(away, 0).toVar(), uvIce = iceUV(org.add(dir.mul(far))).toVar();
             const out = vec4(0).toVar();
-            const share = smoothstep(0.55, 0.85, u.wispFilament).toVar();
+            // (from above the sheet an upward ray does not meet it)
+            const share = smoothstep(0.55, 0.85, u.wispFilament).mul(T3.step(0, away)).toVar();
             If(share.mul(u.wispOn).greaterThan(0.001), () => {      // a setting only, so the sampler still knows its footprint
                 const depth = iceDepth(cirrusNode.sample(uvIce)).mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).div(max(dir.y, 0.075)).toVar();
                 const thick = depth.x.add(depth.y).toVar(), opacity = exp(thick.negate()).oneMinus().mul(smoothstep(0.002, 0.05, dir.y)).toVar();
@@ -802,6 +661,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             });
             return out;
         });
+
+        /** ... for whoever lays it behind finished clouds: those hold a ring's eclipse already */
+        const iceAlone = (dir, org) => { const ice = iceLayer(dir, org).toVar(); return vec4(ice.rgb.mul(u.solarSkyVisibility), ice.a); };
 
         /** where a ray enters and leaves the layer that can hold low clouds */
         const layerSpan = (dir, org) => {
@@ -821,7 +683,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 t0 = max(min(tA, tB), float(0));
                 t1 = min(min(max(tA, tB), tFar), u.fadeDist);
             } else {
-                t0 = CLOUD_DBG ? float(0) : shellFar(org, dir, u.cloudFloor);
+                // (a camera above the lowest cloud starts where it stands, not behind itself)
+                t0 = CLOUD_DBG ? float(0) : max(shellFar(org, dir, u.cloudFloor), 0);
                 t1 = CLOUD_DBG ? u.fadeDist : min(shellFar(org, dir, u.cloudTop), u.fadeDist);
             }
             return [t0, t1];
@@ -832,6 +695,12 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         const noClearWay = new T3.DataTexture(new Uint8Array(4), 1, 1);
         noClearWay.needsUpdate = true;
         const clearWayMap = T3.texture(noClearWay);
+
+        // The wind carries falling rain along, so a column leans: the place under the clouds
+        // that the rain at `at` comes from. `drop`: metres below their base.
+        const rainBase = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
+        const RAIN_LEAN = 0.055;
+        const rainSource = (at, drop) => at.xz.sub(u.skyWind.xz.mul(max(drop, 0)).mul(RAIN_LEAN));
 
         // Clouds along a ray, premultiplied. `pixel` is the angle of one pixel of
         // the target (it decides how fine the detail may be); `flash` scales
@@ -868,22 +737,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 Tr.assign(low.transmittance);
                 if (captureDistance) ordinaryDistance.assign(low.distance);
             });
-            If(u.wispOn.greaterThan(0.0001).and(dir.y.greaterThan(0.002)).and(Tr.greaterThan(0.008)), () => {
-                const hit = highCloudHit(org, dir);
-                const far = hit.x;
-                const clear = exp(pow(far.div(u.hazeDist.mul(1.8)), 1.5).negate());
-                const alpha = highCloudAlphaAt(org.add(dir.mul(far))).mul(hit.y).mul(smoothstep(0.002, 0.05, dir.y)).toVar();
-                // Straight sheet radiance times coverage. Severe weather greys it
-                // in the key light's own colour.
-                const key = u.cloudLightColor.div(max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z).max(.0001));
-                const sheet = mix(u.wispColor, vec3(dot(u.wispColor, vec3(.2126, .7152, .0722))).mul(key), u.cloudWeatherGrey)
-                    .mul(u.cloudRadiance).mul(u.cloudRadianceScale);
-                const light = mix(air, sheet, clear).toVar();
-                alpha.mulAssign(smoothstep(0.55, 0.85, u.wispFilament).oneMinus());   // ice trails follow below
-                col.addAssign(Tr.mul(alpha).mul(light));
-                if (captureDistance) ordinaryDistance.addAssign(Tr.mul(alpha).mul(far));
-                Tr.mulAssign(alpha.oneMinus());
-            });
             const ice = iceLayer(dir, org).mul(withIce).toVar();
             col.addAssign(ice.rgb.mul(Tr));
             Tr.mulAssign(ice.a.oneMinus());
@@ -910,7 +763,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
                     const hp = org.add(dir.mul(tMid)).toVar();
                     const altPhys = (RING_R ? hp.y : atmoHeight(hp)).toVar();
-                    const base = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
+                    const base = rainBase;
                     // how much cloud stands between this point and the sun
                     const mid = max(base.add((RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.3)).sub(altPhys), 0).div(sy);
                     // (under a closed deck: next to nothing, and no need to look)
@@ -924,9 +777,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const precip = float(0).toVar();
                     // the ring keeps its rain columns off: they hide the deck's curve
                     if (!RING_R) If(u.precipK.greaterThan(0.0005), () => {
-                        // The wind carries falling rain along: the column leans. All its
-                        // shapes are broader than a step, or the steps would show.
-                        const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
+                        // All its shapes are broader than a step, or the steps would show.
+                        const under = rainSource(hp, base.sub(altPhys)).toVar();
                         const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
                         const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar(), wide = stepH.div(4000).min(0.40);
                         // It falls in shafts with light between them. Under the thin parts of a
@@ -938,6 +790,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                         const cover = clamp(map.b.sub(u.largeT).mul(u.largeA), 0, 2);
                         const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(mix(patches.add(0.75).max(0.15), shafts.mul(shafts).mul(4.0).add(0.12), u.rollK)).mul(lasts).mul(2.2e-4);
                         precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
+                        const alone = cloudVolume.funnel.uniforms.storm.w;      // a tornado's storm has its own rain
+                        If(alone.greaterThan(0.001), () => { precip.assign(mix(precip, cloudVolume.rainCore(under), alone)); });
                         precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
                     });
                     const rho = u.shaftDen.mul(u.shaftK).mul(exp(altPhys.div(-900))).add(precip);
@@ -950,16 +804,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     trH.subAssign(gain);
                     tBefore.assign(tNext);
                 });
-            });
-            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
-                const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
-                const gain = trH.mul(exp(it.depth.negate()).oneMinus()).toVar();
-                // no sun reaches it there
-                shaft.addAssign(gain.mul(0.29));
-                lit.addAssign(gain.mul(0.05));
-                wet.addAssign(gain);
-                wetFar.addAssign(gain.mul(it.distance));
-                trH.subAssign(gain);
             });
             // Far rain falls in fine leaning strands. They only shade the finished
             // veil, so no step can cut them into slices.
@@ -985,7 +829,16 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const shaftCol = mix(hazeLight.mul(shaft), veil.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
-                shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.055).mul(horizon));
+                shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.034).mul(horizon));
+            });
+            // The rain of a coming storm stands in its shade: it has the grey of the horizon,
+            // lighter toward the open land beyond, and air in front of it.
+            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
+                const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
+                const gain = trH.mul(exp(it.depth.negate()).oneMinus()).mul(horizon).toVar(), near = exp(it.distance.div(u.hazeDist).mul(-0.9));
+                const grey = mix(u.horizon, vec3(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))), 0.35).mul(exp(dir.y.mul(-28)).add(1).mul(0.17));
+                shaftCol.addAssign(mix(air.mul(0.5), grey, near).add(u.lightningFlashColor.mul(it.spark.mul(flash).mul(0.40))).mul(gain));
+                trH.subAssign(gain);
             });
             const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
             // A premultiplied distance moment: filtering a straight depth against
@@ -998,7 +851,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         // Mist lies between the viewer and everything above. It is laid over the
         // finished clouds, so a captured panorama never holds an old fog.
-        const mist = sharedGroundMist(T3);
+        // (one mist for the page, unless the host gives this sky its own: opts.mist)
+        const mist = opts.mist ?? sharedGroundMist(T3);
         const underMist = (rgba, dir, org) => {
             const veil = mist.overSky(org, dir).toVar();
             return veil.add(vec4(rgba).mul(veil.a.oneMinus()));
@@ -1219,6 +1073,26 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             }
             return q;
         };
+        // The maps of the clouds, read on the processor as the shader reads them.
+        const ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const mapAt = (data, size, channel, s, t) => {
+            const wrap = (v) => ((v % size) + size) % size;
+            const x = s * size - 0.5, y = t * size - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+            const at = (i, j) => data[(wrap(j) * size + wrap(i)) * 4 + channel];
+            return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+        };
+        const weatherUV = (x, z) => {
+            const drift = u.cloudDisplacement.value, stretch = u.stretch.value, scale = -0.00005 * u.wScale.value;
+            return [(z * stretch.z - drift.z) * scale, (x * stretch.x - drift.x) * scale];
+        };
+        /** the cumulus over a place: how tall it stands there (m), how close to the core of a large one, and its age */
+        const cumulusAt = (x, z) => {
+            const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + [0.37, 0.11][i]);
+            const region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value - (1 - UNIT) * 0.13) * u.largeA.value)), less = 1 - ramp(0, 0.8, region);
+            const read = (channel) => mapAt(map.data, map.width, channel, ...at) / 255;
+            return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
+        };
+
         const state = { hours: 12, azBase: opts.azimuth ?? 1.9, elMax: opts.maxElevationDeg ?? 62, azSpanK: opts.azSpanK ?? 0.9, preset: 'cumulus', palette: tintPal(todAt(40)) };
         // Cloud-type changes use the same persistent material graph as weather.
         // Capture every authored preset uniform so coverage, vertical profile,
@@ -1307,13 +1181,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             /** premultiplied clouds along any ray, exactly as the sky shows them (no mist) */
             tslClouds: cloudBody,
             /** the ice sheet alone, premultiplied, for a host that draws it for every pixel */
-            tslIce: iceLayer,
+            tslIce: iceAlone,
             /** the clear sky's colour in a direction, which far things fade into */
             tslSkyGradient: skyGradient,
             /** a tornado or a storm line is near: too fast for a picture that is seconds old */
             get needsLiveClouds() { return u.front.value.w > 0.001 || cloudVolume.funnel.uniforms.wall.value > 0.001; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
+            /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
+            get cloudedLand() { return RING_R ? { x: uBandHalf.value, z: RING_VISIBLE_END - RING_END_FADE } : null; },
             /** height of the clouds' mean base over a place (m): on the ring it climbs with the band */
             cloudBaseAt: (x, z) => RING_R ? _deckY(z) : u.cloudStart.value,
             /** shape and light of the low clouds, for passes that draw a part of them */
@@ -1359,7 +1235,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             _solarOcclusion: null,
             domes: [bgDome, cloudDome],
             sunDir: V(0, 1, 0), moonDir: V(0, -1, 0),
-            cacheInfo: { densityBasis: densityBasisTex ? { size: densityCacheSize, texture: densityBasisTex } : null, shapes: cloudVolume.shapes },
+            cacheInfo: { shapes: cloudVolume.shapes },
             cloudShadowInfo: {
                 mode: 'cached-world-space-sun-column',
                 samples: N_CLOUD_SHADOW,
@@ -1649,30 +1525,28 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 if(fog?.color)fog.color.multiplyScalar(u.solarSkyVisibility.value);
                 return pal;
             },
-            // world weather-field access — the SAME macro coverage the clouds
-            // use, so consumers (rain, lightning, gameplay) agree with the sky.
-            // JS sampler (bilinear over the CPU weather map, drift-aware):
+            // world weather-field access — the SAME clouds that are drawn, so
+            // consumers (rain, lightning, gameplay) agree with the sky.
+            // How much cloud stands over a place, 0 none .. 2 a thick one. Decks come
+            // from the weather map, separate cumulus from the map of their bodies.
             weatherAt(x, z) {
-                const sc = 0.00005 * u.wScale.value;
-                const t = u.time.value;
-                const wrap = (v) => { let f = v % 1; if (f < 0) f += 1; return f; };
-                const drift = u.cloudDisplacement.value;
-                const uu = wrap(-((z - drift.z) * sc)) * WSZ;
-                const vv = wrap(-((x - drift.x) * sc)) * WSZ;
-                const x0 = Math.floor(uu) % WSZ, y0 = Math.floor(vv) % WSZ;
-                const x1 = (x0 + 1) % WSZ, y1 = (y0 + 1) % WSZ;
-                const fx = uu - Math.floor(uu), fy = vv - Math.floor(vv);
-                const rAt = (xx, yy) => wpix[(yy * WSZ + xx) * 4];
-                const val = (rAt(x0, y0) * (1 - fx) + rAt(x1, y0) * fx) * (1 - fy)
-                          + (rAt(x0, y1) * (1 - fx) + rAt(x1, y1) * fx) * fy;
-                return Math.max(0, Math.min(2, (val - u.largeT.value) * u.largeA.value));
+                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...weatherUV(x, z)) - u.largeT.value) * u.largeA.value));
+                return deck + (2 * ramp(0, 160 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
+            },
+            // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
+            // the same as tslShower. Decks answer 1: their rain is everywhere.
+            showerAt(x, z, y = 0) {
+                const lean = Math.max(0, sys.cloudBaseAt(x, z) - y) * RAIN_LEAN, wind = u.skyWind.value;
+                const cell = cumulusAt(x - wind.x * lean, z - wind.z * lean);
+                return 1 + (ramp(0.34, 0.70, cell.core) * ramp(0.30, 0.36, cell.age) - 1) * u.cellK.value;
             },
             // Transmittance toward the active celestial key, evaluated through
             // the same moving density field as the visible clouds. Apply this
             // to direct light, never to the material's albedo or ambient light.
             // This same-density reference is used by the cached shadow pass
-            // and the numerical height/projection review.
-            tslCloudTransmittance(pWorld) {
+            // and the numerical height/projection review. `pixel`: metres below
+            // which the relief of the clouds fades to its mean.
+            tslCloudTransmittance(pWorld, pixel = float(9)) {
                 return Fn(() => {
                     const dy = max(u.cloudLightDir.y, 0.001);
                     const enter = RING_R ? max(ringDeckY(pWorld.z).sub(pWorld.y), 0).div(dy)
@@ -1682,15 +1556,13 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const depth = float(0).toVar();
                     // A settled dark storm has no sun or moon left to shade.
                     If(u.celestialVisibility.greaterThan(0.001).and(u.finalMul.greaterThan(0.0001)), () => {
-                        depth.assign(cloudVolume.column(pWorld, u.cloudLightDir, enter, span, N_CLOUD_SHADOW, float(9)));
+                        depth.assign(cloudVolume.column(pWorld, u.cloudLightDir, enter, span, N_CLOUD_SHADOW, pixel));
                     });
                     const lowTransmission = exp(depth.negate());
                     const iceOpacity = float(0).toVar();
                     If(u.wispOn.greaterThan(0.0001).and(u.celestialVisibility.greaterThan(0.001))
                         .and(u.cloudLightDir.y.greaterThan(0.001)), () => {
-                        const hit = highCloudHit(pWorld, u.cloudLightDir);
-                        iceOpacity.assign(highCloudAlphaAt(pWorld.add(u.cloudLightDir.mul(hit.x)))
-                            .mul(hit.y).mul(mix(0.22, 0.42, float(1).sub(u.wispFilament))));
+                        iceOpacity.assign(iceShade(pWorld));
                     });
                     return lowTransmission.mul(float(1).sub(iceOpacity));
                 })();
@@ -1705,6 +1577,25 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 return float(1).sub(float(1).sub(transmittance).mul(strength)
                     .mul(u.cloudShadowStrength).mul(daylight).mul(belowDeck));
             },
+            /**
+             * What clouds leave of the sky's own light at a place, for each colour.
+             * `open`: the share of the sun that reaches it (tslCloudShadow).
+             */
+            tslSkylight(pWorld, open) {
+                return Fn(() => {
+                    // A cumulus before the sun also covers the glow around it, the brightest
+                    // part of the sky. The light of a closed deck is in the baked sky already.
+                    const covered = open.oneMinus().mul(clamp(u.cellK, 0, 1)).mul(clamp(u.celestialVisibility, 0, 1)).mul(clamp(u.moonLightK, 0, 1).oneMinus());
+                    const left = mix(vec3(1), vec3(0.70, 0.72, 0.755), covered).toVar();
+                    // The baked sky is that of the viewer. Land below a storm that still
+                    // stands at a distance sees far less of it.
+                    If(u.front.w.greaterThan(0.001), () => {
+                        const below = (p) => smoothstep(-500, 5500, cloudVolume.lineAhead(p).div(UNIT)).oneMinus();
+                        left.mulAssign(mix(float(1), float(0.36), max(below(pWorld).sub(below(cameraPosition)), 0).mul(u.front.w)));
+                    });
+                    return left;
+                })();
+            },
             async prepareCloudShadows(renderer, camera, force = false) {
                 return cloudShadowMap.prepare(renderer, camera, force);
             },
@@ -1718,9 +1609,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 for (const material of cloudShadowRoots.keys()) material.needsUpdate = true;
                 sys.wrapCloudShadows(scene);
             },
-            // Preserve native material response, including indirect sky light,
-            // emissive, wetness and alpha tests. Only the scene's celestial key
-            // receives cloud attenuation; flashlights and temple lights remain local.
+            // Preserve native material response, including emissive, wetness and
+            // alpha tests. The scene's celestial key receives cloud attenuation, and
+            // the light of the sky a small part of it; flashlights and temple lights
+            // remain local.
             wrapCloudShadows(sceneRoot, strength = 1) {
                 const done = new Set();
                 let n = 0;
@@ -1749,12 +1641,18 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                             : T3.MeshStandardNodeMaterial.prototype.setupLightingModel);
                         const wrapped = function (builder) {
                             const model = setup.call(this, builder);
-                            const direct = model.direct;
+                            const direct = model.direct, indirect = model.indirect;
+                            // one look at the shadow map for the sun and the sky
+                            let shadow = null;
+                            const cloudShadow = () => {
+                                if (shadow === null) { shadow = sys.tslCloudShadow(T3.positionWorld, strength); shadow = shadow.toVar?.() ?? shadow; }
+                                return shadow;
+                            };
                             model.direct = function (lightData, lightBuilder) {
                                 if (lightData.lightNode?.light === cloudShadowSun) {
                                     const flags = lightBuilder.object?.userData;
                                     let color = lightData.lightColor;
-                                    if (!flags?.noCloudShadow) color = color.mul(sys.tslCloudShadow(T3.positionWorld, strength));
+                                    if (!flags?.noCloudShadow) color = color.mul(cloudShadow());
                                     if (sys._solarOcclusion && !flags?.noSolarShadow) {
                                         const visibility = T3.mix(sys._solarOcclusion(T3.positionWorld), 1, u.moonLightK);
                                         color = color.mul(visibility);
@@ -1762,6 +1660,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                                     if (color !== lightData.lightColor) lightData = { ...lightData, lightColor: color };
                                 }
                                 return direct.call(this, lightData, lightBuilder);
+                            };
+                            if (typeof indirect === 'function') model.indirect = function (lightBuilder) {
+                                const { irradiance, iblIrradiance } = lightBuilder.context;
+                                if (cloudShadowSun && irradiance && iblIrradiance && !lightBuilder.object?.userData?.noCloudShadow) {
+                                    const left = sys.tslSkylight(T3.positionWorld, cloudShadow()).toVar();
+                                    irradiance.mulAssign(left);
+                                    iblIrradiance.mulAssign(left);
+                                }
+                                return indirect.call(this, lightBuilder);
                             };
                             return model;
                         };
@@ -1778,7 +1685,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // (drive DirectionalLight intensity for "sun behind cloud")
             sunCoverageDim(x, z, strength = 0.7) {
                 const dy = Math.max(0.12, u.cloudLightDir.value.y);
-                const t = (u.cloudStart.value) / dy;
+                // a deck shades from its base, a cumulus from its middle
+                const t = (sys.cloudBaseAt(x, z) + (RING_R ? RING_THICK : u.cloudHeight.value) * 0.3 * u.cellK.value) / dy;
                 const cov = sys.weatherAt(x + u.cloudLightDir.value.x * t, z + u.cloudLightDir.value.z * t);
                 const k = Math.min(1, Math.max(0, (cov - 0.35) / 1.05));
                 return 1 - k * strength;
@@ -1788,6 +1696,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale));
                 return clamp(weatherNode.sample(uvW).level(0).r.sub(u.largeT).mul(u.largeA), 0, 2);   // EANPA: explicit LOD
             },
+            // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this
+            // place? Decks answer 1, their rain is gated by tslCoverage.
+            tslShower: Fn(([world]) => cloudVolume.rainUnder(rainSource(world, rainBase.sub(RING_R ? world.y : atmoHeight(world))), float(0))),
             // MOVING per-pixel cloud reflections on metals. The hook raymarches
             // THIS sky along the current reflected ray and returns a sharp live
             // cloud delta with the same sharp receiver weight as pinned r184
@@ -2076,7 +1987,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                             bg = mix(bg, rt.col, rt.k);
                         }
                         // a panorama holds no ice once the host draws it apart: lay it behind, or reflections would miss it
-                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceLayer(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
+                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceAlone(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
                         const cloud = !cloudsOn
                             ? vec4(0, 0, 0, 0)
                             : sys.cachedCloudDisplay
@@ -2143,10 +2054,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 }
                 return target.texture;
             },
-            update(t, camera) {
-                const finiteT = Number.isFinite(t) ? t : 0;
-                u.time.value = finiteT;
-                u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+            /** Lowest and highest point any low cloud reaches now. The weather calls it again once it has moved a storm line or a tornado. */
+            fitLayer() {
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
                 u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160
                         - f.drop.value * f.wall.value,
@@ -2164,6 +2073,12 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
                         f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
                 }
+            },
+            update(t, camera) {
+                const finiteT = Number.isFinite(t) ? t : 0;
+                u.time.value = finiteT;
+                u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+                sys.fitLayer();
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;
                     if (transition.t0 === null) transition.t0 = finiteT;
@@ -2196,6 +2111,18 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     cloudDome.position.set(camera.position.x, 0, camera.position.z);
                 }
             },
+            /** Frees what the domes hold on the graphics card once the sky is gone; again after a compile that outlived it. */
+            releaseDomes() {
+                if (!disposed) return;
+                cloudDome.geometry.dispose();
+                bgDome.geometry.dispose();
+                cloudMat.dispose();
+                bgMat.dispose();
+                noiseTex.dispose();
+                weatherTex.dispose();
+                noClearWay.dispose();
+                if (ownsCirrusTexture) cirrusTex.dispose();
+            },
             dispose() {
                 if (disposed) return;
                 disposed = true;
@@ -2226,13 +2153,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 sys._solarOcclusion = null;
                 cloudShadowMap.dispose();
                 scene.remove(bgDome, cloudDome);
-                cloudDome.geometry.dispose();
-                bgDome.geometry.dispose();
-                cloudMat.dispose();
-                bgMat.dispose();
-                noiseTex.dispose();
-                weatherTex.dispose();
-                if (ownsCirrusTexture) cirrusTex.dispose();
+                sys.releaseDomes();
                 sys._envTarget?.dispose?.();
                 sys._envTarget = null;
                 sys._envBake?.dispose();
@@ -2241,10 +2162,19 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             },
         };
         cloudShadowMap = makeCloudShadowMap(T3, {
-            transmittance: p => sys.tslCloudTransmittance(p),
+            transmittance: (p, pixel) => sys.tslCloudTransmittance(p, pixel),
             lightDirection: u.cloudLightDir, time: u.time, displacement: u.cloudDisplacement,
             resolution: opts.cloudShadowResolution ?? 384,
             extent: opts.cloudShadowExtent ?? 6144,
+            // the country beyond, out to where the haze takes over
+            farExtent: opts.cloudShadowFarExtent ?? (RING_R ? 12288 : 24576),
+            // The disc of the sun, or of a giant star or a planet at night, seen from the
+            // distance of the clouds; and some light that leaks around their edges.
+            softness: () => {
+                const star = SRC_R_DEG * Math.PI / 180 || sys._celestialModule?.angularRadius || 0.0047, planet = (opts.moonAngularDeg ?? 1.6) * Math.PI / 180;
+                const up = RING_R ? RING_BASE + RING_THICK * 0.35 : u.cloudStart.value + u.cloudHeight.value * 0.35;
+                return 12 + Math.tan(star + (planet - star) * u.moonLightK.value) * Math.min(up / Math.max(0.08, u.cloudLightDir.value.y), 12000);
+            },
             verticalSpan: opts.cloudShadowVerticalSpan ?? 1024,
             refreshSeconds: opts.cloudShadowRefreshSeconds ?? .1,
         });

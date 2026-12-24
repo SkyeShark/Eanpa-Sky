@@ -40,7 +40,8 @@ test('the tile repeats without a seam, and the map agrees with the bodies', () =
         const step = Math.abs(inside(x, 3, z) - inside(x + 1, 3, z)); if (x === size - 1) seam += step; else inner += step;
         const top = made.map[(z * size + x) * 4] / 255 * made.ceiling;
         for (let y = 0; y < layers; y++) if (inside(x, y, z) > 4 && (y + .5) * rise > top + rise) off++;
-        if (top > 350) { tall++; assert.ok(made.map[(z * size + x) * 4 + 1] <= 1, 'a cloud is no clear air'); }
+        // (beside a cloud the height falls off over two texels, so that its lumps do not end in a step)
+        if (top > 350) { tall++; assert.ok(made.map[(z * size + x) * 4 + 1] / 255 * made.reach <= texel * 2.9, 'heights end within two texels of their cloud'); }
     }
     assert.ok(seam / size < inner / (size * (size - 1)) * 1.6); assert.equal(off, 0); assert.ok(tall > 20);
     const rain = Array.from({length: size * size}, (_, k) => made.map[k * 4 + 3] / 255);
