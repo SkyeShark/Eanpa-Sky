@@ -282,6 +282,7 @@ for (let b = 0; b < SHOULDER; b++) LUMP.push(RIM + b, RIM + SHOULDER, RIM + (b +
 function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
     const box = mesh.geometry.boundingBox, middle = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3());
     const m = new T.Matrix4(), own = new T.Matrix4(), foot = new T.Vector3(), d = new T.Vector3(), found = [];
+    let tall = 0.1; for (let i = 0; i < mesh.count; i += 7) { mesh.getMatrixAt(i, own); tall = Math.max(tall, foot.setFromMatrixPosition(own).applyMatrix4(toPlant).y); }
     for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, own); m.copy(toPlant).multiply(own);
         foot.setFromMatrixPosition(m); d.copy(middle).multiplyScalar(2).applyMatrix4(m).sub(foot);
@@ -294,8 +295,10 @@ function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
             const r = (k) => scatter(i, q * 7 + k, 17), t = (pieces === 1 ? 0.55 : q ? 0.72 : 0.3) + (r(1) - 0.5) * 0.16, at = foot.clone().addScaledVector(d, long * t);
             const open = bed.openAt(at.x, at.y + 0.05, at.z), lump = lumps(at.x / 0.5, at.y / 0.5, at.z / 0.5), stays = q ? hold : Math.max(hold, 0.6);
             if (open < 0.12 || lump < 0.14) continue;
-            const l = Math.max(0.13, Math.min(0.34, long * (pieces === 1 ? 0.72 : 0.55))) * (0.8 + 0.45 * r(2)) * (0.6 + 0.4 * stays), w = Math.min(l * 0.72, Math.max(0.08, Math.min(0.2, wide * 0.5)) * (0.8 + 0.45 * r(3)));
-            found.push({ at, d: d.clone(), l, w, open, seed: i * 2 + q, high: (0.055 + 0.055 * lump) * Math.min(1, 0.45 + open) * (0.5 + 0.5 * stays) * Math.min(1, w / 0.1), rank: Math.min(open, 0.7) * 0.7 + lump * 0.4 + r(4) * 0.5 + l * w * 7 + stays * 0.2 });
+            // Neighbours are alike in size: the big ones melt into bunches, small ones lie alone. The lower boughs carry most.
+            const grown = 0.62 + 1.15 * smooth(0.3, 0.72, lumps(at.x / 0.8 + 7, at.y / 0.7, at.z / 0.8)) * (1.15 - 0.55 * at.y / tall);
+            const l = grown * Math.max(0.13, Math.min(0.34, long * (pieces === 1 ? 0.72 : 0.55))) * (0.8 + 0.45 * r(2)) * (0.6 + 0.4 * stays), w = Math.min(l * 0.72, grown * Math.max(0.08, Math.min(0.2, wide * 0.5)) * (0.8 + 0.45 * r(3)));
+            found.push({ at, d: d.clone(), l, w, open, seed: i * 2 + q, high: (0.055 + 0.055 * lump) * Math.min(1, 0.45 + open) * (0.5 + 0.5 * stays) * Math.min(1.25, w / 0.1), rank: Math.min(open, 0.7) * 0.7 + lump * 0.4 + r(4) * 0.5 + l * w * 7 + stays * 0.2 });
         }
         if (i % 300 === 299) yield;
     }
@@ -364,9 +367,9 @@ function* layLoaves(T, wood, { finest = 0, piece = 0.12, openAt = null, toPlant 
             const up = [-t[1] * t[0] / flat, flat, -t[1] * t[2] / flat], side = [-t[2] / flat, 0, t[0] / flat], [x, y, z] = e.at, d = e.r * 2, last = o === way0.length - 1, end = last && d < 0.03;
             const bump = scatter(Math.round(x * 97), Math.round(y * 89), Math.round(z * 83)) * 0.6 + lumps(x / 0.2, y / 0.2, z / 0.2) * 0.4, gap = lumps(x / 0.16 + 40, y / 0.16, z / 0.16);
             const open = openAt ? openAt(...v.set(x, y, z).applyMatrix4(toPlant)) : 1;
-            const hold = (1 - smooth(0.78, 0.92, Math.abs(t[1]))) * (e.r < finest ? 0 : 1) * (d < 0.04 && gap < 0.13 ? 0 : 1) * Math.min(1, 0.25 + open);
-            // thin twigs carry four times their own thickness, limbs a third of it
-            const high = (0.05 * -Math.expm1(-d / 0.009) + 0.24 * Math.max(0, d - 0.03)) * mix(0.66 + 0.68 * bump, 0.8 + 0.4 * bump, smooth(0.03, 0.06, d)) * (end ? 1.35 : 1) * hold;
+            const hold = (1 - smooth(0.74, 0.865, Math.abs(t[1]))) * (e.r < finest ? 0 : 1) * (d < 0.04 && gap < 0.13 ? 0 : 1) * Math.min(1, 0.25 + open);
+            // some three centimetres on any twig, several times its own thickness; on a limb a third of it
+            const high = (0.034 * -Math.expm1(-d / 0.003) + 0.014 * smooth(0.008, 0.03, d) + 0.24 * Math.max(0, d - 0.03)) * mix(0.66 + 0.68 * bump, 0.8 + 0.4 * bump, smooth(0.03, 0.06, d)) * (end ? 1.35 : 1) * hold;
             const half = Math.max(e.r * 1.1, high * 0.47) * (end ? 1.2 : 1), limb = smooth(0.032, 0.055, d), b = Math.max(1e-4, high / 2), many = e.a.many, base = rest.length / 3, us = [];
             const thick = high > 0.002 ? 0.036 * Math.min(1, hold * 1.2) : 0, chance = scatter(Math.floor(x / 0.5), Math.floor(y / 0.4), Math.floor(z / 0.5));
             for (let j = 0; j < many; j++) {
