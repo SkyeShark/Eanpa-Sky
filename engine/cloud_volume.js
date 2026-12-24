@@ -225,8 +225,8 @@ export function makeCloudVolume(T, {
         return body;
     };
 
-    /** How much faster than usual s changes at a place: at torn edges, and beside and over a deck, for rays that look into a hole. */
-    const haste = (body) => max(body.torn.mul(0.9), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
+    /** How much faster than usual s changes at a place: at torn edges, in a coming storm, and beside and over a deck, for rays that look into a hole. */
+    const haste = (body) => max(max(body.torn.mul(0.9), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
 
     // 1 while a lump covers several pixels, 0 once it could only flicker between them
     const seen = (size, pixel) => smoothstep(1.8, 4.6, float(size).div(pixel.max(1e-3)));
@@ -663,8 +663,8 @@ export function makeCloudVolume(T, {
             If(t.greaterThanEqual(t1), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), wide = t.mul(spread).toVar(), body = dome(p), slack = reachOf(body).toVar(), room = float(0).toVar();
             If(body.s.add(slack).greaterThan(0), () => {
-                // s falls by no more than 1.5 for every metre sideways or onward, faster at some places
-                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(haste(body).mul(1.5)).sub(wide));
+                // s falls by no more than 1.5 for every metre sideways or onward (2.1 in a deck), faster at some places
+                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(haste(body).mul(u.cellK.mul(-0.6).add(2.1))).sub(wide));
             }).Else(() => { room.assign(body.s.negate().sub(slack).mul(0.8).add(slack.mul(0.3)).sub(wide.mul(1.2))); });
             If(twisting().and(p.y.lessThan(f.foot.y.add(f.height.mul(1.7)))), () => { room.assign(min(room, funnel.stride(p, funnel.distance(p), t.mul(pixel)).sub(wide.mul(1.2)))); });
             // where the bundle comes close to a cloud its rays go on by themselves
