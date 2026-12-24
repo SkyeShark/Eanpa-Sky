@@ -49,7 +49,7 @@ import { airAt, makeAir } from './sky_air.js';
         { el: 70,  zen: [0.045, 0.160, 0.470], hor: [0.380, 0.530, 0.70], sun: [1.00, 1.00, 1.00], int: 3.00, star: 0 },
     ];
     // The clear sky by day, as shares of what the computed air shows at its foot and overhead:
-    // the median of photographs with sunlit cumulus, which are exposed for the clouds.
+    // a camera set for sunlit clouds shows the blue behind them deep.
     const DEEP = { zen: [0.57, 0.66, 0.62], hor: [0.18, 0.247, 0.365] };
     const NIGHT = { zen: [0.0075, 0.0125, 0.031], hor: [0.021, 0.031, 0.060] };
     const ramp = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
@@ -199,6 +199,7 @@ import { airAt, makeAir } from './sky_air.js';
             clearZenith: uniform(V(0.15, 0.38, 0.82)), clearHorizon: uniform(V(0.62, 0.78, 0.92)),
             iceLightColor: uniform(V(1, 0.9, 0.8)),        // light at the height of the ice clouds: it lasts longest
             cloudLightHigh: uniform(V(1, 0.9, 0.8)),       // light on the tops of deep clouds
+            coverOpen: uniform(1),                         // a camera set for a clear sunset is opened again under a closed cover
             coverTint: uniform(V(1, 1, 1)),                // colour of all light that falls on a closed deck, strongest channel 1
             sunDiscI: uniform(48),
             solarVisibility: uniform(1),
@@ -1451,6 +1452,7 @@ import { airAt, makeAir } from './sky_air.js';
                 // blue dome, though the last sunlight itself is red.
                 const key = u.cloudLightColor.value, shine = key.clone().multiplyScalar(Math.max(0, u.cloudLightDir.value.y)).add(u.cloudAmbSky.value.clone().multiplyScalar(2 * Math.PI));
                 const unit = (c) => c.multiplyScalar(1 / Math.max(c.x, c.y, c.z, 1e-6));
+                u.coverOpen.value = 1 + 0.75 * ramp(24, 8, elDeg) * ramp(-14, -4, elDeg);
                 u.coverTint.value.copy(unit(shine)).lerp(unit(key.clone()), high);
                 // High ice/sheet layer: straight radiance, sun-tinted and
                 // bright enough to scatter rather than read as charcoal.

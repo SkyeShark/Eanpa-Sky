@@ -398,7 +398,7 @@ export function makeCloudVolume(T, {
         });
         const bolt = u.lightningFlashColor.mul(lit);
         return mix(ambient, grey, max(u.cloudWeatherGrey.mul(0.6), body.gloom.mul(0.45))).add(sun.mul(between.mul(-0.32).add(1)))
-            .mul(u.cloudRadiance).mul(u.cloudRadianceScale).add(bolt);
+            .mul(u.cloudRadiance).mul(u.cloudRadianceScale).mul(mix(float(1), u.coverOpen, u.cloudWeatherGrey)).add(bolt);
     };
 
     /** What the funnel sends. `cloud` is the light of the cloud it grows from. */
