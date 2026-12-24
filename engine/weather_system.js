@@ -2032,8 +2032,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     // most 40 degrees off the vertical, or flat ground would hide itself, and for
                     // snow from 15: it comes to lie behind a wall too, there most of all.
                     fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * (1.2 + 2.6 * u.snowK.value)),
-                    // (Snow that only lies: the land under it hardly changes.)
-                    refreshHz: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06 ? undefined : 0.5,
+                    still: !(u.rainK.value > 0.001),          // (nothing falls: the ground only lies there wet or white)
                     ...captureOptions,
                 });
                 await accumulation.prepare(renderer,camera,u.time.value,{
@@ -2043,7 +2042,6 @@ import { makeSnowPaint } from './snow_paint.js';
                 if(u.rainK.value>.001||captureOptions.force){
                     await listener.prepare(renderer,camera,u.time.value,!!captureOptions.force);
                 }
-                if (captureOptions.force) await snowDepth.warm(renderer, camera);
                 await snowDepth.prepare(renderer, camera);
                 return updated;
             },

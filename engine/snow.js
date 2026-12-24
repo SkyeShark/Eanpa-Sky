@@ -132,7 +132,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             }
             if (next) { dressed.add(next); next.update?.(dt, camera, { depth, wind, growing }); }
         },
-        /** Builds the shaders of every pass while nothing lies: for a loading screen, or the first flake stops the picture. */
+        /** Builds the shaders of all passes while nothing lies, for a host's loading screen. */
         async warm(renderer, camera) {
             if (disposed || !enabled || pictured || depth > 0) return;
             const { x, z } = camera.getWorldPosition(new T.Vector3());

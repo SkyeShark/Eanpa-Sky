@@ -570,6 +570,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     eye.up.set(0, 0, -1);
     const mole = eye.clone(); mole.up.set(0, 0, 1);            // looks up from below; its picture is upside down
     const solids = new Map(), swapped = [], levels = [];
+    // A LOD changes its level for every camera that draws it, also for the sun's. What the snow sees is the level of the visitor's own.
+    let visitor = null;
+    const chosen = object => { if (!object.isLOD || !object.autoUpdate) return false; if (visitor) object.update(visitor); return true; };
     const hidden = new T.MeshBasicNodeMaterial({ visible: false });
     const rises = T.positionWorld.y.sub(u.floorY);
     const soft = (material, object) => !!(material.alphaTest > 0 || material.alphaTestNode || material.userData?.snowSoft || object.userData.snowSoft);
@@ -622,7 +625,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const shadows = renderer.shadowMap.enabled; let drawn = 0;
         try {
             scene.traverseVisible(object => {
-                if (object.isLOD && object.autoUpdate) { object.autoUpdate = false; levels.push(object); }        // (or the camera up there picks another level, in its own materials)
+                if (chosen(object)) { object.autoUpdate = false; levels.push(object); }
                 if (!object.isMesh && !object.isLine && !object.isPoints && !object.isSprite) return;
                 const original = object.material;
                 swapped.push([object, original, object.visible]);
@@ -647,27 +650,31 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const isPresser = object => { for (let p = object; p; p = p.parent) if (pressers.has(p)) return true; return false; };
     // What could change the picture from above, as one number: which meshes, and where they are.
     const reachOf = new T.Sphere(), batches = new WeakMap();
-    /** What stands of a batch in the window, as one number whatever its order; null: nothing does.
-     *  (A host may pack its copies anew for every view, and most of them stand far away.) */
+    /** What of a batch stands in the window, as one number whatever its order; null: nothing does. (A host may pack its
+     *  copies anew for every view, only those in the picture, or thin them out far away.) */
     const copies = (object, g) => {
-        if (Object.values(g.attributes).some(a => a.isInstancedBufferAttribute)) return 1;          // (these stand where the host's own shader puts them)
-        const { x: cx, y: cz } = u.center.value, w = object.matrixWorld.elements, of = [object.count, object.instanceMatrix.version, g.id, cx, cz, w[0], w[2], w[5], w[12], w[13], w[14]];
-        const known = batches.get(object);
-        if (known && of.every((v, i) => v === known.of[i])) return known.sum;
+        const { array: m, version } = object.instanceMatrix, { count } = object, w = object.matrixWorld.elements, { x: cx, y: cz } = u.center.value;
+        const key = [version, count, cx, cz, w[0], w[2], w[5], w[8], w[10], w[12], w[13], w[14]], known = batches.get(object);
+        if (known && key.every((v, i) => v === known.key[i])) return known.sum;
         if (!g.boundingSphere) g.computeBoundingSphere?.();
-        const m = object.instanceMatrix.array, size = ((g.boundingSphere?.radius ?? 1) + (g.boundingSphere?.center.length() ?? 0)) * object.matrixWorld.getMaxScaleOnAxis(); let sum = null;
-        for (let i = 0, k = 0; i < object.count; i++, k += 16) {
-            const a = m[k + 12], b = m[k + 13], c = m[k + 14], x = w[0] * a + w[4] * b + w[8] * c + w[12], z = w[2] * a + w[6] * b + w[10] * c + w[14], r = radius + size * Math.max(Math.hypot(m[k], m[k + 1], m[k + 2]), Math.hypot(m[k + 4], m[k + 5], m[k + 6]), Math.hypot(m[k + 8], m[k + 9], m[k + 10]));
-            if (Math.abs(x - cx) > r || Math.abs(z - cz) > r) continue;
-            let n = 0; for (const v of [x, w[1] * a + w[5] * b + w[9] * c + w[13], z, m[k], m[k + 2], m[k + 5], m[k + 8]]) n = (Math.imul(n ^ Math.round(v * 512), 16777619) + 40503) | 0;
+        const size = ((g.boundingSphere?.radius ?? 1) + (g.boundingSphere?.center.length() ?? 0)) * object.matrixWorld.getMaxScaleOnAxis(); let sum = null, apart = count < 2;
+        for (let i = 0, k = 0; i < count; i++, k += 16) {
+            const a = m[k + 12], b = m[k + 13], c = m[k + 14], x = w[0] * a + w[4] * b + w[8] * c + w[12], z = w[2] * a + w[6] * b + w[10] * c + w[14];
+            const reach = radius + size * Math.max(Math.hypot(m[k], m[k + 1], m[k + 2]), Math.hypot(m[k + 4], m[k + 5], m[k + 6]), Math.hypot(m[k + 8], m[k + 9], m[k + 10]));
+            apart ||= a !== m[12] || b !== m[13] || c !== m[14];
+            if (Math.abs(x - cx) > reach || Math.abs(z - cz) > reach) continue;
+            let n = 0; for (const v of [a, b, c, m[k], m[k + 2], m[k + 5], m[k + 8]]) n = (Math.imul(n ^ Math.round(v * 512), 16777619) + 40503) | 0;
             sum = ((sum ?? 0) + n) | 0;
         }
-        batches.set(object, { of, sum }); return sum;
+        if (!apart) sum = 1;          // (all in one place: the host's own shader sets them out, and their matrices say nothing)
+        batches.set(object, { key, sum });
+        return sum;
     };
     const signature = (root, solidOnly) => {
         let n = 0;
         const add = v => { n = (Math.imul(n ^ Math.round(v * 512), 16777619) + 40503) | 0; };
         root.traverseVisible(object => {
+            chosen(object);
             if (!object.isMesh || !object.geometry) return;
             if (solidOnly && excluded(object)) return;
             const g = object.geometry, e = object.matrixWorld.elements;
@@ -687,7 +694,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const at = new T.Vector3();
     const blowing = new T.Vector2();
-    let lastPress = -Infinity, lastAir = -Infinity, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    let lastAir = -Infinity, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
     const pictures = { seenNow, heights, ground, air, crown, edges, outline, bed, beside, states, cover, near, paint, probe, ...(notes === near ? {} : { notes }) };
     let made = false;          // the pictures take memory
     let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
@@ -759,21 +766,22 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             grow += up; melt += down; most = Math.max(0, most + up * 2 - down);
             if (wind) u.wind.value.set(wind.x, wind.z ?? wind.y);
             if (most <= 0 || !active) { if (most <= 0 && u.ready.value) api.clear(); return false; }
-            camera.getWorldPosition(at); u.viewer.value.set(at.x, at.z);
+            camera.getWorldPosition(at); u.viewer.value.set(at.x, at.z); visitor = camera;
             const moved = !u.ready.value || renew || Math.hypot(at.x - u.center.value.x, at.z - u.center.value.y) > radius * 0.18;
             const nearMoved = !u.ready.value || renew || Math.hypot(at.x - u.nearCenter.value.x, at.z - u.nearCenter.value.y) > nearRadius * 0.14;
             let look = moved;
             if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== seen; }
             // gusts come and go; drifts follow the wind once it has really changed
             const turned = !look && grow > 0 && time - lastAir > 2 && u.wind.value.distanceTo(blowing) > 1.5;
+            const widen = pressers.size > 0 && states[current].texture.format !== T.RGBAFormat;
+            const age = moved || look || widen || (grow + melt > 0 && (time - lastState > 0.2 || time < lastState));
+            // (what rests presses only the snow that has just been laid under it; what is out of the window nothing)
             let push = false;
             if (pressers.size) {
                 let s = 0, here = false;
                 for (const o of pressers) { const one = signature(o, false); here ||= one !== 0; s = (Math.imul(s, 31) + one) | 0; }
-                push = s !== pressed || (here && grow > 0 && time - lastState > 0.1 && lastPress < lastState); pressed = s; if (push) lastPress = time;
+                push = s !== pressed || (here && grow > 0 && age); pressed = s;
             }
-            const widen = pressers.size > 0 && states[current].texture.format !== T.RGBAFormat;
-            const age = moved || look || widen || (grow + melt > 0 && (time - lastState > 0.2 || time < lastState));
             // As the snow grows it swallows more: the outline is made anew with every tenth of its depth.
             let stale = !look && u.ready.value > 0 && Math.abs(u.depth.value - drawn.value) > Math.max(0.01, drawn.value * 0.1);
             const newLines = api.hems.version !== laid;

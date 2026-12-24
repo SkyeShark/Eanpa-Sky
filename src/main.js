@@ -1565,6 +1565,7 @@ async function buildSkybox() {
                 // during play and stalls presentation on the GPU process.
                 const rainSurfaceStarted = performance.now();
                 await globalThis._weather?.prepareFrame?.(renderer, camera, { force: true });
+                await globalThis._weather?.system?.snow?.warm?.(renderer, camera);          // (or the first flake stops the picture while its passes are built)
                 rainSurfaceWarmupMs = performance.now() - rainSurfaceStarted;
                 for (const object of warmupObjects) object.visible = true;
                 document.getElementById('boot').textContent = 'preparing clouds…';

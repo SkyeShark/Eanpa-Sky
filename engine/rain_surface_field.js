@@ -87,7 +87,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     const direction = new T3.Vector3(0, 1, 0);
     const lastDirection = new T3.Vector3(0, 1, 0);
     const rendererState = {}, sceneState = {};
-    let lastUpdate = -Infinity, disposed = false;
+    let lastUpdate = -Infinity, lastLook = -Infinity, stood = null, disposed = false;
     const stats = { updates: 0, resolution, radiusMeters: radius, refreshHz: options.refreshHz ?? 8,
         occluderMeshes: 0, captureMaterials: 0, enabled: false, lastUpdateSeconds: null };
 
@@ -114,8 +114,9 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             material.alphaTest = source.alphaTest;
             material.alphaTestNode = source.alphaTestNode;
             material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
-            material.outputNode = vec4(T3.output.rgb, 0);          // (marks a leaf)
         }
+        // (leaves are marked in the fourth channel)
+        if (source.alphaTest > 0 || source.alphaTestNode || source.userData?.snowSoft) material.outputNode = vec4(T3.output.rgb, 0);
         materials.set(source, material);
         sourceVersions.set(source, source.version);
         const release = () => {
@@ -139,10 +140,22 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         return false;
     };
 
+    /** Where things stand, as one number. (Instanced ones are land and plants, as a rule, and a host may pack them anew for every view.) */
+    const standing = (visitor) => {
+        let n = 0; const add = (v) => { n = (Math.imul(n ^ Math.round(v * 256), 16777619) + 40503) | 0; };
+        scene.traverseVisible((object) => {
+            if (object.isLOD && object.autoUpdate) object.update(visitor);
+            if (!object.isMesh || object.isInstancedMesh || excluded(object)) return;
+            const e = object.matrixWorld.elements; add(object.id); for (const k of [0, 2, 5, 8, 10, 12, 13, 14]) add(e[k]);
+            if (object.isSkinnedMesh) for (const { matrixWorld: { elements: b } } of object.skeleton.bones) { add(b[12]); add(b[13]); add(b[14]); }
+        });
+        return n;
+    };
+
     return {
         uniforms: u, target, camera, stats, project, visibilityAt, impactAt, normalAt,
-        invalidate() { lastUpdate = -Infinity; },
-        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, refreshHz = stats.refreshHz } = {}) {
+        invalidate() { lastUpdate = lastLook = -Infinity; },
+        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, still = false } = {}) {
             if (disposed || !viewCamera || (!active && !force)) return false;
             direction.set(-(wind?.x ?? 0), Math.max(1, fallSpeed), -(wind?.z ?? 0)).normalize();
             viewCamera.getWorldPosition(center);
@@ -156,10 +169,13 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             // Retain a world-stable footprint until the viewer uses its guard.
             const recenter = !u.enabled.value || center.distanceToSquared(lastCenter) > (radius * .2) ** 2;
             if (!recenter) center.copy(lastCenter);
-            if (!force && u.enabled.value && time >= lastUpdate
-                && time - lastUpdate < 1 / refreshHz
-                && !recenter
-                && direction.dot(lastDirection) > 0.999) return false;
+            if (!force && u.enabled.value && time >= lastUpdate && !recenter && direction.dot(lastDirection) > 0.999) {
+                if (time - lastLook < 1 / stats.refreshHz) return false;
+                lastLook = time;
+                // While nothing falls the same land would be drawn again and again: only when something has moved,
+                // and every two seconds for what moves in a shader alone.
+                if (still && time - lastUpdate < 2 && standing(viewCamera) === stood) return false;
+            }
             camera.coordinateSystem = renderer.coordinateSystem;
             const oldProjection=u.viewProjection.value.clone();
             const oldInverse=u.inverseViewProjection.value.clone();
@@ -177,7 +193,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             try {
                 stats.occluderMeshes = 0;
                 scene.traverseVisible((object) => {
-                    if (object.isLOD && object.autoUpdate) { object.autoUpdate = false; levels.push(object); }     // (it keeps the level the visitor sees)
+                    if (object.isLOD && object.autoUpdate) { object.update(viewCamera); object.autoUpdate = false; levels.push(object); }     // (the level the visitor sees)
                     if (!object.isMesh && !object.isLine && !object.isPoints && !object.isSprite) return;
                     const original = object.material;
                     if (!object.isMesh || excluded(object)) {
@@ -206,7 +222,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                 renderer.autoClear = true;
                 await renderer.renderAsync(scene, camera);
                 u.enabled.value = 1;
-                lastUpdate = time;
+                lastUpdate = lastLook = time; stood = still ? standing(viewCamera) : null;
                 lastCenter.copy(center);
                 lastDirection.copy(direction);
                 stats.updates++;

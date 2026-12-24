@@ -3083,6 +3083,10 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             );
             rockFrustum.setFromProjectionMatrix(rockProjectionView);
         }
+        // How deep a rock a metre away stands in the corner of the picture, where it is drawn largest.
+        const corner = useProjection
+            ? 1 / Math.sqrt(1 + camera.projectionMatrix.elements[0] ** -2 + camera.projectionMatrix.elements[5] ** -2)
+            : 1;
         let active = 0;
         let frustumCulled = 0;
         let subpixelCulled = 0;
@@ -3091,18 +3095,16 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             if (useProjection) {
                 rockVisibilitySphere.center.copy(state.visibilityCenter);
                 rockVisibilitySphere.radius = state.radius;
-                const close = state.distance < 48;          // the snow looks at these from above
-                if (!close && !rockFrustum.intersectsSphere(rockVisibilitySphere)) {
-                    frustumCulled++;
-                    continue;
-                }
                 rockViewCenter.copy(state.visibilityCenter)
                     .applyMatrix4(camera.matrixWorldInverse);
-                const viewDepth = close ? state.distance : -rockViewCenter.z;
-                if (viewDepth <= 1e-4) {
+                // Snow looks at the rocks around the visitor from above: they stay, and keep their level of detail,
+                // whatever he looks at. Or it would be made anew as he turns, and be gone from the rocks behind him.
+                const close = state.distance < 48;
+                if (!close && (rockViewCenter.z >= -1e-4 || !rockFrustum.intersectsSphere(rockVisibilitySphere))) {
                     frustumCulled++;
                     continue;
                 }
+                const viewDepth = close ? Math.max(0.1, state.distance * corner) : -rockViewCenter.z;
                 state.projectedDiameterPixels = state.radius
                     * projectionScaleY * viewportHeightPixels / viewDepth;
                 if (state.visible

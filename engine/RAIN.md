@@ -76,7 +76,7 @@ Scene sky shells, first-person view models and support-check-excluded effects do
 not obstruct rain. `noWet` alone does **not** exclude an opaque roof from the
 capture. When adding receivers later, use `wrapMaterial(material, mesh)` or the
 budgeted `wrapScene()` queue; call `weather.surfaceField.invalidate()` when a
-geometry change must appear before the regular capture interval. Disposal of a
+geometry change must appear before the regular capture interval (two seconds while nothing falls). Disposal of a
 source material also releases its capture material.
 
 Water reduces roughness and flattens the surface normal, with small expanding

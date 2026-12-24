@@ -140,6 +140,7 @@ snow.set(0.2);                                 // lay it at once, in any weather
 snow.step({ x, z, heading, side: 'left' });    // a boot print; heading like rotation.y, 0 looks along -z
 snow.roll({ from: { x, z }, to: { x, z }, width: 0.22, tread: 'tyre' });
 snow.addPresser(mesh);                         // whatever this touches is pressed down
+await snow.warm(renderer, camera);             // behind your loading screen: builds its shaders, or the first flake stops the picture
 snow.depthAt(x, z); snow.standAt(x, z);        // how deep it lies, how high a boot stands in it
 snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 ```
@@ -151,8 +152,6 @@ should take no part in it. `dressPlant` is for single trees (a trunk and instanc
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
-Behind a loading screen, `await weather.prepareFrame(renderer, camera, { force: true })` builds the
-shaders of its passes as well, or the first flake stops the picture for a moment.
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.
 
