@@ -75,3 +75,11 @@ test('files that the guides and the engine\'s own comments send a reader to are 
     }
     assert.deepEqual(missing, []);
 });
+
+test('the picture of the ice clouds holds both channels that the shader reads', () => {
+    // (a grey picture would count every trail twice and show no veil and no halo)
+    const png = readFileSync(new URL('../assets/weather/cirrus_ice_trails.png', import.meta.url));
+    assert.equal(png.toString('latin1', 1, 4), 'PNG'); assert.equal(png[25], 2, 'colour type RGB');
+    const made = JSON.parse(readFileSync(new URL('../assets/weather/cirrus_ice_trails.json', import.meta.url), 'utf8'));
+    assert.equal(png.readUInt32BE(16), made.size); assert.match(made.channels, /^r: trails, g: veil/);
+});
