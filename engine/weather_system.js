@@ -1726,9 +1726,10 @@ import { makeDustFront } from './dust_front.js';
             u.windVec.value.lerp(gustWind.copy(stormFront.way).multiplyScalar(3.2 * storm.windK * 1.7), coming.gust * hold);
         };
         // The wall of a sandstorm on its way: metres before the viewer, how much of it stands,
-        // and the air and rain from before it, in which the viewer still is. `ownAir`: how much of the
-        // weather's own mist shows. There is one mist only, so it clears before the dust behind
-        // the wall can be drawn, and comes back once a wall that was called off has sunk.
+        // the dust behind it, and the air and rain from before it, in which the viewer still is.
+        // `ownAir`: how much of the weather's own mist shows. There is one mist only, so it
+        // clears before the dust behind the wall can be drawn, and comes back once a wall that
+        // was called off has sunk.
         let wall = null, ownAir = 1;
         const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
@@ -1768,7 +1769,7 @@ import { makeDustFront } from './dust_front.js';
                 const fromDef = { ...state.def }, fromK = state.k, fromName = state.name;
                 // Dust behind its wall has not changed the viewer's air yet. Once the wall has
                 // passed it has changed all of it, however far the numbers have come.
-                if (standing) Object.assign(fromDef, standing.ahead > 0 ? standing.air : airOf(WEATHER.sandstorm));
+                if (standing) Object.assign(fromDef, standing.ahead > 0 ? standing.air : standing.dust);
                 const cloudDome = sky?.domes?.[1] ?? null;
                 const fromPreset = sky?.state?.preset ?? null;
                 const fromCloudVisible = cloudDome?.visible ?? false;
@@ -1777,7 +1778,7 @@ import { makeDustFront } from './dust_front.js';
                 cut = false;
                 ownAir = standing && standing.ahead <= 0 ? 1 : air;
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
-                    wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, coming: true };
+                    wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
                     wall.from = wall.ahead;
                     if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
                 } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
@@ -2403,7 +2404,7 @@ import { makeDustFront } from './dust_front.js';
                     } else if (wall?.coming) { wall = null; ownAir = 1; }       // it has passed: the dust is everywhere
                     else if (wall) { wall.strength -= motionDt / 6; if (wall.strength <= 0) wall = null; }
                     if (!wall?.coming && (!wall || ownAir > 0)) ownAir = Math.min(1, ownAir + motionDt / 6);
-                    const dusty = wall !== null && ownAir <= 0, air = dusty ? airOf(WEATHER.sandstorm) : wall?.coming ? wall.air : w;
+                    const dusty = wall !== null && ownAir <= 0, air = dusty ? wall.dust : wall?.coming ? wall.air : w;
                     // Mist and rain haze scatter the sky they stand under, also while a ring hides the sun.
                     // (squared: thick fog thins out gently at the end, it does not snap open)
                     const seen = 1 / Math.max(1e-12, k * (dusty ? wall.strength : ownAir * ownAir) / (air.visibility ?? Infinity));
