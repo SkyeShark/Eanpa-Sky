@@ -742,7 +742,7 @@ function weatherMapValues() {
             const enter = t0.toVar(), leave = t1.toVar();
             const start = enter.toVar();
             if (screen) If(u.clearWay.greaterThan(0.5), () => { start.assign(max(enter, clearWayMap.sample(T3.screenUV).level(0).r)); });
-            const mu = dot(u.cloudLightDir, dir);
+            const mu = dot(u.cloudLightDir, dir).toVar();
             const behind = skyGradient(dir).toVar();
             const col = vec3(0).toVar(), Tr = float(1).toVar(), stormy = float(0).toVar();
             const ordinaryDistance = captureDistance ? float(0).toVar() : null;
@@ -765,6 +765,16 @@ function weatherMapValues() {
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
                 if (captureDistance) ordinaryDistance.assign(low.distance);
+            });
+            // Above a broad grey deck lies more cloud: its gaps show an even, pale veil and not the
+            // dark blue of a clear sky. (Near the horizon they stay open, as a bright band.)
+            const upper = u.rollK.mul(u.cloudWeatherGrey.mul(1.6).min(1)).mul(smoothstep(0.05, 0.20, dir.y)).mul(0.9).toVar();
+            If(upper.mul(Tr).greaterThan(0.004), () => {
+                const share = upper.mul(Tr).toVar();
+                const light = u.cloudLightColor.mul(cloudVolume.scattered(float(2), mu)).mul(u.cloudSunK).mul(clamp(u.celestialVisibility, 0, 1)).add(u.cloudAmbSky.mul(1.2));
+                col.addAssign(light.mul(u.cloudRadiance).mul(u.cloudRadianceScale).mul(mix(float(1), u.coverOpen, u.cloudWeatherGrey)).mul(share));
+                Tr.subAssign(share);
+                if (captureDistance) ordinaryDistance.addAssign(shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1500)).mul(share));
             });
             const ice = iceLayer(dir, org).mul(withIce).toVar();
             col.addAssign(ice.rgb.mul(Tr));
