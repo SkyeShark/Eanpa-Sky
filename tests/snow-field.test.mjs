@@ -22,6 +22,7 @@ test('every shader of the snow field builds and reads nothing before it is writt
     reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.trodden(T.positionWorld.xz));
     shaders.reader = shaderOf(world, quad(reader));
     assert.deepEqual(faults(shaders), []);
+    assert.ok(shaders.reader.fragment.match(/textureSampleLevel/g)?.length >= 2, 'the cover is read with a filter from the first shader on');
     for (const [name, {fragment}] of Object.entries(shaders)) assert.ok(fragment.length > 200, name);
     if (process.env.SNOW_SHADERS) for (const [name, {vertex, fragment}] of Object.entries(shaders)) console.log(`---- ${name}\n${vertex}\n${fragment}`);
     field.dispose();

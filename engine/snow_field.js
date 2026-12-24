@@ -32,7 +32,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return target;
     };
     const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType, depthBuffer: true }));
-    const scan = paper('snow-edges', { format: T.RedFormat }), bed = paper('snow-bed', { format: T.RGFormat });
+    const scan = paper('snow-edges', { format: T.RGFormat }), bed = paper('snow-bed', { format: T.RGFormat });
     const states = [paper('snow-state-0'), paper('snow-state-1')];
     const soft2 = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
     const cover = paper('snow-cover', soft2), near = paper('snow-near-marks', soft2, nearResolution);
@@ -94,8 +94,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const here = () => floor(T.screenUV.mul(size));
     const load = (map, p) => T.textureLoad(map, ivec2(clamp(p, 0, size - 1))).level(0);
     const pass = (name, node) => { const m = new T.MeshBasicNodeMaterial({ toneMapped: false, fog: false, depthTest: false, depthWrite: false }); m.name = name; m.fragmentNode = node; return m; };
-    // Distance to the next edge, found along rows and then along columns. An edge is a place where the
-    // ground drops at once; a wall stops the search, for snow lies up to it.
+    // Distance to the next edge (x) and to the next tall thing (y), found along rows and then along columns.
+    // An edge is a place where the ground drops at once; anything that rises stops the search.
     const REACH = 12, far = (REACH + 1) * texel;
     const worldOf = p => p.add(0.5).div(size).sub(0.5).mul(u.span).add(u.center);
     // The wind: behind whatever stands higher the snow comes to rest, close before it the air is
@@ -120,26 +120,28 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return vec4(blow.mul(lee.mul(0.95).sub(scour.mul(0.7))).add(1), open, 0, 1);
     })());
     const walk = (p, axis, visit) => {
-        const best = float(far).toVar();
+        const best = vec2(far).toVar();
         for (const sign of [1, -1]) {
             const last = load(ownHeights, p).r.toVar();
             Loop(REACH, ({ i }) => {
                 const n = float(i).add(1), q = p.add(vec2(...axis).mul(n.mul(sign))), h = load(ownHeights, q).r.toVar();
-                If(h.lessThan(last.sub(jump)), () => { best.assign(min(best, n.sub(0.5).mul(texel))); Break(); });
-                If(h.greaterThan(last.add(jump)), () => { Break(); });
+                If(h.lessThan(last.sub(jump)), () => { best.x.assign(min(best.x, n.sub(0.5).mul(texel))); Break(); });
+                If(h.greaterThan(last.add(jump)), () => { best.y.assign(select(h.greaterThan(last.add(0.35)), min(best.y, n.sub(0.5).mul(texel)), best.y)); Break(); });
                 visit?.(best, q, n);
                 last.assign(h);
             });
         }
         return best;
     };
-    const scanPass = pass('Snow: edges along the rows', Fn(() => vec4(walk(here().toVar(), [1, 0]), 0, 0, 1))());
+    const scanPass = pass('Snow: edges along the rows', Fn(() => vec4(walk(here().toVar(), [1, 0]), 0, 1))());
     const bedPass = pass('Snow: how much stays, and the way to the next edge', Fn(() => {
         const p = here().toVar(), h = load(ownHeights, p).r.toVar();
-        const edge = min(load(scanMap, p).r, walk(p, [0, 1], (best, q, n) => {
-            const across = load(scanMap, q).r;
+        const ways = min(load(scanMap, p).rg, walk(p, [0, 1], (best, q, n) => {
+            const across = load(scanMap, q).rg;
             best.assign(min(best, sqrt(across.mul(across).add(n.mul(texel).mul(n.mul(texel))))));
-        })).toVar();
+        })).toVar(), edge = ways.x;
+        // around a trunk or along a wall lies a shallow well
+        const well = smoothstep(0, 0.36, ways.y).oneMinus().mul(0.55).oneMinus();
         // the gentler of both sides: beside an edge or a wall only its own surface counts
         const lean = (a, b) => select(abs(a).lessThan(abs(b)), a, b);
         const slope = vec2(
@@ -147,7 +149,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             lean(load(ownHeights, p.add(vec2(0, 1))).r.sub(h), h.sub(load(ownHeights, p.sub(vec2(0, 1))).r))).div(texel);
         const blown = airMap.sample(T.screenUV).level(0).toVar(), xz = worldOf(p).toVar();
         const uneven = T.mx_noise_float(xz.mul(0.34)).mul(0.11).add(T.mx_noise_float(xz.mul(1.25)).mul(0.05)).add(1);
-        const stays = smoothstep(0.95, 1.45, length(slope)).oneMinus().mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven);
+        const stays = smoothstep(0.95, 1.45, length(slope)).oneMinus().mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well);
         return vec4(stays, edge, 0, 1);
     })());
     const shift = shared(new T.Vector2()), grown = shared(0), melted = shared(0), keep = shared(0), rose = shared(0), compare = shared(0);
@@ -229,7 +231,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const k = r1.sub(r2).div(l), c = sqrt(max(k.mul(k).oneMinus(), 0)), side = y.mul(c).sub(x.mul(k)).toVar();
             return select(side.lessThan(0), length(vec2(x, y)).sub(r1), select(side.greaterThan(c.mul(l)), length(vec2(x, y.sub(l))).sub(r2), x.mul(c).add(y.mul(k)).sub(r1)));
         };
-        const hill = (v, at, wide) => exp(v.sub(at).div(wide).pow(2).negate());
+        const hill = (v, at, wide) => { const k = v.sub(at).div(wide); return exp(k.mul(k).negate()); };      // (pow of a negative number is not a number)
         // a ridge of snow between the lugs: every `far` metres, `wide` of it
         const ridge = (v, far, wide) => { const f = abs(fract(v.div(far)).sub(0.5)).mul(far); return smoothstep(wide * 0.35, wide * 0.75, f).oneMinus(); };
         markMaterial.fragmentNode = Fn(() => {
@@ -250,7 +252,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 const run = m.z.add(q.x), a = abs(q.y).div(hw);
                 If(kind.lessThan(1.5), () => { stands.assign(max(ridge(run.add(q.y.mul(0.7)).add(select(q.y.greaterThan(0), 0.017, 0)), 0.036, 0.014).mul(0.009), max(hill(a, 0.33, 0.07), hill(a, 0.70, 0.06)).mul(0.011))); });
             });
-            const wall = max(into.texel.mul(0.9), 0.006), inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(0.0025))).oneMinus().mul(ends).toVar();
+            // the wall stands crisp on some sides and has crumbled on others
+            const loose = smoothstep(0.52, 0.9, T.mx_noise_float(vec3(where.mul(8), m.y.add(9))).mul(0.5).add(0.5)), wall = max(into.texel.mul(0.9), 0.006).add(loose.mul(0.012)).toVar();
+            const inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(loose.mul(0.006).add(0.002)))).oneMinus().mul(ends).toVar();
             const press = max(s.z.mul(inside).sub(fell.mul(0.7)), 0);
             const beside = smoothstep(0, 0.010, d).mul(smoothstep(0.012, 0.055, d.add(broken.oneMinus().mul(0.03))).oneMinus()).mul(ends).mul(smoothstep(0.35, 0.85, broken));
             const rim = max(beside.mul(min(s.z.mul(0.12), 0.024)), stands.mul(inside).mul(crumbs.mul(0.25).add(1))).mul(exp(fell.mul(-30)));
@@ -329,7 +333,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 const original = object.material;
                 swapped.push([object, original, object.visible]);
                 const other = !object.isMesh ? null : Array.isArray(original) ? original.map(m => dress(m, object)) : dress(original, object);
-                if (!other || (Array.isArray(other) && other.every(m => !m))) object.visible = false;
+                // (an invisible mesh would take its children along)
+                if (!other || (Array.isArray(other) && other.every(m => !m))) { if (object.children.length) object.material = hidden; else object.visible = false; }
                 else { object.material = Array.isArray(other) ? other.map(m => m ?? hidden) : other; drawn++; }
             });
             if (!drawn && !white) return 0;
@@ -370,7 +375,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
         nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
-        bytes: size * size * (4 * 4 + 2 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 };
+        bytes: size * size * (4 * 4 + 4 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 };
     const at = new T.Vector3();
     const blowing = new T.Vector2();
     let lastAir = -Infinity, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
