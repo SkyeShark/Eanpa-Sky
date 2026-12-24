@@ -1199,9 +1199,9 @@ import { airAt, goldAt, makeAir } from './sky_air.js';
             // After sunset the glow on the horizon still lights one side of every cloud.
             const glow = 0.4 * ramp(6, 0, el) * ramp(MOONRISE + 0.1, MOONRISE + 2, el);
             const at = (low, noon) => low.map((v, i) => (((v * lowGain + air.toward[i] * glow) * star[i] * (1 - high) + noon[i] * high) * tint[i] + moonTint[i] * moonGain) * SKY_COLOR.cloud[i]);
-            // (as the sun sets, the last of it is orange a little higher up: it catches undersides and bellies)
-            const last = 0.11 * ramp(4, 0.5, el) * ramp(-3.6, -1.2, el);
-            u.cloudLightColor.value.set(...at(air.low.map((v, i) => v + air.high[i] * last), key));
+            // (as the sun sets, the last of it is salmon a little higher up: it catches undersides and bellies)
+            const last = [0.165, 0.135, 0.30].map((v) => v * ramp(4, 0.5, el) * ramp(-3.6, -1.2, el));
+            u.cloudLightColor.value.set(...at(air.low.map((v, i) => v + air.high[i] * last[i]), key));
             u.cloudLightHigh.value.set(...at(air.high, key));
             // Thin edges in front of the glow around a low sun burn brighter than the glow itself.
             u.cloudGlow.value.set(...air.toward.map((v, i) => v * 3.6 * star[i] * tint[i] * SKY_COLOR.cloud[i] * ramp(13, 5, el) * ramp(-6, -2, el)));
