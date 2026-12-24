@@ -18,7 +18,7 @@ foot, then a gust and the rain.
 turning base and is drawn by the same walk and light. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
-**Other weather.** Fog, snow, blizzard and sandstorm are new. Showers fall from the
+**Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the
 largest clouds only and dim what stands behind them. A rainbow stands opposite a
 low sun. Lightning is a branching channel whose light reaches a few hundred metres
 instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and

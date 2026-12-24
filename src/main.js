@@ -1167,7 +1167,7 @@ const beginPipelineWarmup = () => {
 const SCENE_SELECTION_VALUES = Object.freeze({
     skybox: Object.freeze(['earth', 'ringworld', 'shieldworld']),
     cloudType: Object.freeze(['clear', 'cumulus', 'stratus', 'cirrus']),
-    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'snow', 'blizzard', 'sandstorm']),
+    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'lightsnow', 'snow', 'blizzard', 'sandstorm']),
 });
 // The old combined "Cumulus Day" default is preserved as two independent
 // defaults: Earth + Cumulus. Rebuilds read this durable selection rather than

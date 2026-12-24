@@ -590,7 +590,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         // The clear sky behind the clouds, without sun disc, moon or stars. Far
         // clouds take this colour as air fills the space in front of them.
-        const skyGradient = (dir) => {
+        // `glow`: how much of the light around the sun belongs to it.
+        const skyGradient = (dir, glow = 1) => {
             const upK = pow(clamp(dir.y.mul(1.35).add(0.02), 0, 1), 0.55);
             const mu = dot(dir, u.sunDir);
             // Air scatters least at right angles to the sun: there the blue is
@@ -598,7 +599,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // and a covered sky all of it.
             const depth = mix(float(1), mu.mul(mu).add(1).mul(0.75), mix(float(0.55), float(0), max(u.cloudWeatherGrey, u.moonLightK)));
             return mix(u.horizon, u.zenith.mul(depth), upK)
-                .add(u.sunColor.mul(pow(max(mu, 0.0), 6.0)).mul(0.35).mul(float(1).sub(upK)));
+                .add(glow ? u.sunColor.mul(pow(max(mu, 0.0), 6.0)).mul(0.35 * glow).mul(float(1).sub(upK)) : 0);
         };
 
         const DEGREES = 180 / Math.PI;
@@ -729,9 +730,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     .mul(float(1).sub(smoothstep(u.fadeDist.mul(0.72), u.fadeDist, distance))).toVar();
                 // the air in front of a storm lies in its shade: slate, not blue
                 // (but not in the far distance, where a storm ends in the common haze)
-                const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
+                const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), colourless = (c) => vec3(dot(c, vec3(0.2126, 0.7152, 0.0722)));
+                const quiet = skyGradient(dir, 0).toVar();      // (no sun shines into the air below a storm)
                 // (and under a closed deck it gets its light from the cloud: grey, and less of it)
-                const between = mix(mix(air, dull.mul(u.underK), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(air, dull, 0.45).mul(0.34), shade);
+                const between = mix(mix(air, colourless(air).mul(u.underK), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(quiet, colourless(quiet), 0.45).mul(0.34), shade);
                 stormy.assign(low.gloom);
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
