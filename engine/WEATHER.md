@@ -16,6 +16,9 @@ weather.transitionTo('snow', 1, 45);        // a 45-second change; every value b
 // Your haze and the weather's mist in one fog (create it before the first render):
 import { sharedGroundMist } from './engine/ground_mist.js';
 scene.fogNode = sharedGroundMist(THREE).fogNode({ color, density });
+
+// Every frame, if you like: a camera set for the sky of the moment (ACES tone mapping).
+renderer.toneMappingExposure = sky.exposure;
 ```
 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes

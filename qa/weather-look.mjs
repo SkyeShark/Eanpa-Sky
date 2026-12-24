@@ -245,6 +245,7 @@ const frame = async (t) => {
     await new Promise(requestAnimationFrame);
     time = t;
     active.update(t, 1 / 60);
+    renderer.toneMappingExposure = globalThis.look?.exposure ?? sky.exposure ?? 1;
     fogColor.value = scene.fog.color;
     sun.target.position.set(camera.position.x, 0, camera.position.z);
     sun.position.add(sun.target.position);
@@ -348,6 +349,7 @@ const look = globalThis.look = {
     T, renderer, scene, camera, sky, weather, spatial, active, errors, ready: false, kind, tier, lean,
     get time() { return time; },
     async apply(view = {}) {
+        look.exposure = view.exposure ?? null;      // (a number fixes it, or it follows the sky as in the demo)
         const { weather: name = 'none', clouds = null, tod = 11, yaw = 90, pitch = 14, fov = 62, t = 40, x = 0, y = 1.7, z = 0, k = 1 } = view;
         active.setTime(tod);
         weather.tornado?.clear();

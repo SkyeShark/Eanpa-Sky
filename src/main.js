@@ -279,6 +279,7 @@ renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
+let exposedFor = null;        // the sky that the exposure has settled for (see the frame loop)
 renderer.shadowMap.enabled = true;
 const shadowMaterialCache = installShadowMaterialCache(renderer);
 globalThis._shadowMaterialCache = shadowMaterialCache;
@@ -1791,6 +1792,10 @@ async function tick(now, dt) {
         if (dh >= 0.35) reflectionDirty = true;
     }
     if (active) active.update(t, dt);
+    // The camera closes for bright skies and opens for storms and nights, as slowly as an eye.
+    const exposure = active?.sky?.exposure ?? 1;
+    renderer.toneMappingExposure += (exposure - renderer.toneMappingExposure) * (exposedFor === active ? 1 - Math.exp(-dt / 1.5) : 1);
+    exposedFor = active;
     // Fixtures respond to ambient illumination, so storms and eclipses can
     // switch them on without changing the stable scene light topology.
     const luma=color=>color.r*.2126+color.g*.7152+color.b*.0722;

@@ -158,3 +158,11 @@ test('through every change of weather the clouds follow their wind without a jum
     weather.dispose(); sky.dispose();
 });
 test.after(() => { console.log = quiet; });
+
+test('the camera closes for a bright day and opens for storms, low suns and nights', async () => {
+    const w = await world(), at = (weather, tod) => { w.sky.setTime(tod); w.weather.setWeather(weather, 1); w.weather.update(1, w.camera); return w.sky.exposure; };
+    assert.ok(Math.abs(at('fair', 12) - .7) < .02); assert.ok(at('overcast', 12) > .72 && at('overcast', 12) < .85); assert.ok(at('storm', 12) > .92);
+    assert.equal(at('fair', 23), 1); assert.ok(at('fair', 17.9) > .95, 'a sunset keeps its colours');
+    for (const name of Object.keys(w.weather.WEATHER)) for (const tod of [0, 6, 9, 12, 18]) { const e = at(name, tod); assert.ok(e >= .7 && e <= 1, `${name} at ${tod}: ${e}`); }
+    w.weather.dispose?.(); w.sky.dispose?.();
+});

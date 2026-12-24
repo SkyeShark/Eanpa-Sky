@@ -1248,6 +1248,12 @@ function weatherMapValues() {
             tslSkyGradient: skyGradient,
             /** a tornado or a storm line is near: too fast for a picture that is seconds old */
             get needsLiveClouds() { return u.front.value.w > 0.001 || cloudVolume.funnel.uniforms.wall.value > 0.001; },
+            /**
+             * What a camera would be set to now: a value for `renderer.toneMappingExposure` with ACES.
+             * Sunlit clouds and clear days are bright, so it is closed by half a stop, as in the
+             * photographs they were compared with. At a low sun, in storms and at night it is open.
+             */
+            get exposure() { return 1 - 0.3 * ramp(2, 14, state.el) * ramp(0.1, 0.6, u.cloudDim.value); },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
             /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
