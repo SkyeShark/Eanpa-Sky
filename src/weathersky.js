@@ -104,10 +104,8 @@ export async function makeLazyWeatherAttachment({
         if (!weatherPromise) {
             weatherPromise = (async () => {
                 await loadEngine('weather_system.js');
-                const boltTex = await globalThis.loadImageTexture('./assets/weather/trace_06.png', {});
-                const dropTex = await globalThis.loadImageTexture('./assets/weather/rain_streak.png', { srgb: true });
-                // The attachment may be retired while either texture is in
-                // flight. A stale request must stop before makeWeatherSystem:
+                // The attachment may be retired while the engine loads.
+                // A stale request must stop before makeWeatherSystem:
                 // constructing it would dispose the newer scene owner through
                 // the one-system registry, then immediately dispose itself.
                 if (disposed) return null;
@@ -116,7 +114,6 @@ export async function makeLazyWeatherAttachment({
                     sky,
                     opts: {
                         ...quality.weather,
-                        textures: { bolt: boltTex, drop: dropTex },
                         // Read the live roots only when a rare local-strike
                         // candidate is evaluated. Terrain and authored temple
                         // roofs/terraces are the sole raycast receivers; sky,

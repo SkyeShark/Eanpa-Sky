@@ -147,7 +147,7 @@ try {
             system.setWeather(name, 1);
             system.uniforms.wetness.value = system.uniforms.wetTarget.value;
             system.uniforms.surfaceWater.value = Math.pow(system.uniforms.wetTarget.value, 1.8);
-            if (system.uniforms.snowCover) system.uniforms.snowCover.value = system.state.def.snow ?? 0;
+            if (system.uniforms.snowCover) system.uniforms.snowCover.value = Math.min(1, (system.state.def.snow ?? 0) * system.state.def.rain * system.state.k * 1.3);
             if (at) globalThis._c.position.set(...at);
             Object.assign(globalThis._look, { yaw: ${(view.yaw ?? 0) * Math.PI / 180}, pitch: ${(view.pitch ?? 6) * Math.PI / 180}, vyaw: 0, vpitch: 0 });
         })()`);

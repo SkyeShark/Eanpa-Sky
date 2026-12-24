@@ -40,6 +40,27 @@ their cloud. Skies without low clouds skip the volume. A reflection refresh is s
 several frames. Performance still shows a panorama, and draws the clouds live only
 while a tornado or a storm line is near.
 
+**The light of a day.** The clear sky is computed from what air is made of, for every height
+of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
+rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land
+fades into the sky behind it. `sky.exposure` is what a camera would be set to.
+
+**The land.** Cloud shadows reach the hills on the horizon and have soft rims. Puddles stand at
+a level and shrink as they dry; snow lights walls from below. Reflections flow into a new state
+instead of jumping. A gale drives sand, loose snow and spray along the ground.
+`opts.dustDevils` lets one rise on hot, still days.
+
+**For hosts of 0.2.1.** Give `scene.fogNode` the weather's mist, or land stands out of fog and
+rain. Take `skySamples` from `skyQualityPresets()`: 160 to 200, where 44 to 64 were right
+before. `textures.cirrus` needs two channels. `sky.createCloudCaptureMaterial()` draws the
+upper half of the sky (`engine/cloud_panorama_map.js`). Gone: `sky.prepareOptimizedCaches()`,
+`sky.invalidateOptimizedCaches()`, `sky.stormCanopyInfo`, `engine/sky_noise.js`,
+`src/cloudgraph.js` and the uniforms `wallCloud`, `frameJit`, `lightCacheDirect`, `wispColor`,
+`wispTint`, `wispStretch`, `wispScale`, `wispThreshold` and `wispFloor`. Without effect: the sky's
+options `lightSamples`, `stormSamples`, `cloudPasses`, `densityCache`, `lightCache`, `blueNoise`,
+`worldRayDir`, `stableCloudPhase`, `dirJitter`, `texSliceNoise`, `cloudMultiScatterFloor` and
+`ringWispCurveHalf`, and the weather's `textures`.
+
 See [engine/WEATHER.md](engine/WEATHER.md).
 
 ## 0.2.1 Three.js r186 update — 2026-09-12

@@ -359,7 +359,7 @@ const look = globalThis.look = {
         if (clouds) sky.setClouds(clouds);
         weather.uniforms.wetness.value = weather.uniforms.wetTarget.value;
         weather.uniforms.surfaceWater.value = Math.pow(weather.uniforms.wetTarget.value, 1.8);
-        if (weather.uniforms.snowCover) weather.uniforms.snowCover.value = view.snowCover ?? (weather.state.def.snow ?? 0);
+        if (weather.uniforms.snowCover) weather.uniforms.snowCover.value = view.snowCover ?? Math.min(1, (weather.state.def.snow ?? 0) * weather.state.def.rain * weather.state.k * 1.3);
         const light = sky.sunDir, azimuth = Math.atan2(light.z, light.x) + yaw * Math.PI / 180;
         const lift = pitch * Math.PI / 180;
         camera.position.set(x, groundHeight(x, z) + y, z);

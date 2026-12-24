@@ -69,8 +69,9 @@ export function makeCloudVolume(T, {
 
     // Cumulus are stored for one size; `tall` and `size` say how much bigger these are.
     const tall = () => thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
-    /** metres the coming storm is smaller all around: it grows out of nothing (its core is 4400 m deep) and leaves the same way */
-    const shrunk = () => u.front.w.oneMinus().mul(4800 * unit);
+    // A coming storm grows as clouds do: its flat base is there first, and from it climbs tower
+    // beside tower. A leaving one breaks up into holes and shreds. 1: it is a coming one
+    const climbs = () => clamp(u.frontCalm.div(max(u.front.w, 0.001)), 0, 1);
     /** steepness of a broad deck's sides */
     const sides = () => sqrt(max(thickness.mul(u.largeA).div(DRAWN * unit), 1));
     /**
@@ -109,10 +110,15 @@ export function makeCloudVolume(T, {
         const across = pIn.x.mul(u.front.z).sub(pIn.z.mul(u.front.x)).div(unit).toVar();
         const broad = lumpsAt(vec3(across.div(21000), alt.div(30000).add(0.37), ahead.div(26000))).toVar(), wide = broad.a.sub(0.5).toVar();
         const low = u.frontBase.add(macro.g.sub(0.5).mul(150)).toVar(), top = u.frontTop.mul(wide.mul(0.30).add(1)).toVar();
-        const foot = wide.mul(2600).add(1500).toVar(), rise = top.mul(0.48), under = alt.sub(low).toVar();
+        // metres that are gone all around of a leaving one, here more and there less (its core is 4400 m deep)
+        const left = u.front.w.oneMinus().mul(climbs().oneMinus()).toVar();
+        const gone = left.mul(broad.r.add(broad.g).mul(0.75).add(broad.b.mul(0.55)).add(0.03)).mul(4800).add(pow(left.max(1e-5), 4).mul(3000)).toVar();
+        const foot = wide.mul(2600).add(1500).toVar(), rise = top.mul(0.48), under = alt.sub(low).sub(gone).toVar();
         const lean = clamp(alt.sub(top.mul(0.52)).div(rise), 0, 1).toVar();
         const reach = foot.add(pow(lean.max(1e-5), 1.7).mul(5600)), slope = pow(lean.max(1e-5), 0.7).mul(1.7 * 5600).div(rise);
         const front = reach.sub(ahead).toVar(), hollow = float(0).toVar(), streak = float(0).toVar();
+        // how much of its height a growing one still lacks, and how uneven its towers stand (behind their first row it is lower)
+        const young = u.front.w.oneMinus().mul(climbs()).toVar(), unequal = young.mul(young.oneMinus()).mul(4.2).toVar(), crest = float(-1500).toVar();
         If(lean.greaterThan(0.3).and(abs(front).lessThan(3500)), () => {
             // (streaks of every width in one look: of one width alone the rim would be a saw)
             const comb = lumpsAt(vec3(across.div(7800).add(ahead.div(60000)), alt.div(30000).add(0.71), ahead.div(30000))).toVar();
@@ -128,12 +134,14 @@ export function makeCloudVolume(T, {
             // (behind the shelf no lump may stand out far, or it would push through the shelf's belly)
             bulge.assign(mix(bulge.min(150), bulge, smoothstep(300, 1100, under)));
             const k = mix(float(1), float(0.16), smoothstep(0.1, 0.7, lean)).toVar();
+            crest.assign(mix(bulge, float(-1500), smoothstep(1300, 3200, abs(front))));
             const pouches = smoothstep(0.02, 0.22, big.a.sub(0.5).add(wide.mul(0.5))).mul(smoothstep(0.12, 0.45, lean)).mul(smoothstep(0.75, 0.98, lean).oneMinus());
             front.addAssign(bulge.mul(k).add(float(0.62).sub(big.g).max(0).mul(620).mul(pouches)));
             hollow.assign(float(260).sub(bulge).max(0).mul(k));
         });
-        const face = front.div(sqrt(slope.mul(slope).add(1))).toVar();
-        const main = min(min(under, top.sub(alt)), face).toVar();
+        const face = front.div(sqrt(slope.mul(slope).add(1))).sub(gone).toVar();
+        const crown = top.sub(alt).sub(top.sub(low).mul(young)).add(crest.mul(unequal)).sub(gone).toVar();
+        const main = min(min(under, crown), face).toVar();
         // shelf: a flat tongue that runs ahead of the foot, in smooth layers
         const run = ahead.sub(foot).add(700).toVar(), nose = sin(across.div(1700)).mul(130).add(sin(across.div(730).add(2.3)).mul(70)).add(1500).toVar();
         const tongue = run.div(nose).toVar(), middle = low.add(310).add(tongue.mul(260)).toVar();
@@ -148,13 +156,15 @@ export function makeCloudVolume(T, {
         // (the foot of the wall stands in the shade of its shelf)
         const open = mix(exp(max(face, 0).div(-750)).mul(high.mul(-0.35).add(0.9)).mul(smoothstep(200, 750, under).mul(0.78).add(0.22)), shelfOpen, isShelf).toVar();
         return {
-            s: max(main, shelf).mul(unit).sub(shrunk()), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
+            // (the shelf runs ahead of a grown storm only, and its first scraps appear one by one)
+            s: max(main, shelf.sub(young.mul(1200)).sub(gone)).sub(smoothstep(0.88, 1.0, young).mul(450)).mul(left.mul(-0.4).add(1)).mul(unit), up: mix(under, alt.sub(middle).add(300), isShelf).mul(unit),
             // the anvil and the towers beside it take half of the sky from a wall, most of it from its foot and hollows
-            above: min(top.sub(alt).max(0), mix(max(face, 0).mul(1.5).add(hollow.mul(1.8)).add(top.sub(alt).max(0).mul(0.16)).add(150), mix(float(5200), float(900), shelfOpen), isShelf)).mul(unit), deep: float(4000 * unit),
-            thin: clamp(smoothstep(0.45, 0.95, lean).mul(0.86).sub(streak.mul(0.30)), 0, 1), open, gloom: open.mul(isShelf.mul(-0.5).add(1)).mul(-0.75).add(1),
-            soft: max(isFace.oneMinus(), max(high.mul(0.9), isShelf)), layered: max(isShelf, high.mul(0.3)),
+            above: min(crown.max(0), mix(max(face, 0).mul(1.5).add(hollow.mul(1.8)).add(crown.max(0).mul(0.16)).add(150), mix(float(5200), float(900), shelfOpen), isShelf)).mul(unit), deep: float(4000 * unit),
+            // (what is left of a leaving one is rough, thin and full of light)
+            thin: max(clamp(smoothstep(0.45, 0.95, lean).mul(0.86).sub(streak.mul(0.30)), 0, 1), smoothstep(0.35, 0.85, left).mul(0.92)), open, gloom: open.mul(isShelf.mul(-0.5).add(1)).mul(-0.75).add(1).mul(smoothstep(0.2, 0.7, left).oneMinus()),
+            soft: max(isFace.oneMinus(), max(high.mul(0.9), isShelf)).mul(smoothstep(0.1, 0.5, left).oneMinus()), layered: max(isShelf, high.mul(0.3)),
             // smooth where the shelf begins, torn below everything behind it
-            hang: smoothstep(-900, -100, run.sub(nose)).oneMinus().mul(0.85),
+            hang: smoothstep(-900, -100, run.sub(nose)).oneMinus().mul(0.85), torn: smoothstep(0.10, 0.60, left),
         };
     };
 
@@ -186,7 +196,7 @@ export function makeCloudVolume(T, {
         const sag = macro.g.sub(0.5).mul(u.rollK.mul(-0.25).add(1)).sub(rolls.mul(0.9)).mul(u.relief).mul(unit).toVar();
         const dying = float(0).toVar(), hang = u.scudK.toVar(), ahead = float(1e6).toVar(), soft = u.foldK.toVar(), thin = float(0).toVar(), coming = float(0).toVar(), gloom = float(0).toVar(), open = float(0).toVar(), layered = float(0).toVar(), shaded = vec2(0).toVar();
         // metres inside the rim of a tornado's storm and outside its clear slot, and how flat its base is
-        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar();
+        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar(), veil = float(0).toVar();
         If(stormy(), () => {
             ahead.assign(lineAhead(pIn));
             // air sinks in front of a storm: the small clouds there die out
@@ -223,11 +233,14 @@ export function makeCloudVolume(T, {
             // Beside it the clear slot: dry air has come down there and cut a lane through the base, out to the rim.
             const lane = clamp(dot(to, f.slot), 1000, 9000).toVar(), dry = length(to.sub(f.slot.mul(lane))).add(rough.mul(0.8)).sub(lane.mul(0.10).add(330));
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
+            // (what remains in it is thin torn cloud, pale against the base, with only a few gaps right through)
+            veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).max(0).mul(here).mul(unit));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
             open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15))).mul(own));
             gloom.assign(own.mul(0.85));
-            bulk.assign(smoothstep(200, 1700, inner).mul(here).mul(460 * unit));
+            // (its rim too lies in the shade of a storm that stands far higher than what is drawn of it)
+            bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(smoothstep(-300 * unit, 900 * unit, slot).mul(0.55).add(0.45)).mul(here).mul(unit));
             soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
         });
         const up = max(h.sub(sag).mul(level), lowest).toVar();
@@ -239,7 +252,7 @@ export function makeCloudVolume(T, {
         // (a roll is some hundred metres thicker than the seam beside it, however deep the deck:
         // a seam cut right through a deep one would be a shaft of light)
         const carved = rolls.add(u.rollK.mul(-0.28)).mul(shallow);
-        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), slot.mul(sides()).mul(0.9)).toVar(), inside = min(depth, rim.mul(2)).toVar();
+        const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), max(slot.mul(sides()).mul(0.9), veil)).toVar(), inside = min(depth, rim.mul(2)).toVar();
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)
         const over = inside.sub(max(up, 0)).toVar(), s = min(depth.sub(max(up, 0)).div(sides()), rim.mul(2).sub(max(up, 0)).mul(0.447)).toVar(), deep = max(inside, 0).toVar(), above = max(over, 0).toVar();
@@ -250,14 +263,14 @@ export function makeCloudVolume(T, {
             // Clouds of a thinning field shrink before they vanish, and all of them
             // slowly swell and settle, each region at its own time (ten minutes).
             const swell = sin(u.time.mul(0.011).add(p.x.mul(0.0023)).add(p.z.mul(0.0017))).mul(12);
-            shrink.assign(smoothstep(0, 0.8, region).oneMinus().mul(280).add(dying.mul(420)).sub(swell));
+            shrink.assign(smoothstep(0, 0.8, region).oneMinus().mul(280).add(dying.mul(660)).sub(swell));
             // (in front of a storm they are shrunk away for kilometres: nothing to look up there)
             If(shrink.lessThan(580).or(u.cellK.lessThan(1)), () => { s.assign(mix(s, heap(uv, up, shrink), u.cellK)); }).Else(() => { s.assign(-1e4); });
         }).Else(() => { s.assign(mix(s, float(-300 * unit), u.cellK)); });
         s.assign(min(seated(s, up), rim.mul(0.9)));
         If(stormy(), () => {
             // nothing of the storm reaches further than this ahead of its line
-            s.assign(max(s, float(10500 * unit).sub(ahead).mul(0.8).min(-400 * unit).sub(shrunk())));
+            s.assign(max(s, float(10500 * unit).sub(ahead).mul(0.8).min(-400 * unit)));
             If(ahead.lessThan(11000 * unit), () => {
                 const it = storm(pIn, h, ahead, macro);
                 If(it.s.greaterThan(s), () => {
@@ -272,6 +285,8 @@ export function makeCloudVolume(T, {
                     gloom.assign(it.gloom);
                     open.assign(it.open);
                     layered.assign(it.layered);
+                    torn.assign(it.torn);
+                    age.assign(it.torn.mul(0.6).add(0.35));
                 });
             });
         });
@@ -492,9 +507,10 @@ export function makeCloudVolume(T, {
         return soften > 0 ? mix(sharp, float(1 / FOUR_PI), soften) : sharp;
     };
     /** Sunlight scattered toward the viewer behind `depth`: once, a few times, very often. */
-    const scattered = (depth, mu) => phase(1, mu).mul(exp(depth.negate()))
+    // (`wall`: 1 where the cloud stands upright: a low sun strokes along a deck, but shines squarely on a coming storm)
+    const scattered = (depth, mu, wall = float(0)) => phase(1, mu).mul(exp(depth.negate()))
         .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))))
-        .add(float(0.95 / FOUR_PI).div(depth.mul(0.13).add(1)).mul(max(u.cloudLightDir.y, 0).mul(0.65).add(0.35))).mul(0.86);
+        .add(float(0.95 / FOUR_PI).div(depth.mul(0.13).add(1)).mul(mix(max(u.cloudLightDir.y, 0).mul(0.65).add(0.35), float(0.90), smoothstep(0.15, 0.55, u.cloudLightDir.y).oneMinus().mul(wall)))).mul(0.86);
     /** 0 with the sun behind the viewer .. 1 looking toward it (droplets throw little light straight back) */
     const backlit = (mu) => smoothstep(-0.2, 0.6, mu);
     /**
@@ -510,16 +526,16 @@ export function makeCloudVolume(T, {
         const rim = mix(float(1), smoothstep(-0.6, 0.45, facing).mul(0.85).add(0.15), behind).toVar();
         return phase(1, mu).mul(exp(depth.negate())).mul(mix(float(0.45), rim, behind))
             .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))).mul(mix(mix(float(0.25), float(0.80), min(fell, 1)), rim, behind)))
-            // (a low sun reaches fewer of the heads: they stand in each other's way)
-            .add(float(1 / FOUR_PI).mul(0.75).mul(mix(float(0.75), fell, near)).div(depth.mul(0.13).add(1)).mul(max(u.cloudLightDir.y, 0).mul(0.35).add(0.68))).mul(0.86);
+            // (a low sun is weakened once, in updateCloudKey: not here as well)
+            .add(float(1 / FOUR_PI).mul(0.75).mul(mix(float(0.75), fell, near)).div(depth.mul(0.13).add(1))).mul(0.86);
     };
     /** sunlight at a height: the tops of deep clouds see a low sun through less air */
-    const keyAt = (up) => mix(u.cloudLightColor, u.cloudLightHigh, clamp(u.cloudStart.add(up).sub(1600).div(7400), 0, 1));
+    const keyAt = (up) => mix(u.cloudLightColor, u.cloudLightHigh, clamp(u.cloudStart.add(up.div(unit)).sub(1600).div(7400), 0, 1));
     const sunOn = (p, s, body, push, waves, mu, pixel) => {
         const { depth, facing } = depthToLight(p, s, body, push, waves, pixel);
         // (scraps are lit all through, whichever way they are turned)
         const turned = mix(facing, float(0.6), body.torn.mul(body.torn).mul(0.4));
-        return keyAt(body.up).mul(mix(scattered(depth, mu), scatteredBack(depth, mu, turned), heaped(body)))
+        return keyAt(body.up).mul(mix(scattered(depth, mu, body.coming), scatteredBack(depth, mu, turned), heaped(body)))
             .add(u.cloudGlow.mul(pow(max(mu, 0.001), 18)).mul(exp(depth.mul(-0.5)))).mul(u.cloudSunK);
     };
 
@@ -752,7 +768,7 @@ export function makeCloudVolume(T, {
                         if (clouds) {
                             // (a funnel below the cloud is no crease of it: it would come out dark up here and light in the pass below)
                             const fold = tube.greaterThan(1e-6).select(mix(float(0.5), crease, smoothstep(0, 12 * unit, s)), crease);
-                            const where = vec4(t, stands, waves, fold).toVar(), what = vec4(px.mul(cut.mul(heaped(body).oneMinus()).mul(-2).add(1)), tube.div(whole), debris.div(whole), s).toVar();
+                            const where = vec4(t, stands, waves, fold).toVar(), what = vec4(px.mul(cut.mul(T.step(heaped(body), float(0.5))).mul(-2).add(1)), tube.div(whole), debris.div(whole), s).toVar();
                             notes.forEach((note, k) => If(noted.equal(k), () => { note.where.assign(where); note.what.assign(what); note.weight.assign(0); }));
                             now.assign(noted);
                             noted.addAssign(1);
@@ -846,7 +862,7 @@ export function makeCloudVolume(T, {
                 notes.forEach((note, n) => { If(k.equal(n), () => { where.assign(note.where); what.assign(note.what); weight.assign(note.weight); }); });
                 const p = org.add(dir.mul(where.x)).toVar(), body = known(dome(p)), px = abs(what.x).toVar();
                 const sun = sunOn(p, what.w, body, where.y, where.z, mu, px).mul(T.step(0, what.x)).toVar();
-                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.28).add(0.72)); });
+                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.52).add(0.48)); });
                 const lit = lightAt(p, body, where.w, sun, flash, backlit(mu)).toVar();
                 const strange = what.y.add(what.z).toVar();
                 If(strange.greaterThan(1e-6), () => {
@@ -898,8 +914,8 @@ export function makeCloudVolume(T, {
             const left = end.sub(t).div(float(samples).sub(float(i)).max(1)).toVar(), go = max(stride, left.mul(u.cellK.oneMinus())).toVar();
             const q = origin.add(direction.mul(t.add(go.mul(0.5)))).toVar(), body = dome(q), slack = reachOf(body).toVar();
             If(body.s.add(slack).greaterThan(0), () => {
-                const s = surface(known(body), pixel, false).s.toVar();
-                If(s.greaterThan(0), () => { depth.addAssign(extinction(q, s, body, pixel).mul(go)); });
+                const it = surface(known(body), pixel, false), s = it.s.add(it.lace).toVar();
+                If(s.greaterThan(0), () => { depth.addAssign(extinction(q, s, body, pixel, it.torn).mul(go)); });
             }).Else(() => {
                 go.assign(max(max(body.s.negate().sub(slack).mul(0.8).add(slack.mul(0.3)), left), stride));
             });
@@ -927,8 +943,8 @@ export function makeCloudVolume(T, {
         return falls;
     };
     /**
-     * Rain of the storm that carries a tornado, per metre: one core on its closed side, a dark
-     * curtain behind the funnel. Below the rest of its base the air is dry.
+     * Rain of the storm that carries a tornado, per metre: one core beyond the funnel and to
+     * one side of it, across from the clear slot. Below the rest of its base the air is dry.
      */
     const rainCore = (xz) => {
         const from = xz.sub(f.core).div(unit), across = drift3(xz.x.div(5200 * unit), float(0.21), xz.y.div(5200 * unit));

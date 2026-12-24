@@ -71,7 +71,7 @@ test('a tornado forms under its weather, travels, and ropes out when the weather
     const moved = Math.hypot(later.x - first.x, later.z - first.z);
     assert.ok(moved > 150 && moved < 600, `it moved ${moved} m in 40 s`);
     assert.ok(Math.hypot(later.x, later.z) > 300, 'it does not run over the viewer');
-    assert.equal(w.weather.tornado.active, true); assert.equal(w.weather.tornadoMesh?.visible ?? true, true);
+    assert.equal(w.weather.tornado.active, true); assert.equal(w.scene.getObjectByName('weather_tornado').visible, true);
     w.weather.setWeather('clear', 1); run(30);
     assert.equal(w.weather.tornado.active, false); assert.equal(f.wall.value, 0); assert.equal(f.strength.value, 0);
     w.weather.dispose(); w.sky.dispose();

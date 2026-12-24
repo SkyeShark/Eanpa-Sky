@@ -218,7 +218,7 @@ export const AIR = { UP, ROUND, WIDE, SIDE, between, luminance };
 
 /**
  * Numbers of the clear sky for a height of the sun, as a camera shows them, [r, g, b] each:
- * sun, low, middle, high: sunlight on the ground, at 1.6, 4 and 9 km; zenith; horizon: all
+ * sun, low, middle, high: sunlight on the ground, at 1.9, 4 and 9 km; zenith; horizon: all
  * around, 3 degrees up; dome: the mean of the whole sky; toward, beside, away: its foot
  * on the sun's side, at right angles and opposite.
  */

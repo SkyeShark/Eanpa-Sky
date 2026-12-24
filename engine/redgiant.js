@@ -321,7 +321,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             }
             shield = new T3.Mesh(new T3.SphereGeometry(opts.shieldRadius ?? 21000, 64, 32), shieldMat);
             shield.name = 'planet_shield';
-            shield.renderOrder = -99;   // FINAL RULING (Skye): the shield is
+            shield.renderOrder = -99;   // Order: the shield is
             // the outermost skin — which on screen means BOTH cloud layers
             // (volumetric dome at -98 and weather overlays at 0) render IN
             // FRONT of the lattice and occlude it, since the viewer stands

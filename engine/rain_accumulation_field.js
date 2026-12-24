@@ -36,7 +36,7 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
     material.fragmentNode=T.Fn(()=>{
         const xz=T.screenUV.sub(.5).mul(span).add(center);
         const world=T.vec3(xz.x,0,xz.y),oldUV=uvAt(world,previousCenter);
-        const moisture=T.vec2(0).toVar();
+        const moisture=T.vec2(beyond??0).toVar();      // (new ground is as wet as it was shown before)
         T.If(ready.greaterThan(0).and(inside(oldUV)),()=>{
             // Recentering uses an integer texel offset, so history is copied
             // without repeated filtering or drift during ordinary walking.

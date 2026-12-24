@@ -154,7 +154,7 @@ visibility affect radiance immediately; lightning adds a transient spatial
 flash. Reflection bakes sample the completed cloud images without that flash,
 then use the existing native PMREM convolution and stable environment target.
 Local screen-space reflections retain their normal per-frame geometry and PBR
-response. The Performance environment refresh budget is 16 seconds,
+response. The Performance environment refresh budget is 8 seconds,
 with earlier refreshes for weather/time changes in the standalone host.
 
 This trades fine angular detail, exact multilayer parallax and continuously

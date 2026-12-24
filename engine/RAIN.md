@@ -21,6 +21,7 @@ weather.wrapScene({ budget: Infinity });
 weather.transitionTo('rain', 1, 45);
 
 // Each frame, after animation/geometry updates and before world rendering:
+sky.update(elapsedSeconds, camera);
 weather.update(elapsedSeconds, camera);
 await weather.prepareFrame(renderer, camera);
 await renderer.renderAsync(scene, camera);
@@ -102,7 +103,7 @@ its area, then develops puddles. Water stays behind after that cloud passes.
 Rain-free overcast humidity can still damp surfaces without creating puddles.
 
 The history uses two 256-square RGBA16F textures (1 MiB total), or 128-square
-textures (0.25 MiB) on Performance. It refreshes four times per simulation second;
+textures (0.25 MiB) where `surfaceResolution` is 512 or less. It refreshes four times per simulation second;
 receivers advance the cached moisture analytically every displayed frame, so
 that cadence does not step the wetness animation. Its snapped world grid stays
 fixed during ordinary walking, and recentering retains overlapping history.
@@ -128,7 +129,7 @@ It is a surface approximation, not a fluid solver. Rainfall history is tracked
 in horizontal columns at reference height zero, while obstruction, incidence
 and material masks remain surface-specific. The column approximation can differ
 from the exact rain cell on very tall structures under strong wind. Newly entered
-regions outside the retained history start dry; moisture fades at its outer edge.
+regions outside the retained history start as wet as the weather makes the land on average.
 It does not simulate runoff, trapped volumes, persistent per-object water, or
 water carried by moving objects. A host that aggressively removes
 off-screen geometry must retain nearby roof/occluder geometry for this pass.

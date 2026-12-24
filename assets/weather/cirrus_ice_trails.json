@@ -1,8 +1,12 @@
 {
-  "seed": 509072,
+  "seed": 20261223,
   "size": 2048,
   "worldMeters": 18000,
-  "coverage": 0.4057,
-  "meanOpacity": 0.1172,
-  "model": "Ice fall streaks: periodic one-sided line integral along a turning wind"
+  "heads": 300,
+  "trails": 9234,
+  "coverage": 0.3431,
+  "meanTrails": 0.0979,
+  "meanVeil": 0.1306,
+  "channels": "r: trails, g: veil; light stopped looking straight up",
+  "model": "Ice fall trails drawn forward from clustered heads along a gentle wind; periodic"
 }

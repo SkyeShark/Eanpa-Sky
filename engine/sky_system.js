@@ -60,6 +60,13 @@ function weatherMapValues() {
         }
         return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
     };
+    const REGIONS = { mean: 0.635, spread: 0.30 }, waves = [];
+    for (let i = 0; waves.length < 18; i++) {
+        const kx = Math.round((wHash(i, 1, 71) * 2 - 1) * 4), ky = Math.round((wHash(i, 2, 71) * 2 - 1) * 4), size = Math.hypot(kx, ky);
+        if (size > 1.3 && size < 3.4) waves.push([kx, ky, wHash(i, 3, 71), size ** -1.6]);
+    }
+    const power = Math.sqrt(waves.reduce((all, wave) => all + wave[3] * wave[3] / 2, 0));
+    for (const wave of waves) wave[3] /= power;
     for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
         const k = (wy * WSZ + wx) * 4;
         wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
@@ -69,8 +76,11 @@ function weatherMapValues() {
         // seams/pinches where the pattern met itself)
         wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
         // .b: only the broad regions. Cumulus shrink and grow by it, so gently
-        // that the stored distances to their surfaces stay true.
-        wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
+        // that the stored distances to their surfaces stay true. (A few waves that
+        // fit the tile: noise of so few cells would show its squares as square gaps.)
+        let sum = 0;
+        for (const [kx, ky, phase, height] of waves) sum += height * Math.cos(2 * Math.PI * (kx * wx / WSZ + ky * wy / WSZ + phase));
+        wpix[k + 2] = Math.min(1, Math.max(0, REGIONS.mean + REGIONS.spread * sum));
     }
     // .a: the rolls and cells of a broad deck, baked half as fine
     const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
@@ -742,7 +752,7 @@ function weatherMapValues() {
             const enter = t0.toVar(), leave = t1.toVar();
             const start = enter.toVar();
             if (screen) If(u.clearWay.greaterThan(0.5), () => { start.assign(max(enter, clearWayMap.sample(T3.screenUV).level(0).r)); });
-            const mu = dot(u.cloudLightDir, dir);
+            const mu = dot(u.cloudLightDir, dir).toVar();
             const behind = skyGradient(dir).toVar();
             const col = vec3(0).toVar(), Tr = float(1).toVar(), stormy = float(0).toVar();
             const ordinaryDistance = captureDistance ? float(0).toVar() : null;
@@ -765,6 +775,16 @@ function weatherMapValues() {
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
                 if (captureDistance) ordinaryDistance.assign(low.distance);
+            });
+            // Above a broad grey deck lies more cloud: its gaps show an even, pale veil and not the
+            // dark blue of a clear sky. (Near the horizon they stay open, as a bright band.)
+            const upper = u.rollK.mul(u.cloudWeatherGrey.mul(1.6).min(1)).mul(smoothstep(0.05, 0.20, dir.y)).mul(0.9).toVar();
+            If(upper.mul(Tr).greaterThan(0.004), () => {
+                const share = upper.mul(Tr).toVar();
+                const light = u.cloudLightColor.mul(cloudVolume.scattered(float(2), mu)).mul(u.cloudSunK).mul(clamp(u.celestialVisibility, 0, 1)).add(u.cloudAmbSky.mul(1.2));
+                col.addAssign(light.mul(u.cloudRadiance).mul(u.cloudRadianceScale).mul(mix(float(1), u.coverOpen, u.cloudWeatherGrey)).mul(share));
+                Tr.subAssign(share);
+                if (captureDistance) ordinaryDistance.addAssign(shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1500)).mul(share));
             });
             const ice = iceLayer(dir, org).mul(withIce).toVar();
             col.addAssign(ice.rgb.mul(Tr));
@@ -845,9 +865,14 @@ function weatherMapValues() {
                 // They stand side by side around the viewer, 512 fine and 256 broad ones, so the
                 // circle closes, and lean with the wind. (Metres of drift divided by a distance
                 // that differs from pixel to pixel would hatch the veil after an hour.)
-                const turn = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
-                const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(u.rollK.mul(0.20).add(0.30)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                const lean = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
+                // They come in bunches with gaps between them, some narrow and some broad:
+                // even bars would look like a curtain. (Read along a circle, so this closes too.)
+                const around = dir.xz.div(max(length(dir.xz), 0.05)).toVar();
+                const bunch = noise2(around.mul(8).add(vec2(high.div(2300).add(40), u.time.mul(0.012)))).sub(0.5).add(noise2(around.mul(21).add(vec2(9.4, high.div(1400)))).sub(0.5).mul(0.6)).toVar();
+                const turn = lean.add(bunch.mul(0.007)).add(noise2(vec2(lean.mul(256).add(3.1), high.div(330).add(u.time.mul(0.05)))).sub(0.5).mul(0.0035));      // (no strand is straight)
+                const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5)).mul(smoothstep(-0.22, 0.34, bunch).mul(1.5));
+                const more = strands.mul(u.rollK.mul(0.25).add(0.09)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
@@ -1227,7 +1252,7 @@ function weatherMapValues() {
              * Sunlit clouds and clear days are bright, so it is closed by half a stop, as in the
              * photographs they were compared with. At a low sun, in storms and at night it is open.
              */
-            get exposure() { return 1 - 0.3 * ramp(2, 14, state.el) * ramp(0.1, 0.6, u.cloudDim.value); },
+            get exposure() { return 1 - 0.3 * ramp(6, 20, state.el) * ramp(0.1, 0.6, u.cloudDim.value) * u.solarSkyVisibility.value; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
             /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
@@ -1351,7 +1376,7 @@ function weatherMapValues() {
                 u.cloudAmbGround.value.set(pal.sun[0] * 0.93, pal.sun[1] * 0.885, pal.sun[2] * 0.80)
                     .multiplyScalar(bounce * (1 - nightK)).addScalar(0.004);
                 // the land sends back the light of the sky too: all it has once the sun is low
-                u.cloudAmbGround.value.add(V(...air.dome).multiply(V(0.11, 0.095, 0.075)).multiplyScalar(1 - high));
+                u.cloudAmbGround.value.add(V(...air.dome.map((v, i) => v * (PZ[i] * 0.55 + PH[i] * 0.45) * SKY_COLOR.sky[i])).multiply(V(0.11, 0.095, 0.075)).multiplyScalar(1 - high));
                 // A closed deck is lit from above: by day in the colour of the sun, at sunset by the
                 // blue dome, though the last sunlight itself is red.
                 const key = u.cloudLightColor.value, shine = key.clone().multiplyScalar(Math.max(0, u.cloudLightDir.value.y)).add(u.cloudAmbSky.value.clone().multiplyScalar(2 * Math.PI));
@@ -1561,7 +1586,7 @@ function weatherMapValues() {
                     // it. The top alone, as bright, is several times as blue: roads in the shade turned navy.
                     const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = 0.8 * lum(zen) / Math.max(lum(hor), 1e-6);
                     const sky = air.dome.map((v, i) => {
-                        const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open;
+                        const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open * (1 - 0.7 * ramp(0.15, 0.7, u.cloudWeatherGrey.value));      // (a closed cover keeps most of it)
                         return low + ((zen[i] * 0.2 + hor[i] * pale) * 2.2 * full - low) * high;
                     });
                     const land = sky.map((v, i) => { const low = v * [0.24, 0.20, 0.13][i] + pal.sun[i] * pal.int * Math.max(0, sys.sunDir.y) * [0.2, 0.17, 0.11][i]; return low + (hor[i] * [0.25, 0.2, 0.18][i] * full - low) * high; });
@@ -1599,8 +1624,10 @@ function weatherMapValues() {
             // How much cloud stands over a place, 0 none .. 2 a thick one. Decks come
             // from the weather map, separate cumulus from the map of their bodies.
             weatherAt(x, z) {
-                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...weatherUV(x, z)) - u.largeT.value) * u.largeA.value));
-                return deck + (2 * ramp(0, 160 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
+                const uv = weatherUV(x, z), broad = Math.max(ramp(900 * UNIT, 2600 * UNIT, RING_R ? RING_THICK : u.cloudHeight.value) * 0.6, u.rollK.value);
+                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...uv) * (1 - broad) + mapAt(wpix, WSZ, 2, ...uv) * broad - u.largeT.value) * u.largeA.value));
+                // (the map of heights reaches two texels past every cloud: that rim does not count)
+                return deck + (2 * ramp(80 * UNIT, 240 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
             },
             // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
             // the same as tslShower. Decks answer 1: their rain is everywhere.
@@ -1764,7 +1791,9 @@ function weatherMapValues() {
             // TSL coverage node for shader-side gating (xz = world coords):
             tslCoverage(xz) {
                 const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale)).add(u.mapShift);
-                return clamp(weatherNode.sample(uvW).level(0).r.sub(u.largeT).mul(u.largeA), 0, 2);   // EANPA: explicit LOD
+                // the cover of the deck itself (`deepens` in cloud_volume.js): one of rolls goes by the broad regions
+                const map = weatherNode.sample(uvW).level(0), broad = max(smoothstep(900 * UNIT, 2600 * UNIT, RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.6), u.rollK);   // EANPA: explicit LOD
+                return clamp(mix(map.r, map.b, broad).sub(u.largeT).mul(u.largeA), 0, 2);
             },
             // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this
             // place? Decks answer 1, their rain is gated by tslCoverage.

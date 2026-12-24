@@ -171,10 +171,10 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const underLen = T3.min(fragD, cl(f(730).sub(T3.cameraPosition.y), f(0), f(1e5)).div(T3.max(viewD.y, f(0.02))));
             // the veil hugs the RAIN LAYER: full on fragments below the cloud
             // ceiling, gone by ~3× ceiling — pure slant-path length also fogged
-            // the HIGH arc (a flat fog band way above the weather, Skye's catch)
+            // the HIGH arc (a flat fog band way above the weather)
             const belowClouds = ss(f(2200), f(730), Pw.y);
-            // RAIN CURTAINS: a uniform veil reads as white plaster (Skye's
-            // catch). Real distance-rain falls in drifting sheets — a 2-octave
+            // RAIN CURTAINS: a uniform veil reads as white
+            // plaster. Real distance-rain falls in drifting sheets — a 2-octave
             // noise in view-direction space (near-columnar at the horizon,
             // where the veil lives) modulates the optical depth: dense bands
             // close over the arc, gaps let it ghost through, and the whole
@@ -430,7 +430,10 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // before the cells go sub-pixel and alias into stripes at distance
             const camDist = T3.length(T3.positionWorld.sub(T3.cameraPosition));
             const farK = smoothstep(float(2500), float(9000), camDist);
-            const shim = mix(shimRaw, float(0.5), farK);
+            // Seen at a flat angle they get there much sooner: how many cells one pixel covers.
+            const cellsPerPixel = (p) => T3.max(T3.length(T3.dFdx(p)), T3.length(T3.dFdy(p)));
+            const tooFine = smoothstep(float(0.30), float(1.0), cellsPerPixel(uvB.mul(vec2(1700, 56))));
+            const shim = mix(shimRaw, float(0.5), T3.max(farK, tooFine));
             const land = textures.bandColor ? texture(textures.bandColor, uvF).rgb : texture(origMat.map, uvP).rgb;
             // dark low-saturation water — the silvery authored look comes from
             // REFLECTION (low roughness + env/sun), not albedo blue
@@ -551,7 +554,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // CRITICAL: calibrated OUTSIDE the day exposure gain — the gain
             // exists to stop the LIT side clipping; multiplied into the night
             // term it crushed it to ~0.3% luminance (flat black cutout, only
-            // the water/land albedo boundary surviving — Skye's catch).
+            // the water/land albedo boundary surviving).
             const nightVis = float(1).sub(A.dayF);
             // planet-shine only reaches segments with the giant above THEIR
             // horizon — elsewhere the night side drops to a starlight +
@@ -750,7 +753,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // opts.footVeil=false: debug — the foot veil assumes a GROUND camera (ray
             // near horizontal = band foot in local haze); from an exterior
             // camera it whitewashes the whole lower arc and impersonates a
-            // cloud lining (Skye's catch)
+            // cloud lining
             bandMat.emissiveNode = opts.footVeil === false
                 ? arcOut
                 : mix(arcOut, uHazeCol, A.foot.mul(float(0.8)));   // foot -> local horizon haze
@@ -888,6 +891,11 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                         .mul(float(1).sub(farK));
                 }
                 const waveN = T3.normalize(Nn.add(Tn.mul(waveSlope.x)).add(Bn.mul(waveSlope.y)));
+                // A pixel of the far sea holds many waves. What it cannot show of their slopes
+                // widens the highlight, or the sun would light single pixels white.
+                const acrossX = T3.dFdx(waveN), acrossY = T3.dFdy(waveN);
+                const spread = T3.min(T3.dot(acrossX, acrossX).add(T3.dot(acrossY, acrossY)).mul(0.5), float(0.18)).mul(k);
+                bandMat.roughnessNode = T3.sqrt(T3.sqrt(T3.clamp(T3.pow(bandMat.roughnessNode, float(4)).add(spread), float(0), float(1))));
                 let surfaceNormal=T3.normalize(mix(landN,waveN,k));
                 if(terrain.geometry.getAttribute('ringSkirt'))surfaceNormal=mix(surfaceNormal,T3.normalLocal,T3.attribute('ringSkirt','float'));
                 bandMat.normalNode = T3.transformNormalToView(surfaceNormal);
@@ -1033,7 +1041,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             fogWall.userData.noSupportCheck = true; fogWall.userData.noWet = true;
             fogWall.userData.allowIntersect = true;
         }
-        // ---- RAIN WALL (Skye's design): the horizon fade band already has
+        // ---- RAIN WALL: the horizon fade band already has
         // the depth read — DUPLICATE it, lighten it, stretch it up to the
         // cloud base, and sit it slightly behind the boundary wall. It
         // carries the rain murk 360° around the local area (the arc veil
@@ -1373,7 +1381,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     // uniform is missing.
                     const hz = sk?.uniforms?.horizon?.value;
                     if (hz) sysArcLight.hazeCol.value.setRGB(hz.x ?? hz.r, hz.y ?? hz.g, hz.z ?? hz.b)
-                        .multiplyScalar(sk.uniforms.solarSkyVisibility?.value??1);
+                        // (under a closed deck the air has less light than its horizon: `under` of the weather)
+                        .multiplyScalar((sk.uniforms.solarSkyVisibility?.value ?? 1) * (sk.uniforms.underK?.value ?? 1));
                     else if (pal?.hor) sysArcLight.hazeCol.value.setRGB(pal.hor[0], pal.hor[1], pal.hor[2]);
                     // NIGHT HAZE FLOOR. Every haze surface here is drawn IN this
                     // colour — the foot veil that dissolves the seam where the
