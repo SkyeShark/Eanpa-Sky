@@ -781,16 +781,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     tBefore.assign(tNext);
                 });
             });
-            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
-                const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
-                const gain = trH.mul(exp(it.depth.negate()).oneMinus()).toVar();
-                // no sun reaches it there
-                shaft.addAssign(gain.mul(0.29));
-                lit.addAssign(gain.mul(0.05));
-                wet.addAssign(gain);
-                wetFar.addAssign(gain.mul(it.distance));
-                trH.subAssign(gain);
-            });
             // Far rain falls in fine leaning strands. They only shade the finished
             // veil, so no step can cut them into slices.
             If(wet.greaterThan(0.01), () => {
@@ -814,6 +804,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
                 shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.055).mul(horizon));
+            });
+            // The rain of a coming storm stands in its shade: it has the grey of the horizon,
+            // lighter toward the open land beyond, and air in front of it.
+            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
+                const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
+                const gain = trH.mul(exp(it.depth.negate()).oneMinus()).mul(horizon).toVar(), near = exp(it.distance.div(u.hazeDist).mul(-0.9));
+                const grey = mix(u.horizon, vec3(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))), 0.35).mul(exp(dir.y.mul(-28)).add(1).mul(0.17));
+                shaftCol.addAssign(mix(air.mul(0.5), grey, near).add(u.lightningFlashColor.mul(it.spark.mul(flash).mul(0.40))).mul(gain));
+                trH.subAssign(gain);
             });
             const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
             // A premultiplied distance moment: filtering a straight depth against
