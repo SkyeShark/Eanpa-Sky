@@ -83,12 +83,13 @@ export function snowShading(T, { glints = true } = {}) {
         });
         If(footprint.lessThan(0.10), () => { add(SIZES[2], soft); add(SIZES[3], soft); });
         If(footprint.lessThan(0.0185), () => { add(SIZES[4], soft); add(SIZES[5], soft); add(SIZES[6], float(1)); });
-        // crumbs: round grains of snow that broke off, a few on every palm of trodden ground
+        // crumbs: round grains of snow that broke off, a few on every palm of trodden ground. (Without flat
+        // tops: of a plateau only the outline shows, and a floor full of them looks like a map.)
         If(pressed.greaterThan(0.02).and(footprint.lessThan(0.014)), () => {
-            const c = noise(xz.div(0.031), float(7)).toVar(), t = clamp(c.x.sub(0.66).div(0.14), 0, 1).toVar();
-            const crumb = pressed.mul(seen(0.031, footprint)).mul(0.008).toVar();
-            slope.addAssign(c.yz.mul(t.mul(t.oneMinus()).mul(6 / 0.14)).mul(crumb.div(0.031)));
-            high.addAssign(t.mul(t).mul(t.mul(-2).add(3)).mul(crumb));
+            const c = noise(xz.div(0.031), float(7)).toVar(), t = max(c.x.sub(0.60), 0).div(0.40).toVar();
+            const crumb = pressed.mul(seen(0.031, footprint)).mul(0.007).toVar();
+            slope.addAssign(c.yz.mul(t.mul(2 / 0.40)).mul(crumb.div(0.031)));
+            high.addAssign(t.mul(t).mul(crumb));
         });
         return vec4(slope, max(low, 0), high).mul(high0);
     }).setLayout({ name: 'snowRelief', type: 'vec4', inputs: [{ name: 'xz', type: 'vec2' }, { name: 'footprint', type: 'float' }, { name: 'trampled', type: 'float' }, { name: 'wind', type: 'float' }, { name: 'ripple', type: 'vec2' }, { name: 'high0', type: 'float' }] });

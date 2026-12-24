@@ -501,12 +501,18 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const d = float(0).toVar(), stands = float(0).toVar(), ends = float(1).toVar(), pushed = float(0).toVar(), harder = float(1).toVar();
             const noise = (scale, shift) => T.mx_noise_float(vec3(where.mul(scale), m.y.add(shift)));
             const broken = noise(17, 0).mul(0.5).add(0.5).toVar(), crumbs = noise(43, 0).toVar();
-            // Lumps of broken snow: round, each in a square of its own, there or not there by chance.
-            const lumps = (square, largest, often, seed) => {
-                const id = floor(where.div(square)).toVar(), r = vec4(T.hash(id.x.mul(127).add(id.y.mul(311)).add(seed)), T.hash(id.x.mul(269).add(id.y.mul(183)).add(seed + 3)), T.hash(id.x.mul(113).add(id.y.mul(271)).add(seed + 7)), T.hash(id.x.mul(419).add(id.y.mul(71)).add(seed + 11))).toVar();
-                const wide = r.z.mul(0.6).add(0.4).mul(largest).toVar(), away = fract(where.div(square)).sub(r.xy.mul(0.4).add(0.3)).mul(square).toVar();
-                const q = clamp(dot(away, away).div(wide.mul(wide)).add(crumbs.mul(0.18)), 0, 1).oneMinus();
-                return q.mul(q).mul(wide).mul(0.95).mul(step(r.w, often));
+            // Clods of broken snow: flat rounded chunks, longer than wide, many small ones and few large. Each lies in
+            // a square of its own, there or not there by chance; the squares are turned against the track and against
+            // each other, or the clods would stand in rows. (Counted round in a ring of 1024: chance knows no numbers
+            // below zero, and all clods west or north of the origin would be the same.)
+            const lumps = (square, largest, often, seed, turn) => {
+                const c = Math.cos(turn), n = Math.sin(turn), on = vec2(where.x.mul(c).sub(where.y.mul(n)), where.x.mul(n).add(where.y.mul(c))).div(square).add(turn).toVar(), id = T.mod(floor(on), 1024).toVar();
+                const chance = (a, b, k) => T.hash(id.x.mul(a).add(id.y.mul(b)).add(seed + k));
+                const r = vec4(chance(127, 311, 0), chance(269, 183, 3), chance(113, 271, 7), chance(419, 71, 11)).toVar(), way = chance(53, 197, 17).toVar(), a = way.mul(Math.PI * 2).toVar();
+                const wide = r.z.mul(r.z).mul(0.75).add(0.25).mul(largest).toVar(), away = fract(on).sub(r.xy.mul(0.44).add(0.28)).mul(square).toVar();
+                const lies = vec2(away.x.mul(T.cos(a)).sub(away.y.mul(T.sin(a))), away.x.mul(T.sin(a)).add(away.y.mul(T.cos(a))).mul(1.45)).toVar();
+                const q = clamp(dot(lies, lies).div(wide.mul(wide)).add(crumbs.mul(0.55)), 0, 1).oneMinus();
+                return smoothstep(0, 0.62, q).mul(wide).mul(way.mul(0.30).add(0.38)).mul(step(r.w, often));
             };
             If(s.w.lessThan(0.5), () => {
                 // The sole, seen from above, outer side toward +y, drawn for a boot of 30 x 11 cm:
@@ -531,9 +537,12 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 const bars = wave(m.z.add(q.x).add(across.mul(0.14)).add(select(q.y.greaterThan(0), RIB / 2, 0))).toVar(), worn = smoothstep(0.30, 0.55, noise(5, 3).mul(0.5).add(0.5)).mul(0.55).add(0.45);
                 d.assign(across.sub(hw).add(bars.sub(0.5).mul(0.003).mul(tyre)).add(noise(9, 5).mul(0.006))); ends.assign(step(abs(q.x), hl.add(0.02)));
                 stands.assign(max(bars.mul(smoothstep(0.90, 1, a).oneMinus()).mul(worn).mul(0.0095), smoothstep(0.05, 0.15, a).oneMinus().mul(0.013)).mul(tyre));
-                // clods: some at the edge, single ones farther out, none beside shallow tracks
-                const often = smoothstep(0.0, 0.11, d).oneMinus().mul(0.30).add(0.05).toVar();
-                pushed.assign(max(lumps(0.115, 0.036, often, 0), lumps(0.052, 0.015, often.mul(1.3), 40)).mul(smoothstep(0.004, 0.022, d)).mul(smoothstep(0.09, 0.118, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)));
+                // They fell off the wall: thick at its edge, single ones farther out, in heaps with gaps between
+                // them, and none beside shallow tracks.
+                const heaps = smoothstep(0.38, 0.72, noise(1.9, 21).mul(0.5).add(0.5)).mul(1.7).add(0.12);
+                const often = clamp(exp(max(d, 0).div(-0.040)).mul(0.62).mul(heaps).add(0.012), 0, 1).toVar();
+                pushed.assign(max(max(lumps(0.121, 0.040, often.mul(0.75), 0, 0.41), lumps(0.083, 0.021, often, 40, 1.13)), lumps(0.047, 0.0105, often.mul(1.25), 80, 2.02))
+                    .mul(smoothstep(0.002, 0.014, d)).mul(smoothstep(0.09, 0.117, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)));
             });
             // the wall stands crisp on some sides and has crumbled on others
             const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(into.texel.mul(0.9), 0.006).add(loose.mul(0.026)).toVar();
