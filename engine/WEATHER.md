@@ -249,7 +249,9 @@ node qa/weather-look-run.mjs views.json out-folder
 ```
 
 `--soft` draws on the processor instead of a graphics card, for a quick look at small
-pictures (add `"query": "&lean=1"` to a view). In the page's console,
+pictures (add `"query": "&lean=1"` to a view). The full demo (`"page": "demo"` in a view) can be
+drawn that way too, with every material: it needs minutes to start and seconds for a frame, so
+its views say `"frames": 6`, whole frames to draw, instead of seconds to wait. In the page's console,
 `look.shadowCheck()` compares the shadows on the ground with the clouds above them, and
 `look.historyCheck()` proves that a frame holds nothing of the frames before it, and
 `look.clearWayCheck()` that the pass which looks ahead changes nothing in the picture.

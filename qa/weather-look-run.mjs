@@ -14,7 +14,11 @@
 //   clip: {seconds, fps, speed}, gpu: frames, eval: 'js run after apply'}]
 // Whatever eval returns is saved beside the picture as text. "patience": seconds the page may take to start.
 // A view with "page": "demo" is taken in the full demo instead. There yaw is
-// the player's own, in degrees, and "wait" the seconds to let it run first.
+// the player's own, in degrees, and "wait" the seconds to let it run first, or
+// "frames" the whole frames: the right measure where one frame takes seconds.
+//
+// --soft: on the processor, without a graphics card. The look page starts there in
+// half a minute, the full demo in some seven minutes; both draw every material.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -61,18 +65,21 @@ const profile = resolve(root, ownProfile || (soft ? '.artifacts/look-soft-browse
 await mkdir(profile, { recursive: true });
 await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
 const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+// (A browser hands out a device's limits in steps. On the processor that would leave 16 textures
+// a shader, where the richest materials of the demo read 24; without the steps there are 48.)
+const onProcessor = ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dawn-features=tiered_adapter_limits'];
 const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     // (a page nobody sees gets the lowest priority from Chrome and starves on a busy machine)
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
-    '--enable-unsafe-webgpu', ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
+    '--enable-unsafe-webgpu', ...(soft ? onProcessor : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
 { stdio: 'ignore', windowsHide: true });
 let browser = launch();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let socket;
 const pending = new Map();
 let nextId = 0;
-const send = (method, params = {}, timeoutMs = 240000) => new Promise((done, reject) => {
+const send = (method, params = {}, timeoutMs = soft ? 1800000 : 240000) => new Promise((done, reject) => {
     const id = ++nextId;
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
     pending.set(id, { done, reject, timer });
@@ -128,15 +135,25 @@ try {
             }
             throw new Error(`The demo did not start within ${seconds} s; it was at "${last}"`);
         };
-        await ready(300);
+        const patience = view.patience ?? (soft ? 2400 : 300);
+        await ready(patience);
         for (const [id, value] of [['quality', view.quality ?? 'balanced'], ['skybox', view.sky ?? 'earth']]) {
             await set(id, value);
             await sleep(700);
-            await ready(300);
+            await ready(patience);
         }
+    };
+    // So many whole frames from now, then a halt, so that the picture is not taken from the middle of one.
+    const drawFrames = async (count) => {
+        const goal = await evaluate('_eanpaTest.paused = false, _eanpaTest.completedFrames') + count;
+        while (await evaluate('_eanpaTest.completedFrames') < goal - 1) await sleep(200);
+        await evaluate('_eanpaTest.pauseAfterFrame = true');
+        while (!await evaluate('_eanpaTest.paused')) await sleep(200);
     };
     const applyDemo = async (view) => {
         await evaluate(`(() => {
+            // (the view before may have left the page halted, at a flash of lightning for example)
+            Object.assign(globalThis._eanpaTest, { paused: false, pauseAfterFrame: false });
             const tod = document.getElementById('tod'); tod.value = '${view.tod ?? 11}'; tod.dispatchEvent(new Event('input', { bubbles: true }));
             const system = globalThis._weather.system, name = '${view.weather ?? 'none'}', at = ${JSON.stringify(view.at ?? null)};
             for (const [id, value] of [['cloud-type', '${view.clouds ?? 'cumulus'}'], ['weather', name]]) {
@@ -154,7 +171,7 @@ try {
             Object.assign(globalThis._look, { yaw: ${(view.yaw ?? 0) * Math.PI / 180}, pitch: ${(view.pitch ?? 6) * Math.PI / 180}, vyaw: 0, vpitch: 0 });
         })()`);
         if (view.eval) await evaluate(view.eval);
-        await sleep((view.wait ?? 4) * 1000);
+        if (view.frames) await drawFrames(view.frames); else await sleep((view.wait ?? 4) * 1000);
         return { preset: await evaluate('_sky.state.preset') };
     };
     for (const view of views) {
