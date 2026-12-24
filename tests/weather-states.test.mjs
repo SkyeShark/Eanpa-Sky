@@ -168,3 +168,30 @@ test('the camera closes for a bright day and opens for storms, low suns and nigh
     for (const name of Object.keys(w.weather.WEATHER)) for (const tod of [0, 6, 9, 12, 18]) { const e = at(name, tod); assert.ok(e >= .7 && e <= 1, `${name} at ${tod}: ${e}`); }
     w.weather.dispose?.(); w.sky.dispose?.();
 });
+
+test('after hours of wind a change of weather still moves the clouds at the speed of the wind', async () => {
+    const w = await world(), {sky, weather, camera} = w, u = sky.uniforms, TILE = .00005; let t = 0;
+    const run = (seconds, dt, each) => { for (let k = 0; k < seconds / dt; k++) { t += dt; sky.update(t, camera); weather.update(t, camera); each?.(); } };
+    // where the pattern above the origin stands on the tile of the map, of the cumulus and of the lumps, and how many metres a tile has now
+    const read = () => {
+        const {x, z} = u.cloudDisplacement.value, m = TILE * u.wScale.value, c = u.cellScale.value, d = u.dScale.value;
+        const map = [z * m + u.mapShift.value.x, x * m + u.mapShift.value.y];
+        return {map: [map, 1 / m], cell: [map.map((v, i) => v * c + u.cellShift.value.getComponent(i)), 1 / m / c], lump: [[-x * d + u.lumpShift.value.x, -z * d + u.lumpShift.value.z], 1 / d]};
+    };
+    for (const [from, to] of [['fair', 'overcast'], ['fair', 'sunshower'], ['storm', 'fair']]) {
+        weather.setWeather(from, 1); run(7200, 20);
+        weather.transitionTo(to, 1, 45); let last = null, worst = {};
+        run(45, .1, () => {
+            const now = read(), wind = Math.hypot(u.skyWind.value.x, u.skyWind.value.z);
+            if (last) for (const [name, [place, metres]] of Object.entries(now)) {
+                // (the tile of the cumulus repeats after 1: its shift is wrapped)
+                const step = place.map((v, i) => { const way = Math.abs(v - last[name][0][i]); return (name === 'cell' ? Math.min(way, Math.abs(1 - way)) : way) * metres; });
+                worst[name] = Math.max(worst[name] ?? 0, Math.hypot(...step) / .1 - wind);
+            }
+            last = now;
+        });
+        // (farther from the origin the change of scale adds its own slow zoom)
+        for (const [name, more] of Object.entries(worst)) assert.ok(more < 1, `${from} to ${to}: the ${name} pattern runs ${more.toFixed(0)} m/s faster than the wind`);
+    }
+    weather.dispose(); sky.dispose();
+});

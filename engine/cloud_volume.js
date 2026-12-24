@@ -46,7 +46,7 @@ export function makeCloudVolume(T, {
     const drift3 = (x, y, z) => lumpsAt(vec3(x, y, z)).a.sub(0.5);
 
     // Weather-map coordinates. weatherAt() on the CPU and the rain gate use the same.
-    const mapUV = (p, lean) => vec2(p.z.add(lean), p.x).mul(-0.00005).mul(u.wScale);
+    const mapUV = (p, lean) => vec2(p.z.add(lean), p.x).mul(-0.00005).mul(u.wScale).add(u.mapShift);       // (the shifts: see cloud_motion.js)
     const drifted = (pIn) => pIn.mul(u.stretch).sub(vec3(u.cloudDisplacement.x, 0, u.cloudDisplacement.z));
     // The ring's deck is thinner than its numbers say. Heights shrink by `squash`, and
     // the cloud is denser by as much, so it is as dark as the same weather on Earth.
@@ -80,7 +80,7 @@ export function makeCloudVolume(T, {
      */
     const regionOf = (b) => clamp(b.sub(u.largeT).add(0.19 - (1 - unit) * 0.13).mul(u.largeA).mul(0.62), 0, 1);
     /** place in the cumulus maps; the clouds lean a little with the wind aloft */
-    const cellAt = (uv, up) => uv.add(vec2(u.skyWind.z, u.skyWind.x).mul(max(up, 0)).mul(0.012 * 0.00005).mul(u.wScale)).mul(u.cellScale).div(unit).add(vec2(0.37, 0.11));
+    const cellAt = (uv, up) => uv.add(vec2(u.skyWind.z, u.skyWind.x).mul(max(up, 0)).mul(0.012 * 0.00005).mul(u.wScale)).mul(u.cellScale).div(unit).add(u.cellShift);
     /** metres inside the nearest cumulus, `shrink` metres smaller all around */
     const heap = (uv, up, shrink) => {
         const { ceiling, range, beyond } = shapes.cumulus, stored = bodyMap.sample(vec3(cellAt(uv, up), up.div(tall().mul(ceiling)))).level(0).r.toVar();
@@ -313,7 +313,7 @@ export function makeCloudVolume(T, {
     /** s with its lumps, the crease between them (0 on a lump, 1 between) and how far they stand out.
      *  `waves`: the long folds, where they are known from close by. */
     const surface = (body, pixelReal, fine, waves = null) => {
-        const at = body.p.sub(vec3(0, u.time.mul(1.4), 0)).mul(u.dScale).div(unit).toVar(), pixel = pixelReal.div(unit), high = body.up.div(unit).toVar();
+        const at = body.p.mul(u.dScale).div(unit).add(u.lumpShift).toVar(), pixel = pixelReal.div(unit), high = body.up.div(unit).toVar();
         const texel = lumpsAt(at.div(LUMP_TILE)).toVar();
         const [a, b, c] = faded(texel, LUMPS, shapes.billow.means, pixel);
         // A cloud carries no lumps larger than itself.
@@ -339,7 +339,9 @@ export function makeCloudVolume(T, {
         If(body.soft.greaterThan(0.01), () => {        // broad decks fold in long soft waves
             // the small lumps push the folds about, so no fold ends in a smooth line
             const torn = vec3(b, c, a).sub(0.5).mul(body.layered.mul(-0.8).add(1)).mul(330).toVar();
-            const wide = waves ?? drift3(at.x.add(torn.x).div(5200), at.y.add(torn.y.mul(0.5)).div(mix(float(5200), float(760), body.layered)).add(0.2), at.z.add(torn.z).div(5200)).toVar();
+            // (the climb of the lumps comes after the division: `layered` differs from place to place, and
+            // what was climbed in an hour would be stretched by it until the shape falls to pieces)
+            const wide = waves ?? drift3(at.x.add(torn.x).div(5200), at.y.sub(u.lumpShift.y).add(torn.y.mul(0.5)).div(mix(float(5200), float(760), body.layered)).add(u.lumpShift.y.div(5200)).add(0.2), at.z.add(torn.z).div(5200)).toVar();
             long.assign(wide);
             const near = texel.a.sub(0.5).mul(body.layered.mul(-0.75).add(1)).toVar();
             // (a calm deck shows its rolls; under a storm folds of every size hang between them, each with its shade)
@@ -916,7 +918,7 @@ export function makeCloudVolume(T, {
         const falls = float(1).toVar();
         If(u.cellK.greaterThan(0.02), () => {
             const uv = mapUV(drifted(vec3(xz.x, 0, xz.y)), float(0)).toVar(), region = regionOf(weatherMap.sample(uv).level(0).b);
-            const cell = cellMap.sample(uv.mul(u.cellScale).div(unit).add(vec2(0.37, 0.11))).level(0).toVar();
+            const cell = cellMap.sample(uv.mul(u.cellScale).div(unit).add(u.cellShift)).level(0).toVar();
             const wide = blur.div(2600).min(0.35), from = cell.a.sub(smoothstep(0, 0.8, region).oneMinus());
             // two of three large clouds have a shower under them
             falls.assign(mix(float(1), smoothstep(float(0.34).sub(wide), float(0.70).add(wide), from).mul(smoothstep(0.30, 0.36, cell.b)), u.cellK));
@@ -935,7 +937,7 @@ export function makeCloudVolume(T, {
     const lightBelow = (p, up) => {
         const under = p.add(u.cloudLightDir.mul(up)), uv = mapUV(drifted(vec3(under.x, 0, under.z)), float(0)).toVar();
         const region = regionOf(weatherMap.sample(uv).level(0).b);
-        const core = cellMap.sample(uv.mul(u.cellScale).div(unit).add(vec2(0.37, 0.11))).level(0).a.sub(smoothstep(0, 0.8, region).oneMinus());
+        const core = cellMap.sample(uv.mul(u.cellScale).div(unit).add(u.cellShift)).level(0).a.sub(smoothstep(0, 0.8, region).oneMinus());
         return mix(float(0.04), smoothstep(0.05, 0.65, core).oneMinus().mul(0.95).add(0.05), u.cellK);
     };
     /**

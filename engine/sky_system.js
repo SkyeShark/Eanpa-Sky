@@ -22,7 +22,7 @@
 //   sky.applyToLights({ sun, hemi, fog: scene.fog });
 //   // per frame: sky.update(t, camera)
 import { makeCloudShadowMap } from './cloud_shadow_map.js';
-import { createCloudMotion } from './cloud_motion.js';
+import { createCloudMotion, createPatternDrift } from './cloud_motion.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
 import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
@@ -319,6 +319,8 @@ function weatherMapValues() {
             virgaK: uniform(0),    // the part of it that never reaches the ground
             underK: uniform(1),    // light in the air under a closed deck, as a share of the horizon's
             cloudDisplacement: uniform(V(0, 0, 0)),
+            // how far each pattern is ahead of that drift times its scale of now (cloud_motion.js)
+            mapShift: uniform(new T3.Vector2(0, 0)), cellShift: uniform(new T3.Vector2(0.37, 0.11)), lumpShift: uniform(V(0, 0, 0)), iceShift: uniform(new T3.Vector2(0, 0)),
             skyWind: uniform(V(0, 0, 10.3)), // ONE wind drives cloud drift, weather-cell motion, and (via weather system) rain shear
             // A storm line: (x, position, z, strength). It moves along (x, z); position
             // is where it stands along that way. frontBase/frontTop: metres.
@@ -616,7 +618,7 @@ function weatherMapValues() {
         // veil between them (g) stop, looking straight up; it is read as optical depth.
         const iceUV = (pC) => {
             const at = pC.xz.sub(u.cloudDisplacement.xz), shear = normalize(u.skyWind.xz.add(vec2(.001)));
-            return vec2(dot(at, shear).negate(), dot(at, vec2(shear.y.negate(), shear.x))).div(18000).add(vec2(.24, .47));
+            return vec2(dot(at, shear).add(u.iceShift.x).negate(), dot(at, vec2(shear.y.negate(), shear.x)).add(u.iceShift.y)).div(18000).add(vec2(.24, .47));
         };
         const iceDepth = (texel) => T3.log(min(texel.rg, 0.985).oneMinus()).negate().mul(vec2(0.17, 0.24));
         /** How much of the sun's light the ice trails take on their way down (0..1). */
@@ -829,7 +831,7 @@ function weatherMapValues() {
                             // It falls in shafts with light between them. Under the thin parts of a
                             // deck they dry up on the way: they hang from the cloud and end in the air.
                             const shafts = smoothstep(float(-0.25).sub(wide), float(0.38).add(wide), patches);
-                            const map = weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).toVar();
+                            const map = weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale)).add(u.mapShift)).level(0).toVar();
                             const fallen = clamp(base.sub(altPhys).div(base), 0, 1), dry = exp(fallen.mul(fallen).mul(-9)), lasts = mix(float(1), mix(dry, float(1), smoothstep(0.35, 0.85, map.a).mul(u.virgaK.oneMinus())), u.rollK);
                             // the broad regions of the map: its small cells would show the steps
                             const cover = clamp(map.b.sub(u.largeT).mul(u.largeA), 0, 2);
@@ -854,10 +856,13 @@ function weatherMapValues() {
             // Far rain falls in fine leaning strands. They only shade the finished
             // veil, so no step can cut them into slices.
             If(wet.greaterThan(0.01), () => {
-                const far = wetFar.div(wet).toVar(), at = org.xz.add(dir.xz.mul(far)), high = dir.y.mul(far);
+                const far = wetFar.div(wet).toVar(), high = dir.y.mul(far);
                 const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
-                const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
-                const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
+                // They stand side by side around the viewer, 512 fine and 256 broad ones, so the
+                // circle closes, and lean with the wind. (Metres of drift divided by a distance
+                // that differs from pixel to pixel would hatch the veil after an hour.)
+                const turn = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
+                const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5));
                 const more = strands.mul(u.rollK.mul(0.20).add(0.30)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
@@ -1130,12 +1135,12 @@ function weatherMapValues() {
             return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
         };
         const weatherUV = (x, z) => {
-            const drift = u.cloudDisplacement.value, stretch = u.stretch.value, scale = -0.00005 * u.wScale.value;
-            return [(z * stretch.z - drift.z) * scale, (x * stretch.x - drift.x) * scale];
+            const drift = u.cloudDisplacement.value, stretch = u.stretch.value, scale = -0.00005 * u.wScale.value, ahead = u.mapShift.value;
+            return [(z * stretch.z - drift.z) * scale + ahead.x, (x * stretch.x - drift.x) * scale + ahead.y];
         };
         /** the cumulus over a place: how tall it stands there (m), how close to the core of a large one, and its age */
         const cumulusAt = (x, z) => {
-            const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + [0.37, 0.11][i]);
+            const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + u.cellShift.value.getComponent(i));
             const region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value - (1 - UNIT) * 0.13) * u.largeA.value)), less = 1 - ramp(0, 0.8, region);
             const read = (channel) => mapAt(map.data, map.width, channel, ...at) / 255;
             return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
@@ -1224,7 +1229,8 @@ function weatherMapValues() {
             if (el >= MOONRISE && el < 0) { u.cloudLightDir.value.y += (0.035 - u.cloudLightDir.value.y) * ramp(-1.2, -3, el); u.cloudLightDir.value.normalize(); }
         };
         const cloudShadowRoots = new Map();
-        const cloudMotion = createCloudMotion();
+        const cloudMotion = createCloudMotion(), patternDrift = createPatternDrift(UNIT);
+        const scales = () => ({ wScale: u.wScale.value, cellScale: u.cellScale.value, dScale: u.dScale.value });
         let cloudShadowMap = null;
         let cloudShadowSun = null;
         let disposed = false;
@@ -1799,7 +1805,7 @@ function weatherMapValues() {
             },
             // TSL coverage node for shader-side gating (xz = world coords):
             tslCoverage(xz) {
-                const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale));
+                const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale)).add(u.mapShift);
                 return clamp(weatherNode.sample(uvW).level(0).r.sub(u.largeT).mul(u.largeA), 0, 2);   // EANPA: explicit LOD
             },
             // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this
@@ -2162,6 +2168,8 @@ function weatherMapValues() {
             },
             /** Lowest and highest point any low cloud reaches now. The weather calls it again once it has moved a storm line or a tornado. */
             fitLayer() {
+                const ahead = patternDrift.shifts(u.cloudDisplacement.value, u.skyWind.value, scales());
+                for (const name of ['map', 'cell', 'lump', 'ice']) u[name + 'Shift'].value.set(...ahead[name]);
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
                 u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * (0.5 + 0.3 * u.rollK.value) - 60 - Math.max(u.scudK.value, f.wall.value) * 160
                         - f.drop.value * f.wall.value,
@@ -2184,6 +2192,7 @@ function weatherMapValues() {
                 const finiteT = Number.isFinite(t) ? t : 0, back = Math.min(0, finiteT - u.time.value);
                 u.time.value = finiteT;
                 u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+                patternDrift.advance(finiteT, u.cloudDisplacement.value, u.skyWind.value, scales());
                 sys.fitLayer();
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;

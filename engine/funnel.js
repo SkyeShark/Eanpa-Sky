@@ -110,7 +110,7 @@ export function makeFunnel(T, { f, billows, detail }) {
         const wound = billows.sample(vec3(turn.add(climb.mul(1.7)), climb.mul(0.55).sub(f.time.mul(0.035)), r.div(R).mul(0.16).add(0.31))).level(0).toVar();
         // Shreds that turn with it, in metres, finer than the strands and drawn out along the flow.
         const c = cos(f.spin), s = sin(f.spin);
-        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(0.62).sub(f.time.mul(11)), from.x.mul(s).add(from.y.mul(c))).toVar();
+        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(0.62).sub(f.time.mul(230 * 172 / 3600)), from.x.mul(s).add(from.y.mul(c))).toVar();       // (the clock starts again every hour: a whole number of tiles)
         const shreds = detail.sample(turned.div(230)).level(0).toVar();
         const strand = wound.r.mul(0.45).add(wound.g.mul(0.33)).add(wound.b.mul(0.22)).oneMinus().toVar();
         // Tight in the middle; frayed where it leaves the cloud and at the foot.
@@ -122,7 +122,9 @@ export function makeFunnel(T, { f, billows, detail }) {
         const out = r.sub(R).div(R.mul(0.42).add(16)).toVar();
         If(out.greaterThan(-0.4), () => {
             const slow = f.spin.mul(0.62), k = cos(slow), l = sin(slow), size = R.mul(3.2).add(120);
-            const web = billows.sample(vec3(from.x.mul(k).sub(from.y.mul(l)), y.mul(0.55).sub(f.time.mul(7)), from.x.mul(l).add(from.y.mul(k))).div(size)).level(0).toVar();
+            // (time is added after the division: `size` grows with the height, and an hour's climb
+            // divided by it would tear the wisps to splinters)
+            const web = billows.sample(vec3(from.x.mul(k).sub(from.y.mul(l)), y.mul(0.55), from.x.mul(l).add(from.y.mul(k))).div(size).sub(vec3(0, f.time.mul(100 / 3600), 0))).level(0).toVar();
             const loose = web.a.sub(0.5).mul(1.15).add(web.r.sub(0.45).mul(0.30)).add(web.g.sub(0.47).mul(0.42)).add(web.b.sub(0.5).mul(0.26)).add(shreds.g.sub(0.47).mul(0.22));
             inside.assign(max(inside, loose.sub(out.max(0).mul(0.50)).sub(mix(float(0.30), float(0.12), max(upper, lower.mul(0.7)))).mul(R.mul(0.5).add(16)).mul(f.ragged)));
         });
@@ -156,8 +158,10 @@ export function makeFunnel(T, { f, billows, detail }) {
         const from = mix(p.xz.sub(f.foot.xz), along, max(smoothstep(0, 1.7, up), f.column)).toVar();
         // it climbs in a spiral, so its lumps lean
         const slow = f.spin.mul(0.42).add(y.div(size).mul(mix(float(0.9), float(0), f.column))).toVar(), c = cos(slow), s = sin(slow);
-        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(mix(float(0.7), float(1), f.column)).sub(f.time.mul(9)), from.x.mul(s).add(from.y.mul(c))).toVar();
-        const large = billows.sample(turned.div(size.mul(3.1))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3))).level(0).toVar();
+        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(mix(float(0.7), float(1), f.column)), from.x.mul(s).add(from.y.mul(c))).toVar();
+        // (its climb is added after the division, or it would race up and down whenever the column breathes)
+        const climbs = (slowly, fast) => vec3(0, f.time.mul(mix(float(slowly / 3600), float(fast / 3600), f.column)), 0);
+        const large = billows.sample(turned.div(size.mul(3.1)).sub(climbs(174, 1306))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3)).sub(climbs(415, 3115))).level(0).toVar();
         // wide on the ground, ragged above it, a narrow sheath around the funnel at the top
         const plume = exp(up.max(0).mul(-2.4)).mul(0.66).add(0.40), thrown = mix(float(0.72), float(0.96), smoothstep(-0.05, 0.35, up)).sub(smoothstep(0.40, 1.35, up).mul(0.50));
         const bowl = mix(plume, thrown, f.bush);
