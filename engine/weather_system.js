@@ -1485,35 +1485,35 @@ import { makeDustFront } from './dust_front.js';
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
-                float(0.045).add(u.rainK.mul(0.06)), puddle), float(0.88), snow);
+                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), float(0.88), snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
             mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
-            // Sparse expanding capillary rings perturb the water normal, so
-            // the reflected scene breaks up naturally without white painted
-            // rings. Fade subpixel ripples before they can shimmer at distance.
+            // Expanding capillary rings perturb the water normal, so the
+            // reflected scene breaks up naturally without white painted rings:
+            // drops of three sizes, close together, each ring in another place
+            // than the last. Fade subpixel ripples before they can shimmer at
+            // distance; there the water is rougher instead.
             const rippleSlope = Fn(([worldXZ]) => {
                 const result = vec2(0).toVar();
                 T3.If(u.rainK.greaterThan(0.001).and(u.surfaceWater.greaterThan(0.06)), () => {
-                    for (const offset of [0, 0.537]) {
-                        const p = worldXZ.div(1.1).add(offset);
-                        const cell = floor(p);
-                        const phase = fract(u.time.mul(1.7).add(hash2(cell.add(19.3))));
-                        const center = vec2(hash2(cell), hash2(cell.add(47.1))).mul(0.3).add(0.35);
-                        const delta = fract(p).sub(center).mul(1.1);
-                        const radius = length(delta).add(0.0001);
-                        const wave = radius.sub(phase.mul(0.33).add(0.012));
-                        const envelope = exp(wave.mul(wave).mul(-900))
-                            .mul(smoothstep(0.02, 0.12, phase)).mul(float(1).sub(phase).pow(2));
-                        result.addAssign(delta.div(radius).mul(cos(wave.mul(110)))
-                            .mul(envelope).mul(0.075));
+                    for (const [size, rate, offset] of [[0.62, 1.5, 0], [0.41, 2.1, 0.537], [0.27, 2.9, 0.271]]) {
+                        const p = worldXZ.div(size).add(offset).toVar(), cell = floor(p).toVar();
+                        const beat = u.time.mul(rate).add(hash2(cell.add(19.3))).toVar(), phase = fract(beat).toVar(), drop = floor(beat).toVar();
+                        const center = vec2(hash2(cell.add(drop.mul(0.37))), hash2(cell.add(drop.mul(0.53)).add(47.1))).mul(0.4).add(0.3);
+                        const delta = fract(p).sub(center).mul(size).toVar();
+                        const radius = length(delta).add(0.0001).toVar();
+                        const wave = radius.sub(phase.mul(size * 0.29).add(0.008)).toVar();
+                        const envelope = exp(wave.mul(wave).mul(-2600)).mul(smoothstep(0.02, 0.10, phase)).mul(float(1).sub(phase).pow(2))
+                            .mul(T3.step(hash2(cell.add(drop.mul(0.71)).add(7.7)), u.rainK.mul(1.1).add(0.05)));
+                        result.addAssign(delta.div(radius).mul(cos(wave.mul(210))).mul(envelope).mul(0.09));
                     }
                     // Existing puddles can remain after a cloud passes, but new
                     // impacts stop with its rain supply, just like airborne drops.
                     result.mulAssign(rainCellAt(positionWorld));
                 });
                 return result;
-            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, viewDistance())));
+            })(positionWorld.xz).mul(float(1).sub(smoothstep(6, 20, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
             const snowViewNormal = T3.cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.sub(vec3(snowLies.x, 0, snowLies.y))), 0)).xyz;
