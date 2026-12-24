@@ -69,7 +69,11 @@ test('its storm ends sooner on the open side, and a low sun on that side lights 
         assert.ok(rim(1) < 3000 && rim(-1) > 6000, `${rim(1)} m on the open side, ${rim(-1)} m on the other`);
         assert.equal(s.w, 1);
     }
-    // it moves along x, so its open side is behind it, at -x, and turned a little to where the viewer (at 0, 0) does not stand
-    const side = grow('trunk').u.side.value; assert.ok(side.x < -.7 && side.y < 0, `${side.x} ${side.y}`);
-    assert.ok(grow('trunk', {sun: [-.99, .1, 0]}).u.sunlit.value > 400); assert.ok(grow('trunk', {sun: [.99, .1, 0]}).u.sunlit.value < 260); assert.ok(grow('trunk', {sun: [-.5, .8, 0]}).u.sunlit.value < 0);
+    // the viewer (at 0, 0) stands under the storm; its open side lies beyond the tornado, whatever way that moves
+    const x = 300 / Math.hypot(300, 900), z = -900 / Math.hypot(300, 900), u = grow('trunk').u, side = u.side.value, slot = u.slot.value;
+    assert.ok(side.x * x + side.y * z > .95, `${side.x} ${side.y}`);
+    // the clear slot runs out on one side of the view, the rain falls on the other
+    const across = (way) => way.x * -z + way.y * x, rain = u.core.value;
+    assert.ok(Math.abs(across(slot)) > .3 && across(slot) * across({x: rain.x - 300, y: rain.y + 900}) < 0, `${across(slot)}`);
+    assert.ok(grow('trunk', {sun: [x, .1, z]}).u.sunlit.value > 400); assert.ok(grow('trunk', {sun: [-x, .1, -z]}).u.sunlit.value < 260); assert.ok(grow('trunk', {sun: [x * .6, .8, z * .6]}).u.sunlit.value < 0);
 });
