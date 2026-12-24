@@ -38,6 +38,12 @@ renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
 and the dust wall stand on it. Without it they use y = 0.
 
+`stars` is a map of the whole sky with right ascension 0 in its middle, growing to the left, north
+above; `moon` a map of its face. Load them like any other picture. The stars turn with
+`sky.setTime(hours)` as on a night in late December. A host that knows its place and date says so:
+`sky.setStars({ pole, sidereal })`, with the direction of the north pole of the sky and the local
+sidereal time in hours.
+
 ## The weathers
 
 | Name | What it is | See about |

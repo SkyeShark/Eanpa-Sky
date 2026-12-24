@@ -274,6 +274,9 @@ function weatherMapValues() {
             moonRight: uniform(V(1, 0, 0)),
             moonUp: uniform(V(0, 1, 0)),
             moonCos: uniform(Math.cos((opts.moonAngularDeg ?? 1.6) * Math.PI / 360 * 2)),
+            // the axes of the star map in the world: its middle, its north pole, a quarter turn west of the middle
+            starX: uniform(V(1, 0, 0)), starY: uniform(V(0, 1, 0)), starZ: uniform(V(0, 0, 1)),
+            starAir: uniform(V(0.092, 0.147, 0.258)),     // what one more air above takes from starlight, for each colour
             moonLightK: uniform(0),
             hdriMix: uniform(textures.hdri ? (opts.hdriMix ?? 0.55) : 0),
             hdriDim: uniform(1),
@@ -999,10 +1002,20 @@ function weatherMapValues() {
         const starsNode = textures.stars ? T3.texture(textures.stars) : null;
         const moonNode = textures.moon ? T3.texture(textures.moon) : null;
         const hdriNode = textures.hdri ? T3.texture(textures.hdri) : null;
+        // (as three itself reads such pictures, loaded by its own loaders: their upper edge is overhead)
         const equirectUV = (d) => vec2(
             atan2f(d.z, d.x).div(Math.PI * 2).add(0.5),
-            acos(clamp(d.y, -1, 1)).div(Math.PI),
+            asin(clamp(d.y, -1, 1)).div(Math.PI).add(0.5),
         );
+        // What the air leaves of a star's light, against one overhead: low down less, and least of the blue.
+        // (how many times as much air as overhead, after Kasten and Young)
+        const throughAir = (dir) => {
+            const up = max(dir.y, 0), airs = float(1).div(up.add(pow(up.mul(57.3).add(6.08), -1.6364).mul(0.50572)));
+            return exp(u.starAir.mul(airs.sub(1).max(0)).negate());
+        };
+        // Moonlight falls from a disc: the smaller it is in the sky, the brighter it has to be. So a moon like
+        // the Earth's outshines every cloud, and a world that fills a third of the sky does not.
+        const moonDeg = opts.moonAngularDeg ?? 1.6, moonShine = Math.min(9, Math.max(1, 3.2 * (1.6 / moonDeg) ** 2)), dusty = moonDeg < 5;
         const bgBody = (dirIn) => {
             const dir = dirIn;
             // gradient
@@ -1015,40 +1028,39 @@ function weatherMapValues() {
             }
             // moon disc mask FIRST — the planet/moon is an opaque body: stars
             // must not shine through it (they're additive layers otherwise)
-            let moonDisc = null;
+            let moonDisc = null, lx, ly;
+            const air = starsNode || moonNode ? throughAir(dir).toVar() : null;
             if (moonNode) {
-                const cosA = dot(dir, u.moonDir);
-                moonDisc = smoothstep(u.moonCos, u.moonCos.add(0.0004), cosA);
+                const sine = sqrt(float(1).sub(u.moonCos.mul(u.moonCos))).toVar();
+                lx = dot(dir, u.moonRight).div(sine).toVar(); ly = dot(dir, u.moonUp).div(sine).toVar();
+                // its rim is as sharp as the picture is
+                const rim = max(screenPixel().div(sine), 0.004);
+                moonDisc = smoothstep(rim.oneMinus(), rim.add(1), length(vec2(lx, ly))).oneMinus().mul(step(0, dot(dir, u.moonDir))).toVar();
             }
-            // stars (rotated slowly, faded by sun elevation, occluded by the moon)
+            // stars (they turn with the hour about the pole of the sky, fade with the sun, and the moon stands before them)
             if (starsNode) {
-                const ra = u.time.mul(0.004);
-                const dR = vec3(
-                    dir.x.mul(cos(ra)).sub(dir.z.mul(sin(ra))),
-                    dir.y,
-                    dir.x.mul(sin(ra)).add(dir.z.mul(cos(ra))),
-                );
+                const dR = vec3(dot(dir, u.starX), dot(dir, u.starY), dot(dir, u.starZ));
                 const st = starsNode.sample(equirectUV(dR)).level(0).rgb;   // EANPA: explicit LOD
-                let starTerm = st.mul(st).mul(u.starFade).mul(1.6);   // st² boosts contrast
+                let starTerm = st.mul(st).mul(air).mul(u.starFade).mul(1.6);   // st² boosts contrast
                 if (moonDisc) starTerm = starTerm.mul(float(1).sub(moonDisc));
                 col.addAssign(starTerm);
                 col.addAssign(vec3(u.skyGlow));                        // pollution veil over the stars
             }
             // moon: orthographic disc → sphere normal → real texture + real phase
             if (moonNode) {
-                const inDisc = moonDisc;
-                const lx = dot(dir, u.moonRight).div(sqrt(float(1).sub(u.moonCos.mul(u.moonCos))));
-                const ly = dot(dir, u.moonUp).div(sqrt(float(1).sub(u.moonCos.mul(u.moonCos))));
                 const r2 = clamp(lx.mul(lx).add(ly.mul(ly)), 0, 1);
                 const nz = sqrt(float(1).sub(r2));
                 const lon = atan2f(nz, lx), lat = asin(clamp(ly, -1, 1));
-                const muv = vec2(lon.div(Math.PI * 2).add(0.25), float(0.5).sub(lat.div(Math.PI)));
+                const muv = vec2(lon.div(Math.PI * 2).add(0.25), lat.div(Math.PI).add(0.5));
                 const albedo = moonNode.sample(muv).level(0).rgb;   // EANPA: explicit LOD
                 const nWorld = u.moonRight.mul(lx).add(u.moonUp.mul(ly)).add(u.moonDir.mul(nz.negate()));
-                const lit = max(dot(nWorld, u.sunDir), 0.03);
+                // Dust throws light back toward where it came from: a full moon is flat, as bright at its rim as in its middle.
+                // (A world of its own is a ball.)
+                const facing = dot(nWorld, u.sunDir).toVar(), shine = mix(float(1), moonShine, u.moonLightK);
+                const lit = max(dusty ? max(facing, 0).mul(1.6).div(max(facing, 0).add(nz).max(1e-3)).min(1) : facing, float(0.03).div(shine));
                 // day floor 0.5 (was 0.15): the moon/planet is a DAYTIME object
                 // too — a giant companion world must read against the blue sky
-                col.addAssign(albedo.mul(lit).mul(inDisc).mul(2.2).mul(u.moonLightK.mul(0.5).add(0.5)));
+                col.addAssign(albedo.mul(lit).mul(moonDisc).mul(air).mul(shine).mul(2.2).mul(u.moonLightK.mul(0.5).add(0.5)));
             }
             // CUSTOM CELESTIAL hook: a scene-authored body (procedural star,
             // gas giant, megastructure…) composited after the moon/stars and
@@ -1197,13 +1209,20 @@ function weatherMapValues() {
         // not stack TSL graphs and disposal can sever references to this sky's
         // uniforms/textures. Weather may restore an earlier root first, hence
         // the identity check during cleanup.
+        /** Colour of the moonlight: from low down it has lost its blue on the long way through the air. (Its strength is set elsewhere.) */
+        const moonlight = (high) => {
+            if (opts.moonLightColor) return opts.moonLightColor;
+            const up = Math.max(0, sys.moonDir.y), airs = Math.max(0, 1 / (up + 0.50572 * Math.pow(up * 57.3 + 6.08, -1.6364)) - 1.35);
+            const left = [0.092, 0.147, 0.258].map((v) => Math.exp(-v * Math.min(airs, 8))), whole = left[0] * 0.2126 + left[1] * 0.7152 + left[2] * 0.0722;
+            return high.map((v, i) => v * left[i] / whole);
+        };
         const updateCloudKey = () => {
             const { palette: pal, air, high, el } = state;
             const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
             const moonGain = 2.3 * moonShare(el) * moonUp * moonUp * (3 - 2 * moonUp);
             // (in the golden hour less of a richer light: at full strength a camera shows it white)
             const gold = goldAt(el), sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (1 - 0.30 * gold) * (opts.cloudLightScale ?? 1);
-            const moonTint = opts.moonLightColor ?? [0.45, 0.55, 0.85];
+            const moonTint = moonlight([0.45, 0.55, 0.85]);
             const tint = opts.cloudLightTint ?? [1, 1, 1], star = opts.paletteTint?.sun ?? [1, 1, 1];
             // The light of a low sun changes with height: deep red at the foot of a cloud, gold on a
             // high top, and it leaves the ice last. A high sun is the same for all.
@@ -1234,6 +1253,15 @@ function weatherMapValues() {
             if (roots.original === undefined) delete material.setupLightingModel;
             else material.setupLightingModel = roots.original;
             material.needsUpdate = true;
+        };
+        // The star map shows right ascension 0 in its middle and grows to the left, north above.
+        let ownStars = false;
+        const turnStars = (pole, meridian, sidereal) => {
+            const north = pole.normalize(), middle = meridian.addScaledVector(north, -meridian.dot(north)).normalize(), west = middle.clone().cross(north);
+            const turned = sidereal / 12 * Math.PI, c = Math.cos(turned), s = Math.sin(turned);
+            u.starX.value.set(0, 0, 0).addScaledVector(middle, c).addScaledVector(west, s);
+            u.starY.value.copy(north);
+            u.starZ.value.set(0, 0, 0).addScaledVector(middle, -s).addScaledVector(west, c);
         };
         const cloudMotion = createCloudMotion(), patternDrift = createPatternDrift(UNIT);
         const scales = () => ({ wScale: u.wScale.value, cellScale: u.cellScale.value, dScale: u.dScale.value });
@@ -1415,6 +1443,16 @@ function weatherMapValues() {
                 u.moonUp.value.copy(sys.moonDir).cross(u.moonRight.value).normalize();
                 updateCloudKey();
             },
+            /**
+             * The fixed stars, for a host that knows its place and date: `pole` points to the north pole of the
+             * sky, `south` along the meridian (any direction above the southern horizon), `sidereal` is the local
+             * sidereal time in hours. Without arguments they follow setTime() again.
+             */
+            setStars({ pole = null, south = null, sidereal = 0 } = {}) {
+                ownStars = pole !== null;
+                if (ownStars) turnStars(V(0, 0, 0).copy(pole), V(0, 0, 0).copy(south ?? { x: -pole.x, y: 0.5, z: -pole.z }), sidereal);
+                else sys.setTime(state.hours);
+            },
             setTime(hours) {
                 state.hours = hours;
                 const dayK = (hours - 6) / 12;                       // 6h sunrise → 18h sunset
@@ -1449,10 +1487,15 @@ function weatherMapValues() {
                     *Math.max(0,Math.sin(dayK*Math.PI))**2;
                 // moon: the opposite arc, and the same continuity requirement — its
                 // own (hours + 6) % 24 term jumped at 18h, right at moonrise.
-                const mel = Math.sin(((hours + 12 - 6) / 12) * Math.PI) * 48 * Math.PI / 180;
-                const maz = state.azBase + Math.PI + arcAz(hours + 12, 0.8);
-                sys.moonDir.set(Math.cos(mel) * Math.cos(maz), Math.sin(mel), Math.cos(mel) * Math.sin(maz)).normalize();
+                const moonAt = (h) => {
+                    const mel = Math.sin(((h + 12 - 6) / 12) * Math.PI) * 48 * Math.PI / 180, maz = state.azBase + Math.PI + arcAz(h + 12, 0.8);
+                    return V(Math.cos(mel) * Math.cos(maz), Math.sin(mel), Math.cos(mel) * Math.sin(maz)).normalize();
+                };
+                sys.moonDir.copy(moonAt(hours));
                 u.moonDir.value.copy(sys.moonDir);
+                // The stars travel with the moon: its path says where the pole lies that they turn about. (With the
+                // sidereal time of late December: toward midnight Orion and Sirius stand in the south.)
+                if (!ownStars) turnStars(moonAt(1).cross(moonAt(-1)), moonAt(0), hours + 6.5);
                 const mr = V(0, 1, 0).cross(sys.moonDir).normalize();
                 u.moonRight.value.copy(mr);
                 u.moonUp.value.copy(sys.moonDir.clone().cross(mr).normalize());
@@ -1579,7 +1622,7 @@ function weatherMapValues() {
                     // reflects that star's warmer spectrum.
                     // opts.moonLightColor / moonLightIntensity let a world set
                     // its own; defaults are the Earth values.
-                    const ml = opts.moonLightColor ?? [0.5, 0.6, 0.95];
+                    const ml = moonlight([0.5, 0.6, 0.95]);
                     sun.color.setRGB(
                         ...(state.el < MOONRISE ? ml : pal.sun).map((v, i) => v * SKY_COLOR.sun[i]),
                     );
@@ -2253,6 +2296,7 @@ function weatherMapValues() {
                     camera.updateMatrixWorld();
                     u.projInv.value.copy(camera.projectionMatrixInverse);
                     u.tanHalfFov.value = Math.abs(camera.projectionMatrixInverse.elements[5]);
+                    u.starAir.value.set(0.092, 0.147, 0.258).multiplyScalar(Math.exp(-Math.max(0, camera.matrixWorld.elements[13]) / 8000));      // (high up there is less of it)
                     u.camWorld.value.copy(camera.matrixWorld);
                     bgDome.position.set(camera.position.x, 0, camera.position.z);
                     cloudDome.position.set(camera.position.x, 0, camera.position.z);

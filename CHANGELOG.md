@@ -50,7 +50,10 @@ of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's 
 rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land
 fades into the sky behind it, in every weather. `sky.exposure` is what a camera would be set
 to: closed on a bright day, open in rain and over snow. The brightest stars of the map are
-points instead of discs.
+points instead of discs. The maps of stars and moon stand upright (they were turned over in every
+host), the stars wheel about the pole with the hour and fade in the thick air above the horizon,
+and the moon has a sharp rim and outshines the clouds it lights. `sky.setStars({ pole, south, sidereal })`
+is for hosts that know their place and date.
 
 **The land.** Cloud shadows reach the hills on the horizon and have soft rims. Puddles stand at
 a level and shrink as they dry; snow lights walls from below. Reflections flow into a new state

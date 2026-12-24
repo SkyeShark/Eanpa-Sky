@@ -169,6 +169,24 @@ test('the camera closes for a bright day and opens for storms, low suns and nigh
     w.weather.dispose?.(); w.sky.dispose?.();
 });
 
+test('the stars wheel with the hour about a pole of their own, the way the moon goes', async () => {
+    const {sky} = await world(), {starX, starY, starZ} = sky.uniforms, map = (d) => [d.dot(starX.value), d.dot(starY.value), d.dot(starZ.value)];
+    const frame = () => [starX, starY, starZ].map((n) => n.value.clone());
+    for (const hours of [0, 5.5, 13, 23.9]) {
+        sky.setTime(hours); const [x, y, z] = frame();
+        for (const [a, b, want] of [[x, x, 1], [y, y, 1], [z, z, 1], [x, y, 0], [y, z, 0], [x, z, 0]]) assert.ok(Math.abs(a.dot(b) - want) < 1e-6, 'three axes at right angles');
+        assert.ok(x.clone().cross(y).dot(z) > .999, 'not a mirror image'); assert.ok(y.y > .5 && y.y < .9, 'the pole stands in the sky');
+    }
+    // a star that stands beside the moon goes the same way, fifteen degrees an hour, and is back after a day
+    sky.setTime(23); const moon = sky.moonDir.clone(), at = map(moon); sky.setTime(24);
+    const [x, y, z] = frame(), star = x.multiplyScalar(at[0]).addScaledVector(y, at[1]).addScaledVector(z, at[2]), went = sky.moonDir.clone().sub(moon);
+    assert.ok(star.clone().sub(moon).normalize().dot(went.normalize()) > .95); assert.ok(Math.abs(star.angleTo(moon) - Math.PI / 12 * Math.sqrt(1 - at[1] ** 2)) < .01);
+    sky.setTime(0); const midnight = frame(); sky.setTime(24); frame().forEach((v, i) => assert.ok(v.distanceTo(midnight[i]) < 1e-6));
+    // a host that knows its place: Polaris over the north, right ascension 0 on the meridian at sidereal time 0
+    sky.setStars({pole:{x:0, y:Math.SQRT1_2, z:-Math.SQRT1_2}, sidereal:0}); sky.setTime(3); assert.ok(starY.value.z < -.7 && starX.value.z > .7, 'the hour moves them no more'); assert.ok(starZ.value.x < -.99, 'west is on the right of one who looks south');
+    sky.setStars(); assert.ok(starY.value.distanceTo(midnight[1]) < 1e-6);
+});
+
 test('after hours of wind a change of weather still moves the clouds at the speed of the wind', async () => {
     const w = await world(), {sky, weather, camera} = w, u = sky.uniforms, TILE = .00005; let t = 0;
     const run = (seconds, dt, each) => { for (let k = 0; k < seconds / dt; k++) { t += dt; sky.update(t, camera); weather.update(t, camera); each?.(); } };
