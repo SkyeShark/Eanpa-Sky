@@ -510,7 +510,8 @@ export function makeCloudVolume(T, {
         const { depth, facing } = depthToLight(p, s, body, push, waves, pixel);
         // (scraps are lit all through, whichever way they are turned)
         const turned = mix(facing, float(0.6), body.torn.mul(body.torn).mul(0.4));
-        return keyAt(body.up).mul(mix(scattered(depth, mu), scatteredBack(depth, mu, turned), heaped(body))).mul(u.cloudSunK);
+        return keyAt(body.up).mul(mix(scattered(depth, mu), scatteredBack(depth, mu, turned), heaped(body)))
+            .add(u.cloudGlow.mul(pow(max(mu, 0.001), 18)).mul(exp(depth.mul(-0.5)))).mul(u.cloudSunK);
     };
 
     /**

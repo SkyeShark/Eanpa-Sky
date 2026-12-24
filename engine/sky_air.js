@@ -144,6 +144,20 @@ const toRGB = (light, white) => {
 /** film and cameras show the colours of a low sun stronger than the eye does */
 const vivid = (c, k) => { const l = luminance(c); return c.map((v) => Math.max(0, l + (v - l) * k)); };
 const luminance = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+const rise = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+/** 1 while the sun stands low enough for gold (2 to 9 degrees), 0 by day and after sunset */
+export const goldAt = (deg) => rise(-1.5, 2, deg) * rise(19, 9, deg);
+/**
+ * Opposite a low sun the last light comes back from haze far up, rose above the blue
+ * shadow of the planet, and climbs with that shadow. The air above has too little haze
+ * in it for this, so the belt is laid on: its strength for a direction. `up`: degrees.
+ * It arches: highest opposite the sun, down to the horizon at its sides.
+ */
+const belt = (deg, up, side) => {
+    const down = Math.max(0, -deg), centre = 2 + (4.5 + down * 2.4) * Math.max(0, -side) ** 0.7, wide = up < centre ? 2.4 + down * 0.6 : 9;
+    return Math.exp(-(((up - centre) / wide) ** 2)) * rise(10.5, 1, deg) * rise(-5.5, -1, deg) * rise(0.25, -0.8, side);
+};
+const ROSE = [0.0084, 0.0040, 0.0063];
 
 const upAt = (v) => v * v * Math.PI / 2;                 // finest at the horizon
 /** smooth interpolation in a row of numbers */
@@ -166,7 +180,10 @@ export function computeAir() {
         const sunUp = deg * RAD, film = 1 + 0.28 * Math.max(0, Math.min(1, (16 - deg) / 10)), grid = [0, 1].map(() => new Float32Array(UP * ROUND * 3));
         for (let j = 0; j < ROUND; j++) for (let i = 0; i < UP; i++) {
             march(upAt(i / (UP - 1)), 1 - 2 * j / (ROUND - 1), sunUp, smooth, haze);
-            grid[0].set(vivid(toRGB(smooth, white), film), (j * UP + i) * 3); grid[1].set(vivid(toRGB(haze, white), film), (j * UP + i) * 3);
+            const side = 1 - 2 * j / (ROUND - 1), rose = belt(deg, upAt(i / (UP - 1)) / RAD, side);
+            grid[0].set(vivid(toRGB(smooth, white), film).map((v, c) => v * (1 - 0.35 * rose) + ROSE[c] * rose * 36 / skyExposure(deg)), (j * UP + i) * 3);
+            // what haze throws forward carries the gold of the hour; what it throws back is part of the belt
+            grid[1].set(vivid(toRGB(haze, white), film + 0.55 * goldAt(deg) * Math.max(0, side)).map((v) => v * (1 - 0.7 * rose)), (j * UP + i) * 3);
         }
         const reach = (h) => { arrives(h, Math.sin(sunUp), light); return toRGB(light, white); };
         const cell = (part, up, j) => [0, 1, 2].map((c) => grid[part][(j * UP + up) * 3 + c]);
@@ -174,7 +191,7 @@ export function computeAir() {
         const ring = (up) => { const sum = [0, 0, 0]; for (let j = 0; j < ROUND; j++) { const a = cell(0, up, j), b = cell(1, up, j); a.forEach((v, c) => { sum[c] += (v + b[c] * 0.027) / ROUND; }); } return sum; };
         const dome = [0, 0, 0]; let all = 0;
         for (let i = 0; i < UP; i++) { const share = Math.cos(upAt(i / (UP - 1))) * i; all += share; ring(i).forEach((v, c) => { dome[c] += v * share; }); }
-        return { deg, grid, sun: reach(EYE), low: reach(1.6), middle: reach(4), high: reach(9), zenith: cell(0, UP - 1, 0), horizon: ring(6), dome: dome.map((v) => v / all),
+        return { deg, grid, sun: reach(EYE), low: vivid(reach(1.9), 1 + 0.5 * goldAt(deg)), middle: reach(4), high: reach(9), zenith: cell(0, UP - 1, 0), horizon: ring(6), dome: dome.map((v) => v / all),
             // the foot of the sky in three directions, for the haze in front of far land
             toward: cell(0, 4, 0).map((v, c) => v + cell(1, 4, 0)[c] * 0.10), beside: cell(0, 4, (ROUND - 1) / 2), away: cell(0, 4, ROUND - 1) };
     });
@@ -186,7 +203,7 @@ export function computeAir() {
  * sun and all it lights. After sunset the picture grows darker, but far slower than the
  * world does.
  */
-const OPEN = [1.6e6, 7.5e5, 1.9e5, 5.2e4, 2.2e4, 8300, 4100, 1800, 860, 415, 195, 94, 57, 36, 26, 20.5, 16.6, 14, 12.4, 11.6, 11.3, 11.2, 11.1, 11, 10.7, 10.2];
+const OPEN = [1.6e6, 7.5e5, 1.9e5, 5.2e4, 2.2e4, 8300, 4100, 1800, 860, 415, 195, 94, 56, 34, 23, 17, 13, 11, 10.3, 10.5, 11, 11.2, 11.1, 11, 10.7, 10.2];
 /** place of a height of the sun (degrees) between two of SUNS */
 const slot = (deg) => {
     const d = Math.max(SUNS[0], Math.min(SUNS[SUNS.length - 1], deg));
@@ -226,6 +243,18 @@ export function airVolume() {
     return data;
 }
 
+/** The glow around the sun is held back as it grows, in its own colour: else a low sun burns a white hole into the gold */
+export const GLOW_SOFT = 1.1;
+/**
+ * The foot of a noon sky is whitish and thin, above it the blue is deep at once: shares of the
+ * clear air's light at `y` = sine of the height. `day`: 0 low sun .. 1 high sun.
+ */
+export const footLight = (y, day) => {
+    const veil = Math.exp(-Math.abs(y) * 45), deep = rise(0, 0.09, y) * rise(0.85, 0.3, y);
+    return FOOT.veil.map((v, i) => 1 + day * (v * veil - FOOT.deep[i] * deep));
+};
+const FOOT = { veil: [0.95, 0.60, 0.20], deep: [0.27, 0.21, 0.21] };
+
 /** The volume for the graphics card, and how to read it. wide: angle the light source fills (degrees). */
 let volume = null;
 export function makeAir(T, { wide = 0 } = {}) {
@@ -238,7 +267,7 @@ export function makeAir(T, { wide = 0 } = {}) {
         volume.generateMipmaps = false; volume.unpackAlignment = 1; volume.colorSpace = T.NoColorSpace;
         volume.name = 'eanpa_clear_air'; volume.needsUpdate = true;
     }
-    const { vec3, float, max, clamp, dot, length, sqrt, asin, pow } = T, map = T.texture3D(volume);
+    const { vec3, float, max, clamp, dot, length, sqrt, asin, pow, exp, abs, smoothstep } = T, map = T.texture3D(volume);
     const lobe = (g, mu) => float((1 - g * g) / (4 * Math.PI)).div(pow(float(1 + g * g).sub(mu.mul(2 * g)), 1.5));
     return {
         texture: volume,
@@ -249,7 +278,11 @@ export function makeAir(T, { wide = 0 } = {}) {
             const up = sqrt(asin(clamp(dir.y, 0, 1)).mul(2 / Math.PI));
             const where = vec3(up.mul((WIDE - 1) / WIDE).add(0.5 / WIDE), side.oneMinus().mul(0.5 * (SIDE - 1) / SIDE).add(0.5 / SIDE), at);
             const mu = dot(dir, source), forward = wide > 2 ? lobe(0.55, mu) : lobe(0.76, mu).mul(0.42).add(lobe(-0.3, mu).mul(0.08));
-            return map.sample(where).level(0).rgb.add(map.sample(where.add(vec3(0, 0, 0.5))).level(0).rgb.mul(forward));
+            const glow = map.sample(where.add(vec3(0, 0, 0.5))).level(0).rgb.mul(forward);
+            return map.sample(where).level(0).rgb.add(glow.div(dot(glow, vec3(0.2126, 0.7152, 0.0722)).mul(GLOW_SOFT).add(1)));
         },
+        /** `footLight` for the graphics card */
+        foot: (y, day) => vec3(...FOOT.veil).mul(exp(abs(y).mul(-45)))
+            .sub(vec3(...FOOT.deep).mul(smoothstep(0, 0.09, y).mul(smoothstep(0.3, 0.85, y).oneMinus()))).mul(day).add(1),
     };
 }
