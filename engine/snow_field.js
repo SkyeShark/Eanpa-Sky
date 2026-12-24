@@ -32,7 +32,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return target;
     };
     const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType, depthBuffer: true }));
-    const scan = paper('snow-edges', { format: T.RGFormat }), bed = paper('snow-bed', { format: T.RGFormat });
+    const scan = paper('snow-edges', { format: T.RedFormat }), bed = paper('snow-bed', { format: T.RGFormat });
     const states = [paper('snow-state-0'), paper('snow-state-1')];
     const soft2 = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
     const cover = paper('snow-cover', soft2), near = paper('snow-near-marks', soft2, nearResolution);
@@ -169,7 +169,13 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return s;
     })());
     const coverPass = pass('Snow: the cover', Fn(() => {
-        const p = here().toVar(), s = load(history, p).toVar(), edge = load(bedMap, p).g.toVar();
+        const p = here().toVar(), s = load(history, p).toVar(), h = load(ownHeights, p).r.toVar(), edge = load(bedMap, p).g.mul(4).toVar();
+        // The edge runs in steps of a texel. Taking the neighbours along makes its line straight again.
+        for (const [x, z, k] of [[1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1]]) {
+            const q = p.add(vec2(x, z));
+            edge.addAssign(select(load(ownHeights, q).r.lessThan(h.sub(jump)), -texel * 0.5, load(bedMap, q).g).mul(k));
+        }
+        edge.assign(max(edge.div(16), 0));
         // a cap: round over about its own thickness
         const wide = clamp(s.x.mul(0.9), 0.01, far * 0.95), t = clamp(edge.div(wide), 0, 1).oneMinus();
         return vec4(s.x.mul(sqrt(max(T.pow(t, 2.4).oneMinus(), 0))), max(s.yzw, 0));
@@ -232,8 +238,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             If(kind.lessThan(0.5), () => {
                 // The sole, seen from above, outer side toward +y: a heel, a waist, the ball, the toes.
                 const c = vec2(q.x, q.y.mul(m.w)).toVar(), l = c.x.div(hl).toVar();
-                const heel = vec2(hl.mul(-0.68), hw.mul(-0.02)), ball = vec2(hl.mul(0.28), hw.mul(0.06)), toe = vec2(hl.mul(0.62), hw.mul(-0.10));
-                d.assign(min(capsule(c, heel, ball, hw.mul(0.74), hw.mul(0.90)), capsule(c, ball, toe, hw.mul(0.92), hw.mul(0.72))));
+                const heel = vec2(hl.mul(-0.68), hw.mul(-0.02)), ball = vec2(hl.mul(0.28), hw.mul(0.06)), toe = vec2(hl.mul(0.63), hw.mul(-0.10));
+                d.assign(min(capsule(c, heel, ball, hw.mul(0.76), hw.mul(0.94)), capsule(c, ball, toe, hw.mul(0.96), hw.mul(0.74))));
                 d.addAssign(hill(l, -0.26, 0.20).mul(hw).mul(select(c.y.lessThan(0), 0.26, 0.10)));
                 // the bar before the heel stays standing, and ribs between the lugs
                 const lugs = max(ridge(c.x.add(abs(c.y).mul(0.55)), 0.034, 0.014), ridge(c.y.add(0.5), 0.047, 0.010).mul(0.6)).mul(smoothstep(-0.012, -0.004, d).oneMinus());
@@ -245,8 +251,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             });
             const wall = max(into.texel.mul(0.9), 0.006), inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(0.0025))).oneMinus().mul(ends).toVar();
             const press = max(s.z.mul(inside).sub(fell.mul(0.7)), 0);
-            const beside = smoothstep(0, 0.012, d).mul(smoothstep(0.018, 0.075, d.add(broken.mul(0.035))).oneMinus()).mul(ends).mul(smoothstep(0.25, 0.8, broken));
-            const rim = max(beside.mul(min(s.z.mul(0.17), 0.032)), stands.mul(inside).mul(crumbs.mul(0.25).add(1))).mul(exp(fell.mul(-30)));
+            const beside = smoothstep(0, 0.010, d).mul(smoothstep(0.012, 0.055, d.add(broken.oneMinus().mul(0.03))).oneMinus()).mul(ends).mul(smoothstep(0.35, 0.85, broken));
+            const rim = max(beside.mul(min(s.z.mul(0.12), 0.024)), stands.mul(inside).mul(crumbs.mul(0.25).add(1))).mul(exp(fell.mul(-30)));
             // the coarse picture leaves out what the fine one shows
             const counts = mix(1, nearby(where).oneMinus(), into.coarse).mul(step(max(abs(q.x).sub(hl), abs(q.y).sub(hw)), MARGIN * 0.98));
             return vec4(-1000, press.mul(counts), inside.mul(exp(fell.mul(-70))).mul(counts), rim.mul(counts));
@@ -363,9 +369,10 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
         nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
-        bytes: size * size * (4 * 4 + 4 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 };
+        bytes: size * size * (4 * 4 + 2 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 };
     const at = new T.Vector3();
-    let blowing = 0, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    const blowing = new T.Vector2();
+    let lastAir = -Infinity, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
     let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
     const draw = (renderer, material, target) => { quad.material = material; renderer.setRenderTarget(target); quad.render(renderer); };
 
@@ -417,12 +424,14 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const moved = !u.ready.value || renew || Math.hypot(at.x - u.center.value.x, at.z - u.center.value.y) > radius * 0.18;
             const nearMoved = !u.ready.value || renew || Math.hypot(at.x - u.nearCenter.value.x, at.z - u.nearCenter.value.y) > nearRadius * 0.14;
             let look = moved;
-            if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== seen || Math.abs(u.wind.value.length() - blowing) > 1; }
+            if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== seen; }
+            // gusts come and go; drifts follow the wind once it has really changed
+            const turned = !look && grow > 0 && time - lastAir > 2 && u.wind.value.distanceTo(blowing) > 1.5;
             let push = false;
             if (pressers.size) { let s = 0; for (const o of pressers) s = (Math.imul(s, 31) + signature(o, false)) | 0; push = s !== pressed || (grow > 0 && time - lastState > 0.1); pressed = s; }
             const age = moved || look || (grow + melt > 0 && (time - lastState > 0.1 || time < lastState));
             const read = time - asked < 5 && !reading && Math.abs(time - lastRead) > 0.8;
-            if (!look && !age && !push && !nearMoved && !waiting.length && !read) return false;
+            if (!look && !turned && !age && !push && !nearMoved && !waiting.length && !read) return false;
             const oldContext = renderer.contextNode;
             T.RendererUtils.saveRendererState(renderer, rendererState);
             try {
@@ -435,15 +444,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 }
                 if (nearMoved) { const grid = stats.nearTexel; u.nearCenter.value.set(Math.round(at.x / grid) * grid, Math.round(at.z / grid) * grid); }
                 if (look) {
-                    const y = Math.round(at.y / 16) * 16; rose.value = y - below - u.floorY.value; u.floorY.value = y - below; blowing = u.wind.value.length();
+                    const y = Math.round(at.y / 16) * 16; rose.value = y - below - u.floorY.value; u.floorY.value = y - below;
                     eye.position.set(u.center.value.x, y + above, u.center.value.y); eye.lookAt(eye.position.x, y, eye.position.z);
                     oldHeights.value = heights[view].texture; view = 1 - view; ownHeights.value = heights[view].texture; compare.value = u.ready.value && !renew ? 1 : 0;
                     stats.solidMeshes = drawScene(renderer, eye, heights[view], (m, o) => (excluded(o) ? null : solid(m, o))); stats.heightPictures++;
                     heightMap.value = heights[view].texture; cell.value = size - 1;
                     stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), true);
-                    draw(renderer, airPass, air); draw(renderer, scanPass, scan); draw(renderer, bedPass, bed);
+                    draw(renderer, scanPass, scan);
                     lastHeights = time; seen = signature(scene, true);
                 }
+                if (look || turned) { draw(renderer, airPass, air); draw(renderer, bedPass, bed); blowing.copy(u.wind.value); lastAir = time; }
                 if (age) {
                     keep.value = u.ready.value && !renew ? 1 : 0; grown.value = grow; melted.value = melt; grow = melt = 0;
                     history.value = states[current].texture; current = 1 - current;
