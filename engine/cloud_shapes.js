@@ -57,6 +57,52 @@ function spread(near, size, layers, wide, tall) {
     return near;
 }
 
+/**
+ * Turns "metres inside the nearest bulb" into metres from the skin of the whole heap.
+ * Small clouds are made by shrinking large ones: by the bulbs alone a heap would fall
+ * apart into balls, by its skin it stays one cloud. The base is not a skin.
+ */
+function heapDepth(inside, size, layers, wide, tall, limit) {
+    const sheet = size * size, side = wide * 0.94, corner = Math.hypot(wide, wide) * 0.94;
+    const up = tall * 0.94, upSide = Math.hypot(wide, tall) * 0.94, upCorner = Math.hypot(wide, wide, tall) * 0.94;
+    const deep = inside.slice(), last = size - 1, near = Math.min(size, Math.ceil(limit / side) + 1);
+    // The cells inside clouds in the order of a sweep; ~cell where a neighbour lies across the
+    // tile's rim or outside the volume. Clouds cross the rim: the cells there need a second round.
+    let count = 0, edge = 0;
+    for (let at = 0; at < inside.length; at++) if (inside[at] > 0) count++;
+    const cells = new Int32Array(count), rim = new Int32Array(count);
+    count = 0;
+    for (let z = 0, at = 0; z < layers; z++) for (let y = 0; y < size; y++) for (let x = 0; x < size; x++, at++) if (inside[at] > 0) {
+        cells[count++] = x > 0 && x < last && y > 0 && y < last && z > 0 && z < layers - 1 ? at : ~at;
+        deep[at] = limit;
+        if (x < near || y < near || x > last - near || y > last - near) rim[edge++] = ~at;
+    }
+    const least = (now, a, b, c, d, more) => { const p = a < b ? a : b, q = c < d ? c : d, r = (p < q ? p : q) + more; return r < now ? r : now; };
+    for (const list of [cells, rim.subarray(0, edge)]) for (const way of [1, -1]) for (let n = 0; n < list.length; n++) {
+        const cell = list[way > 0 ? n : list.length - 1 - n];
+        let at = cell, l = -1, r = 1, back = -way * size, on = -back, step = -way * sheet;
+        if (cell < 0) {
+            at = ~cell;
+            const x = at % size, y = Math.floor(at / size) % size, z = Math.floor(at / sheet);
+            if (x === 0) l = last; else if (x === last) r = -last;
+            if (y - way < 0 || y - way > last) back = way * last * size;
+            if (y + way < 0 || y + way > last) on = -way * last * size;
+            if (z - way < 0 || z - way >= layers) step = 0;
+        }
+        const a = at + back, before = deep[at + (way > 0 ? l : r)];
+        let best = least(deep[at], before, before, deep[a], deep[a], side);
+        best = least(best, deep[a + l], deep[a + l], deep[a + r], deep[a + r], corner);
+        if (step) {
+            const b = at + step, c = b + back, d = b + on;
+            if (deep[b] + up < best) best = deep[b] + up;
+            best = least(best, deep[b + l], deep[b + r], deep[c], deep[d], upSide);
+            best = least(best, deep[c + l], deep[c + r], deep[d + l], deep[d + r], upCorner);
+        }
+        deep[at] = best;
+    }
+    for (let n = 0; n < cells.length; n++) { const at = cells[n] < 0 ? ~cells[n] : cells[n]; if (deep[at] > inside[at]) inside[at] = deep[at]; }
+}
+
 /** Metres from every texel to the nearest cloud outline (never too far), wrapping. */
 function outlineDistance(dome, size, texel, limit) {
     const gap = new Float32Array(size * size);
@@ -81,7 +127,8 @@ function outlineDistance(dome, size, texel, limit) {
  * body: metres inside a cloud (negative outside). The upper three quarters of
  *      the byte hold -range .. range, the lowest quarter the clear air beyond,
  *      down to -beyond.
- * map R: height of the top / ceiling       G: metres to the nearest outline / reach
+ * map R: height of the top / ceiling, falling off softly within two texels beside a cloud
+ *     G: metres to the nearest outline / reach
  *     B: a random phase per cloud (its age: crisp or dissolving)
  *     A: where the large clouds stand, blurred: the places showers fall from
  */
@@ -139,20 +186,34 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
             if (keep) cloud(x, z, radius[0] + (radius[1] - radius[0]) * share, tall[0] + (tall[1] - tall[0]) * share * span(0.7, 1), Math.round(span(...columns)), buds);
         }
     };
+    // As in nature every halving of the size brings about twice as many clouds. (With more
+    // large ones they grow together, and a sky holds nothing but one size.)
     large = true;
-    scatter(10, 0.84, [520, 980], [320, 690], [11, 17], 7);
+    scatter(10, 0.62, [440, 960], [280, 690], [11, 17], 7);
     large = false;
-    scatter(17, 0.56, [280, 540], [150, 380], [8, 12], 6);
-    scatter(31, 0.36, [140, 280], [60, 170], [5, 8], 5);
-    scatter(60, 0.14, [70, 130], [25, 60], [3, 5], 3);
+    scatter(17, 0.62, [260, 560], [150, 400], [8, 12], 6);
+    scatter(31, 0.50, [140, 290], [60, 190], [5, 8], 5);
+    scatter(60, 0.22, [70, 130], [25, 60], [3, 5], 3);
     // three passes of a sliding mean along both axes make a soft bell
-    const blur = Math.round(180 / texel), row = new Float32Array(size);
-    for (let pass = 0; pass < 3; pass++) for (const [step, line] of [[1, size], [size, 1]]) for (let n = 0; n < size; n++) {
-        let sum = 0;
-        for (let m = -blur; m <= blur; m++) sum += core[n * line + wrap(m) * step];
-        for (let m = 0; m < size; m++) { row[m] = sum / (blur * 2 + 1); sum += core[n * line + wrap(m + blur + 1) * step] - core[n * line + wrap(m - blur) * step]; }
-        for (let m = 0; m < size; m++) core[n * line + m * step] = row[m];
-    }
+    const soften = (field, metres) => {
+        const blur = Math.round(metres / texel), line = new Float32Array(size + blur * 2 + 1), share = 1 / (blur * 2 + 1);
+        for (let pass = 0; pass < 3; pass++) for (const [step, next] of [[1, size], [size, 1]]) for (let n = 0; n < size; n++) {
+            const from = n * next;
+            for (let m = 0; m < size; m++) line[m + blur] = field[from + m * step];
+            for (let m = 0; m < blur; m++) { line[m] = line[m + size]; line[size + blur + m] = line[blur + m]; }      // (the tile repeats)
+            let sum = 0;
+            for (let m = 0; m <= blur * 2; m++) sum += line[m];
+            for (let m = 0; m < size; m++) { field[from + m * step] = sum * share; sum += line[m + blur * 2 + 1] - line[m]; }
+        }
+    };
+    soften(core, 180);
+    // Where two clouds meet, one age passes into the other, or their border would show as an edge.
+    const known = new Float32Array(sheet);
+    for (let k = 0; k < sheet; k++) known[k] = own[k] < Infinity ? 1 : 0;
+    soften(phase, 110);
+    soften(known, 110);
+    for (let k = 0; k < sheet; k++) phase[k] /= Math.max(known[k], 1e-3);
+    heapDepth(inside, size, layers, texel, rise, range);
     const body = new Uint8Array(sheet * layers), top = new Float32Array(sheet);
     // clear air on a grid half as fine, each cell as near as its nearest corner
     const half = size / 2, floors = layers / 2, air = new Float32Array(half * half * floors).fill(beyond);
@@ -172,8 +233,23 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
         }
     }
     const gap = outlineDistance(top, size, texel, reach), map = new Uint8Array(sheet * 4);
+    // The map of heights falls off softly beside a cloud: lumps follow it, and where it dropped
+    // to nothing inside one texel the surface would be too steep for a ray to find. (The mean
+    // of the highest neighbours is never lower than the cloud itself.)
+    const ofThree = (field, mean) => {
+        for (const [step, next] of [[1, size], [size, 1]]) {
+            const out = new Float32Array(sheet);
+            for (let n = 0; n < size; n++) for (let m = 0, from = n * next; m < size; m++) {
+                const a = field[from + (m ? m - 1 : size - 1) * step], b = field[from + m * step], c = field[from + (m < size - 1 ? m + 1 : 0) * step];
+                out[from + m * step] = mean ? (a + b + c) / 3 : Math.max(a, b, c);
+            }
+            field = out;
+        }
+        return field;
+    };
+    const soft = ofThree(ofThree(top, false), true);
     for (let k = 0; k < sheet; k++) {
-        map[k * 4] = Math.round(Math.min(1, top[k] / ceiling) * 255);
+        map[k * 4] = Math.round(Math.min(1, soft[k] / ceiling) * 255);
         map[k * 4 + 1] = Math.floor(gap[k] / reach * 255);
         map[k * 4 + 2] = Math.round(phase[k] * 255);
         map[k * 4 + 3] = Math.round(core[k] * 255);

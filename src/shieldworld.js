@@ -108,7 +108,6 @@ export async function makeShieldworld({
             moonLightColor: [1.0, 0.62, 0.35],
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
-            densityCache: quality.densityCache,
             cloudShadowResolution: quality.cloudShadowResolution,
         },
     });

@@ -77,6 +77,16 @@ test('a sliced refresh runs the generator stages one per step into staging and p
         [['cubeUV','eanpa-owned-sky-pmrem-staging'],['ggx',0,1],['ggx',1,2],['ggx',2,3],
          ['copy','eanpa-owned-sky-pmrem-staging','eanpa-owned-sky-pmrem']]);
     assert.equal(targets.length,1);
+    // with a fade the finished filter flows in by equal shares, and the copy ends it
+    const shares=[];
+    class QuadMesh{constructor(m){this.material=m;}render(){assert.equal(renderer.autoClear,false);shares.push(this.material.fragmentNode.value);}}
+    Object.assign(T,{QuadMesh,NodeMaterial:class{dispose(){shares.push('gone');}},NormalBlending:1,uniform:value=>({value}),
+        textureLoad:()=>({rgb:0}),ivec2:()=>0,screenCoordinate:{},vec4:(rgb,share)=>({get value(){return share.value;}})});
+    renderer.setRenderTarget=t=>{assert.equal(t,targets[0]);};
+    targets[0].viewport={set(){}};
+    assert.equal(owner.begin({image:{width:384}},{fade:4}),true);
+    let steps=0;while(owner.busy){steps++;owner.step();}
+    assert.equal(steps,8);assert.deepEqual(shares,[1/4,1/3,1/2]);assert.equal(calls.at(-1)[0],'copy');
     assert.equal(owner.begin({image:{width:384}}),true);owner.step();owner.cancel();
     assert.equal(owner.busy,false);assert.equal(owner.step(),null);
     owner.dispose();

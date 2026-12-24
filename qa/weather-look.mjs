@@ -2,7 +2,7 @@
 // known size (a road, 9 m poles every 60 m, a barn), for judging a weather by
 // eye beside photographs and for timing its passes. No demo assets are loaded.
 //
-//   look.apply({weather, clouds, tod, yaw, pitch, fov, t, x, y, z})
+//   look.apply({weather, clouds, tod, yaw, pitch, fov, t, x, y, z, after, dry, snowCover})
 //     yaw: degrees from the sun's side of the horizon (0 = into the sun)
 //   look.step(dt, n)      advance n frames of dt seconds
 //   look.profile(n)       GPU milliseconds of each pass over n frames
@@ -30,6 +30,7 @@ console.error = (...args) => { fail(args.join(' ')); consoleError(...args); };
 const search = new URLSearchParams(location.search);
 const kind = search.get('sky') ?? 'earth', tier = search.get('quality') ?? 'balanced';
 const lean = search.has('lean');      // for software rendering: no shadows, no light bake, coarse ground
+const lightless = lean && !search.has('ground');      // &lean=1&ground=1: coarse, but with cloud shadows and light from the sky
 const quality = skyQualityPresets()[tier];
 if (lean) quality.cloudDiv = 1;
 if (lean && quality.cloudDisplayCapture) Object.assign(quality.cloudDisplayCapture, { width: 1024, height: 160, bands: 10 });
@@ -101,6 +102,10 @@ const groundHeight = (x, z) => {
     const soil = T.color(0x6b5a46);
     const road = T.smoothstep(2.6, 3.3, p.x.sub(9).abs()).oneMinus();
     material.colorNode = T.mix(grass, soil, road).mul(n3.mul(0.34).mul(near).add(1));
+    // Water stands in the ruts of the road first, and in few places of the meadow.
+    const ruts = T.smoothstep(0.12, 0.55, p.x.sub(9).abs().sub(0.85).abs()).oneMinus();
+    material.userData.puddleMaskNode = T.mx_noise_float(T.vec3(p.mul(T.vec2(0.62, 0.21)), 3.3)).mul(0.42).add(0.40)
+        .add(road.mul(0.10)).add(road.mul(ruts).mul(0.15)).clamp(0, 1);
     const ground = new T.Mesh(geometry, material);
     ground.receiveShadow = true;
     ground.name = 'ground';
@@ -140,6 +145,35 @@ const groundHeight = (x, z) => {
         barn.position.set(bx, groundHeight(bx, bz), bz);
         barn.rotation.y = turn;
         scene.add(barn);
+    }
+}
+// With &things=1: what a wet or snowy surface is judged by. A strip of asphalt with a
+// concrete kerb, a shed close by, balls of polished and brushed metal, still water.
+if (search.has('things')) {
+    const p = T.positionWorld, grain = T.mx_noise_float(T.vec3(p.xz.mul(38), 2.2)), blotch = T.mx_noise_float(T.vec3(p.xz.mul(0.55), 7.7));
+    const near = T.smoothstep(6, 30, T.length(p.sub(T.cameraPosition))).oneMinus();
+    const asphalt = new T.MeshStandardNodeMaterial({ roughness: 0.92 });
+    asphalt.colorNode = T.color(0x585550).mul(grain.mul(0.40).mul(near).add(blotch.mul(0.12)).add(1));
+    const concrete = new T.MeshStandardNodeMaterial({ roughness: 0.88 });
+    concrete.colorNode = T.color(0xa6a297).mul(blotch.mul(0.10).add(1));
+    const tin = new T.MeshStandardNodeMaterial({ color: 0x8b8f92, roughness: 0.45, metalness: 0.6 }), planks = new T.MeshStandardNodeMaterial({ color: 0x6d5a47, roughness: 0.88 });
+    const chrome = new T.MeshStandardNodeMaterial({ color: 0xd8dadd, roughness: 0.04, metalness: 1 }), steel = new T.MeshStandardNodeMaterial({ color: 0xb4b7bb, roughness: 0.34, metalness: 1 });
+    const water = new T.MeshStandardNodeMaterial({ color: 0x10171a, roughness: 0.03 });
+    const add = (geometry, material, x, y, z, turn = 0, tilt = 0) => {
+        const mesh = new T.Mesh(geometry, material); mesh.position.set(x, groundHeight(x, z) + y, z); mesh.rotation.set(tilt, turn, 0, 'YXZ');
+        mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); return mesh;
+    };
+    add(new T.BoxGeometry(7, 0.2, 90), asphalt, -10, -0.02, 0).name = 'asphalt';
+    for (const side of [-1, 1]) add(new T.BoxGeometry(0.4, 0.3, 90), concrete, -10 + side * 3.7, 0.03, 0);
+    add(new T.BoxGeometry(5, 0.24, 5), concrete, -3, -0.02, -9).name = 'slab';
+    add(new T.SphereGeometry(0.6, 48, 32), chrome, -4, 0.75, -8.4).userData.noWet = true;
+    add(new T.SphereGeometry(0.6, 48, 32), steel, -2.2, 0.75, -9.4);
+    add(new T.CylinderGeometry(2.4, 2.4, 0.16, 48), water, 3.4, 0, -10).userData.noWet = true;
+    add(new T.BoxGeometry(4, 2.6, 3), planks, -18, 1.3, -13, 0.5);
+    add(new T.BoxGeometry(3.9, 1, 1), planks, -18, 2.6, -13, 0.5, Math.PI / 4);
+    for (const side of [-1, 1]) {
+        const roof = add(new T.BoxGeometry(4.6, 0.10, 2.1), tin, -18, 3.42, -13, 0.5, side * 0.5);
+        roof.translateZ(side * 1.02);
     }
 }
 // Radial haze like the demo's, but with an open country's visibility.
@@ -193,7 +227,7 @@ const environment = makeReflectionEnvironment(T, renderer);
 const lit = new Set();
 scene.traverse((o) => { for (const m of [o.material].flat()) if (m?.isMeshStandardNodeMaterial && !m.transparent) lit.add(m); });
 const bakeLight = async () => {
-    if (lean) return;
+    if (lightless) return;
     const map = environment.update(await sky.bakeEnv(renderer, { ...quality.reflectionBake, assign: false }));
     for (const m of lit) if (m.envMap !== map) { m.envMap = map; m.needsUpdate = true; }
 };
@@ -217,7 +251,7 @@ const frame = async (t) => {
     scene.updateMatrixWorld(true);
     await active.prepareFrame?.(renderer, camera);
     await weather.prepareFrame(renderer, camera);
-    if (!lean) await sky.prepareCloudShadows(renderer, camera);
+    if (!lightless) await sky.prepareCloudShadows(renderer, camera);
     await spatial.render();
     pipeline.render();
 };
@@ -292,6 +326,24 @@ function pictures() {
     };
 }
 
+// The wetness of the ground is a history of the rain. A picture shows it as it is after
+// a long fall of the weather, or, with `dry`, so many seconds after the rain `after`.
+const soak = async ({ after = null, dry = 0 } = {}) => {
+    const u = weather.uniforms, field = weather.accumulation, now = time, past = after ? weather.WEATHER[after] : null;
+    const kept = [u.rainK, u.wetTarget, u.cellLo, u.cellHi].map((node) => [node, node.value]);
+    if (past) { u.rainK.value = past.rain; u.wetTarget.value = past.wet; u.cellLo.value = past.cellLo ?? 0.9; u.cellHi.value = past.cellHi ?? 1.45; }
+    field.reset();
+    await field.prepare(renderer, camera, now - dry - 1200, { force: true });
+    await field.prepare(renderer, camera, now - dry, { force: true });
+    for (const [node, value] of kept) node.value = value;
+    if (!past) return;
+    // from here on it dries
+    for (const t of [now - dry + 0.01, now]) await field.prepare(renderer, camera, t, { force: true });
+    const less = (tau) => Math.exp(-dry / tau);
+    u.wetness.value = u.wetTarget.value + (past.wet - u.wetTarget.value) * less(70);
+    u.surfaceWater.value = Math.pow(u.wetTarget.value, 1.8) + (Math.pow(past.wet, 1.8) - Math.pow(u.wetTarget.value, 1.8)) * less(150);
+};
+
 const look = globalThis.look = {
     T, renderer, scene, camera, sky, weather, spatial, active, errors, ready: false, kind, tier, lean,
     get time() { return time; },
@@ -315,11 +367,12 @@ const look = globalThis.look = {
         // Performance shows a captured panorama: give each view its own capture.
         const cached = sky.cachedCloudDisplay;
         await frame(Math.max(0, t - 0.2));
+        await soak(view);
         if (cached) for (let i = 0; i < 80; i++) await frame(time + 0.35);
         await frame(cached ? time + 0.05 : t);
-        if (!lean) await sky.prepareCloudShadows(renderer, camera, true);
+        if (!lightless) await sky.prepareCloudShadows(renderer, camera, true);
         await bakeLight();
-        for (let i = 0; i < (lean ? 0 : 4); i++) await frame(time + 1 / 60);
+        for (let i = 0; i < (lightless ? 0 : lean ? 1 : 4); i++) await frame(time + 1 / 60);
         await renderer.backend.device.queue.onSubmittedWorkDone();
         return { t: time, preset: sky.state.preset, errors: errors.length };
     },
@@ -346,7 +399,7 @@ const look = globalThis.look = {
         };
         for (const [i, dome] of sky.domes.entries()) await check(['background', 'clouds'][i], dome.parent, dome);
         for (const object of active.weatherWarmupObjects()) await check(object.name || object.type, scene, object);
-        for (const object of scene.children) if (object.isMesh && object.renderOrder < -9) await check(object.name || object.type, scene, object);
+        for (const object of scene.children) if (object.isMesh && (object.renderOrder < -9 || ['ground', 'asphalt'].includes(object.name))) await check(object.name || object.type, scene, object);
         const bake = sky._envBake?.scene;
         if (bake) await check('reflection bake', bake, bake.children[0]);
         return out;
