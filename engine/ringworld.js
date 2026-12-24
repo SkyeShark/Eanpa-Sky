@@ -894,7 +894,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 // A pixel of the far sea holds many waves. What it cannot show of their slopes
                 // widens the highlight, or the sun would light single pixels white.
                 const acrossX = T3.dFdx(waveN), acrossY = T3.dFdy(waveN);
-                const spread = T3.min(T3.dot(acrossX, acrossX).add(T3.dot(acrossY, acrossY)).mul(0.5), float(0.18)).mul(k);
+                const spread = T3.min(T3.dot(acrossX, acrossX).add(T3.dot(acrossY, acrossY)).mul(0.5), float(0.05)).mul(k);
                 bandMat.roughnessNode = T3.sqrt(T3.sqrt(T3.clamp(T3.pow(bandMat.roughnessNode, float(4)).add(spread), float(0), float(1))));
                 let surfaceNormal=T3.normalize(mix(landN,waveN,k));
                 if(terrain.geometry.getAttribute('ringSkirt'))surfaceNormal=mix(surfaceNormal,T3.normalLocal,T3.attribute('ringSkirt','float'));
