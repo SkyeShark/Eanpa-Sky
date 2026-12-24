@@ -60,6 +60,13 @@ function weatherMapValues() {
         }
         return Math.min(1, Math.max(0, ((val / norm) - 0.5) * 1.9 + 0.5));
     };
+    const REGIONS = { mean: 0.635, spread: 0.30 }, waves = [];
+    for (let i = 0; waves.length < 18; i++) {
+        const kx = Math.round((wHash(i, 1, 71) * 2 - 1) * 4), ky = Math.round((wHash(i, 2, 71) * 2 - 1) * 4), size = Math.hypot(kx, ky);
+        if (size > 1.3 && size < 3.4) waves.push([kx, ky, wHash(i, 3, 71), size ** -1.6]);
+    }
+    const power = Math.sqrt(waves.reduce((all, wave) => all + wave[3] * wave[3] / 2, 0));
+    for (const wave of waves) wave[3] /= power;
     for (let wy = 0; wy < WSZ; wy++) for (let wx = 0; wx < WSZ; wx++) {
         const k = (wy * WSZ + wx) * 4;
         wpix[k] = fbmAt(wx / WSZ, wy / WSZ, 11);
@@ -69,8 +76,11 @@ function weatherMapValues() {
         // seams/pinches where the pattern met itself)
         wpix[k + 1] = fbmAt(wx / WSZ, wy / WSZ, 137, 32);
         // .b: only the broad regions. Cumulus shrink and grow by it, so gently
-        // that the stored distances to their surfaces stay true.
-        wpix[k + 2] = fbmAt(wx / WSZ, wy / WSZ, 71, 3, 2);
+        // that the stored distances to their surfaces stay true. (A few waves that
+        // fit the tile: noise of so few cells would show its squares as square gaps.)
+        let sum = 0;
+        for (const [kx, ky, phase, height] of waves) sum += height * Math.cos(2 * Math.PI * (kx * wx / WSZ + ky * wy / WSZ + phase));
+        wpix[k + 2] = Math.min(1, Math.max(0, REGIONS.mean + REGIONS.spread * sum));
     }
     // .a: the rolls and cells of a broad deck, baked half as fine
     const PSZ = WSZ / 2, rolls = bakeDeckPattern(fbmAt, wHash, PSZ);
