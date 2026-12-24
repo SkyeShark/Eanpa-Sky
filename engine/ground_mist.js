@@ -136,5 +136,13 @@ export function makeGroundMist(T) {
             if (gloom) u.gloom.value.set(...gloom);
         },
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
+        /** Clear air again. The host's own haze passes through here too, so no shade may stay behind. */
+        reset() {
+            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = 0;
+            u.shadeLight.value = 1;
+            u.glow.value.set(0, 0, 0);
+            u.flash.value.set(0, 0, 0);
+            u.gloom.value.set(1, 0, 0);
+        },
     };
 }

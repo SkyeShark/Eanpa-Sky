@@ -778,9 +778,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         /** The ice sheet alone along a ray, premultiplied. One texture look: cheap enough for every pixel. */
         const iceLayer = Fn(([dir, org]) => {
-            const far = shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)).toVar(), uvIce = iceUV(org.add(dir.mul(far))).toVar();
+            const away = shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)).toVar(), far = max(away, 0).toVar(), uvIce = iceUV(org.add(dir.mul(far))).toVar();
             const out = vec4(0).toVar();
-            const share = smoothstep(0.55, 0.85, u.wispFilament).toVar();
+            // (from above the sheet an upward ray does not meet it)
+            const share = smoothstep(0.55, 0.85, u.wispFilament).mul(T3.step(0, away)).toVar();
             If(share.mul(u.wispOn).greaterThan(0.001), () => {      // a setting only, so the sampler still knows its footprint
                 const depth = iceDepth(cirrusNode.sample(uvIce)).mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).div(max(dir.y, 0.075)).toVar();
                 const thick = depth.x.add(depth.y).toVar(), opacity = exp(thick.negate()).oneMinus().mul(smoothstep(0.002, 0.05, dir.y)).toVar();
@@ -792,6 +793,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             });
             return out;
         });
+
+        /** ... for whoever lays it behind finished clouds: those hold a ring's eclipse already */
+        const iceAlone = (dir, org) => { const ice = iceLayer(dir, org).toVar(); return vec4(ice.rgb.mul(u.solarSkyVisibility), ice.a); };
 
         /** where a ray enters and leaves the layer that can hold low clouds */
         const layerSpan = (dir, org) => {
@@ -811,7 +815,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 t0 = max(min(tA, tB), float(0));
                 t1 = min(min(max(tA, tB), tFar), u.fadeDist);
             } else {
-                t0 = CLOUD_DBG ? float(0) : shellFar(org, dir, u.cloudFloor);
+                // (a camera above the lowest cloud starts where it stands, not behind itself)
+                t0 = CLOUD_DBG ? float(0) : max(shellFar(org, dir, u.cloudFloor), 0);
                 t1 = CLOUD_DBG ? u.fadeDist : min(shellFar(org, dir, u.cloudTop), u.fadeDist);
             }
             return [t0, t1];
@@ -859,7 +864,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             });
             If(u.wispOn.greaterThan(0.0001).and(dir.y.greaterThan(0.002)).and(Tr.greaterThan(0.008)), () => {
                 const hit = highCloudHit(org, dir);
-                const far = hit.x;
+                const far = max(hit.x, 0);
                 const clear = exp(pow(far.div(u.hazeDist.mul(1.8)), 1.5).negate());
                 const alpha = highCloudAlphaAt(org.add(dir.mul(far))).mul(hit.y).mul(smoothstep(0.002, 0.05, dir.y)).toVar();
                 // Straight sheet radiance times coverage. Severe weather greys it
@@ -1289,7 +1294,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             /** premultiplied clouds along any ray, exactly as the sky shows them (no mist) */
             tslClouds: cloudBody,
             /** the ice sheet alone, premultiplied, for a host that draws it for every pixel */
-            tslIce: iceLayer,
+            tslIce: iceAlone,
             /** the clear sky's colour in a direction, which far things fade into */
             tslSkyGradient: skyGradient,
             /** a tornado or a storm line is near: too fast for a picture that is seconds old */
@@ -2058,7 +2063,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                             bg = mix(bg, rt.col, rt.k);
                         }
                         // a panorama holds no ice once the host draws it apart: lay it behind, or reflections would miss it
-                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceLayer(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
+                        const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceAlone(dir, vec3(0, 2, 0)).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
                         const cloud = !cloudsOn
                             ? vec4(0, 0, 0, 0)
                             : sys.cachedCloudDisplay

@@ -29,7 +29,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
             const cover = it.transmittance.oneMinus().toVar(), away = it.distance.div(cover.max(1e-4)).toVar();
             // far air and mist lie in front of it, the same as over the clouds
             const clear = exp(pow(away.div(su.hazeDist), 1.5).negate());
-            const lit = mix(sky.tslSkyGradient(dir).mul(cover), vec3(it.radiance).mul(su.solarSkyVisibility), clear).toVar();
+            const lit = mix(sky.tslSkyGradient(dir).mul(cover), vec3(it.radiance), clear).mul(su.solarSkyVisibility).toVar();
             if (mist) {
                 const front = mist.veil(org, dir, away).toVar();
                 lit.assign(lit.mul(front.a.oneMinus()).add(front.rgb.mul(cover)));
