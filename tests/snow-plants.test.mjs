@@ -5,13 +5,13 @@ import {dressPlant, layPillows} from '../engine/snow_on_plants.js';
 import {snowShading} from '../engine/snow_shading.js';
 
 /** A trunk, limbs with bent-down ends and leaf cards on them: like a small fir, made here. */
-function plant({cards = true} = {}) {
-    const root = new T.Group(), at = [], normal = [], sway = [], index = [];
+function plant({cards = true, centres = false, map = null} = {}) {
+    const root = new T.Group(), at = [], normal = [], sway = [], index = [], middle = [];
     const tube = (from, to, r0, r1, weight) => {
         const way = to.clone().sub(from).normalize(), side = new T.Vector3().crossVectors(way, Math.abs(way.y) > 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0)).normalize(), up = new T.Vector3().crossVectors(side, way), base = at.length / 3;
         for (const [p, r, w] of [[from, r0, weight[0]], [to, r1, weight[1]]]) for (let i = 0; i < 6; i++) {
             const n = side.clone().multiplyScalar(Math.cos(i / 6 * Math.PI * 2)).addScaledVector(up, Math.sin(i / 6 * Math.PI * 2));
-            normal.push(...n); at.push(...p.clone().addScaledVector(n, r)); sway.push(w);
+            normal.push(...n); at.push(...p.clone().addScaledVector(n, r)); sway.push(w); middle.push(...p);
         }
         for (let i = 0; i < 6; i++) { const a = base + i, b = base + (i + 1) % 6; index.push(a, a + 6, b, b, a + 6, b + 6); }
     };
@@ -27,10 +27,11 @@ function plant({cards = true} = {}) {
     }
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(at, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(normal, 3)); g.setAttribute('sway', new T.Float32BufferAttribute(sway, 1)); g.setIndex(index);
+    if (centres) g.setAttribute('aStemCenter', new T.Float32BufferAttribute(middle, 3));
     const bark = new T.MeshStandardNodeMaterial(); bark.positionNode = T.positionLocal.add(T.vec3(T.sin(T.time).mul(T.attribute('sway', 'float')).mul(0.05), 0, 0));
     root.add(new T.Mesh(g, bark));
     if (cards) {
-        const leaves = new T.InstancedMesh(new T.PlaneGeometry(1, 1).translate(0, 0.5, 0), new T.MeshStandardNodeMaterial({alphaTest:0.4, color:0x335522}), matrices.length);
+        const leaves = new T.InstancedMesh(new T.PlaneGeometry(1, 1).translate(0, 0.5, 0), new T.MeshStandardNodeMaterial({alphaTest:0.4, color:0x335522, map}), matrices.length);
         matrices.forEach((m, i) => leaves.setMatrixAt(i, m)); root.add(leaves);
     }
     return root;
@@ -69,8 +70,8 @@ test('without snow nothing is built or drawn, and it comes with the first flakes
 
 test('a bare tree gets ridges on its wood, and the shaders read nothing before it is written', async () => {
     const w = await makeWorld('earth');
-    for (const cards of [false, true]) {
-        const root = plant({cards}), snow = snowOf(0.2), handle = dressPlant(T, root, {snow}), shaders = {};
+    for (const kind of [{cards:false, centres:true}, {cards:true}]) {
+        const root = plant(kind), snow = snowOf(0.2), handle = dressPlant(T, root, {snow}), shaders = {};
         w.scene.add(root); root.updateMatrixWorld(true);
         assert.ok(handle.meshes.some(m => m.name === 'snow ridges'));
         root.traverse(o => { if (o.isMesh) shaders[o.name || o.type + o.id] = shaderOf(w, o, {lit:true}); });
@@ -79,4 +80,35 @@ test('a bare tree gets ridges on its wood, and the shaders read nothing before i
         handle.dispose(); root.removeFromParent();
     }
     w.dispose();
+});
+
+test('a loaf rides on every branch: thicker than a twig, on its upper side, a knob at the end, nothing on steep wood', () => {
+    const root = plant({cards:false, centres:true}), handle = dressPlant(T, root, {snow:snowOf(0.25)}), ridges = handle.meshes.find(m => m.name === 'snow ridges');
+    const {position, snowWay, normal, snowLie, aStemCenter, sway} = ridges.geometry.attributes; assert.ok(sway && aStemCenter && snowLie);
+    let most = 0, above = 0, trunk = 0;
+    for (let i = 0; i < position.count; i++) {
+        const way = [snowWay.getX(i), snowWay.getY(i), snowWay.getZ(i)]; for (const v of [...way, normal.getX(i), normal.getY(i), normal.getZ(i)]) assert.ok(Number.isFinite(v));
+        const height = position.getY(i) + way[1] - aStemCenter.getY(i); most = Math.max(most, height); if (height > 0) above++;
+        if (Math.hypot(aStemCenter.getX(i), aStemCenter.getZ(i)) < 1e-6 && aStemCenter.getY(i) < 0.5) trunk = Math.max(trunk, Math.hypot(...way));
+    }
+    assert.ok(most > 0.03 && most < 0.12, `${most} m over the middle of the branch`); assert.ok(above / position.count > 0.7); assert.ok(trunk < 0.002, 'the upright trunk carries none');
+    for (const i of ridges.geometry.index.array) assert.ok(i < position.count);
+    handle.dispose();
+});
+
+test('the wood of a dressed plant is no floor for the snow on the ground, and its leaves keep their outline', () => {
+    const map = new T.DataTexture(new Uint8Array(16 * 16 * 4).fill(200), 16, 16), root = plant({map}), [wood, leaves] = root.children, before = leaves.material.colorNode;
+    const handle = dressPlant(T, root, {snow:snowOf(0.1)});
+    assert.ok(wood.userData.snowSoft, 'crown, not floor'); assert.ok(!leaves.userData.snowSoft);
+    assert.notEqual(leaves.material.colorNode, before); assert.equal(leaves.material.colorNode.nodeType ?? 'vec4', 'vec4', 'the alpha of the picture gets through');
+    handle.dispose(); assert.equal(wood.userData.snowSoft, undefined); assert.equal(leaves.material.colorNode, before);
+});
+
+test('with the first flakes plants are built one at a time, the nearest first, in slices', () => {
+    const snow = snowOf(0), camera = new T.PerspectiveCamera(), near = plant(), far = plant(); near.position.x = 3; far.position.x = 30; for (const o of [near, far, camera]) o.updateMatrixWorld(true);
+    const handles = [far, near].map(o => dressPlant(T, o, {snow})); snow.uniforms.depth.value = 0.004;
+    let frames = 0; while (!handles[1].built && frames++ < 3000) for (const h of handles) h.update(1 / 60, camera);
+    assert.ok(handles[1].built && !handles[0].built, 'the nearer one is ready first'); assert.ok(frames > 1, 'not in one frame'); assert.ok(handles[1].meshes.every(m => m.visible) && handles[0].meshes.every(m => !m.visible));
+    while (!handles[0].built && frames++ < 6000) for (const h of handles) h.update(1 / 60, camera);
+    assert.ok(handles[0].built); for (const h of handles) h.dispose();
 });
