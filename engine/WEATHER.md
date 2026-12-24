@@ -33,15 +33,23 @@ and the dust wall stand on it. Without it they use y = 0.
 | `rain` | low deck, steady rain | 4 km |
 | `storm` | deep dark deck, heavy rain, lightning | 10 km |
 | `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
-| `tornado` | a lowered, turning storm base with a funnel and its debris, brighter cloud behind | 15 km |
+| `tornado` | one dark storm base with an end, a turning wall cloud and a clear slot under it, a funnel with its debris against the open sky beyond | 26 km |
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
-| `darkstorm` | a sealed, almost black sky lit by lightning | 1.7 km |
+| `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
+| `lightsnow` | a few slow flakes from a bright deck; a thin cover through which the grass shows | 3.5 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
 | `blizzard` | driven snow, streaming low over the ground | 70 m |
 | `sandstorm` | arrives as a wall of dust from where the viewer is looking; sand streams over the ground | 80 m |
 
-Rain, snow and lightning belong to places in the world, not to the camera: rain
-falls under dense cells of the weather map, and you can walk out of it.
+Rain, snow and lightning belong to places in the world, not to the camera, and you
+can walk out of a shower. Under separate cumulus it rains exactly where the sky draws
+their showers, under a deck where the weather map is dense.
+
+```js
+sky.weatherAt(x, z);            // cloud over a place: 0 none .. 2 a thick one
+sky.showerAt(x, z, y);          // 0..1: do the showers of the drawn cumulus fall there?
+sky.sunCoverageDim(x, z);       // sunlight that comes through, 1 = all of it
+```
 
 `cirrus` as a cloud type shows a 22° halo around the sun, with sun dogs beside a
 low one.
@@ -61,18 +69,32 @@ weather.stormFront.distance = 6000;      // put it somewhere yourself
 weather.stormFront.pace = 2;             // twice as fast
 ```
 
+Another weather calls it off: the storm fades once the new clouds have grown, about 20
+seconds after half of the change, also when the change itself is shorter. Its rain, light
+and wind lie over the weather below them, so `stormfront` can be chosen again at any time.
+
 ### Tornado
 
-`setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. The storm's
-base sinks and turns, the funnel grows down out of it in about half a minute,
-crosses the view, and after three to five minutes thins to a rope and lifts.
+`setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. A block of
+the storm's base sinks and turns, the funnel grows down out of it in about half a
+minute, crosses the view, and after three to five minutes thins to a rope and lifts.
 Leaving the weather ends it the same way.
 
+No two are alike: chance makes it a `rope`, a `trunk`, a `pipe`, a `cone` or a
+`wedge`. The storm's base ends sooner behind it than ahead of it, so one side of the
+sky is bright and the other dark; rain falls on the dark side. The funnel is pale on
+the side that faces the light and dark on the other, and a sun lower than the rim of
+the storm lights it from below. Give the weather your ground's colour
+(`opts.groundColor`, linear) and the debris takes it.
+
 ```js
-weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240 });
+weather.tornado.spawn({ x, z, radius: 20, heading: 0, speed: 9, life: 240, kind: 'cone' });
 weather.tornado.position;    // { x, z, radius, strength } or null
 weather.tornado.dismiss();
 ```
+
+One that you place with `spawn` lives its life in any weather. It hangs from the low
+clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, under `clear` nothing shows.
 
 It is a picture and a position: it does not move your objects. `position` is
 there for a game to act on.
@@ -82,8 +104,9 @@ there for a game to act on.
 - **Shape** (`engine/cloud_shapes.js`): cumulus are heaps of bulbs, stored as the
   distance to their surface in a small volume; two more volumes hold rounded
   lumps for the relief. All are baked once per page. Broad decks and the coming
-  storm are formulas on top of the same lumps. Where a cumulus is small, old or thin
-  the lumps turn inside out: the seams between them remain as a web of shreds.
+  storm are formulas on top of the same lumps; the rolls and cells of a deck are baked into
+  the weather map (`engine/deck_pattern.js`). Where a cumulus is small, old or thin
+  it holds less water, drifts apart in rags and is frayed by fine threads.
 - **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
   strides by the distance that is known to be free, closes in on the surface from
   both sides, and then looks at the same depths behind it as every other ray.
@@ -120,7 +143,8 @@ A cloud preset or a weather's `over` may set:
 | `lumpK`, `fineK` | how far large and fine lumps stand out, 1 = as in nature |
 | `edge` | metres from clear air to solid cloud |
 | `foldK` | 1 = long soft folds, as on a deck, instead of round lumps |
-| `scudK` | 1 = the underside hangs in shreds |
+| `scudK` | 1 = the underside hangs in shreds; from 0.55 on loose scud drifts below it where the deck is broken |
+| `rollK` | 1 = a deck breaks into long rolls and round cells, thin and bright along the seams between them (`deck_pattern.js`) |
 | `finalMul` | density. 0.24 is a real fair-weather cumulus |
 | `wisp…` | the high sheet above |
 
@@ -130,7 +154,9 @@ A cloud preset or a weather's `over` may set:
 `mistBanks` (0 even, 1 in banks with a thick layer on the ground), `hazeDist` (how far clouds stay clear), `rain`,
 `snow`, `sand` (what falls), `wet`, `windK`, `lightning`, `tornado`, `front`, `sunDim`,
 `cloudSun` (sunlight that reaches the clouds), `grey`, `dark` and `horMul` (how the sky's
-colours change).
+colours change), `under` (light in the air below a closed deck, as a share of the horizon's:
+a far deck fades into its own grey and not into bright sky), `virga` (rain that dries up on
+its way down and hangs from the cloud in streaks).
 
 ## Look at a weather
 

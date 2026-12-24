@@ -235,6 +235,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
 
     const sys = {
         celestial, paletteTint, flares: FLARES, flareEnv,
+        angularRadius: STAR_R,         // half its width in the sky, in radians: how soft its shadows are
         uniforms: { starDir: uStarDir, starT: uStarT, burstK: uBurstK, impP: uImpP, impA: uImpA },
         shield: null,
         // Recolour the hex shield live. [r,g,b] in linear HDR — values above 1

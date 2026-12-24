@@ -56,6 +56,8 @@ await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
 const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    // (a page nobody sees gets the lowest priority from Chrome and starves on a busy machine)
+    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
     '--enable-unsafe-webgpu', ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
 { stdio: 'ignore', windowsHide: true });
 let browser = launch();

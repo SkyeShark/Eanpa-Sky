@@ -1167,7 +1167,7 @@ const beginPipelineWarmup = () => {
 const SCENE_SELECTION_VALUES = Object.freeze({
     skybox: Object.freeze(['earth', 'ringworld', 'shieldworld']),
     cloudType: Object.freeze(['clear', 'cumulus', 'stratus', 'cirrus']),
-    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'snow', 'blizzard', 'sandstorm']),
+    weather: Object.freeze(['none', 'fair', 'sunshower', 'overcast', 'fog', 'rain', 'storm', 'stormfront', 'tornado', 'cyclone', 'darkstorm', 'lightsnow', 'snow', 'blizzard', 'sandstorm']),
 });
 // The old combined "Cumulus Day" default is preserved as two independent
 // defaults: Earth + Cumulus. Rebuilds read this durable selection rather than
@@ -1267,7 +1267,8 @@ async function rebakeReflections(force = false) {
         // A refresh in play filters its PMREM over the next frames, a few
         // render passes each (stepReflectionFilter); the first bake, a size
         // change and forced bakes (boot, sky switches) filter at once.
-        const sliced = !force && filteredEnvironment.begin(env);
+        // The new sky then flows into the old one, so nothing jumps in water or metal.
+        const sliced = !force && filteredEnvironment.begin(env, { fade: 90 });
         if (sliced) reflectionFilterOwner = owner;
         const count = sliced
             ? (globalThis._reflectionStats?.materials ?? 0)
@@ -1309,7 +1310,7 @@ const SKYBOX_FACTORIES = Object.freeze({
     shieldworld: (ctx, cloudPreset, weatherState) => makeShieldworld({ ...ctx, cloudPreset, weatherState }),
 });
 
-const QUALITY = skyQualityPresets(new URLSearchParams(location.search).get('cache') || 'all');
+const QUALITY = skyQualityPresets();
 let spatialClouds = null;
 let skyResolutionPolicy = null;
 
@@ -1434,7 +1435,7 @@ async function buildSkybox() {
             hours,
             cloudPreset,
             // hot still days raise a dust devil in this desert
-            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30] },
+            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);

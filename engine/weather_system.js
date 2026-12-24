@@ -24,7 +24,7 @@
 //   clear · fair · sunshower · overcast · rain · storm (great-plains
 //   towering deck + lightning) · cyclone (sealed canopy sheet) ·
 //   darkstorm (near-black green-cast sky, heavy lightning) · tornado (a
-//   supercell's turning base with a funnel under it) · fog · snow · blizzard ·
+//   supercell's turning base with a funnel under it) · fog · lightsnow · snow · blizzard ·
 //   sandstorm.
 // Retired: 'drizzle' and 'hurricane' (pre-Eanpa stubs) and 'noreaster'
 // (renamed) — all still accepted as legacy aliases, see LEGACY_STATES.
@@ -53,7 +53,7 @@ import { makeDustFront } from './dust_front.js';
     const {
         uniform, Fn, vec2, vec3, vec4, float, instanceIndex, positionLocal,
         uv, fract, floor, mix, clamp, smoothstep, dot, normalize, max, min,
-        pow, abs, exp, sin, cos, length, cameraPosition, normalWorldGeometry, positionWorld,
+        pow, sqrt, abs, exp, sin, cos, length, cameraPosition, normalWorldGeometry, positionWorld,
         materialColor, materialRoughness, materialMetalness,
     } = T3;
     const atan2w = T3.atan2 || T3.atan;
@@ -269,13 +269,13 @@ import { makeDustFront } from './dust_front.js';
         // slate filaments.  All of these fields lerp with the volume below.
         sunshower: { clouds: 'cumulus', over: { largeT: 0.34, largeA: 3.0, finalMul: 0.24, start: 1050, height: 1250, cellScale: 0.55, relief: 40, wispOn: 0.16, wispThreshold: 0.58, wispStrength: 0.42, wispOpacity: 1.10, wispFilament: 0.20, wispStretch: [0.70, 0.32, 1.72], wispTint: [1.04, 0.99, 0.91] }, sunDim: 0.92, grey: 0.05, dark: 1.00, greyTint: [1, 1, 1], visibility: 40000, mistTop: 260, hazeDist: 30000, rain: 0.45, wet: 0.55, windK: 0.5, len: 0.42, fall: 0.9, dash: 0.0, lightning: 0.00, cellLo: 0.85, cellHi: 1.25 },
         fair:      { clouds: 'cumulus', over: { largeT: 0.47, largeA: 3.4, finalMul: 0.24, start: 1250, height: 620, wispOn: 0.13, wispThreshold: 0.62, wispStrength: 0.38, wispOpacity: 1.06, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.99, 0.94] }, sunDim: 0.88, grey: 0.15, dark: 1.00, greyTint: [1, 1, 1], visibility: Infinity, mistTop: 400, hazeDist: 38000, rain: 0.00, wet: 0.00, windK: 0.5, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00 },
-        overcast:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.10, finalMul: 0.16, start: 950, height: 620, wScale: 0.8, relief: 170, wispOn: 0.90, wispThreshold: 0.30, wispStrength: 0.90, wispOpacity: 0.96, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.66, 0.74, 0.84] }, sunDim: 0.45, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1], visibility: 20000, mistTop: 200, hazeDist: 26000, rain: 0.00, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
-        rain:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.8, weatherT: 0.05, finalMul: 0.16, start: 650, height: 1000, wScale: 0.7, relief: 190, edge: 38, foldK: 0.70, scudK: 0.70, wispOn: 0.94, wispScale: 0.00092, wispThreshold: 0.27, wispStrength: 0.96, wispOpacity: 1.00, wispFilament: 0.12, wispStretch: [0.66, 0.22, 1.65], wispTint: [0.57, 0.66, 0.78] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.70, dark: 0.95, greyTint: [1, 1, 1], visibility: 4300, mistTop: 130, hazeDist: 15000, rain: 0.70, wet: 0.85, windK: 1.0, len: 0.5, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
-        storm:     { clouds: 'cumulus', over: { largeT: 0.12, largeA: 3.0, weatherT: 0.10, finalMul: 0.22, start: 780, height: 2600, cellK: 0, relief: 260, edge: 38, foldK: 0.70, scudK: 0.90, wispOn: 0.52, wispScale: 0.00096, wispThreshold: 0.36, wispStrength: 0.88, wispOpacity: 1.05, wispFilament: 0.32, wispStretch: [0.40, 0.20, 2.18], wispTint: [0.53, 0.60, 0.70] }, sunDim: 0.18, cloudRadiance: 1.00, grey: 0.50, dark: 0.90, greyTint: [1, 1, 1], visibility: 9800, mistTop: 120, mistShade: 3000, mistShadeLight: 0.45, hazeDist: 20000, rain: 1.00, wet: 1.00, windK: 2.2, len: 0.62, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 1.00, cellLo: 0.35, cellHi: 0.75, distant: 0.5, celestialVisibility: 0.10 },
+        overcast:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.10, finalMul: 0.18, start: 950, height: 680, wScale: 0.8, relief: 170, rollK: 1.0, wispOn: 0.90, wispThreshold: 0.30, wispStrength: 0.90, wispOpacity: 0.96, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.66, 0.74, 0.84] }, sunDim: 0.45, cloudRadiance: 1.00, grey: 0.62, dark: 1.00, greyTint: [1, 1, 1], visibility: 20000, mistTop: 200, hazeDist: 26000, rain: 0.00, virga: 0.45, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.52, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
+        rain:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.8, weatherT: 0.05, finalMul: 0.16, start: 650, height: 1000, wScale: 0.7, relief: 190, edge: 38, foldK: 0.70, scudK: 0.70, rollK: 0.8, wispOn: 0.94, wispScale: 0.00092, wispThreshold: 0.27, wispStrength: 0.96, wispOpacity: 1.00, wispFilament: 0.12, wispStretch: [0.66, 0.22, 1.65], wispTint: [0.57, 0.66, 0.78] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.78, dark: 0.95, greyTint: [1, 1, 1], visibility: 4300, mistTop: 130, hazeDist: 15000, rain: 0.70, wet: 0.85, windK: 1.0, len: 0.5, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.42, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
+        storm:     { clouds: 'cumulus', over: { largeT: 0.12, largeA: 3.0, weatherT: 0.10, finalMul: 0.22, start: 780, height: 2600, cellK: 0, relief: 260, edge: 38, foldK: 0.70, scudK: 0.90, rollK: 1.0, wispOn: 0.52, wispScale: 0.00096, wispThreshold: 0.36, wispStrength: 0.88, wispOpacity: 1.05, wispFilament: 0.32, wispStretch: [0.40, 0.20, 2.18], wispTint: [0.53, 0.60, 0.70] }, sunDim: 0.18, cloudRadiance: 1.00, grey: 0.72, dark: 0.90, greyTint: [1, 1, 1], visibility: 9800, mistTop: 120, mistShade: 3000, mistShadeLight: 0.45, hazeDist: 20000, rain: 1.00, wet: 1.00, windK: 2.2, len: 0.62, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 1.00, under: 0.21, cellLo: 0.35, cellHi: 0.75, distant: 0.5, celestialVisibility: 0.10 },
         // Cyclone's upper sheet uses moderate anisotropy: the old
         // [0.14, 0.15, 3.30] stretch drew 20:1 straight streaks instead of
         // wind-torn cloud masses.
-        cyclone:   { clouds: 'stratus', over: { largeT: -0.05, largeA: 3.0, weatherT: 0.05, finalMul: 0.20, start: 440, height: 1600, wScale: 1.0, relief: 300, edge: 44, foldK: 0.70, scudK: 1.00, wispOn: 1.00, wispScale: 0.00100, wispThreshold: 0.22, wispStrength: 1.00, wispOpacity: 1.12, wispFilament: 0.22, wispStretch: [0.46, 0.24, 1.95], wispTint: [0.45, 0.56, 0.72] }, sunDim: 0.10, cloudRadiance: 1.00, grey: 0.85, dark: 0.62, greyTint: [0.92, 0.97, 1.06], visibility: 2300, mistTop: 120, hazeDist: 9000, rain: 1.00, wet: 1.00, windK: 6.5, len: 0.8, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.90, cellLo: 0.10, cellHi: 0.35, dense: 1.0, distant: 0.15, celestialVisibility: 0.06 },
+        cyclone:   { clouds: 'stratus', over: { largeT: -0.05, largeA: 3.0, weatherT: 0.05, finalMul: 0.20, start: 440, height: 1600, wScale: 1.0, relief: 300, edge: 44, foldK: 0.70, scudK: 1.00, rollK: 0.9, wispOn: 1.00, wispScale: 0.00100, wispThreshold: 0.22, wispStrength: 1.00, wispOpacity: 1.12, wispFilament: 0.22, wispStretch: [0.46, 0.24, 1.95], wispTint: [0.45, 0.56, 0.72] }, sunDim: 0.10, cloudRadiance: 1.00, grey: 0.85, dark: 0.62, greyTint: [0.92, 0.97, 1.06], visibility: 2300, mistTop: 120, hazeDist: 9000, rain: 1.00, wet: 1.00, windK: 6.5, len: 0.8, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.90, under: 0.47, cellLo: 0.10, cellHi: 0.35, dense: 1.0, distant: 0.15, celestialVisibility: 0.06 },
         // ~19.3 km cumulonimbus system represented by its only visible part:
         // a shallow sealed 3D underside plus a running ordinary volumetric
         // underlayer, with the dark-tinted canopy sheet as the textured cloud
@@ -289,18 +289,21 @@ import { makeDustFront } from './dust_front.js';
         // clear holes open between the volume clouds).
         // A supercell: one dark, turning base with the funnel under it, and
         // broken cloud beyond, so bright sky stands behind the tornado.
-        tornado:   { clouds: 'cumulus', over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00, wispOn: 0.40, wispScale: 0.00096, wispThreshold: 0.40, wispStrength: 0.80, wispOpacity: 1.00, wispFilament: 0.30, wispStretch: [0.45, 0.22, 2.00], wispTint: [0.62, 0.67, 0.74] }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.30, dark: 0.95, greyTint: [0.92, 0.99, 1.08], visibility: 15000, mistTop: 160, mistShade: 2500, mistShadeLight: 0.35, hazeDist: 30000, rain: 0.18, wet: 0.45, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.0, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
+        tornado:   { clouds: 'cumulus', over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00, wispOn: 0.90, wispScale: 0.00096, wispThreshold: 0.18, wispStrength: 0.90, wispOpacity: 1.00, wispFilament: 0.10, wispStretch: [0.70, 0.24, 1.40], wispTint: [1.35, 1.35, 1.35] }, sunDim: 0.30, cloudRadiance: 0.70, grey: 0.48, dark: 1.00, greyTint: [0.98, 1.00, 1.03], visibility: 26000, mistTop: 160, mistShade: 5000, mistShadeLight: 0.35, hazeDist: 34000, rain: 0.05, wet: 0.40, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.25, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
         // A storm on the horizon, coming closer: fair weather in front of its line. It
         // brings the storm's own weather with it and becomes `storm` (storm_front.js).
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700, wispOn: 0.30, wispThreshold: 0.50, wispStrength: 0.55, wispOpacity: 1.05, wispFilament: 0.30, wispStretch: [0.60, 0.30, 1.80], wispTint: [0.98, 0.98, 1.00] }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
         // Ground fog under a thin deck; the sun is a pale patch in it. The ground layer that
         // comes with the banks leaves a third of this visibility at the height of the eyes.
         fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 62, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
-        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.0, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
+        // A quiet fall from a thin, bright deck: few flakes, hills still in sight, and grass
+        // that stands out of what lies. (dense: few flakes, but each as clear as in heavy snow.)
+        lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9, wispOn: 0.86, wispThreshold: 0.32, wispStrength: 0.90, wispOpacity: 0.98, wispFilament: 0.05, wispStretch: [0.86, 0.24, 1.24], wispTint: [0.80, 0.85, 0.92] }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
+        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
         blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
         sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500, wispOn: 0.40, wispThreshold: 0.44, wispStrength: 0.60, wispOpacity: 1.0, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.95, 0.85] }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
-        darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.45, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
+        darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.45, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.27, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
     };
 
     globalThis.makeWeatherSystem = async function makeWeatherSystem({ scene, sky, opts = {} } = {}) {
@@ -380,15 +383,20 @@ import { makeDustFront } from './dust_front.js';
             refreshHz: opts.surfaceRefreshHz ?? 8,
             getMaterialRoots: (material) => wrappedRoots.get(material)?.before ?? material,
         });
-        const rainCellAt=Fn(([world])=>{
-            if(!sky)return float(1);
+        const rainWhere=(world,shower)=>{
             const source=world.xz.sub(u.windVec.xz.mul(max(sky.uniforms.cloudStart.sub(world.y),0)
                 .div(max(u.fallSpeed.mul(u.fallMul),1))));
-            return mix(smoothstep(u.cellLo,u.cellHi,sky.tslCoverage(source)),float(1),
+            // Cumulus rain where the sky draws their showers. (Below zero cellLo means
+            // everywhere: blown sand and a storm line's rain ask no cloud.)
+            const separate=sky.uniforms.cellK.mul(clamp(u.cellLo.mul(2),0,1));
+            return mix(mix(smoothstep(u.cellLo,u.cellHi,sky.tslCoverage(source)),shower,separate),float(1),
                 clamp(sky.uniforms.stormCanopy,0,1));
-        });
+        };
+        const rainCellAt=Fn(([world])=>sky?rainWhere(world,sky.tslShower(world)):float(1));
         const listener=makeWeatherListener(T3,{surfaceField,cellAt:rainCellAt,rain:u.rainK});
         const accumulation=makeRainAccumulationField(T3,{cellAt:rainCellAt,rain:u.rainK,wetTarget:u.wetTarget,
+            // showers from single clouds wet about a third of the land, a deck all of it
+            beyond:vec2(u.wetness,u.surfaceWater).mul(sky?.uniforms?.cellK?mix(float(1),float(0.35),clamp(sky.uniforms.cellK,0,1)):float(1)),
             radius:opts.moistureRadius??1024,resolution:opts.moistureResolution??((opts.surfaceResolution??768)<=512?128:256)});
 
         // ---------------- world-space rain (instanced streaks) ----------------
@@ -574,10 +582,7 @@ import { makeDustFront } from './dust_front.js';
             const beadPosition=beadCenter.add(streakRight.mul(positionLocal.x.mul(beadSize)))
                 .add(streakUp.mul(positionLocal.y.mul(streakLength)));
             splashMat.positionNode=part.greaterThan(.5).select(beadPosition,contactPosition);
-            const ordinaryCellGateS = sky
-                ? smoothstep(u.cellLo, u.cellHi, sky.tslCoverage(hit.xz.sub(u.windVec.xz
-                    .mul(max(sky.uniforms.cloudStart.sub(hit.y),0).div(u.fallSpeed.mul(u.fallMul))))))
-                : float(1);
+            const ordinaryCellGateS = rainCellAt(hit.xyz);
             const stormSplashCover = sky
                 ? clamp(sky.uniforms.stormCanopy, 0, 1)
                 : float(0);
@@ -1278,6 +1283,16 @@ import { makeDustFront } from './dust_front.js';
             const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
             return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
         };
+        /** the same noise with its slope: x and y the slope, z the value */
+        const vnoise2Slope = Fn(([p]) => {
+            const i = floor(p).toVar(), f = fract(p).toVar();
+            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar();
+            const steep = f.mul(f).mul(f.mul(f.sub(2)).add(1)).mul(30).toVar();
+            const a = hash2(i).toVar(), b = hash2(i.add(vec2(1, 0))).sub(a).toVar(), c = hash2(i.add(vec2(0, 1))).sub(a).toVar();
+            const twist = hash2(i.add(vec2(1, 1))).sub(a).sub(b).sub(c).toVar();
+            return vec3(steep.x.mul(b.add(twist.mul(sm.y))), steep.y.mul(c.add(twist.mul(sm.x))),
+                a.add(b.mul(sm.x)).add(c.mul(sm.y)).add(twist.mul(sm.x).mul(sm.y)));
+        });
         const wrapped = new Set();
         const wrappedRoots = new Map();
         const receiverMeshes = new Set();
@@ -1320,38 +1335,19 @@ import { makeDustFront } from './dust_front.js';
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
-            const incidence = clamp(dot(normalWorldGeometry, surfaceField.uniforms.sourceDirection), 0, 1);
-            const exposure = surfaceField.visibilityAt(positionWorld,
-                float(0.06).add(float(1).sub(incidence).mul(0.28)));
-            const moisture=accumulation.sample(positionWorld).toVar();
-            const wetAmount = incidence.pow(0.75).mul(moisture.x).mul(wetGate).mul(exposure);
-            const flat = smoothstep(0.985, 0.998, normalWorldGeometry.y);
-            // puddle mask: threshold value noise near its MIDDLE, never its
-            // max — near-max iso-contours of value noise are blobs centered
-            // on the lattice points in a grid arrangement (square puddles,
-            // regardless of hash quality). The coarse octave also WARPS the
-            // fine octave's domain so outlines meander instead of gridding.
-            const warp = vec2(
-                vnoise2(positionWorld.xz.mul(0.045)),
-                vnoise2(positionWorld.xz.mul(0.045).add(vec2(37.7, 11.3)))
-            ).sub(0.5).mul(2.2);   // gentle wobble only — strong warp smears puddles into stripes
-            const pn = vnoise2(positionWorld.xz.mul(0.35).add(warp))
-                .add(vnoise2(positionWorld.xz.mul(0.09)).mul(0.6));
-            // distance-faded: procedural puddle detail aggregates at grazing
-            // distance into a merged swamp read (no mips on procedural
-            // noise) — far wet ground should read as uniform sheen instead
-            const pDist = length(positionWorld.sub(cameraPosition));
-            // SHAPE and AMPLITUDE are separate: the shape mask sharpens on
-            // its own (crisp water edges), wetness then gates how much of
-            // it applies. Sharpening AFTER the wetness multiply zeroes all
-            // puddles in any state below full wet — shape × gate, always.
-            // Authored cavity masks can replace the procedural fallback on
-            // arbitrary assets; 1 marks a depression that fills first.
-            const cavity = mat.userData?.puddleMaskNode ?? clamp(pn.div(1.6), 0, 1);
-            const fillLevel = mix(float(0.79), float(0.56), moisture.y);
-            const pShape = smoothstep(fillLevel, fillLevel.add(0.055), cavity)
-                .mul(flat).mul(u.puddleK).mul(puddleGate).mul(wetGate).mul(exposure)
-                .mul(float(1).sub(smoothstep(160, 450, pDist)));
+            // (Functions: rain and snow ask in branches of their own, and a shared
+            // node would be computed in the first of them only.)
+            const incidence = () => clamp(dot(normalWorldGeometry, surfaceField.uniforms.sourceDirection), 0, 1);
+            const exposure = () => surfaceField.visibilityAt(positionWorld,
+                float(0.06).add(float(1).sub(incidence()).mul(0.28)));
+            const viewDistance = () => length(positionWorld.sub(cameraPosition));
+            // Metres of ground that one pixel covers, longer where it is seen at a low angle.
+            const footprint = () => {
+                const away = positionWorld.sub(cameraPosition), far = length(away);
+                return far.mul(u.pixelWorldScale).div(sqrt(clamp(abs(dot(away, normalWorldGeometry)).div(max(far, 0.01)), 0.02, 1)));
+            };
+            // A pattern of `size` metres is drawn while a pixel is clearly smaller than it.
+            const seen = (size, foot) => smoothstep(size * 0.16, size * 0.5, foot).oneMinus();
             // Normalize color roots to RGBA once. TSL supplies alpha=1 for a
             // vec3 root and retains atlas alpha for a vec4 root, so every wet
             // color operation can remain RGB without accidentally promoting a
@@ -1361,24 +1357,73 @@ import { makeDustFront } from './dust_front.js';
             const baseRough = mat.roughnessNode ?? materialRoughness;
             const baseMetal = mat.metalnessNode ?? materialMetalness;
             const baseNormal = mat.normalNode ?? T3.materialNormal;
-            const puddleAmount = pShape.mul(smoothstep(0.06, 0.42, moisture.y))
-                .mul(float(1).sub(baseMetal));
+            // x how wet, y standing water, z how thick the film is on wet ground, w how deep the water
             const wetMasks = Fn(() => {
                 // Keep shared geometric-normal evaluation outside the dry
                 // branch, including derivative normals on flat-shaded meshes.
                 normalWorldGeometry.toVar();
-                const masks = vec2(0).toVar();
+                const masks = vec4(0).toVar();
                 T3.If(u.wetness.greaterThan(0.001).or(u.surfaceWater.greaterThan(0.06)), () => {
-                    masks.assign(vec2(wetAmount, puddleAmount));
+                    const moisture = accumulation.sample(positionWorld).toVar(), at = positionWorld.xz.toVar(), foot = footprint().toVar();
+                    const open = wetGate.mul(exposure()).toVar();
+                    // Ground takes water up and gives it off unevenly: halfway between dry and
+                    // soaked its hollows are dark and the grains between them are pale.
+                    const grain = mix(float(0.5), vnoise2(at.mul(0.83)), seen(1.2, foot)).mul(0.55)
+                        .add(mix(float(0.5), vnoise2(at.mul(6.1)), seen(0.16, foot)).mul(0.45)).mul(0.5).toVar();
+                    const damp = smoothstep(grain, grain.add(0.5), moisture.x).mul(incidence().pow(0.75)).toVar();
+                    // puddle mask: threshold value noise near its MIDDLE, never its
+                    // max — near-max iso-contours of value noise are blobs centered
+                    // on the lattice points in a grid arrangement (square puddles,
+                    // regardless of hash quality). The coarse octave also WARPS the
+                    // fine octave's domain so outlines meander instead of gridding.
+                    const warp = vec2(
+                        vnoise2(at.mul(0.045)),
+                        vnoise2(at.mul(0.045).add(vec2(37.7, 11.3)))
+                    ).sub(0.5).mul(2.2);   // gentle wobble only — strong warp smears puddles into stripes
+                    // Authored cavity masks can replace the procedural fallback on
+                    // arbitrary assets; 1 marks a depression that fills first.
+                    const cavity = (mat.userData?.puddleMaskNode ?? clamp(vnoise2(at.mul(0.35).add(warp))
+                        .add(vnoise2(at.mul(0.09)).mul(0.6)).div(1.6), 0, 1)
+                        // the small unevenness of the ground frays the water's edge
+                        .add(vnoise2(at.mul(2.3)).sub(0.5).mul(0.11).mul(seen(0.45, foot)))
+                        .add(vnoise2(at.mul(8.9)).sub(0.5).mul(0.035).mul(seen(0.11, foot)))
+                        // and grains stand out of the shallows
+                        .add(vnoise2(at.mul(34)).sub(0.5).mul(0.05).mul(seen(0.03, foot)))).toVar();
+                    // The water stands at a level: it falls as a puddle dries, so the
+                    // puddle shrinks and leaves a dark rim instead of turning pale.
+                    const level = mix(float(1.04), float(0.64), pow(max(moisture.y, 0.0001), 0.45)).toVar();
+                    // distance-faded: procedural puddle detail aggregates at grazing
+                    // distance into a merged swamp read (no mips on procedural
+                    // noise) — far wet ground should read as uniform sheen instead
+                    const holds = smoothstep(0.985, 0.998, normalWorldGeometry.y).mul(u.puddleK).mul(puddleGate).mul(open)
+                        .mul(smoothstep(160, 450, viewDistance()).oneMinus()).mul(smoothstep(0.015, 0.09, moisture.y)).toVar();
+                    const water = smoothstep(level, level.add(clamp(foot.mul(0.30), 0.02, 0.20)), cavity).mul(holds);
+                    const shore = smoothstep(level.sub(0.16), level, cavity).mul(holds).toVar();
+                    const wet = max(damp.mul(open), shore).toVar();
+                    masks.assign(vec4(wet, water, clamp(shore.mul(0.85).add(moisture.y.mul(0.45)), 0, 1),
+                        smoothstep(0, 0.16, cavity.sub(level))));
                 });
                 return masks;
             })();
-            const upMask = wetMasks.x, puddle = wetMasks.y;
-            // Porous dielectric surfaces darken when filled with water. Metal
-            // keeps its authored conductor response; it does not turn black.
+            // Between patches of snow the ground is wet from what melts.
+            const thaw = Fn(() => {
+                normalWorldGeometry.toVar();
+                const wet = float(0).toVar();
+                T3.If(u.snowCover.greaterThan(0.002), () => {
+                    wet.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(exposure()));
+                });
+                return wet;
+            })();
+            const upMask = max(wetMasks.x, thaw).toVar(), puddle = wetMasks.y.mul(float(1).sub(baseMetal));
+            // Porous dielectric surfaces darken when filled with water: light that
+            // would have left the dry surface is thrown back into it by the film
+            // (Angstrom's rule for an index of 1.33). Dark colours lose more than
+            // pale ones, so wet ground is also richer in colour. Metal keeps its
+            // authored conductor response; it does not turn black.
             const porosity = Math.max(0, Math.min(1, mat.userData?.wetPorosity ?? 0.65));
-            const darkened = baseRgb.mul(float(1).sub(upMask.mul(porosity * 0.50).mul(float(1).sub(baseMetal))));
-            const wetCol = darkened.mul(mix(vec3(1, 1, 1), u.wetTint, upMask.mul(0.6)));
+            const soaked = baseRgb.div(max(baseRgb.mul(-0.77).add(1.77), 0.5)).mul(0.90);
+            const wetCol = mix(baseRgb, soaked, upMask.mul(Math.min(1, porosity * 1.45)).mul(float(1).sub(baseMetal)))
+                .mul(mix(vec3(1, 1, 1), u.wetTint, upMask.mul(0.6)));
             // Puddles receive sky through Three's native cloud PMREM/IBL and
             // local geometry through SSR. The metalness/roughness TSL
             // registers carry the final mapped values into the shared scene
@@ -1393,27 +1438,48 @@ import { makeDustFront } from './dust_front.js';
             // dielectric BRDF already supplies angle-dependent PMREM/SSR.
             // The former near-white injection plus metalness=fresnel could
             // saturate broad wet terrain during a lightning flash.
-            const pDepth = smoothstep(0.3, 1.0, puddle);
-            const waterFloor = wetCol.mul(mix(float(.98),float(1-porosity*.28),pDepth));
+            const waterFloor = wetCol.mul(mix(float(0.92), float(0.66), wetMasks.w));
             const finalWetRgb = mix(wetCol, waterFloor, puddle);
             // Weather color must not replace the alpha channel used by
             // foliage/decals for cutout silhouettes. Losing it turns distant
             // crossed cards into solid rectangular planes.
-            // Snow lies on open, fairly level surfaces: first in patches, then
-            // everywhere. Like the water masks it costs nothing while there is none.
-            const snow = Fn(() => {
-                const lying = float(0).toVar(), up = normalWorldGeometry.y.toVar();
+            // Snow lies on open, fairly level surfaces. It fills the hollows first,
+            // while tufts and stones stand out of it, and then draws its own soft
+            // surface over everything. Like the water masks it costs nothing while
+            // there is none.  x, y its slope, z its shade, w how much covers the ground
+            const snowLies = Fn(() => {
+                const lies = vec4(0, 0, 1, 0).toVar(), up = normalWorldGeometry.y.toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    const patches = vnoise2(positionWorld.xz.mul(0.42)).mul(0.55)
-                        .add(vnoise2(positionWorld.xz.mul(2.9)).mul(0.28)).add(vnoise2(positionWorld.xz.mul(17)).mul(0.17));
-                    lying.assign(smoothstep(patches.mul(0.92), patches.mul(0.92).add(0.20), u.snowCover.mul(1.15))
-                        .mul(smoothstep(0.40, 0.80, up)).mul(exposure).mul(wetGate));
+                    const at = positionWorld.xz.toVar(), foot = footprint().toVar();
+                    const mid = seen(0.6, foot).toVar(), close = seen(0.10, foot).toVar(), closest = seen(0.045, foot).toVar();
+                    // Each size is turned against the others, or the squares of the noise show.
+                    const turn = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
+                    const drift = vnoise2Slope(turn(at, 0.8, 0.6).mul(0.31)).toVar(), heap = vnoise2Slope(turn(at, 0.96, -0.28).mul(1.7).add(5.3)).toVar();
+                    const tuft = vnoise2Slope(turn(at, 0.6, 0.8).mul(9.3).add(heap.xy.mul(0.45)).add(2.9)).toVar();
+                    const blade = vnoise2Slope(turn(at, 0.28, -0.96).mul(23).add(vec2(heap.y, heap.x.negate()).mul(0.8))).toVar();
+                    const slope = turn(drift.xy, 0.8, -0.6).mul(0.31).toVar(), bump = turn(heap.xy, 0.96, 0.28).mul(1.7).mul(mid).toVar();
+                    const grain = turn(tuft.xy, 0.6, -0.8).mul(close.mul(9.3 / 2)).add(turn(blade.xy, 0.28, 0.96).mul(closest.mul(23 / 2))).toVar();
+                    const ground = drift.z.mul(0.42).add(mix(float(0.5), heap.z, mid).mul(0.33))
+                        .add(mix(float(0.5), tuft.z, close).add(mix(float(0.5), blade.z, closest)).mul(0.125)).toVar();
+                    const cover = smoothstep(ground.sub(0.12), ground.add(0.12), mix(float(-0.12), float(0.96), u.snowCover)).toVar();
+                    // where the cover ends it rounds off toward the ground
+                    const rim = cover.mul(cover.oneMinus()).mul(4 * 0.05);
+                    const rise = slope.mul(0.42).add(bump.mul(0.33)).add(grain.mul(0.25));
+                    lies.assign(vec4(slope.mul(0.30).add(bump.mul(0.055)).add(grain.mul(0.0028)).sub(rise.mul(rim)),
+                        drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.24).add(0.84),
+                        cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate)));
                 });
-                return lying;
+                return lies;
             })().toVar();
-            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.74, 0.78, 0.84).mul(vnoise2(positionWorld.xz.mul(0.13)).mul(0.18).add(0.90)), snow), baseColor4.a);
-            mat.roughnessNode = mix(mix(mix(baseRough, max(float(0.045), baseRough.mul(0.48)), upMask),
-                float(0.045).add(u.rainK.mul(0.025)), puddle), float(0.72), snow);
+            const snow = snowLies.w;
+            // Under a closed cover light goes to and fro between snow and cloud: in photographs
+            // a snowy field is about half as bright again as the sky above the horizon.
+            const echo = sky?.uniforms?.celestialVisibility ? mix(float(1.34), float(1), clamp(sky.uniforms.celestialVisibility, 0, 1)) : float(1);
+            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.945, 0.935, 0.91).mul(echo).mul(snowLies.z), snow), baseColor4.a);
+            // A film of water levels the grain of a surface; it never roughens a smooth one.
+            const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
+            mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
+                float(0.045).add(u.rainK.mul(0.06)), puddle), float(0.88), snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
             mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
@@ -1438,13 +1504,14 @@ import { makeDustFront } from './dust_front.js';
                     }
                     // Existing puddles can remain after a cloud passes, but new
                     // impacts stop with its rain supply, just like airborne drops.
-                    result.mulAssign(rainCellAt(positionWorld));
+                    if (sky) result.mulAssign(rainWhere(positionWorld, accumulation.supply(positionWorld)));
                 });
                 return result;
-            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, pDist)));
+            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
-            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), T3.normalViewGeometry, snow.mul(0.65)));
+            const snowViewNormal = T3.cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.sub(vec3(snowLies.x, 0, snowLies.y))), 0)).xyz;
+            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), snowViewNormal, snow.mul(0.9)));
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.
@@ -1457,7 +1524,7 @@ import { makeDustFront } from './dust_front.js';
                 blendedSpecular.assign(mix(blendedSpecular, vec3(0.02037), puddle));
             };
             const after = Object.fromEntries(Object.keys(before).map(key => [key, mat[key]]));
-            wrappedRoots.set(mat, { before, after, response:{wetness:upMask,puddle,exposure,rippleSlope} });
+            wrappedRoots.set(mat, { before, after, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
             mat.needsUpdate = true;
             wetnessStats.wrappedMaterials = wrapped.size;
             return true;
@@ -1521,6 +1588,7 @@ import { makeDustFront } from './dust_front.js';
         };
 
         const state = { name: 'clear', k: 1, def: WEATHER.clear };
+        const snowGlow = Object.assign(new T3.Color(), { addScaledColor(c, k) { this.r += c.r * k; this.g += c.g * k; this.b += c.b * k; return this; } });
         let disposed = false;
         let lastMotionT = null;
         let totalFallDistance = 0;
@@ -1619,7 +1687,7 @@ import { makeDustFront } from './dust_front.js';
                 sky.uniforms.wispFilament, sky.uniforms.stormCanopy,
                 sky.uniforms.celestialVisibility,sky.uniforms.cloudWeatherGrey,
                 sky.uniforms.cellK, sky.uniforms.cellScale, sky.uniforms.lumpK, sky.uniforms.fineK, sky.uniforms.edge,
-                sky.uniforms.foldK, sky.uniforms.scudK, sky.uniforms.relief, sky.uniforms.cloudSunK);
+                sky.uniforms.foldK, sky.uniforms.scudK, sky.uniforms.rollK, sky.uniforms.relief, sky.uniforms.cloudSunK, sky.uniforms.virgaK);
             return s;
         };
         const _transVecs = () => {
@@ -1638,7 +1706,7 @@ import { makeDustFront } from './dust_front.js';
             _transScalars().forEach((x, i) => { x.value = a.s[i] + (b.s[i] - a.s[i]) * k; });
             _transVecs().forEach((x, i) => { x.value.lerpVectors(a.v[i], b.v[i], k); });
         };
-        const DEF_DEFAULTS = { horMul: 1, dense: 1, distant: 0, localStrikeChance: 0, cellLo: 0.9, cellHi: 1.45, tornado: 0, front: 0, cloudSun: 1, visibility: Infinity, mistTop: 400, hazeDist: 38000,
+        const DEF_DEFAULTS = { horMul: 1, under: 1, dense: 1, distant: 0, localStrikeChance: 0, cellLo: 0.9, cellHi: 1.45, tornado: 0, front: 0, cloudSun: 1, visibility: Infinity, mistTop: 400, hazeDist: 38000,
             snow: 0, sand: 0, mistBanks: 0, mistLift: 0.25, mistTint: [1, 1, 1], mistShade: 0, mistShadeLight: 1 };
         const _lerpDef = (a, b, k) => {
             const out = {};
@@ -1668,11 +1736,11 @@ import { makeDustFront } from './dust_front.js';
             }
             return out;
         };
-        const mist = sharedGroundMist(T3);
+        const mist = sky?.mist ?? sharedGroundMist(T3);
         const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
-        const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt }) : null;
+        const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt, dustColor: opts.groundColor ?? opts.dustColor }) : null;
         // Only where the host asks for them: they belong to dry open land.
         const devil = sky && opts.dustDevils ? makeDustPass(T3, { sky, mist, funnel: makeFunnel(T3, {
             f: makeFunnelUniforms(T3), billows: T3.texture3D(sky.cloudVolume.shapes.billows), detail: T3.texture3D(sky.cloudVolume.shapes.detail),
@@ -1684,7 +1752,45 @@ import { makeDustFront } from './dust_front.js';
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
         if (dustFront) scene.add(dustFront.mesh);
         const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0);
-        let lastCamera = null;
+        let lastCamera = null, cut = false;      // cut: set at once, not blended
+        // A storm line lays its numbers over those of the weather below it. These are kept and
+        // put back before anything else changes them, so the storm leaves without a trace.
+        // `hold`: how far it does so. It grows during a change to the storm front; a change to
+        // another weather starts from the numbers as they are and needs no layer any more.
+        const laid = [u.rainK, u.wetTarget, u.streakLen, u.fallMul, u.denseA, u.cellLo, u.cellHi, u.snowK, u.sandK,
+            ...(sky ? [sky.uniforms.cloudDim, sky.uniforms.celestialVisibility] : [])];
+        const gustWind = V(0, 0, 0);
+        let below = null, hold = 0, coming = null;      // coming: where the storm line is, as of the last update
+        const liftStorm = () => {
+            if (!below) return;
+            laid.forEach((x, i) => { x.value = below.numbers[i]; });
+            u.windVec.value.copy(below.wind);
+            state.def = below.def;
+            below = null;
+        };
+        const layStorm = () => {
+            const storm = WEATHER.storm, def = state.def, k = state.k, s = coming.share * hold;
+            below = { numbers: laid.map((x) => x.value), wind: u.windVec.value.clone(), def };
+            const over = (node, value, share = s) => { node.value += (value - node.value) * share; };
+            state.def = { ..._lerpDef(def, storm, s), front: def.front ?? 0, tornado: def.tornado ?? 0, lightning: Math.max(def.lightning ?? 0, storm.lightning * s),
+                lightningPalette: def.lightningPalette, clouds: def.clouds, over: def.over };
+            over(u.rainK, storm.rain * k, coming.rain * hold);
+            over(u.wetTarget, storm.wet * k, coming.rain * hold);
+            over(u.streakLen, storm.len); over(u.fallMul, storm.fall); over(u.denseA, storm.dense ?? 1);
+            over(u.snowK, 0); over(u.sandK, 0);
+            // everywhere, not only under the cells of the weather below
+            over(u.cellLo, -0.2); over(u.cellHi, 0.1);
+            over(sky.uniforms.cloudDim, Math.max(0.1, 1 - (1 - storm.sunDim) * k));
+            over(sky.uniforms.celestialVisibility, 1 - (1 - storm.celestialVisibility) * k);
+            u.windVec.value.lerp(gustWind.copy(stormFront.way).multiplyScalar(3.2 * storm.windK * 1.7), coming.gust * hold);
+        };
+        // The wall of a sandstorm on its way: metres before the viewer, how much of it stands,
+        // the dust behind it, and the air and rain from before it, in which the viewer still is.
+        // `ownAir`: how much of the weather's own mist shows. There is one mist only, so it
+        // clears before the dust behind the wall can be drawn, and comes back once a wall that
+        // was called off has sunk.
+        let wall = null, ownAir = 1;
+        const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
             mist, tornado: vortices, stormFront, dustFront, dustDevils,
             uniforms: u, state, rain: rainInst, splashes:splashInst, bolt, WEATHER, diagnostics,
@@ -1713,17 +1819,34 @@ import { makeDustFront } from './dust_front.js';
             // Fully agent-tunable — pass 60-120 for a naturally rolling front;
             // the default is a films-scale slow build, NOT the demo-reel pace.
             transitionTo(name, k = 1, dur = 45) {
+                const next = WEATHER[LEGACY_STATES[name] ?? name] ?? WEATHER.clear;
+                // A storm line goes on laying its numbers over what comes below it; a change
+                // to a weather without one takes them along.
+                const held = next.front ? hold : 0;
+                if (next.front) liftStorm();
+                const standing = wall, air = ownAir;
                 const fromDef = { ...state.def }, fromK = state.k, fromName = state.name;
+                // Dust behind its wall has not changed the viewer's air yet. Once the wall has
+                // passed it has changed all of it, however far the numbers have come.
+                if (standing) Object.assign(fromDef, standing.ahead > 0 ? standing.air : standing.dust);
                 const cloudDome = sky?.domes?.[1] ?? null;
                 const fromPreset = sky?.state?.preset ?? null;
                 const fromCloudVisible = cloudDome?.visible ?? false;
                 const snap = _capture();
                 sys.setWeather(name, k);            // writes targets + swaps state
+                cut = false;
+                ownAir = standing && standing.ahead <= 0 ? 1 : air;
+                if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
+                    wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
+                    wall.from = wall.ahead;
+                    if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
+                } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
                 const target = _capture();
                 const toDef = { ...state.def }, toName = state.name;
                 const toPreset = sky?.state?.preset ?? toDef.clouds ?? null;
                 const toCloudVisible = cloudDome?.visible ?? false;
                 _apply(snap, snap, 0);              // restore current values
+                if (standing?.coming && wall?.coming) snap.s[0] = standing.grains ?? snap.s[0];      // (the wall holds them back)
                 // A target preset of `clear` normally hides the dome inside
                 // setClouds(). Keep it alive until its density/wisps have faded
                 // to zero. Mark the semantic preset as transitional so the
@@ -1733,8 +1856,10 @@ import { makeDustFront } from './dust_front.js';
                 if (cloudDome) cloudDome.visible = transitionHasClouds;
                 if (sky?.state) sky.state.preset = transitionHasClouds ? 'transition' : toPreset;
                 const safeDur = Math.max(0.001, Number.isFinite(dur) ? dur : 45);
-                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, t0: null, dur: safeDur };
+                sys._trans = { fromDef, fromK, fromName, fromPreset, toDef, toK: k, toName, toPreset, toCloudVisible, snap, target, held, t0: null, dur: safeDur };
                 sys._transS = 0;
+                state.def = fromDef; state.k = fromK;      // nothing has changed yet
+                if (held > 0 && coming) layStorm();
                 Object.assign(diagnostics.transition, {
                     active: true,
                     from: fromName,
@@ -1772,6 +1897,9 @@ import { makeDustFront } from './dust_front.js';
                 // frame, making weather changes appear to do nothing until a
                 // full None/rebuild cycle.
                 sys._trans = null;
+                below = null; cut = true; ownAir = 1;
+                const standing = wall;
+                wall = null;
                 diagnostics.transition.active = false;
                 if (!WEATHER[name]) console.warn(`[weather] unknown state "${name}" — falling back to clear (valid: ${Object.keys(WEATHER).join(', ')})`);
                 const resolvedName = WEATHER[name] ? name : 'clear';
@@ -1788,6 +1916,8 @@ import { makeDustFront } from './dust_front.js';
                 state.name = resolvedName; state.k = k; state.def = w;
                 if (sky) {
                     sky.setClouds(w.clouds, w.over);
+                    // the dome of the clouds also draws the mist into the sky, under a clear one too
+                    if (Number.isFinite(w.visibility) && k > 0 && sky.domes?.[1]) sky.domes[1].visible = true;
                     sky.uniforms.cloudDim.value = Math.max(0.1, 1 - (1 - w.sunDim) * k);
                     const authoredCloudRadiance = w.cloudRadiance ?? w.sunDim;
                     sky.uniforms.cloudRadiance.value = Math.max(0.1, 1 - (1 - authoredCloudRadiance) * k);
@@ -1795,7 +1925,9 @@ import { makeDustFront } from './dust_front.js';
                     sky.uniforms.cloudSunK.value = 1 - (1 - (w.cloudSun ?? 1)) * k;
                     sky.uniforms.sunDiscI.value = 48 * Math.max(0.02, 1 - w.grey * k * 0.98);
                     sky.uniforms.celestialVisibility.value = 1 - (1 - (w.celestialVisibility ?? 1)) * k;
-                    sky.uniforms.precipK.value = w.rain * k * (w.dense ?? 1);   // world rain curtains under dense cells
+                    // world rain curtains under dense cells; virga is rain that dries up on the way down
+                    sky.uniforms.precipK.value = (w.rain + (w.virga ?? 0)) * k * (w.dense ?? 1);
+                    sky.uniforms.virgaK.value = (w.virga ?? 0) / Math.max(1e-6, w.rain + (w.virga ?? 0));
                 }
                 u.rainK.value = w.rain * k;
                 u.wetTarget.value = w.wet * k;
@@ -1803,10 +1935,12 @@ import { makeDustFront } from './dust_front.js';
                 // A sandstorm comes from where the viewer is looking, a little to
                 // one side, so nobody misses the wall.
                 if (w.sand && lastCamera) {
-                    lastCamera.getWorldDirection(frontWay);
-                    const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
-                    u.windVec.value.set(-Math.cos(from), 0, -Math.sin(from));
-                    sandWay.copy(u.windVec.value);
+                    if (!standing) {
+                        lastCamera.getWorldDirection(frontWay);
+                        const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
+                        sandWay.set(-Math.cos(from), 0, -Math.sin(from));
+                    }
+                    u.windVec.value.copy(sandWay);
                 }
                 u.windVec.value.multiplyScalar(w.windK * 3.2);
                 u.denseA.value = w.dense ?? 1;
@@ -1857,6 +1991,18 @@ import { makeDustFront } from './dust_front.js';
                 const ordinary = 0.5 + (state.def.sunDim ?? 1) * 0.5;
                 const target = state.def.hemiDim ?? ordinary;
                 return Math.max(0.08, 1 - (1 - target) * state.k);
+            },
+            /**
+             * Snow on the ground throws the light of sky and sun back up, so walls and
+             * undersides are bright. Call it once the lights of the frame are set.
+             */
+            snowLight({ sun, hemi } = {}) {
+                const cover = u.snowCover.value;
+                if (!(cover > 0.002) || !hemi?.groundColor) return;
+                snowGlow.copy(hemi.color).multiplyScalar(0.8);
+                const high = Math.max(0, sky?.sunDir?.y ?? 0);
+                if (sun && hemi.intensity > 1e-4) snowGlow.addScaledColor(sun.color, 0.4 * high * sun.intensity / hemi.intensity);
+                hemi.groundColor.lerp(snowGlow, cover * 0.85);
             },
             wrapMaterial, wrapScene,
             surfaceField,listener,accumulation,
@@ -1909,6 +2055,7 @@ import { makeDustFront } from './dust_front.js';
                 // material's pipeline rebuilds in a single frame.
                 drainWetWrap();
                 u.time.value = t;
+                liftStorm();
                 // drive an active weather transition
                 if (sys._trans) {
                     const tr = sys._trans;
@@ -1944,24 +2091,15 @@ import { makeDustFront } from './dust_front.js';
                 lastMotionT = finiteT;
                 // A storm line brings its weather with it: as it passes, the numbers of the
                 // storm take over from those of the air in front of it.
-                const coming = stormFront?.update(motionDt, camera, (state.def.front ?? 0) * state.k, !sys._trans) ?? null;
-                if (coming && !sys._trans) {
-                    const storm = WEATHER.storm, calm = WEATHER.stormfront, s = coming.share, blend = (a, b) => a + (b - a) * s;
-                    state.def = { ..._lerpDef(calm, storm, s), front: 1, lightning: Math.max(calm.lightning, storm.lightning), clouds: calm.clouds, over: calm.over };
-                    u.rainK.value = storm.rain * coming.rain;
-                    u.wetTarget.value = storm.wet * coming.rain;
-                    u.streakLen.value = blend(calm.len, storm.len); u.fallMul.value = blend(calm.fall, storm.fall);
-                    u.denseA.value = blend(1, storm.dense ?? 1);
-                    // everywhere, not only under the cells of the fair weather's map
-                    u.cellLo.value = blend(0.9, -0.2); u.cellHi.value = blend(1.45, 0.1);
-                    sky.uniforms.cloudDim.value = blend(calm.sunDim, storm.sunDim);
-                    sky.uniforms.celestialVisibility.value = blend(1, storm.celestialVisibility);
-                    const blow = 3.2 * (calm.windK * (1 - coming.gust) + storm.windK * 1.7 * coming.gust);
-                    u.windVec.value.copy(stormFront.way).multiplyScalar(blow);
+                const front = state.k > 0 ? state.def.front ?? 0 : 0;
+                coming = stormFront?.update(motionDt, camera, front, cut) ?? null;
+                hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
+                if (hold > 0) layStorm();
+                if (!sys._trans || u.rainK.value > 0.001) {
                     rainInst.visible = u.rainK.value > 0.001;
                     splashInst.visible = rainInst.visible && N_SPLASH > 0;
-                    if (coming.over) sys.transitionTo('storm', 1, 26);
                 }
+                if (coming?.over && front > 0 && !sys._trans) sys.transitionTo('storm', state.k, 26);
                 // A weather front changes the supply of water. Thin wetness
                 // arrives first; puddles fill later and outlast the rain.
                 const wetTau = u.wetTarget.value > u.wetness.value ? 7 : 70;
@@ -2118,12 +2256,15 @@ import { makeDustFront } from './dust_front.js';
                                 }
                             }
                             // while a storm is coming, its lightning strikes inside it
-                            if (stormFront?.active && stormFront.distance > 500) {
-                                const from = stormFront.way, back = stormFront.distance + 300 + jsHash(I * 17 + 5) * 3200, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(14000, 5000 + stormFront.distance);
+                            const unit = sky.cloudUnit ?? 1, land = sky.cloudedLand;
+                            if (stormFront?.active && stormFront.distance > 500 * unit) {
+                                const from = stormFront.way, back = stormFront.distance + (300 + jsHash(I * 17 + 5) * 3200) * unit, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(land ? land.x * 1.8 : 14000, 5000 + stormFront.distance);
                                 sx = camera.position.x - from.x * back - from.z * side;
                                 sz = camera.position.z - from.z * back + from.x * side;
                             }
-                            let bottomY = 2;
+                            // a ring has land and clouds only so far
+                            if (land) { const end = land.z - jsHash(I * 23 + 9) * 700; sx = Math.max(-land.x, Math.min(land.x, sx)); sz = Math.max(-end, Math.min(end, sz)); }
+                            let bottomY = groundAt(sx, sz) + 2;
                             let local = false;
                             let localHitObject = null;
                             let hitKind = 'distant_world_cell';
@@ -2324,22 +2465,35 @@ import { makeDustFront } from './dust_front.js';
                             (rgb[2] + (l * gt[2] - rgb[2]) * g) * d * s + flash * activeStrikeColor.b * 0.03,
                         ];
                     };
+                    // the air under a closed deck gets the deck's own light, not that of the open horizon
+                    const under = sky.uniforms.underK.value = 1 - (1 - (w.under ?? 1)) * k;
                     const zn = mixG(pal.zen, 1.0);
                     sky.uniforms.zenith.value.set(...zn);
                     const hz = mixG(pal.hor, horMul);
                     sky.uniforms.horizon.value.set(hz[0] + flashD * 0.55, hz[1] + flashD * 0.60, hz[2] + flashD * 0.78);
-                    // Mist and rain haze scatter the sky they stand under.
-                    const seen = 1 / Math.max(1e-12, k / (w.visibility ?? Infinity));
-                    const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value;
+                    // The wall of a sandstorm: how far it is, and whose air the viewer stands in.
+                    if (wall?.coming && sys._trans) {
+                        wall.ahead = wall.from * (1 - sys._transS / 0.82);
+                        wall.strength = Math.max(wall.strength, Math.min(1, sys._transS * 12));
+                        ownAir = Math.min(ownAir, 1 - wall.strength);
+                    } else if (wall?.coming) { wall = null; ownAir = 1; }       // it has passed: the dust is everywhere
+                    else if (wall) { wall.strength -= motionDt / 6; if (wall.strength <= 0) wall = null; }
+                    if (!wall?.coming && (!wall || ownAir > 0)) ownAir = Math.min(1, ownAir + motionDt / 6);
+                    const dusty = wall !== null && ownAir <= 0, air = dusty ? wall.dust : wall?.coming ? wall.air : w;
+                    // Mist and rain haze scatter the sky they stand under, also while a ring hides the sun.
+                    // (squared: thick fog thins out gently at the end, it does not snap open)
+                    const seen = 1 / Math.max(1e-12, k * (dusty ? wall.strength : ownAir * ownAir) / (air.visibility ?? Infinity));
+                    const day = sky.uniforms.solarSkyVisibility?.value ?? 1;
+                    const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value * day;
                     const sx = (state.strike?.x ?? 0) - (camera?.position.x ?? 0), sz = (state.strike?.z ?? 1) - (camera?.position.z ?? 0), away = Math.max(1, Math.hypot(sx, sz));
                     const halo = flash * 0.0055 * Math.sqrt(120 / Math.max(120, away)), heard = Math.exp(-away / 400);
                     mist.set({
                         gloom: coming ? [-stormFront.way.x, -stormFront.way.z, coming.gloom] : [1, 0, 0],
                         shade: w.mistShade ?? 0, shadeLight: 1 + ((w.mistShadeLight ?? 1) - 1) * k,
                         flash: [activeStrikeColor.r * halo, activeStrikeColor.g * halo, activeStrikeColor.b * halo], flashWay: [sx / away, sz / away],
-                        visibility: seen > 1e6 ? Infinity : seen, top: w.mistTop ?? 400,
-                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((w.mistTint?.[i] ?? 1) - 1) * k)),
-                        lift: w.mistLift ?? 0.25, banks: w.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
+                        visibility: seen > 1e6 ? Infinity : seen, top: air.mistTop ?? 400,
+                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((air.mistTint?.[i] ?? 1) - 1) * k) * day * under),
+                        lift: air.mistLift ?? 0.25, banks: air.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
                         glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
@@ -2350,33 +2504,34 @@ import { makeDustFront } from './dust_front.js';
                     const lum = Math.max(1e-3, drop[0] * 0.2126 + drop[1] * 0.7152 + drop[2] * 0.0722);
                     const bolt3 = [activeStrikeColor.r, activeStrikeColor.g, activeStrikeColor.b];
                     const litRain = drop.map((c, i) => (c / lum) * 0.7 + 0.3 + (bolt3[i] - 1) * Math.min(1, flash * 1.5 * heard));
-                    u.rainLight.value = Math.min(2.4, lum * 1.18 + flash * 1.1 * heard + flashD * 0.6);
+                    u.rainLight.value = Math.min(2.4, lum * day * 1.18 + flash * 1.1 * heard + flashD * 0.6);
                     u.rainColor.value.set(litRain[0] * rc[0], litRain[1] * rc[1], litRain[2] * rc[2]);
                     diagnostics.precipitation.sceneLight = Number(u.rainLight.value);
                     diagnostics.precipitation.sceneColor = [...litRain];
                     // A sandstorm arrives as a wall: while it blows up, the dust is
                     // already thick, but only behind a front that crosses the viewer.
-                    const arriving = sys._trans && (sys._trans.toDef.sand ?? 0) > 0.5 && (sys._trans.fromDef.sand ?? 0) < 0.5
-                        ? sys._transS : null;
-                    if (dustFront && camera && arriving !== null) {
-                        const ahead = 2600 * (1 - arriving / 0.82), way = sandWay;
-                        const target = sys._trans.toDef, foot = Number(opts.strikeHeightAt?.(camera.position.x, camera.position.z) ?? 0) || 0;
-                        mist.set({ visibility: target.visibility, top: target.mistTop, banks: target.mistBanks, lift: target.mistLift,
-                            color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (target.mistTint?.[i] ?? 1)) });
-                        mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - ahead, way.z, 1);
-                        dustFront.uniforms.strength.value = Math.min(1, arriving * 12);
+                    if (dustFront && camera && wall) {
+                        const way = sandWay, foot = groundAt(camera.position.x, camera.position.z);
+                        mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - wall.ahead, way.z, dusty ? 1 : 0);
+                        dustFront.uniforms.strength.value = wall.strength;
                         dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
-                        dustFront.place(camera, way, ahead, foot);
-                        dustFront.mesh.visible = ahead > -20;
-                        // grains reach the viewer with the wall, not before it
-                        u.rainK.value *= Math.max(0, Math.min(1, 1 - ahead / 260));
+                        dustFront.place(camera, way, wall.ahead, foot);
+                        dustFront.mesh.visible = wall.ahead > -20;
+                        // Rain from before leaves with the old air. Grains reach the viewer
+                        // with the wall, not before it.
+                        if (wall.coming) {
+                            wall.grains = u.rainK.value;
+                            u.rainK.value = wall.rain * ownAir + wall.grains * Math.max(0, Math.min(1, 1 - wall.ahead / 260));
+                        }
                     } else if (dustFront) {
                         dustFront.mesh.visible = false;
                         mist.uniforms.front.value.w = 0;
                     }
-                    dustDevils?.update(finiteT, motionDt, camera, u.windVec.value,
+                    dustDevils?.update(motionDt, camera, u.windVec.value,
                         sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1 && !coming);
-                    vortices?.update(finiteT, motionDt, camera, (w.tornado ?? 0) * k, u.windVec.value);
+                    vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut);
+                    cut = false;
+                    sky.fitLayer?.();
                 }
                 diagnostics.precipitation.rainVisible = rainInst.visible;
                 diagnostics.precipitation.intensity = Number(u.rainK.value);
@@ -2417,14 +2572,13 @@ import { makeDustFront } from './dust_front.js';
                 if (sky?.uniforms?.lightningStrike?.value) {
                     sky.uniforms.lightningStrike.value.w = 0;
                 }
-                mist.set({ visibility: Infinity });
+                mist.reset();
                 vortices?.dispose();
                 tornado?.dispose();
                 dustFront?.dispose();
                 stormFront?.dispose();
                 dustDevils?.dispose();
                 devil?.dispose();
-                mist.uniforms.front.value.w = 0;
                 scene.remove(rainInst, splashInst, bolt, boltMesh, ...impactObjects);
                 rainInst.dispose?.();
                 splashInst.dispose?.();

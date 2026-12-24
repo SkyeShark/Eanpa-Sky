@@ -6,7 +6,8 @@
     const saved=T.RendererUtils.saveRendererState(r),time=w.uniforms.time.value;
     const target=new T.RenderTarget(256,256,{type:T.FloatType,depthBuffer:false});
     const scanMaterial=new T.MeshBasicNodeMaterial();
-    const scanPosition=T.vec3(T.uv().x.sub(.5).mul(2400),2,T.uv().y.sub(.5).mul(2400));
+    // far enough to hold a shower and the dry land beside it
+    const reach=9600,scanPosition=T.vec3(T.uv().x.sub(.5).mul(reach),2,T.uv().y.sub(.5).mul(reach));
     scanMaterial.fragmentNode=T.vec4(w.rainCellAt(scanPosition),0,0,1);
     const quad=new T.QuadMesh(scanMaterial),scene=new T.Scene();
     const source=new T.MeshStandardNodeMaterial();w.wrapMaterial(source);
@@ -20,7 +21,7 @@
         const cells=await r.readRenderTargetPixelsAsync(target,0,0,256,256);
         const candidates={wet:null,dry:null};
         for(let z=0;z<256;z++)for(let x=0;x<256;x++){
-            const cell=cells[(z*256+x)*4],p=[((x+.5)/256-.5)*2400,2,((z+.5)/256-.5)*2400];
+            const cell=cells[(z*256+x)*4],p=[((x+.5)/256-.5)*reach,2,((z+.5)/256-.5)*reach];
             const distance=Math.hypot(p[0],p[2]);
             const kind=cell>.98?'wet':cell<1e-6?'dry':null;
             if(kind&&(!candidates[kind]||distance<candidates[kind].distance))candidates[kind]={p,cell,distance};
@@ -45,6 +46,15 @@
                     pass:finite&&leaks===0&&(name==='dry'?dry>1000:wet>60000&&nonzero>100)});
             }
         }
+        // The drops around the viewer and the shower that is seen from afar are the same rain:
+        // where drops fall, the shower's cloud has to stand. Over 16 km, at the clouds' base.
+        const shower=new T.MeshBasicNodeMaterial(),at=T.vec3(T.uv().x.sub(.5).mul(16000),_sky.uniforms.cloudStart,T.uv().y.sub(.5).mul(16000));
+        shower.fragmentNode=T.Fn(()=>T.vec4(w.rainCellAt(at),_sky.cloudVolume.rainUnder(at.xz,T.float(1)),0,1))();
+        quad.material=shower;r.setRenderTarget(target);await quad.renderAsync(r);
+        const both=await r.readRenderTargetPixelsAsync(target,0,0,256,256);shower.dispose();
+        let drops=0,showers=0,together=0;for(let i=0;i<both.length;i+=4){const d=both[i]>.5,s=both[i+1]>.3;drops+=d;showers+=s;together+=d&&s;}
+        const under=together/Math.max(1,drops),anywhere=showers/65536;
+        results.push({name:'drops fall below the shower that is seen',dropsUnderAShower:under,showersOverTheLand:anywhere,dropsOverTheLand:drops/65536,pass:drops>0&&under>.6});
         return{pass:results.every(x=>x.pass),weather:w.state.name,time,wetness:w.uniforms.wetness.value,
             water:w.uniforms.surfaceWater.value,candidates,results};
     }finally{

@@ -9,13 +9,15 @@
 // generator and shaders, so the result is the same PMREM. They render into a
 // staging target and the finished filter is published with one GPU copy into
 // the output target, whose identity never changes: materials keep their
-// binding, and no frame carries the whole refresh. update() stays the one-go
-// path (boot, sky switches, a size change); begin() returns false whenever it
-// must be used instead.
+// binding, and no frame carries the whole refresh. With begin(source, {fade})
+// the new filter flows into the old one over so many frames instead: clouds in
+// a puddle drift on and do not jump. update() stays the one-go path (boot, sky
+// switches, a size change); begin() returns false whenever it must be used
+// instead.
 export function makeReflectionEnvironment(THREE, renderer) {
     const generator = new THREE.PMREMGenerator(renderer);
     let target = null, cubeSize = 0, disposed = false;
-    let staging = null, steps = null, next = -1;
+    let staging = null, steps = null, next = -1, blend = null;
     const stats = { bakes: 0, replacements: 0, slicedBakes: 0, steps: 0 };
     // the generator's own stages, as three r184-r186 name them
     const sliceable = ['_setSizeFromTexture', '_allocateTarget', '_init', '_textureToCubeUV', '_applyGGXFilter']
@@ -26,6 +28,23 @@ export function makeReflectionEnvironment(THREE, renderer) {
         if (!Number.isFinite(width) || width < 4) throw new Error('Reflection source has an invalid image width');
         // The native generator sizes its cube faces from equirect width.
         return 2 ** Math.floor(Math.log2(width / 4));
+    };
+    // Lays the finished filter over the published one, texel on texel; `amount` is
+    // how much of it. 1/n, 1/(n-1) ... 1 makes an even change over n frames.
+    const flowIn = (amount) => {
+        if (!blend) {
+            const material = new THREE.NodeMaterial(), share = THREE.uniform(1);
+            material.name = 'eanpa reflection crossfade';
+            material.fragmentNode = THREE.vec4(THREE.textureLoad(staging.texture, THREE.ivec2(THREE.screenCoordinate.xy)).rgb, share);
+            Object.assign(material, { transparent: true, blending: THREE.NormalBlending, depthTest: false, depthWrite: false, fog: false, toneMapped: false });
+            blend = { quad: new THREE.QuadMesh(material), material, share };
+        }
+        blend.share.value = amount;
+        target.scissorTest = false;
+        target.viewport.set(0, 0, target.width, target.height);
+        renderer.autoClear = false;
+        renderer.setRenderTarget(target);
+        blend.quad.render(renderer);
     };
     const runStep = (index) => {
         const state = THREE.RendererUtils.saveRendererState(renderer);
@@ -59,8 +78,11 @@ export function makeReflectionEnvironment(THREE, renderer) {
                 return target.texture;
             } finally { THREE.RendererUtils.restoreRendererState(renderer, state); }
         },
-        /** Starts filtering `source` in slices into the current target; false when update() must do it instead. */
-        begin(source) {
+        /**
+         * Starts filtering `source` in slices into the current target; false when update() must do it instead.
+         * fade: frames over which the finished filter replaces the old one (0: at once)
+         */
+        begin(source, { fade = 0 } = {}) {
             if (disposed) throw new Error('Reflection environment has been disposed');
             if (!sliceable || !target || next >= 0 || sizeOf(source) !== cubeSize) return false;
             generator._setSizeFromTexture(source);
@@ -75,6 +97,7 @@ export function makeReflectionEnvironment(THREE, renderer) {
             for (let level = 1; level < levels; level++) {
                 steps.push(() => { renderer.autoClear = false; generator._applyGGXFilter(staging, level - 1, level); });
             }
+            for (let left = Math.round(fade); left > 1; left--) steps.push(() => flowIn(1 / left));
             steps.push(() => renderer.copyTextureToTexture(staging.texture, target.texture));
             next = 0;
             return true;
@@ -98,6 +121,7 @@ export function makeReflectionEnvironment(THREE, renderer) {
             next = -1;
             target?.dispose(); target = null;
             staging?.dispose(); staging = null;
+            blend?.material.dispose(); blend = null;
             generator.dispose();
         },
     };

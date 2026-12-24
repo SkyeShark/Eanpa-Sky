@@ -136,4 +136,25 @@ test('dust devils rise only on hot dry days, wander, and fall apart', async () =
     weather.setWeather('rain', 1); run(8); seen = 0; run(150); assert.equal(seen, 0, 'none in the rain');
     weather.dispose(); sky.dispose();
 });
+// Changing the weather changes the wind, and some weathers bring theirs from a side of their
+// own. The clouds may then turn, but never jump, and never run against the wind that drives them.
+test('through every change of weather the clouds follow their wind without a jump', async () => {
+    const w = await world(), {sky, weather, camera} = w, {cloudDisplacement:{value:place}, skyWind} = sky.uniforms;
+    let t = 1;
+    camera.rotation.y = 2.4; camera.updateMatrixWorld(true);
+    for (const name of Object.keys(weather.WEATHER)) {
+        const before = place.clone(); weather.transitionTo(name, 1, 45);
+        assert.equal(before.distanceTo(place), 0, `${name}: nothing moves in the moment of the change`);
+        const last = place.clone(), wind = skyWind.value.clone();
+        for (let i = 0; i < 92; i++) {
+            t += .5; sky.update(t, camera); weather.update(t, camera);
+            const step = place.clone().sub(last), blew = wind.add(skyWind.value).multiplyScalar(.5);
+            assert.ok(step.dot(blew) >= -1e-6, `${name}: against the wind after ${i / 2} s`);
+            assert.ok(step.length() <= Math.max(blew.length(), skyWind.value.length()) * .5 + 1.5, `${name}: a jump of ${step.length().toFixed(1)} m after ${i / 2} s`);
+            last.copy(place); wind.copy(skyWind.value);
+        }
+        assert.equal(weather.diagnostics.transition.active, false, `${name}: the change ends in time`);
+    }
+    weather.dispose(); sky.dispose();
+});
 test.after(() => { console.log = quiet; });

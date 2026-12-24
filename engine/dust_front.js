@@ -35,7 +35,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 44 })
 
     const color = Fn(() => {
         const org = T.cameraPosition, dir = normalize(T.positionWorld.sub(org)).toVar();
-        const way = vec3(plane.x, 0, plane.z), across = vec3(plane.z.negate(), 0, plane.x);
+        const way = vec3(plane.x, 0, plane.z).toVar(), across = vec3(plane.z.negate(), 0, plane.x).toVar();
         // distance ahead of the wall, shrinking along the ray at `speed`
         const ahead = dot(org, way).sub(plane.y).toVar(), speed = dot(dir, way).negate().toVar();
         const out = vec4(0).toVar();
@@ -74,7 +74,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 44 })
                 const light = u.color.mul(skylight.add(sun)).mul(shade);
                 // the air between, and a soft way out as the wall reaches the viewer
                 const air = exp(away.div(su.hazeDist).pow(1.5).negate()), leaving = smoothstep(-20, 60, ahead);
-                out.assign(vec4(mix(su.horizon, light, air), 1).mul(cover.mul(leaving)));
+                out.assign(vec4(mix(su.horizon, light, air).mul(su.solarSkyVisibility), 1).mul(cover.mul(leaving)));
             });
         });
         return out;

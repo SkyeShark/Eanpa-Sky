@@ -37,7 +37,7 @@ corrections in [the September 10 report](REVIEW_2026-09-10.md).
 - **Skybox**: Earth / Orbital Halo (with displaced, eroded terrain, eclipse and
   band lighting) / Shieldworld with its red giant and shattered moon
 - **Weather**: fair skies, sunshowers with a rainbow, fog, rain, storms, a storm
-  that rolls in from the horizon, a tornado, a cyclone, snow, a blizzard, and a
+  that rolls in from the horizon, a tornado, a cyclone, light and heavy snow, a blizzard, and a
   sandstorm that arrives as a wall.
   The ⚡ button calls a lightning strike close by; it leaves a scorch mark.
   Every weather and how to change it: [engine/WEATHER.md](engine/WEATHER.md)

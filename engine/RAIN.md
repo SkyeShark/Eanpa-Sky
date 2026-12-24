@@ -80,12 +80,16 @@ source material also releases its capture material.
 Water reduces roughness and flattens the surface normal, with small expanding
 normal ripples while rain falls. Its base reflectance uses water's IOR of 1.333
 (F0 approximately 0.0204), and the regular lighting/reflection pipeline supplies
-the reflected scene. Porous ground darkens moderately; metallic surfaces retain
-their conductor response. Thin wetness builds faster than puddles, and puddles
-outlast the rain instead of disappearing with the weather selector.
+the reflected scene. Porous ground darkens as a film of water darkens it: dark
+colours lose more than pale ones, so wet soil is also richer in colour. Metallic
+surfaces retain their conductor response. Thin wetness builds faster than puddles,
+and puddles outlast the rain instead of disappearing with the weather selector.
+Ground dries unevenly, the hollows last, and a puddle dries by shrinking: its water
+stands at a level in the unevenness of the ground, with a dark, wet rim around it.
 
 Snow uses the same capture. Flakes replace drops, splashes stop, and snow gathers
-over about a minute on open, fairly level surfaces: in patches first, not under
+over about a minute on open, fairly level surfaces: in the hollows first, with tufts
+and stones standing out of it, then as a soft surface of its own; not under
 roofs, and not on receivers marked `noWet`. It melts in about two minutes after
 the weather leaves. `weather.uniforms.snowCover` (0 to 1) sets the depth directly
 for a cut to a scene that has been snowed in for hours.

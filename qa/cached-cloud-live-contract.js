@@ -1,8 +1,10 @@
-// Real sky shader: live response must work between panorama publications.
+// Performance: what changes faster than a new panorama comes must show at once: the light, an
+// eclipse, lightning, the wind and the viewer's own steps. In the look page.
 (async()=>{
- const f=__skyFixture,T=THREE,r=f.renderer,u=f.sky.uniforms,cache=f.sky.cachedCloudDisplay;
- if(!cache)throw new Error('Performance cache required');
- _eanpaTest.pauseAfterFrame=true;while(!_eanpaTest.paused)await new Promise(done=>setTimeout(done,10));
+ const f=look,T=THREE,r=f.renderer,u=f.sky.uniforms,cache=f.sky.cachedCloudDisplay;
+ if(!cache)throw new Error('This check needs the Performance tier');
+ // Separate clouds: a closed deck covers everything and shows no wind.
+ await f.apply({weather:'fair',tod:11,yaw:90,pitch:20});
  const saved=T.RendererUtils.saveRendererState(r),origin=T.uniform(f.camera.getWorldPosition(new T.Vector3()));
  const before={wind:u.cloudDisplacement.value.clone(),solar:u.solarSkyVisibility.value,
   strike:u.lightningStrike.value.clone(),flash:u.lightningFlashColor.value.clone(),light:u.cloudLightColor.value.clone()};
@@ -24,7 +26,7 @@
   u.solarSkyVisibility.value=1;u.lightningStrike.value.w=0;
   const base=await read(display),envBase=await read(environment),captures=cache.stats.captures;
   const coverage=Array.from(base).filter((_,i)=>i%4===3).reduce((a,b)=>a+b,0)/(base.length/4);
-  check('published sky contains cloud coverage',coverage>.02,{coverage});
+  check('published sky contains separate clouds',coverage>.05&&coverage<.95,{coverage});
   u.solarSkyVisibility.value=.16;const eclipse=await read(display);
   let error=0;for(let i=0;i<base.length;i++)error=Math.max(error,Math.abs(eclipse[i]-base[i]*(i%4===3?1:.16)));
   check('eclipse changes radiance immediately without changing opacity',error<.0001,{maxError:error});
