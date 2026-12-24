@@ -28,7 +28,7 @@ import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
-import { airAt, makeAir } from './sky_air.js';
+import { airAt, goldAt, makeAir } from './sky_air.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -194,12 +194,14 @@ import { airAt, makeAir } from './sky_air.js';
             horizon: uniform(V(0.62, 0.78, 0.92)),
             sunColor: uniform(V(1, 0.95, 0.9)),
             airPlace: uniform(0.5),    // where in the volume of clear skies the sun stands
+            airDay: uniform(1),        // 1 under a high sun, 0 under a low one
             nightAir: uniform(0),      // 1 once the sky holds only the light of the night
             moonPlace: uniform(0.5), moonAir: uniform(V(0, 0, 0)),   // the same air lit by the moon: a faint day
             // the computed sky's own zenith and horizon: palette and weather change it by the difference
             clearZenith: uniform(V(0.15, 0.38, 0.82)), clearHorizon: uniform(V(0.62, 0.78, 0.92)),
             iceLightColor: uniform(V(1, 0.9, 0.8)),        // light at the height of the ice clouds: it lasts longest
             cloudLightHigh: uniform(V(1, 0.9, 0.8)),       // light on the tops of deep clouds
+            cloudGlow: uniform(V(0, 0, 0)),                // the glow around a low sun, seen through thin edges of cloud
             coverOpen: uniform(1),                         // a camera set for a clear sunset is opened again under a closed cover
             coverTint: uniform(V(1, 1, 1)),                // colour of all light that falls on a closed deck, strongest channel 1
             sunDiscI: uniform(48),
@@ -630,7 +632,7 @@ import { airAt, makeAir } from './sky_air.js';
             If(u.moonAir.y.greaterThan(1e-5), () => { clear.addAssign(clearAir.light(dir, u.moonDir, u.moonPlace).mul(u.moonAir)); });
             // Haze lies in thin uneven sheets: without them the foot of the sky is too clean.
             const sheet = (size) => cloudVolume.drift(dir.x.mul(size), dir.y.mul(21 * size), dir.z.mul(size)), sheets = sheet(0.55).mul(1.5).add(sheet(1.4).mul(0.75));
-            clear.mulAssign(sheets.mul(exp(abs(dir.y).mul(-13))).mul(0.17).add(1));
+            clear.mulAssign(sheets.mul(exp(abs(dir.y).mul(-13))).mul(0.17).add(1).mul(clearAir.foot(dir.y, u.airDay)));
             return mix(clear.mul(changed), even, u.cloudWeatherGrey);
         };
 
@@ -1187,7 +1189,8 @@ import { airAt, makeAir } from './sky_air.js';
             const { palette: pal, air, high, el } = state;
             const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
             const moonGain = 2.3 * moonShare(el) * moonUp * moonUp * (3 - 2 * moonUp);
-            const sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (opts.cloudLightScale ?? 1);
+            // (in the golden hour less of a richer light: at full strength a camera shows it white)
+            const gold = goldAt(el), sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (1 - 0.30 * gold) * (opts.cloudLightScale ?? 1);
             const moonTint = opts.moonLightColor ?? [0.45, 0.55, 0.85];
             const tint = opts.cloudLightTint ?? [1, 1, 1], star = opts.paletteTint?.sun ?? [1, 1, 1];
             // The light of a low sun changes with height: deep red at the foot of a cloud, gold on a
@@ -1198,6 +1201,8 @@ import { airAt, makeAir } from './sky_air.js';
             const at = (low, noon) => low.map((v, i) => (((v * lowGain + air.toward[i] * glow) * star[i] * (1 - high) + noon[i] * high) * tint[i] + moonTint[i] * moonGain) * SKY_COLOR.cloud[i]);
             u.cloudLightColor.value.set(...at(air.low, key));
             u.cloudLightHigh.value.set(...at(air.high, key));
+            // Thin edges in front of the glow around a low sun burn brighter than the glow itself.
+            u.cloudGlow.value.set(...air.toward.map((v, i) => v * 3.6 * star[i] * tint[i] * SKY_COLOR.cloud[i] * ramp(13, 5, el) * ramp(-6, -2, el)));
             u.iceLightColor.value.set(...at(air.high, key.map((v) => (v + most) / 2)));
             u.moonPlace.value = clearAir.place(Math.asin(Math.max(-1, Math.min(1, sys.moonDir.y))) * 180 / Math.PI);
             u.moonAir.value.set(...moonTint).multiplyScalar(0.075 * moonGain / 2.3);
@@ -1324,7 +1329,7 @@ import { airAt, makeAir } from './sky_air.js';
                 const dark = u.nightAir.value = ramp(-4, -16, elDeg);
                 u.clearZenith.value.set(...lerpA(air.zenith.map((v, i) => v + NIGHT.zen[i] * dark), plain.zen.map((v, i) => v / DEEP.zen[i]), high));
                 u.clearHorizon.value.set(...lerpA(air.horizon.map((v, i) => v + NIGHT.hor[i] * dark), plain.hor.map((v, i) => v / DEEP.hor[i]), high));
-                u.airPlace.value = clearAir.place(elDeg);
+                u.airPlace.value = clearAir.place(elDeg); u.airDay.value = high;
                 // the foot of the sky toward the sun, beside it and opposite, as shares of its mean
                 state.foot = [air.toward, air.beside, air.away].map((c) => c.map((v, i) => (v + NIGHT.hor[i] * dark) / u.clearHorizon.value.getComponent(i)));
                 // Low down the sun is a dim red disc with little glare, high up it blinds.
