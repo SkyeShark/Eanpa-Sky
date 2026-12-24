@@ -104,7 +104,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             const full = reaches();
             // Deeper than this weather lays it, it settles slowly to its depth.
             growing = fall > 0 && depth < full ? 0.00092 * fall * snow.rate * (1 - smooth(0.85, 1, depth / full)) : 0;
-            melting = fall > 0 ? (depth > full * 1.02 ? 0.0002 : 0) : depth > 0 || remains() ? 0.0007 * thaw * Math.max(0, snow.thaw) : 0;
+            melting = fall > 0 ? (depth > full * 1.02 ? 0.0002 * Math.min(1, Math.max(0, snow.thaw)) : 0) : depth > 0 || remains() ? 0.0007 * thaw * Math.max(0, snow.thaw) : 0;
             depth = Math.max(0, depth + (growing - melting) * dt);
             passed += dt; fell += growing * dt; gone += melting * dt;
             if (depth < 1e-5 && melting) depth = 0;
