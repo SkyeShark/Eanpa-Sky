@@ -57,16 +57,21 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const COARSE = 8, coarse = Math.ceil(size / COARSE);
     const air = paper('snow-air', { ...soft2, format: T.RGFormat }, coarse), crown = paper('snow-crowns', { ...soft2, type: T.UnsignedByteType }, coarse * 2);
     const probe = paper('snow-probe', {}, 96);
-    const paint = paper('snow-paint', { ...soft2, format: T.RGFormat });
+    // (Materials of others read this one. A filtered picture would cost each of them a sampler, and a card has
+    // sixteen for a shader: a cactus with two skins had none left. So it is filtered by hand.)
+    const paint = paper('snow-paint', { format: T.RGFormat });
     // Until snow lies the readers hold a single texel, and the pictures are never made. It has the format and
-    // the filters of the picture that replaces it: shaders are built after what is bound at first.
+    // the filters of the picture that replaces it: shaders are built after what is bound at first. And each
+    // reader has one of its own: two that hold the same picture while a shader is built are one for good.
     const nothing = (format, type) => { const t = new T.DataTexture(type === T.FloatType ? new Float32Array(1) : type === T.HalfFloatType ? new Uint16Array(format === T.RGFormat ? 2 : 4) : new Uint8Array(1), 1, 1, format, type); if (type === T.HalfFloatType) t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t; };
-    const noHeight = nothing(T.RedFormat, T.FloatType), noCover = nothing(T.RGBAFormat, T.HalfFloatType), noPaint = nothing(T.RGFormat, T.HalfFloatType), noLine = nothing(T.RedFormat, T.UnsignedByteType);
-    noLine.image.data[0] = 255; noLine.minFilter = noLine.magFilter = T.LinearFilter;
-    const heightMap = texture(noHeight), groundMap = texture(noHeight), ownGround = texture(ground.texture), coverMap = texture(noCover), history = texture(states[0].texture);
-    const nearMap = texture(noCover), seenMap = texture(seenNow.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
-    const paintMap = texture(noPaint), besideMap = texture(noLine), movedMap = texture(paint.texture);
-    const ownHeights = texture(heights.texture), edgeMap = texture(edges.texture), brinkMap = texture(noCover), outlineMap = texture(outline.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
+    const blanks = new Map(), waits = (format, type) => { const blank = nothing(format, type), map = texture(blank); blanks.set(map, blank); return map; };
+    const blank = () => { for (const [map, own] of blanks) map.value = own; cell.value = 0; };
+    const heightMap = waits(T.RedFormat, T.FloatType), groundMap = waits(T.RedFormat, T.FloatType), coverMap = waits(T.RGBAFormat, T.HalfFloatType), nearMap = waits(T.RGBAFormat, T.HalfFloatType);
+    const brinkMap = waits(T.RGBAFormat, T.HalfFloatType), paintMap = waits(T.RGFormat, T.HalfFloatType), besideMap = waits(T.RedFormat, T.UnsignedByteType);
+    { const far = blanks.get(besideMap), bare = blanks.get(paintMap); far.image.data[0] = 255; far.minFilter = far.magFilter = T.LinearFilter; bare.minFilter = bare.magFilter = T.NearestFilter; }
+    const ownGround = texture(ground.texture), history = texture(states[0].texture), seenMap = texture(seenNow.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
+    const movedMap = texture(paint.texture);
+    const ownHeights = texture(heights.texture), edgeMap = texture(edges.texture), outlineMap = texture(outline.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
     for (const map of [paintMap, besideMap, movedMap, heightMap, groundMap, ownGround, coverMap, nearMap, seenMap, airMap, crownMap, history, ownHeights, ownCover, edgeMap, brinkMap, outlineMap, bedMap]) map.updateMatrix = false;
     const cell = T.uniform(1).setGroup(T.renderGroup);          // texels of the height picture that is bound, less one
 
@@ -127,7 +132,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
      *  of slack, and nobody has trodden the snow there down to the ground. What stands as high as everything within a
      *  texel is open; what lies lower is open if the outline runs past it on the outside. */
     const white = Fn(([world, slack]) => {
-        const seen = paintMap.sample(world.xz.sub(u.center).div(u.span).add(0.5)).level(0).toVar();
+        const p = clamp(world.xz.sub(u.center).div(u.span).add(0.5).mul(size).sub(0.5), 0, size - 1).toVar(), i = floor(p).toVar(), f = fract(p).toVar();
+        const at = (x, z) => T.textureLoad(paintMap, ivec2(min(i.add(vec2(x, z)), size - 1))).level(0).rg;
+        const seen = mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y).toVar();
         return max(smoothstep(slack, slack.add(0.10), seen.r.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, seen.g).oneMinus());
     });
     const height = Fn(([xz]) => support(xz).add(lying(xz).x));
@@ -710,7 +717,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         /** No snow, no marks; the memory of the pictures is given back. */
         clear() {
             u.depth.value = u.fallen.value = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
-            heightMap.value = groundMap.value = noHeight; besideMap.value = noLine; coverMap.value = nearMap.value = brinkMap.value = noCover; paintMap.value = noPaint; cell.value = 0; sample = seen = pressed = null;
+            blank(); sample = seen = pressed = null;
             traces++; api.hems = { data: new Float32Array(0), count: 0, version: traces };
             if (made) { for (const target of Object.values(pictures).flat()) target.dispose(); made = false; }
         },
@@ -807,9 +814,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             return true;
         },
         dispose() {
-            if (disposed) return; disposed = true; u.ready.value = 0; heightMap.value = groundMap.value = noHeight; besideMap.value = noLine; coverMap.value = nearMap.value = brinkMap.value = noCover; paintMap.value = noPaint;
+            if (disposed) return; disposed = true; u.ready.value = 0; blank();
             for (const { release } of [...solids.values(), ...leaves.values()]) release();
-            for (const t of [...Object.values(pictures).flat(), noPaint, noLine, noHeight, noCover]) t.dispose();
+            for (const t of [...Object.values(pictures).flat(), ...blanks.values()]) t.dispose();
             for (const m of [...api.materials, hidden]) m.dispose();
             markGeometry.dispose(); strips.dispose(); marks.length = waiting.length = 0; pressers.clear();
         },

@@ -1423,7 +1423,9 @@ import { makeSnowPaint } from './snow_paint.js';
                 normalWorldGeometry.toVar();
                 const wet = vec2(0, 1).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    wet.y.assign(exposure());
+                    // (Snow is judged more kindly than rain: what lies less than half a metre below its surroundings is
+                    // open. On uneven land the finer rule for rain left streaks of bare ground in deep snow.)
+                    wet.y.assign(surfaceField.visibilityAt(positionWorld, float(0.5)));
                     wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;

@@ -1881,12 +1881,17 @@ async function tick(now, dt) {
     await active?.sky?.prepareCloudShadows?.(renderer, camera);
     if (reflectionBakedWeatherSig !== weatherBakeSignature()) reflectionDirty = true;
     const eclipseChanged=Math.abs((active?.sky?.uniforms.solarVisibility?.value??1)-reflectionBakedSolarVisibility)>.25;
+    // Whoever moves the slider jumps over hours. The land must not keep the light of noon into
+    // the night, so what is still flowing in is dropped and the new sky follows at once.
+    const hoursApart = reflectionBakedHours === null ? 0 : Math.abs(Number(document.getElementById('tod').value) - reflectionBakedHours);
+    const jumped = Math.min(hoursApart, 24 - hoursApart) > 1.5;
+    if (jumped && reflectionDirty && filteredEnvironment.busy) { filteredEnvironment.cancel(); reflectionFilterOwner = null; }
     if (filteredEnvironment.busy) {
         globalThis._frameStage = 'reflection-filter';
         stepReflectionFilter();
-    } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged?150:1500)) {
+    } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged||jumped?150:1500)) {
         globalThis._frameStage = 'reflection-bake';
-        await rebakeReflections(false, eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
+        await rebakeReflections(false, jumped ? 8 : eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
     }
     if (spatialClouds) {
         globalThis._frameStage = 'spatial-clouds';
