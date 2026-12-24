@@ -23,6 +23,11 @@ The final red giant and rain-arrival corrections are in
   inside the cloud deck use a height-weighted column approximation. Standard and
   Physical materials participate through scene registration; custom lighting
   shaders must apply the supplied attenuation to their celestial direct light.
+- **Snow has thickness only near the viewer.** Beyond about 17 m it is paint on the
+  materials, without a rim or tracks. Trees are dressed one by one; a forest in one
+  instanced mesh gets the paint only.
+- **Some weather is simpler on a ring.** Rain seen from afar, the rainbow and the rain
+  below a coming storm are left out there.
 - **Surface water is a shading model.** The local rain field resolves the first
   exposed surface along the rain direction. It does not simulate runoff, trapped
   water volumes, per-object moisture history, or a separate refractive water layer.
