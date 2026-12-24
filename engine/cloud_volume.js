@@ -771,7 +771,8 @@ export function makeCloudVolume(T, {
                     // fringes cost nothing, and no bulge shines in the light of the one before it.
                     // (A funnel is thin and has its own strides: there the light is looked up always.)
                     const rough = clouds ? max(heaped(body), body.coming).greaterThan(0.02).toVar() : null;
-                    const atSteps = run.equal(2).or(run.equal(4)).or(run.equal(7)).or(run.equal(12)).or(run.equal(20)).or(run.equal(32));
+                    // (A calm deck lets light through its seams. A heavy one is grey all along: there one step later will do.)
+                    const step = run.sub(T.step(0.45, u.scudK)).toVar(), atSteps = [3, 5, 7, 10, 14, 20, 30].map((n) => step.equal(n)).reduce((a, b) => a.or(b));
                     const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(rough ? rough.or(atSteps) : atSteps)).toVar();
                     const moves = clouds ? rough.and(hung.lessThan(0.10)).and(now.lessThan(NOTES - 0.5)).and(tube.add(debris).lessThan(1e-6)).toVar() : null;
                     if (clouds) If(due.and(moves.not()).and(noted.greaterThan(NOTES - 0.5)), () => { full.assign(1); Break(); });     // (the same step again after the looks)
