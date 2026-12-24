@@ -3,6 +3,7 @@
 //   const world = await makeWorld('earth');      // or 'ringworld', 'shieldworld'
 //   const { vertex, fragment } = shaderOf(world, mesh);
 import * as WebGPU from '../../vendor/three/three.webgpu.js';
+import {readsBeforeWrites} from '../../qa/shader-assignments.mjs';
 
 export const THREE = globalThis.THREE = {...WebGPU, ...WebGPU.TSL};
 globalThis.EANPA_NO_MRT = true;
@@ -59,3 +60,32 @@ export function shaderOf({scene, camera, lights}, mesh, {target = null, lit = fa
         .map(u => u.node?.value?.name || 'without a name');
     return {vertex:builder.vertexShader, fragment:builder.fragmentShader, textures};
 }
+
+/** Draws nothing: remembers what it was asked to draw. */
+export const pretend = () => ({backend:{}, drawn:null, getRenderTarget:() => null, setRenderTarget() {}, render(scene) { this.drawn = scene.children[0]; }});
+
+/** Everything the sky and the weather draw with a shader of their own, by name. */
+export const parts = {
+    background:w => shaderOf(w, w.sky.domes[0]),
+    clouds:w => shaderOf(w, w.sky.domes[1]),
+    'clear way':w => shaderOf(w, quad(w.sky.clearWay.createMaterial())),
+    'shadow map':w => {
+        const material = new THREE.MeshBasicNodeMaterial();
+        material.fragmentNode = THREE.vec4(w.sky.tslCloudTransmittance(THREE.positionWorld), 0, 0, 1);
+        return shaderOf(w, quad(material));
+    },
+    panorama:w => {
+        const {material, snapshot} = w.sky.createCloudCaptureMaterial(THREE.uniform(new THREE.Vector3()), {width:4096, height:640});
+        try { return shaderOf(w, quad(material), {target:new THREE.RenderTarget(16, 16, {count:2})}); } finally { snapshot.dispose(); }
+    },
+    'reflection bake':async w => { const renderer = pretend(); await quietly(() => w.sky.bakeEnv(renderer, {width:384, height:192})); return shaderOf(w, renderer.drawn); },
+    'your material':w => {
+        // wetness, puddles, snow, cloud shadow and mist on a host's own material
+        const material = new THREE.MeshStandardNodeMaterial(), mesh = quad(material);
+        w.scene.add(mesh); w.weather.wrapMaterial(material, mesh);
+        return quietly(() => { w.sky.wrapCloudShadows(mesh); return shaderOf(w, mesh, {lit:true, fogNode:w.weather.mist.fogNode({density:THREE.uniform(1e-4)})}); });
+    },
+};
+/** every read of a value that was not written before, with its line */
+export const faults = shaders => Object.entries(shaders).flatMap(([name, {vertex, fragment}]) =>
+    [...readsBeforeWrites(vertex), ...readsBeforeWrites(fragment)].map(f => `${name}, ${f.name}: ${f.text}`));

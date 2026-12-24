@@ -6,7 +6,8 @@
     const saved=T.RendererUtils.saveRendererState(r),time=w.uniforms.time.value;
     const target=new T.RenderTarget(256,256,{type:T.FloatType,depthBuffer:false});
     const scanMaterial=new T.MeshBasicNodeMaterial();
-    const scanPosition=T.vec3(T.uv().x.sub(.5).mul(2400),2,T.uv().y.sub(.5).mul(2400));
+    // far enough to hold a shower and the dry land beside it
+    const reach=9600,scanPosition=T.vec3(T.uv().x.sub(.5).mul(reach),2,T.uv().y.sub(.5).mul(reach));
     scanMaterial.fragmentNode=T.vec4(w.rainCellAt(scanPosition),0,0,1);
     const quad=new T.QuadMesh(scanMaterial),scene=new T.Scene();
     const source=new T.MeshStandardNodeMaterial();w.wrapMaterial(source);
@@ -20,7 +21,7 @@
         const cells=await r.readRenderTargetPixelsAsync(target,0,0,256,256);
         const candidates={wet:null,dry:null};
         for(let z=0;z<256;z++)for(let x=0;x<256;x++){
-            const cell=cells[(z*256+x)*4],p=[((x+.5)/256-.5)*2400,2,((z+.5)/256-.5)*2400];
+            const cell=cells[(z*256+x)*4],p=[((x+.5)/256-.5)*reach,2,((z+.5)/256-.5)*reach];
             const distance=Math.hypot(p[0],p[2]);
             const kind=cell>.98?'wet':cell<1e-6?'dry':null;
             if(kind&&(!candidates[kind]||distance<candidates[kind].distance))candidates[kind]={p,cell,distance};
