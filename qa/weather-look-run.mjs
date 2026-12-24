@@ -12,7 +12,7 @@
 //
 // views.json: [{name, sky, quality, weather, clouds, tod, yaw, pitch, fov, t,
 //   clip: {seconds, fps, speed}, gpu: frames, eval: 'js run after apply'}]
-// Whatever eval returns is saved beside the picture as text.
+// Whatever eval returns is saved beside the picture as text. "patience": seconds the page may take to start.
 // A view with "page": "demo" is taken in the full demo instead. There yaw is
 // the player's own, in degrees, and "wait" the seconds to let it run first.
 import { spawn } from 'node:child_process';
@@ -180,7 +180,7 @@ try {
                 await sleep(400);
                 const state = await evaluate('({ready: !!globalThis.look?.ready, text: document.getElementById("status")?.textContent ?? ""})').catch(() => null);
                 if (state?.ready) break;
-                if (i > (soft ? 420 : 170) || /error|invalid|failed/i.test(state?.text ?? '')) throw new Error('The look page did not start: ' + (state?.text ?? 'no answer').slice(0, 3000));
+                if (i > (view.patience ? view.patience * 2.5 : soft ? 420 : 170) || /error|invalid|failed/i.test(state?.text ?? '')) throw new Error('The look page did not start: ' + (state?.text ?? 'no answer').slice(0, 3000));
             }
             loaded = pageKey;
             console.log(`page ready: ${pageKey} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
