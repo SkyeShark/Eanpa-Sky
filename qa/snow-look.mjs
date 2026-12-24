@@ -200,14 +200,16 @@ const makeMarks = () => {
 };
 
 let time = 0;
+const told = new Set();        // on the processor: says how far a slow run has come
 // draw: false lets time pass for the snow alone, without a picture
 const frame = async (t, { fall = 0, thaw = 0, wind = [0, 0], draw = true } = {}) => {
     await new Promise(requestAnimationFrame);
     const dt = Math.max(0, Math.min(0.2, t - time)); time = t;
     camera.updateMatrixWorld(true); scene.updateMatrixWorld(true);
     snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t });
-    await snow.prepare(renderer, camera, t);
-    if (draw) await renderer.renderAsync(scene, camera);
+    const said = soft && told.size < 8 && ((text) => { if (!told.has(text)) { told.add(text); stage(text); } });
+    await snow.prepare(renderer, camera); if (said && snow.depth > 0) { await renderer.backend.device.queue.onSubmittedWorkDone(); said(told.has('first snow laid') ? 'tracks pressed' : 'first snow laid'); }
+    if (draw) { await renderer.renderAsync(scene, camera); if (said) { await renderer.backend.device.queue.onSubmittedWorkDone(); said('first picture drawn'); } }
 };
 
 const look = globalThis.look = {

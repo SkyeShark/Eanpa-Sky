@@ -1480,13 +1480,14 @@ import { makeSnow } from './snow.js';
                     const rim = cover.mul(cover.oneMinus()).mul(4 * 0.05);
                     const rise = slope.mul(0.42).add(bump.mul(0.33)).add(grain.mul(0.25));
                     lies.assign(vec4(slope.mul(0.30).add(bump.mul(0.055)).add(grain.mul(0.0028)).sub(rise.mul(rim)),
-                        drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.24).add(0.84),
+                        // (a snowy field under a grey sky varies by less than a fifth of a stop)
+                        drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.12).add(0.91),
                         cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate).mul(snowDepth.left(positionWorld))));
                 });
                 return lies;
             })().toVar();
             const snow = snowLies.w;
-            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.945, 0.935, 0.91).mul(snowEcho).mul(snowLies.z), snow), baseColor4.a);
+            mat.colorNode = vec4(mix(finalWetRgb, vec3(...snowDepth.white).mul(snowEcho).mul(snowLies.z), snow), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
@@ -2044,7 +2045,7 @@ import { makeSnow } from './snow.js';
                 if(u.rainK.value>.001||captureOptions.force){
                     await listener.prepare(renderer,camera,u.time.value,!!captureOptions.force);
                 }
-                await snowDepth.prepare(renderer, camera, u.time.value);
+                await snowDepth.prepare(renderer, camera);
                 return updated;
             },
             /** Snow with thickness: depth, limit, set(), step(), roll(), depthAt() ... (see snow.js) */
@@ -2131,7 +2132,8 @@ import { makeSnow } from './snow.js';
                 const snowing = Math.min(1, (state.def.snow ?? 0) * state.def.rain * state.k * 1.3);
                 u.snowCover.value += (snowing - u.snowCover.value) * -Math.expm1(-motionDt / (snowing > u.snowCover.value ? 34 : 80));
                 // What has thickness lies longer than the paint at its border.
-                snowDepth.update(motionDt, camera, { fall: (state.def.snow ?? 0) * state.def.rain * state.k, limit: state.def.snowLimit, wind: u.windVec.value, time: finiteT });
+                snowDepth.update(motionDt, camera, { fall: (state.def.snow ?? 0) * state.def.rain * state.k, limit: state.def.snowLimit, wind: u.windVec.value, time: finiteT,
+                    thaw: 1 + 3 * (1 - (state.def.snow ?? 0)) * (state.def.rain ?? 0) * state.k });        // rain eats it faster than air
                 u.snowCover.value = Math.max(u.snowCover.value, snowDepth.cover);
                 const fallVelocity = Math.max(
                     0.05,

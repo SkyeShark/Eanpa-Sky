@@ -10,7 +10,7 @@ const pretendParts = () => {
     return {calls, parts:{
         snowShading:() => ({}),
         makeSnowField:() => ({stats:{}, set(d) { calls.push(['set', d]); }, clear() { calls.push(['clear']); }, step(m) { calls.push(['step', m]); }, roll(m) { calls.push(['roll', m]); },
-            addPresser() {}, removePresser() {}, depthAt:() => 0.2, dispose() { calls.push(['dispose']); }, async prepare(r, c, t, w) { calls.push(['prepare', w]); return true; }}),
+            addPresser() {}, removePresser() {}, depthAt:() => 0.2, dispose() { calls.push(['dispose']); }, async prepare(r, c, t, w) { calls.push(['prepare', w, t]); return true; }}),
         makeSnowSurface:() => ({mesh:new T.Mesh(), stats:{}, update() { calls.push(['update']); }, dispose() {}}),
         dressPlant:() => ({update() {}, settle(k) { calls.push(['settle', k]); }, shake(k) { calls.push(['shake', k]); }, dispose() {}}),
     }};
@@ -44,6 +44,49 @@ test('a steady fall covers the ground in half a minute and stops at the limit of
     let s = 0; while (snow.depth > 0 && s++ < 2000) snow.update(1, camera, {fall:0});
     assert.ok(s > 200 && s < 600, `gone after ${s} s`);
     assert.equal(snow.meshes()[0].visible, false);
+    snow.dispose();
+});
+
+test('the field hears of as many metres as the weather lays, however long a picture takes', async () => {
+    const {calls, parts} = pretendParts(), snow = makeSnow(T, {scene:new T.Scene(), parts}), camera = new T.PerspectiveCamera();
+    // what a field makes of it: metres a second times the seconds since the last call
+    let depth = 0, last = null;
+    const field = parts.makeSnowField(), told = async () => {
+        const n = calls.length; await snow.prepare({}, camera);
+        for (const [name, how, time] of calls.slice(n)) if (name === 'prepare') { const dt = last === null ? 0 : time - last; last = time; depth = Math.max(0, depth + (how.growing - how.melting) * dt); }
+    };
+    const near = why => assert.ok(Math.abs(depth - snow.depth) < 2e-4, `${why}: the field has ${depth} m, the weather ${snow.depth} m`);
+    for (let i = 0; i < 400; i++) { for (let k = 0; k <= i % 4; k++) snow.update(0.03 + 0.07 * (i % 3), camera, {fall:0.8, limit:0.25}); await told(); }
+    assert.ok(snow.depth > 0.04); near('while it falls');
+    let s = 0; while (snow.depth > 0 && s++ < 9000) { snow.update(0.1, camera, {fall:0}); await told(); }
+    near('when it has melted');
+    // a long dry time, then the next fall: nothing is made up for
+    for (let i = 0; i < 9000; i++) { snow.update(0.1, camera, {fall:0}); await told(); }
+    last = last ?? 0; for (let i = 0; i < 100; i++) { snow.update(0.1, camera, {fall:0.8, limit:0.25}); await told(); }
+    assert.ok(snow.depth < 0.02); near('at the next fall');
+    field.dispose(); snow.dispose();
+});
+
+test('snow stays under a clear sky if the host wants it so', () => {
+    const {parts} = pretendParts(), snow = makeSnow(T, {scene:new T.Scene(), parts, quality:{thaw:0}}), camera = new T.PerspectiveCamera();
+    snow.set(0.2); for (let i = 0; i < 1000; i++) snow.update(1, camera, {fall:0});
+    assert.equal(snow.depth, 0.2);
+    snow.thaw = 1; for (let i = 0; i < 100; i++) snow.update(1, camera, {fall:0});
+    const slow = 0.2 - snow.depth; snow.set(0.2); for (let i = 0; i < 100; i++) snow.update(1, camera, {fall:0, thaw:3});
+    assert.ok(slow > 0.05 && 0.2 - snow.depth > slow * 2, 'rain eats it faster');
+    snow.dispose();
+});
+
+test('the first snow dresses one tree a frame, the nearest first', () => {
+    const {parts} = pretendParts(), asked = [], camera = new T.PerspectiveCamera();
+    parts.dressPlant = (_, object) => ({update() { asked.push(object.name); }, dispose() {}});
+    const snow = makeSnow(T, {scene:new T.Scene(), parts});
+    for (const [name, x] of [['far', 40], ['near', 3], ['middle', 12]]) { const tree = new T.Object3D(); tree.name = name; tree.position.x = x; tree.updateMatrixWorld(true); snow.dressPlant(tree); }
+    camera.updateMatrixWorld(true); snow.update(0.1, camera, {fall:0});
+    assert.deepEqual(asked, [], 'nothing to do without snow');
+    snow.set(0.2);
+    const frame = () => { asked.length = 0; snow.update(0.1, camera, {fall:0}); return [...asked]; };
+    assert.deepEqual(frame(), ['near']); assert.deepEqual(frame(), ['near', 'middle']); assert.equal(frame().length, 3);
     snow.dispose();
 });
 

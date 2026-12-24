@@ -7,9 +7,9 @@
 //                 rain, mist and lightning stay live
 //
 // skySamples   most steps a view ray may take through the clouds
-// weather.snow the snow with thickness: metres around the viewer and texels of its pictures (40 bytes
-//              each, only while it lies), and its net: smallest cell in metres, squares a side, rings.
-//              `limit` (metres) and `rate` are the host's; enabled: false leaves only the paint
+// weather.snow the snow with thickness: metres around the viewer and texels of its pictures (about 60
+//              bytes each once it has snowed), and its net: smallest cell in metres, squares a side, rings.
+//              `limit` (metres), `rate` and `thaw` are the host's; enabled: false leaves only the paint
 export function skyQualityPresets() {
     return {
         high: {

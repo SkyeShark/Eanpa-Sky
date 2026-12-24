@@ -34,7 +34,7 @@ import {
 // Reproducible scene links also let visual QA open the requested sky directly
 // instead of compiling Earth first and immediately rebuilding the whole scene.
 const launchSettings = new URLSearchParams(location.search);
-for (const id of ['skybox','cloud-type','weather','quality']) {
+for (const id of ['skybox','cloud-type','weather','quality','snow-lies']) {
     const control=document.getElementById(id),value=launchSettings.get(id);
     if(value&&[...control.options].some(option=>option.value===value))control.value=value;
 }
@@ -1660,6 +1660,37 @@ async function buildSkybox() {
     }
 }
 
+// Snow that stays, or lies at once: also under a clear sky. Somebody has driven to the gate
+// since it fell; the visitor's own boots do the rest.
+let snowLaidOn = null, snowDepthBefore = 0;
+const SNOW_TRACK = [[4.2, 124], [3.4, 104], [1.6, 88], [0.4, 72], [0, 51]];
+function layChosenSnow() {
+    const snow = globalThis._weather?.system?.snow, choice = document.getElementById('snow-lies')?.value ?? 'melts';
+    if (!snow) return;
+    snow.thaw = choice === 'melts' ? 1 : 0;
+    const depth = Number(choice);
+    if (!(depth > 0)) return;
+    snow.set(depth);
+    const line = new THREE.CatmullRomCurve3(SNOW_TRACK.map(([x, z]) => new THREE.Vector3(x, 0, z))), pieces = Math.ceil(line.getLength() / 0.6);
+    for (const side of [-0.74, 0.74]) {
+        let from = null;
+        for (let i = 0; i <= pieces; i++) {
+            const p = line.getPointAt(i / pieces), way = line.getTangentAt(i / pieces), to = { x: p.x - way.z * side, z: p.z + way.x * side };
+            if (from) snow.roll({ from, to, width: 0.2, weight: 3, tread: 'tyre' });
+            from = to;
+        }
+    }
+}
+// Another sky or quality builds a new weather: what lay goes on lying.
+function keepSnow() {
+    const system = globalThis._weather?.system;
+    if (system?.snow && system !== snowLaidOn) {
+        snowLaidOn = system; layChosenSnow();
+        if (!system.snow.depth && snowDepthBefore > 0) system.snow.set(snowDepthBefore);
+    }
+    if (system?.snow) snowDepthBefore = system.snow.depth;
+}
+document.getElementById('snow-lies')?.addEventListener('change', layChosenSnow);
 document.getElementById('skybox').addEventListener('change', buildSkybox);
 document.getElementById('quality').addEventListener('change', buildSkybox);
 cloudTypeControl.addEventListener('change', () => {
@@ -1838,6 +1869,7 @@ async function tick(now, dt) {
     if (movingCloudReflectionDue) reflectionDirty = true;
     globalThis._frameStage = 'rain-surface';
     await active?.prepareFrame?.(renderer,camera);
+    keepSnow();
     await globalThis._weather?.prepareFrame?.(renderer, camera);
     await active?.sky?.prepareCloudShadows?.(renderer, camera);
     if (reflectionBakedWeatherSig !== weatherBakeSignature()) reflectionDirty = true;

@@ -112,6 +112,7 @@ const { snow } = weather;
 snow.depth;                                    // metres on open, level ground now
 snow.limit = 0.4;                              // your own limit; null: each weather's
 snow.rate = 2;                                 // twice as fast
+snow.thaw = 0;                                 // it stays, also under a clear sky; 1 melts it
 snow.set(0.2);                                 // lay it at once, in any weather
 snow.step({ x, z, heading, side: 'left' });    // a boot print; heading like rotation.y, 0 looks along -z
 snow.roll({ from: { x, z }, to: { x, z }, width: 0.22, tread: 'tyre' });
@@ -121,9 +122,12 @@ snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 ```
 
 The sheet reaches about 17 m around the viewer; beyond it the snow is paint on your
-materials (`wrapScene`). `userData.noSnow` keeps an object out of it. Without snow it draws
-nothing. `opts.snow` sets its size (`engine/quality_presets.js`), `opts.snow.enabled = false`
-leaves only the paint.
+materials (`wrapScene`), without thickness. Things that move need a word: give them to
+`addPresser` if they plough through the snow, or `userData.noSnow` if they should take no
+part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards); whole
+forests in one instanced mesh get the paint only. Without snow it draws nothing.
+`opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
+`opts.snow.enabled = false` leaves only the paint.
 
 ## How the clouds work
 
