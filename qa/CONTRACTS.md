@@ -35,8 +35,10 @@ fails, so put the measured numbers there.
   shapes, the runner has already called `__skyFixture.reset(state)`. The clock stands still:
   draw frames with `__skyFixture.frame(time)`.
 
-Then add a line to the list in `run-contracts.mjs`. Leave the page as you found it: the next
-contract runs in the same one. Shared numbers go to the card once per display refresh, so
+Then add a line to the list in `run-contracts.mjs`. A contract of the look page also joins the
+list in `tests/contracts-run.test.mjs`, which runs it against a renderer that draws nothing: a
+wrong name shows there in seconds. Leave the page as you found it: the next contract runs in
+the same one. Shared numbers go to the card once per display refresh, so
 wait for `requestAnimationFrame` between a change and the picture that should show it.
 
 Ask for what a visitor would notice, and pick limits between what is right and what is
