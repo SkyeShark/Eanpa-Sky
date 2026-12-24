@@ -24,7 +24,7 @@
 //   clear · fair · sunshower · overcast · rain · storm (great-plains
 //   towering deck + lightning) · cyclone (sealed canopy sheet) ·
 //   darkstorm (near-black green-cast sky, heavy lightning) · tornado (a
-//   supercell's turning base with a funnel under it) · fog · snow · blizzard ·
+//   supercell's turning base with a funnel under it) · fog · lightsnow · snow · blizzard ·
 //   sandstorm.
 // Retired: 'drizzle' and 'hurricane' (pre-Eanpa stubs) and 'noreaster'
 // (renamed) — all still accepted as legacy aliases, see LEGACY_STATES.
@@ -296,6 +296,9 @@ import { makeDustFront } from './dust_front.js';
         // Ground fog under a thin deck; the sun is a pale patch in it. The ground layer that
         // comes with the banks leaves a third of this visibility at the height of the eyes.
         fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 62, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
+        // A quiet fall from a thin, bright deck: few flakes, hills still in sight, and grass
+        // that stands out of what lies. (dense: few flakes, but each as clear as in heavy snow.)
+        lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9, wispOn: 0.86, wispThreshold: 0.32, wispStrength: 0.90, wispOpacity: 0.98, wispFilament: 0.05, wispStretch: [0.86, 0.24, 1.24], wispTint: [0.80, 0.85, 0.92] }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
         snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
         blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
@@ -486,14 +489,14 @@ import { makeDustFront } from './dust_front.js';
             const bx = base.x.sub(u.windOffset.x).mul(Math.PI * 2 / P), bz = base.z.sub(u.windOffset.z).mul(Math.PI * 2 / P);
             const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
             // A drop bends the light of half the sky toward the viewer: as bright as the sky,
-            // so it shows against land and hardly against cloud. Flakes are lit from above
-            // and seen from below: pale against land, grey against the sky.
+            // so it shows against land and hardly ever against cloud. Flakes are lit from
+            // above and seen from below: pale against land, grey against the sky.
             const against = smoothstep(-0.06, 0.14, viewDir.y);
             const contrast = mix(mix(float(1.05), float(0.92), against), mix(float(1.25), float(0.50), against), flaky);
             rainMat.colorNode = T3.varying(mix(u.rainColor.mul(u.rainLight).mul(glint), snowlight, flaky).mul(contrast));
             // What a pixel holds of the real drop. A far one stands for all its neighbours
             // that are not drawn, so it fades more slowly than its size.
-            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(0.46);
+            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(against.mul(-0.27).add(0.46));
             const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
             const strength = mix(water, ice, flaky);
             const perDrop = T3.varying(strength.mul(smoothstep(0.28, 0.9, dist)).mul(fieldFade).mul(cellGate).mul(curtain).mul(h8.mul(0.7).add(0.65))
@@ -1476,35 +1479,35 @@ import { makeDustFront } from './dust_front.js';
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
-                float(0.045).add(u.rainK.mul(0.06)), puddle), float(0.88), snow);
+                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), float(0.88), snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
             mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
-            // Sparse expanding capillary rings perturb the water normal, so
-            // the reflected scene breaks up naturally without white painted
-            // rings. Fade subpixel ripples before they can shimmer at distance.
+            // Expanding capillary rings perturb the water normal, so the
+            // reflected scene breaks up naturally without white painted rings:
+            // drops of three sizes, close together, each ring in another place
+            // than the last. Fade subpixel ripples before they can shimmer at
+            // distance; there the water is rougher instead.
             const rippleSlope = Fn(([worldXZ]) => {
                 const result = vec2(0).toVar();
                 T3.If(u.rainK.greaterThan(0.001).and(u.surfaceWater.greaterThan(0.06)), () => {
-                    for (const offset of [0, 0.537]) {
-                        const p = worldXZ.div(1.1).add(offset);
-                        const cell = floor(p);
-                        const phase = fract(u.time.mul(1.7).add(hash2(cell.add(19.3))));
-                        const center = vec2(hash2(cell), hash2(cell.add(47.1))).mul(0.3).add(0.35);
-                        const delta = fract(p).sub(center).mul(1.1);
-                        const radius = length(delta).add(0.0001);
-                        const wave = radius.sub(phase.mul(0.33).add(0.012));
-                        const envelope = exp(wave.mul(wave).mul(-900))
-                            .mul(smoothstep(0.02, 0.12, phase)).mul(float(1).sub(phase).pow(2));
-                        result.addAssign(delta.div(radius).mul(cos(wave.mul(110)))
-                            .mul(envelope).mul(0.075));
+                    for (const [size, rate, offset] of [[0.62, 1.5, 0], [0.41, 2.1, 0.537], [0.27, 2.9, 0.271]]) {
+                        const p = worldXZ.div(size).add(offset).toVar(), cell = floor(p).toVar();
+                        const beat = u.time.mul(rate).add(hash2(cell.add(19.3))).toVar(), phase = fract(beat).toVar(), drop = floor(beat).toVar();
+                        const center = vec2(hash2(cell.add(drop.mul(0.37))), hash2(cell.add(drop.mul(0.53)).add(47.1))).mul(0.4).add(0.3);
+                        const delta = fract(p).sub(center).mul(size).toVar();
+                        const radius = length(delta).add(0.0001).toVar();
+                        const wave = radius.sub(phase.mul(size * 0.29).add(0.008)).toVar();
+                        const envelope = exp(wave.mul(wave).mul(-2600)).mul(smoothstep(0.02, 0.10, phase)).mul(float(1).sub(phase).pow(2))
+                            .mul(T3.step(hash2(cell.add(drop.mul(0.71)).add(7.7)), u.rainK.mul(1.1).add(0.05)));
+                        result.addAssign(delta.div(radius).mul(cos(wave.mul(210))).mul(envelope).mul(0.09));
                     }
                     // Existing puddles can remain after a cloud passes, but new
                     // impacts stop with its rain supply, just like airborne drops.
                     if (sky) result.mulAssign(rainWhere(positionWorld, accumulation.supply(positionWorld)));
                 });
                 return result;
-            })(positionWorld.xz).mul(u.rainK).mul(float(1).sub(smoothstep(8, 35, viewDistance())));
+            })(positionWorld.xz).mul(float(1).sub(smoothstep(6, 20, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
             const snowViewNormal = T3.cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.sub(vec3(snowLies.x, 0, snowLies.y))), 0)).xyz;

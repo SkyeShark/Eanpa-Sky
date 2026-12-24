@@ -13,10 +13,10 @@
 // A view with "page": "demo" is taken in the full demo instead. There yaw is
 // the player's own, in degrees, and "wait" the seconds to let it run first.
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openHiddenBrowser, serveFolder } from './hidden-browser.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
@@ -31,17 +31,81 @@ if (!serveOnly && (!viewsFile || !out)) throw new Error('Use: weather-look-run.m
 const views = serveOnly ? [] : JSON.parse(await readFile(viewsFile, 'utf8'));
 if (!serveOnly) await mkdir(out, { recursive: true });
 
-if (serveOnly) { console.log((await serveFolder({ root, overlay })).origin); await new Promise(() => {}); }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.ktx2': 'image/ktx2' };
+const server = createServer(async (request, response) => {
+    const asked = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    const path = resolve(root, '.' + (asked.endsWith('/') ? asked + 'index.html' : asked));
+    if (path !== root && !path.startsWith(root + sep)) { response.writeHead(403).end(); return; }
+    try {
+        const own = overlay && resolve(overlay, '.' + path.slice(root.length));
+        const body = own ? await readFile(own).catch(() => readFile(path)) : await readFile(path);
+        response.writeHead(200, { 'Content-Type': types[extname(path).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+        response.end(body);
+    } catch { response.writeHead(404).end(); }
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+// --serve: only the server, for looking at the pages in a browser of your own
+if (serveOnly) { console.log(origin); await new Promise(() => {}); }
 
-const { origin, send, evaluate, close } = await openHiddenBrowser({ root, overlay, size, soft: !!soft, profile: ownProfile || undefined,
-    onMessage: (kind, text) => console.log(`page ${kind}: ${text.slice(0, 1200)}`) });
+// One profile is kept between runs: it holds only the browser's shader cache.
+const profile = resolve(root, ownProfile || (soft ? '.artifacts/look-soft-browser' : '.artifacts/look-browser'));
+await mkdir(profile, { recursive: true });
+await rm(resolve(profile, 'DevToolsActivePort'), { force: true });
+const chrome = process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    // (a page nobody sees gets the lowest priority from Chrome and starves on a busy machine)
+    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
+    '--enable-unsafe-webgpu', ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
+{ stdio: 'ignore', windowsHide: true });
+let browser = launch();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+let socket;
+const pending = new Map();
+let nextId = 0;
+const send = (method, params = {}, timeoutMs = 240000) => new Promise((done, reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
+    pending.set(id, { done, reject, timer });
+    socket.send(JSON.stringify({ id, method, params }));
+});
+const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+};
 const shot = async (format = 'png') => Buffer.from((await send('Page.captureScreenshot',
     { format, ...(format === 'jpeg' ? { quality: 95 } : {}), captureBeyondViewport: false })).data, 'base64');
 
 const report = [];
 let failed = false;
 try {
+    let port = null;
+    for (let i = 1; i < 480 && !port; i++) {
+        await sleep(125);
+        // While an earlier browser with this profile is still closing, a new one gives up at once.
+        if (i % 80 === 0 && browser.exitCode !== null) browser = launch();
+        port = (await readFile(resolve(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0] || null;
+    }
+    if (!port) throw new Error('The browser did not start');
+    const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((done, reject) => { socket.addEventListener('open', done, { once: true }); socket.addEventListener('error', reject, { once: true }); });
+    socket.addEventListener('message', ({ data }) => {
+        const m = JSON.parse(data), call = pending.get(m.id);
+        if (m.method === 'Runtime.exceptionThrown') console.log('page exception: ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).slice(0, 1200));
+        if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) {
+            console.log(`page ${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 1200));
+        }
+        if (!call) return;
+        clearTimeout(call.timer);
+        pending.delete(m.id);
+        if (m.error) call.reject(new Error(JSON.stringify(m.error))); else call.done(m.result);
+    });
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
     let loaded = null;
     const openDemo = async (view) => {
         await send('Page.navigate', { url: `${origin}/?automated=1&tod=${view.tod ?? 11}&skybox=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
@@ -141,6 +205,10 @@ try {
 } catch (error) { failed = true; console.error(String(error?.stack ?? error)); }
 finally {
     await writeFile(resolve(out, 'report.json'), JSON.stringify(report, null, 1));
-    await close();
+    if (socket?.readyState === 1) { try { socket.send(JSON.stringify({ id: ++nextId, method: 'Browser.close' })); } catch { /* closing anyway */ } }
+    for (let i = 0; i < 40 && browser.exitCode === null; i++) await sleep(125);
+    if (browser.exitCode === null) browser.kill();
+    server.close();
+    server.closeAllConnections?.();
 }
 process.exit(failed ? 1 : 0);

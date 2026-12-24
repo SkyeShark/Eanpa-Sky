@@ -22,7 +22,7 @@ import { openHiddenBrowser } from './hidden-browser.mjs';
 
 const FIXTURE = 'fixture', LOOK = 'look', DEMO = 'demo';
 /** page, its query, state: what the fixture shows before the check begins, proves: one line */
-export const CONTRACTS = [
+const CONTRACTS = [
     { name: 'cloud-snapshot', page: FIXTURE, proves: 'a capture that takes many frames keeps the numbers it began with' },
     { name: 'cloud-panorama', page: FIXTURE, proves: 'the panorama appears only when complete, and shows every direction where it belongs' },
     { name: 'cloud-panorama-motion', page: FIXTURE, proves: 'between two captures the panorama moves with the wind, the viewer and the clouds\' distance' },

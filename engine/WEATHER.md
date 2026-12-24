@@ -36,6 +36,7 @@ and the dust wall stand on it. Without it they use y = 0.
 | `tornado` | one dark storm base with an end, a turning wall cloud and a clear slot under it, a funnel with its debris against the open sky beyond | 26 km |
 | `cyclone` | racing low cloud, rain nearly sideways | 2 km |
 | `darkstorm` | a sealed, almost black sky lit by lightning | 2.4 km |
+| `lightsnow` | a few slow flakes from a bright deck; a thin cover through which the grass shows | 3.5 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
 | `blizzard` | driven snow, streaming low over the ground | 70 m |
 | `sandstorm` | arrives as a wall of dust from where the viewer is looking; sand streams over the ground | 80 m |
