@@ -1726,7 +1726,7 @@ import { makeDustFront } from './dust_front.js';
             u.windVec.value.lerp(gustWind.copy(stormFront.way).multiplyScalar(3.2 * storm.windK * 1.7), coming.gust * hold);
         };
         // The wall of a sandstorm on its way: metres before the viewer, how much of it stands,
-        // and the air from before it, in which the viewer still is. `ownAir`: how much of the
+        // and the air and rain from before it, in which the viewer still is. `ownAir`: how much of the
         // weather's own mist shows. There is one mist only, so it clears before the dust behind
         // the wall can be drawn, and comes back once a wall that was called off has sunk.
         let wall = null, ownAir = 1;
@@ -1779,12 +1779,14 @@ import { makeDustFront } from './dust_front.js';
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
                     wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, coming: true };
                     wall.from = wall.ahead;
+                    if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
                 } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
                 const target = _capture();
                 const toDef = { ...state.def }, toName = state.name;
                 const toPreset = sky?.state?.preset ?? toDef.clouds ?? null;
                 const toCloudVisible = cloudDome?.visible ?? false;
                 _apply(snap, snap, 0);              // restore current values
+                if (standing?.coming && wall?.coming) snap.s[0] = standing.grains ?? snap.s[0];      // (the wall holds them back)
                 // A target preset of `clear` normally hides the dome inside
                 // setClouds(). Keep it alive until its density/wisps have faded
                 // to zero. Mark the semantic preset as transitional so the
@@ -2441,7 +2443,10 @@ import { makeDustFront } from './dust_front.js';
                         dustFront.mesh.visible = wall.ahead > -20;
                         // Rain from before leaves with the old air. Grains reach the viewer
                         // with the wall, not before it.
-                        if (wall.coming) u.rainK.value = sys._trans.snap.s[0] * ownAir + u.rainK.value * Math.max(0, Math.min(1, 1 - wall.ahead / 260));
+                        if (wall.coming) {
+                            wall.grains = u.rainK.value;
+                            u.rainK.value = wall.rain * ownAir + wall.grains * Math.max(0, Math.min(1, 1 - wall.ahead / 260));
+                        }
                     } else if (dustFront) {
                         dustFront.mesh.visible = false;
                         mist.uniforms.front.value.w = 0;
