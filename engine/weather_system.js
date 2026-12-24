@@ -266,13 +266,13 @@ import { makeSnowPaint } from './snow_paint.js';
         clear:     { clouds: 'clear',   over: {},                                                 sunDim: 1.00, grey: 0.00, dark: 1.00, greyTint: [1, 1, 1],        visibility: Infinity, mistTop: 400, hazeDist: 38000, rain: 0.00, wet: 0.00, windK: 0.0, len: 0.30, fall: 1.0, dash: 0.0, lightning: 0.00 },
         sunshower: { clouds: 'cumulus', over: { largeT: 0.34, largeA: 3.0, finalMul: 0.24, start: 1050, height: 1250, cellScale: 0.55, relief: 40 }, sunDim: 0.92, grey: 0.05, dark: 1.00, greyTint: [1, 1, 1], visibility: 40000, mistTop: 260, hazeDist: 30000, rain: 0.45, wet: 0.55, windK: 0.5, len: 0.42, fall: 0.9, dash: 0.0, lightning: 0.00, cellLo: 0.85, cellHi: 1.25 },
         fair:      { clouds: 'cumulus', over: { largeT: 0.47, largeA: 3.4, finalMul: 0.24, start: 1250, height: 620 }, sunDim: 0.88, grey: 0.15, dark: 1.00, greyTint: [1, 1, 1], visibility: Infinity, mistTop: 400, hazeDist: 38000, rain: 0.00, wet: 0.00, windK: 0.5, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00 },
-        overcast:  { clouds: 'stratus', over: { largeT: -0.05, largeA: 2.6, weatherT: 0.10, finalMul: 0.18, start: 950, height: 680, wScale: 0.8, relief: 170, rollK: 1.0 }, sunDim: 0.45, cloudRadiance: 1.00, grey: 0.62, dark: 1.00, greyTint: [1, 1, 1], visibility: 20000, mistTop: 200, hazeDist: 26000, rain: 0.00, virga: 0.45, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.52, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
-        rain:      { clouds: 'stratus', over: { largeT: -0.06, largeA: 2.8, weatherT: 0.05, finalMul: 0.16, start: 650, height: 1000, wScale: 0.7, relief: 190, edge: 38, foldK: 0.70, scudK: 0.70, rollK: 0.8 }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.78, dark: 0.95, greyTint: [1, 1, 1], visibility: 4300, mistTop: 130, hazeDist: 15000, rain: 0.70, wet: 0.85, windK: 1.0, len: 0.5, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.42, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
-        storm:     { clouds: 'cumulus', over: { largeT: 0.05, largeA: 3.0, weatherT: 0.10, finalMul: 0.22, start: 780, height: 2600, cellK: 0, relief: 260, edge: 38, foldK: 0.70, scudK: 0.90, rollK: 1.0 }, sunDim: 0.18, cloudRadiance: 1.00, grey: 0.72, dark: 1.15, greyTint: [1, 1, 1], visibility: 9800, mistTop: 120, mistShade: 3000, mistShadeLight: 0.45, hazeDist: 20000, rain: 1.00, wet: 1.00, windK: 2.2, len: 0.62, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 1.00, under: 0.42, cellLo: 0.35, cellHi: 0.75, distant: 0.5, celestialVisibility: 0.10 },
+        overcast:  { clouds: 'stratus', far: 0.49, over: { largeT: -0.05, largeA: 2.6, weatherT: 0.10, finalMul: 0.18, start: 950, height: 680, wScale: 0.8, relief: 170, rollK: 1.0 }, sunDim: 0.45, cloudRadiance: 1.00, grey: 0.62, dark: 1.00, greyTint: [1, 1, 1], visibility: 20000, mistTop: 200, hazeDist: 26000, rain: 0.00, virga: 0.45, wet: 0.15, windK: 0.4, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.52, cellLo: 0.5, cellHi: 0.9, celestialVisibility: 0.30 },
+        rain:      { clouds: 'stratus', far: 0.38, over: { largeT: -0.06, largeA: 2.8, weatherT: 0.05, finalMul: 0.16, start: 650, height: 1000, wScale: 0.7, relief: 190, edge: 38, foldK: 0.70, scudK: 0.70, rollK: 0.8 }, sunDim: 0.30, cloudRadiance: 1.00, grey: 0.78, dark: 0.95, greyTint: [1, 1, 1], visibility: 4300, mistTop: 130, hazeDist: 15000, rain: 0.70, wet: 0.85, windK: 1.0, len: 0.5, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.42, cellLo: 0.5, cellHi: 0.85, celestialVisibility: 0.15 },
+        storm:     { clouds: 'cumulus', far: 0.225, over: { largeT: 0.05, largeA: 3.0, weatherT: 0.10, finalMul: 0.22, start: 780, height: 2600, cellK: 0, relief: 260, edge: 38, foldK: 0.70, scudK: 0.90, rollK: 1.0 }, sunDim: 0.18, cloudRadiance: 1.00, grey: 0.72, dark: 1.15, greyTint: [1, 1, 1], visibility: 9800, mistTop: 120, mistShade: 3000, mistShadeLight: 0.45, hazeDist: 20000, rain: 1.00, wet: 1.00, windK: 2.2, len: 0.62, fall: 1.2, dash: 0.0, lightning: 0.30, lightningPalette: 'standard', localStrikeChance: 0.018, horMul: 1.00, under: 0.42, cellLo: 0.35, cellHi: 0.75, distant: 0.5, celestialVisibility: 0.10 },
         // Cyclone's upper sheet uses moderate anisotropy: the old
         // [0.14, 0.15, 3.30] stretch drew 20:1 straight streaks instead of
         // wind-torn cloud masses.
-        cyclone:   { clouds: 'stratus', over: { largeT: -0.20, largeA: 3.0, weatherT: 0.05, finalMul: 0.20, start: 440, height: 1600, wScale: 1.0, relief: 300, edge: 44, foldK: 0.70, scudK: 1.00, rollK: 0.9 }, sunDim: 0.10, cloudRadiance: 1.00, grey: 0.85, dark: 0.62, greyTint: [0.92, 0.97, 1.06], visibility: 2300, mistTop: 120, hazeDist: 9000, rain: 1.00, wet: 1.00, windK: 6.5, len: 0.8, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.90, under: 0.47, cellLo: 0.10, cellHi: 0.35, dense: 1.0, distant: 0.15, celestialVisibility: 0.06 },
+        cyclone:   { clouds: 'stratus', far: 0.44, over: { largeT: -0.20, largeA: 3.0, weatherT: 0.05, finalMul: 0.20, start: 440, height: 1600, wScale: 1.0, relief: 300, edge: 44, foldK: 0.70, scudK: 1.00, rollK: 0.9 }, sunDim: 0.10, cloudRadiance: 1.00, grey: 0.85, dark: 0.62, greyTint: [0.92, 0.97, 1.06], visibility: 2300, mistTop: 120, hazeDist: 9000, rain: 1.00, wet: 1.00, windK: 6.5, len: 0.8, fall: 1.6, dash: 0.0, lightning: 0.05, lightningPalette: 'standard', localStrikeChance: 0.010, horMul: 0.90, under: 0.47, cellLo: 0.10, cellHi: 0.35, dense: 1.0, distant: 0.15, celestialVisibility: 0.06 },
         // ~19.3 km cumulonimbus system represented by its only visible part:
         // a shallow sealed 3D underside plus a running ordinary volumetric
         // underlayer, with the dark-tinted canopy sheet as the textured cloud
@@ -292,15 +292,15 @@ import { makeSnowPaint } from './snow_paint.js';
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700 }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
         // Ground fog under a thin deck; the sun is a pale patch in it. The ground layer that
         // comes with the banks leaves a third of this visibility at the height of the eyes.
-        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120 }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 90, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
+        fog:       { clouds: 'stratus', far: 0.92, over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120 }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 90, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
         // A quiet fall from a thin, bright deck: few flakes, hills still in sight, and grass
         // that stands out of what lies. (dense: few flakes, but each as clear as in heavy snow.)
-        lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9 }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, snowLimit: 0.012, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
-        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7 }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, snowLimit: 0.25, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
-        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70 }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, snowLimit: 0.45, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
+        lightsnow: { clouds: 'stratus', far: 0.66, over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9 }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, snowLimit: 0.012, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
+        snow:      { clouds: 'stratus', far: 0.6, over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7 }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, snowLimit: 0.25, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
+        blizzard:  { clouds: 'stratus', far: 0.92, over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70 }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, snowLimit: 0.45, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
-        sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500 }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
-        darkstorm: { clouds: 'cumulus', over: { largeT: -0.15, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.85, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.42, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
+        sandstorm: { clouds: 'cumulus', far: 0.79, over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500 }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
+        darkstorm: { clouds: 'cumulus', far: 0.44, over: { largeT: -0.15, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.85, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.42, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
     };
 
     globalThis.makeWeatherSystem = async function makeWeatherSystem({ scene, sky, opts = {} } = {}) {
@@ -1681,6 +1681,8 @@ import { makeSnowPaint } from './snow_paint.js';
         };
         const DEF_DEFAULTS = { horMul: 1, under: 1, dense: 1, distant: 0, localStrikeChance: 0, cellLo: 0.9, cellHi: 1.45, tornado: 0, front: 0, cloudSun: 1, visibility: Infinity, mistTop: 400, hazeDist: 38000,
             snow: 0, sand: 0, mistBanks: 0, mistLift: 0.25, mistTint: [1, 1, 1], mistShade: 0, mistShadeLight: 1 };
+        // how much of the sky's light the land gets, and how bright land fades into the distance beside a clear day
+        const skylight = (d) => d.hemiDim ?? 0.5 + (d.sunDim ?? 1) * 0.5, farLight = (d) => d.far ?? skylight(d);
         const _lerpDef = (a, b, k) => {
             const out = {};
             // Use the union: target presets often omit optional storm fields.
@@ -1690,12 +1692,9 @@ import { makeSnowPaint } from './snow_paint.js';
                 const av = a[key], bv = b[key];
                 if (typeof av === 'number' || typeof bv === 'number') {
                     const fallback = DEF_DEFAULTS[key];
-                    const aa = typeof av === 'number' ? av
-                        : key === 'hemiDim' ? 0.5 + (a.sunDim ?? 1) * 0.5
-                            : (fallback ?? bv);
-                    const bb = typeof bv === 'number' ? bv
-                        : key === 'hemiDim' ? 0.5 + (b.sunDim ?? 1) * 0.5
-                            : (fallback ?? av);
+                    const other = (d) => key === 'far' ? farLight(d) : key === 'hemiDim' ? skylight(d) : null;
+                    const aa = typeof av === 'number' ? av : (other(a) ?? fallback ?? bv);
+                    const bb = typeof bv === 'number' ? bv : (other(b) ?? fallback ?? av);
                     // visibility blends as haze does: by what each metre of air hides
                     if (key === 'visibility') out[key] = 1 / Math.max(1e-12, 1 / aa + (1 / bb - 1 / aa) * k);
                     else out[key] = aa + (bb - aa) * k;
@@ -1968,9 +1967,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 return Math.max(0, Math.min(1, 1 - (1 - target) * amount));
             },
             hemiDim() {
-                const ordinary = 0.5 + (state.def.sunDim ?? 1) * 0.5;
-                const target = state.def.hemiDim ?? ordinary;
-                return Math.max(0.08, 1 - (1 - target) * state.k);
+                return Math.max(0.08, 1 - (1 - skylight(state.def)) * state.k);
             },
             /**
              * Snow on the ground throws the light of sky and sun back up, so walls and
@@ -2455,6 +2452,8 @@ import { makeSnowPaint } from './snow_paint.js';
                     };
                     // the air under a closed deck gets the deck's own light, not that of the open horizon
                     const under = sky.uniforms.underK.value = 1 - (1 - (w.under ?? 1)) * k;
+                    // Far land fades into the sky that stands behind it (the host dims its fog by hemiDim).
+                    sky.farShare = (1 - (1 - farLight(w)) * k) / sys.hemiDim();
                     const zn = mixG(pal.zen, 1.0);
                     sky.uniforms.zenith.value.set(...zn);
                     const hz = mixG(pal.hor, horMul);

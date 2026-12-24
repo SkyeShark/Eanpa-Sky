@@ -233,8 +233,9 @@ const skyModulesReady = observePreload(Promise.all([
 // ---- renderer / scene / camera ----
 const canvas = document.getElementById('view');
 // WebGPU's portable default permits 16 sampled textures per shader, while
-// this adapter exposes more and the complete PBR + shadow/environment path
-// needs 19. Request a modest raised limit only after verifying support; older
+// this adapter exposes more. The richest material here, the cactus with its
+// healthy and its scarred skin, needs up to 24 with shadow, environment, clouds, rain
+// and snow. Request a modest raised limit only after verifying support; older
 // adapters retain the portable default rather than failing device creation.
 const adapterProbe = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
 const adapterSampledTextureLimit = Number(
@@ -245,7 +246,7 @@ const adapterAttachmentByteLimit = Number(
 );
 const requestedLimits = {};
 if (adapterSampledTextureLimit >= 24) {
-    requestedLimits.maxSampledTexturesPerShaderStage = 24;
+    requestedLimits.maxSampledTexturesPerShaderStage = Math.min(32, adapterSampledTextureLimit);
 }
 // The exact PBR response MRT plus the authored selective-emissive bloom target
 // is five colors. WebGPU accounts this layout as 40 bytes/sample even though

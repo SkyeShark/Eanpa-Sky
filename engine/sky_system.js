@@ -802,13 +802,16 @@ function weatherMapValues() {
             // any distance under the cells that make it and drifts with them.
             const shaft = float(0).toVar(), trH = float(1).toVar(), lit = float(0).toVar(), wet = float(0).toVar(), wetFar = float(0).toVar();
             const coming = RING_R ? null : u.front.w;             // rain below a storm line
-            If(u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005)).and(dir.y.greaterThan(0.0)), () => {
+            // (the ring keeps its rain columns off: they hide the deck's curve)
+            If((RING_R ? u.shaftK.greaterThan(0.0005) : u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005))).and(dir.y.greaterThan(0.0)), () => {
                 const tEnd = min(enter, float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
-                const RAIN_STEPS = 32, tBefore = float(0).toVar();
+                // A ray that soon meets the clouds needs few steps. (Their number need not be whole: the
+                // last one is cut short, so no line shows where it changes.)
+                const RAIN_STEPS = 32, many = mix(float(9), float(RAIN_STEPS), smoothstep(1500, 15000, tEnd)).toVar(), tBefore = float(0).toVar();
                 Loop({ start: 0, end: RAIN_STEPS, type: 'int' }, ({ i }) => {
-                    If(trH.lessThan(0.01), () => { Break(); });
+                    If(trH.lessThan(0.01).or(float(i).greaterThanEqual(many)), () => { Break(); });
                     // short steps near the viewer, long ones far out
-                    const tNext = tEnd.mul(pow(float(i).add(1).div(RAIN_STEPS), 1.7)).toVar();
+                    const tNext = tEnd.mul(pow(min(float(i).add(1).div(many), 1), 1.7)).toVar();
                     const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
                     const hp = org.add(dir.mul(tMid)).toVar();
                     const altPhys = (RING_R ? hp.y : atmoHeight(hp)).toVar();
@@ -824,7 +827,6 @@ function weatherMapValues() {
                     }).ElseIf(u.cellK.greaterThan(0.02), () => { vis.assign(cloudVolume.lightBelow(hp, mid)); });
                     else If(u.cellK.greaterThan(0.02), () => { vis.assign(cloudVolume.lightBelow(hp, mid)); });
                     const precip = float(0).toVar();
-                    // the ring keeps its rain columns off: they hide the deck's curve
                     if (!RING_R) If(u.precipK.greaterThan(0.0005), () => {
                         // All its shapes are broader than a step, or the steps would show.
                         const under = rainSource(hp, base.sub(altPhys)).toVar();
@@ -1252,6 +1254,8 @@ function weatherMapValues() {
              * Sunlit clouds and clear days are bright, so it is closed by half a stop, as in the
              * photographs they were compared with. At a low sun, in storms and at night it is open.
              */
+            /** how bright land fades into the distance beside a clear day; the weather sets it every frame */
+            farShare: 1,
             get exposure() { return 1 - 0.3 * ramp(6, 20, state.el) * ramp(0.1, 0.6, u.cloudDim.value) * u.solarSkyVisibility.value; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
@@ -1612,7 +1616,9 @@ function weatherMapValues() {
                     const F = SKY_COLOR.fog;
                     const h = u.horizon?.value;
                     // Air between here and a far hill sends nearly as much light as the sky behind it.
-                    const low = 0.52 + 0.26 * ramp(-9, -1, state.el), much = low + (0.5 + pal.int * 0.12 - low) * state.high;
+                    const low = 0.52 + 0.26 * ramp(-9, -1, state.el), open = low + (0.5 + pal.int * 0.12 - low) * state.high;
+                    // Under a closed cover the time of day counts for less, and the weather says how dark it is out there.
+                    const much = (open + (0.85 - open) * ramp(0.3, 0.6, grey)) * sys.farShare;
                     if (h) fog.color.setRGB(h.x * F[0], h.y * F[1], h.z * F[2]).multiplyScalar(much);
                     else fog.color.setRGB(pal.hor[0] * F[0], pal.hor[1] * F[1], pal.hor[2] * F[2]).multiplyScalar(0.5 + pal.int * 0.12);
                 }

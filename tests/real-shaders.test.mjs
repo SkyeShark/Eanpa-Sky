@@ -41,3 +41,19 @@ test('the shield is not shaded by the map that belongs to the ground', async () 
     assert.deepEqual(faults({shader}), []);
     w.dispose();
 });
+
+test('far land fades into the sky behind it in every weather, by day and by night', async () => {
+    // How bright the sky just above the horizon is beside its colour value, read off the drawn sky.
+    const drawn = {overcast:0.45, rain:0.35, storm:0.206, cyclone:0.40, darkstorm:0.40, lightsnow:0.60, snow:0.55, blizzard:0.84, fog:0.84, sandstorm:0.72};
+    const w = await makeWorld('earth'), light = c => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+    let time = 0;
+    for (const [name, sky] of Object.entries(drawn)) for (const hour of [13, 17.3]) {
+        w.weather.setWeather(name, 1); w.sky.setTime(hour);
+        for (let i = 0; i < 3; i++) { time += 0.1; w.sky.update(time, w.camera); w.weather.update(time, w.camera); }
+        const fog = {color:new T.Color()}, h = w.sky.uniforms.horizon.value;
+        w.sky.applyToLights({sun:new T.DirectionalLight(), hemi:new T.HemisphereLight(), fog});
+        const share = light(fog.color) * w.weather.hemiDim() / light({r:h.x, g:h.y, b:h.z}) / sky;
+        assert.ok(share > 0.75 && share < 1.1, `${name} at ${hour}: far land is ${share.toFixed(2)} times as bright as the sky behind it`);
+    }
+    w.dispose();
+});
