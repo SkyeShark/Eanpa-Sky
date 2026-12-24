@@ -2,20 +2,20 @@
 // surface itself, for the paint on far ground and for what lies on plants.
 //
 //   const shade = snowShading(THREE);
-//   shade.relief(xz, footprint, trampled, wind)   vec4: slope by x and by z, hollow 0..1, height in metres
+//   shade.relief(xz, footprint, trampled, wind)   vec4: slope by x and by z, dip between clumps (as a slope), height in metres
 //   shade.colour({ slope, depth, trampled, hollow, footprint })   vec3, the paint (linear)
 //   shade.roughness, shade.metalness
 //   shade.normal(slope)                           vec2 of slopes (dh/dx, dh/dz) -> normal in view space
 //   shade.normal(slope, worldNormal)              the same relief on a surface that is not level
-//   shade.light(material, { share, sunlit, hollow, footprint, glints })   light that goes astray in the snow, and glints
+//   shade.light(material, { share, sunlit, dip, footprint, glints })   light that goes astray in the snow, and glints
 //
 // footprint: size of a pixel on the ground in metres. Whatever is smaller is left out: nothing flickers.
 // Nothing here needs a texture.
 export function snowShading(T, { glints = true } = {}) {
-    const { Fn, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, min, normalize, dot, length, uniform } = T;
+    const { Fn, If, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, min, normalize, dot, length, uniform } = T;
     const uniforms = {
-        fresh: uniform(new T.Vector3(0.93, 0.935, 0.94)),        // light thrown back by new snow
-        crushed: uniform(new T.Vector3(0.84, 0.86, 0.885)),      // trampled: larger grains, more light lost
+        fresh: uniform(new T.Vector3(0.90, 0.92, 0.95)),        // light thrown back by new snow
+        crushed: uniform(new T.Vector3(0.80, 0.82, 0.86)),      // trampled: larger grains, more light lost
         deep: uniform(new T.Vector3(0.60, 0.755, 0.90)),         // what comes out of a hollow has gone through snow: red is lost first
         relief: uniform(1),
         astray: uniform(0.22),                                   // how far light creeps round a lump
@@ -52,29 +52,39 @@ export function snowShading(T, { glints = true } = {}) {
     // Heaps, lumps, dimples, clumps, grains: the last ones only close by. New snow falls in clumps
     // of three to ten centimetres; under a low sun half of them stand in their own shade. Where
     // somebody trod it is pressed smooth, and crumbs of the walls lie on it.
+    //      metres, turned by, seed, height in metres, how far the size before pushes it aside
+    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0125, 0.8], [0.095, 0.28, -0.96, 4, 0.0068, 1.0],
+        [0.041, -0.5, 0.87, 8, 0.0032, 1.2], [0.0165, 0.72, 0.69, 5, 0.0015, 1.4], [0.0061, -0.35, 0.94, 6, 0.0007, 1.2]];
     const relief = Fn(([xz, footprint, trampled, wind]) => {
-        const slope = vec2(0).toVar(), high = float(0).toVar(), pressed = trampled.clamp().oneMinus().toVar();
-        const size = (metres, c, s, seed, rise, warp = 0) => {
-            const n = noise(turned(xz, c, s).div(metres).add(warp), float(seed)).toVar();
-            const k = seen(metres, footprint).toVar(), h = float(rise).mul(k).toVar();
-            slope.addAssign(turned(n.yz, c, -s).mul(h.div(metres)));
-            high.addAssign(n.x.sub(0.5).mul(h));
-            return n.x.sub(0.5).mul(k).toVar();
+        const slope = vec2(0).toVar(), high = float(0).toVar(), low = float(0).toVar(), last = float(0).toVar();
+        const pressed = trampled.clamp().toVar(), soft = pressed.mul(-0.72).add(1).toVar();
+        const add = ([metres, c, s, seed, rise, push], keep) => {
+            const n = noise(turned(xz, c, s).div(metres).add(last.mul(push)), float(seed)).toVar();
+            const k = seen(metres, footprint).mul(keep).toVar();
+            slope.addAssign(turned(n.yz, c, -s).mul(k.mul(rise / metres)));
+            last.assign(n.x.sub(0.5).mul(k));
+            high.addAssign(last.mul(rise)); low.subAssign(last.mul(4 * rise / metres));
         };
-        const heaps = size(2.7, 0.8, 0.6, 1, 0.15);
-        const lumps = size(0.83, 0.96, -0.28, 2, wind.mul(0.03).add(0.045), heaps.mul(1.1));
-        const dimples = size(0.23, 0.6, 0.8, 3, pressed.mul(0.014).add(0.004), lumps.mul(0.8));
-        const clumps = size(0.071, 0.28, -0.96, 4, pressed.mul(0.0075).add(0.0022), dimples.mul(1.3));
-        const grains = size(0.019, 0.72, 0.69, 5, pressed.mul(0.0026).add(0.0012), clumps.mul(1.6));
-        size(0.0052, -0.35, 0.94, 6, 0.0010, grains);
+        add(SIZES[0], float(1)); add(SIZES[1], wind.mul(0.5).add(1));
+        If(footprint.lessThan(0.10), () => { add(SIZES[2], soft); add(SIZES[3], soft); });
+        If(footprint.lessThan(0.0185), () => { add(SIZES[4], soft); add(SIZES[5], soft); add(SIZES[6], float(1)); });
         // crumbs: round grains of snow that broke off, a few on every palm of trodden ground
-        const c = noise(xz.div(0.031), float(7)).toVar(), t = clamp(c.x.sub(0.64).div(0.16), 0, 1).toVar();
-        const crumb = trampled.clamp().mul(seen(0.031, footprint)).mul(0.007).toVar();
-        slope.addAssign(c.yz.mul(t.mul(t.oneMinus()).mul(6 / 0.16)).mul(crumb.div(0.031)));
-        high.addAssign(t.mul(t).mul(t.mul(-2).add(3)).mul(crumb));
-        const low = clamp(lumps.mul(-0.25).add(dimples.mul(-0.45)).add(clumps.mul(-0.75)).add(grains.mul(-0.45)), 0, 1);
-        return vec4(slope.mul(uniforms.relief), low, high.mul(uniforms.relief));
+        If(pressed.greaterThan(0.02).and(footprint.lessThan(0.014)), () => {
+            const c = noise(xz.div(0.031), float(7)).toVar(), t = clamp(c.x.sub(0.66).div(0.14), 0, 1).toVar();
+            const crumb = pressed.mul(seen(0.031, footprint)).mul(0.008).toVar();
+            slope.addAssign(c.yz.mul(t.mul(t.oneMinus()).mul(6 / 0.14)).mul(crumb.div(0.031)));
+            high.addAssign(t.mul(t).mul(t.mul(-2).add(3)).mul(crumb));
+        });
+        return vec4(slope.mul(uniforms.relief), max(low, 0).mul(uniforms.relief), high.mul(uniforms.relief));
     }).setLayout({ name: 'snowRelief', type: 'vec4', inputs: [{ name: 'xz', type: 'vec2' }, { name: 'footprint', type: 'float' }, { name: 'trampled', type: 'float' }, { name: 'wind', type: 'float' }] });
+    /** What of the sun reaches a place that lies `dip` between its clumps. l: the way to the sun, in the world */
+    const between = Fn(([dip, footprint, l]) => {
+        const rise = l.y.div(max(length(l.xz), 0.02)).toVar();
+        const near = smoothstep(rise.sub(0.05), rise.add(0.30), dip).oneMinus();
+        // far off, where clumps are smaller than a pixel, their shade stays as a mean
+        const mean = T.exp(max(rise, 0).mul(-7)).mul(-0.25).add(1);
+        return mix(near, mean, smoothstep(0.012, 0.045, footprint));
+    }).setLayout({ name: 'snowBetween', type: 'float', inputs: [{ name: 'dip', type: 'float' }, { name: 'footprint', type: 'float' }, { name: 'l', type: 'vec3' }] });
 
     /** The paint: what a level white sheet of this snow would throw back. */
     const colour = ({ slope = 0, depth = 0.2, trampled = 0, hollow = 0, footprint = 0 } = {}) => {
@@ -114,11 +124,14 @@ export function snowShading(T, { glints = true } = {}) {
     class SnowLight extends T.PhysicalLightingModel {
         constructor(what) { super(); this.what = what; }
         direct(data, builder) {
-            const { share, sunlit, footprint, glints: sparkle } = this.what;
+            const { share, sunlit, dip, footprint, glints: sparkle } = this.what;
             const light = data.lightColor, l = data.lightDirection, n = T.normalView, v = T.positionViewDirection;
             const far = data.lightNode?.light?.isDirectionalLight === true;
             const toWorld = way => T.cameraWorldMatrix.mul(vec4(way, 0)).xyz.normalize();
-            const reaches = (far && sunlit ? mix(float(1), typeof sunlit === 'function' && !sunlit.isNode ? sunlit(toWorld(l)) : sunlit, share) : float(1)).toVar();
+            const way = toWorld(l).toVar(), inside = [];
+            if (far && sunlit) inside.push(typeof sunlit === 'function' && !sunlit.isNode ? sunlit(way) : sunlit);
+            if (far && dip) inside.push(between(dip, footprint, way));
+            const reaches = inside.length ? mix(float(1), inside.reduce((a, b) => a.mul(b)), share).toVar() : float(1);
             super.direct({ ...data, lightColor: light.mul(reaches) }, builder);
             const facing = dot(n, l).toVar(), a = uniforms.astray;
             const round = facing.add(a).div(a.add(1)).clamp().toVar();
@@ -138,14 +151,14 @@ export function snowShading(T, { glints = true } = {}) {
     }
     /** Lights a standard node material as snow. share: how much of the pixel is snow (0..1).
      *  sunlit: what of the sun reaches the place inside the snow, for prints and tracks: a node,
-     *  or a function that gets the way to the light in the world and returns a node. */
-    const light = (material, { share = float(1), sunlit = null, footprint = null, glints: sparkle = true } = {}) => {
+     *  or a function that gets the way to the light in the world and returns a node. dip: relief().z */
+    const light = (material, { share = float(1), sunlit = null, dip = null, footprint = null, glints: sparkle = true } = {}) => {
         const size = footprint ?? pixel();
-        material.setupLightingModel = () => new SnowLight({ share: float(share), sunlit, footprint: size, glints: sparkle });
+        material.setupLightingModel = () => new SnowLight({ share: float(share), sunlit, dip, footprint: size, glints: sparkle });
         return material;
     };
     /** size of a pixel on the surface, in metres */
     const pixel = () => max(length(T.dFdx(T.positionWorld)), length(T.dFdy(T.positionWorld)));
 
-    return { uniforms, noise, scatter, relief, colour, normal, light, pixel, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
+    return { uniforms, noise, scatter, relief, between, colour, normal, light, pixel, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
 }

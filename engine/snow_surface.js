@@ -155,7 +155,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     // Thin snow is soft on bumps of the ground below it and has little of its own shape.
     const body = smoothstep(0.004, 0.05, here.y).toVar();
     const slope = shape.xy.add(relief.xy.mul(body.mul(0.8).add(0.2))).toVar();
-    const hollow = clamp(shape.z.add(relief.z.mul(0.35)), 0, 1).toVar();
+    const dip = relief.z.mul(body).toVar(), hollow = clamp(shape.z.add(dip.mul(0.7)), 0, 1).toVar();
 
     material.colorNode = vec4(shading.colour({ slope, depth: here.y, trampled: here.w, hollow, footprint: shape.w }), 1);
     material.roughnessNode = shading.roughness;
@@ -188,7 +188,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         });
         return lit;
     })(toward);
-    shading.light(material, { sunlit, footprint: shape.w });
+    shading.light(material, { sunlit, dip, footprint: shape.w });
 
     const mesh = new T.Mesh(geometry, material);
     mesh.name = 'snow'; mesh.frustumCulled = false; mesh.renderOrder = -5;
