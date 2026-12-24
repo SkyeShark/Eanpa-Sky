@@ -7,14 +7,15 @@ const source = await readFile(new URL('../engine/sky_system.js', import.meta.url
 const start = source.indexOf('setSolarOcclusion(nodeFactory');
 const end = source.indexOf('// JS: sun dimming factor', start);
 assert.ok(start >= 0 && end > start);
-const makeWrapper = Function('scene', 'sys', 'T3', 'cloudShadowSun', 'cloudShadowRoots', 'console', 'u', 'disposed = false',
+const makeWrapper = Function('scene', 'sys', 'T3', 'cloudShadowSun', 'cloudShadowRoots', 'console', 'u', 'letGo',
     `return ({ ${source.slice(start, end)} });`);
-const restoreStart = source.indexOf('for (const [material, roots] of cloudShadowRoots)');
-const restoreEnd = source.indexOf('cloudShadowRoots.clear();', restoreStart) + 'cloudShadowRoots.clear();'.length;
+const restoreStart = source.indexOf('const letGo = ({ target: material })');
+const restoreEnd = source.indexOf('\n        };', restoreStart) + '\n        };'.length;
 assert.ok(restoreStart >= 0 && restoreEnd > restoreStart);
-const restore = Function('cloudShadowRoots', source.slice(restoreStart, restoreEnd));
+const makeLetGo = Function('cloudShadowRoots', `${source.slice(restoreStart, restoreEnd)} return letGo;`);
+const restore = roots => { for (const target of [...roots.keys()]) makeLetGo(roots)({ target }); };
 
-function harness(gone = false) {
+function harness() {
     const colorNode = {}, alphaTestNode = {}, emissiveNode = {};
     const material = { isMeshStandardNodeMaterial: true, userData: {}, colorNode, alphaTestNode, emissiveNode,
         setupLightingModel() {
@@ -24,7 +25,7 @@ function harness(gone = false) {
     const celestial = {}, localLight = {}, roots = new Map();
     const sys = { domes: [], tslCloudShadow: () => 0.4 }, u = {moonLightK:{value:0}};
     const T3 = {positionWorld:{x:0,y:1.82,z:96}, mix:(a,b,k)=>a*(1-k.value)+b*k.value};
-    const wrapper = makeWrapper(root, sys, T3, celestial, roots, { log() {} }, u, gone);
+    const wrapper = makeWrapper(root, sys, T3, celestial, roots, { log() {} }, u);
     Object.assign(sys,wrapper);
     const original = material.setupLightingModel;
     wrapper.wrapCloudShadows(root, 1);
@@ -94,8 +95,9 @@ test('sky disposal restores its direct-light wrapper without overwriting a later
 });
 
 test('a sky that is gone dims nothing, also where another hook still calls its own', () => {
-    const h = harness(true), input = h.data(h.celestial);
-    assert.equal(h.model.direct(input, { object: { userData: {} } }), input);
+    const h = harness(), input = h.data(h.celestial), hook = h.material.setupLightingModel;
+    restore(h.roots);
+    assert.equal(hook.call(h.material, {}).direct(input, { object: { userData: {} } }), input);
 });
 
 test('imported PBR materials carry cloud lighting through renderer node conversion and restore cleanly', () => {

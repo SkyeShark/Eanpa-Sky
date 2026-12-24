@@ -96,8 +96,8 @@ steep faces; not under roofs, and not on receivers marked `noWet` or `noSnow`. L
 no roof for it. It melts in about three minutes after a light fall, ten after a deep one
 and a quarter of an hour after a blizzard; `weather.snow.thaw` changes that.
 `weather.snow.set(0.2)` lays 20 cm at once, for a cut to a scene that has been snowed in
-for hours; `weather.uniforms.snowCover` (0 to 1) whitens the paint alone.
-See [WEATHER.md](WEATHER.md).
+for hours; `weather.uniforms.snowCover` (0 to 1) only whitens surfaces, and fades again
+when no snow falls. See [WEATHER.md](WEATHER.md).
 
 Moisture accumulates from the local rain cell, rather than starting everywhere
 as soon as a rainy weather transition begins. A world-aligned GPU history stores

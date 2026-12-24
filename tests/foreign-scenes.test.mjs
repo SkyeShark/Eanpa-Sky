@@ -141,3 +141,23 @@ test('reflections show the sky over the viewer, also far from the middle of the 
     gpu.draws.length = 0; await quietly(() => w.sky.bakeEnv(renderer));
     assert.ok(gpu.draws.some(d => d.buffers.some(b => b.includes(3217) && b.includes(-611))), 'the baked sky knows where he stands'); w.dispose();
 });
+
+test('a new sky brings its own shadow map into shaders that are already built, and an occluder comes later too', async () => {
+    // (three keeps a shader as long as its key stays, and of a function that key holds only the text)
+    const gpu = pretendGPU(), make = gpu.device.createShaderModule, texts = []; gpu.device.createShaderModule = d => { texts.push(d.code); return make(d); };
+    const renderer = await gpu.renderer(T), w = await makeWorld('earth'), scene = new T.Scene(), eye = new T.PerspectiveCamera(50, 1, 0.1, 100), box = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardNodeMaterial()); eye.position.z = 5; w.weather.dispose();
+    const draw = sky => quietly(async () => { w.scene.add(box); sky.wrapCloudShadows(w.scene); scene.add(box, w.sun, w.sun.target); gpu.draws.length = 0; texts.length = 0; renderer.render(scene, eye); return new Set(gpu.draws.flatMap(d => d.textures)); });
+    w.sky.cloudShadowMap.target.texture.name = 'first'; assert.ok((await draw(w.sky)).has('first')); w.sky.dispose();
+    const second = await quietly(() => globalThis.makeSkySystem({scene:w.scene, textures:{cirrus:new T.DataTexture(new Uint8Array(4), 1, 1)}, opts:{hours:11, skySamples:160}})); second.applyToLights({sun:w.sun, hemi:w.lights[1]}); second.update(1, w.camera); second.cloudShadowMap.target.texture.name = 'second';
+    const bound = await draw(second); assert.ok(bound.has('second') && !bound.has('first'), [...bound].join(', '));
+    second.setSolarOcclusion(place => place.x.mul(0.123456).clamp()); await draw(second); assert.ok(texts.some(t => t.includes('0.123456')), 'the occluder stands in the new shader'); second.dispose();
+});
+
+test('a material that its host throws away gets its own look back and is let go', async () => {
+    const w = await makeWorld('earth'), own = T.vec4(T.color(0x445566), 1), material = Object.assign(new T.MeshStandardNodeMaterial(), {colorNode:own}), light = material.setupLightingModel, box = new T.Mesh(new T.BoxGeometry(), material); w.scene.add(box);
+    for (const wrap of [() => { w.sky.wrapCloudShadows(w.scene); w.weather.wrapMaterial(material, box); }, () => { w.weather.wrapMaterial(material, box); w.sky.wrapCloudShadows(w.scene); }]) {
+        await quietly(wrap); assert.notEqual(material.colorNode, own); assert.ok(w.weather.getSurfaceNodes(material)); material.dispose();
+        assert.equal(material.colorNode, own); assert.equal(w.weather.getSurfaceNodes(material), null); assert.deepEqual(ofWeather((await look(w, box)).fragment), []);
+    }
+    assert.equal(typeof light, 'function'); await quietly(() => w.weather.wrapMaterial(material, box)); assert.notEqual(material.colorNode, own, 'it can be wrapped again'); w.dispose();
+});

@@ -1521,8 +1521,22 @@ import { makeSnowPaint } from './snow_paint.js';
             wrappedRoots.set(mat, { before, after, snowShine, response:{wetness:upMask,puddle,exposure:exposure(),rippleSlope} });
             mat.needsUpdate = true;
             wetnessStats.wrappedMaterials = wrapped.size;
+            mat.addEventListener?.('dispose', letGo);
             return true;
         };
+        /** Gives a material its own look back, as far as nobody else has changed it since. */
+        const unwrap = (mat) => {
+            const { before, after, snowShine } = wrappedRoots.get(mat);
+            for (const key of Object.keys(before)) {
+                if (mat[key] !== after[key]) continue;
+                if (before[key] === undefined) delete mat[key];
+                else mat[key] = before[key];
+            }
+            snowShine?.off();
+            mat.needsUpdate = true;
+        };
+        // (what a host throws away has to leave the memory, with its pictures)
+        const letGo = ({ target: mat }) => { mat.removeEventListener?.('dispose', letGo); if (wrappedRoots.has(mat)) unwrap(mat); wrapped.delete(mat); wrappedRoots.delete(mat); };
         // Materials still waiting to be wrapped, drained a few per frame by update().
         let wetPending = null;
         let wetWrappedCount = 0;
@@ -2564,19 +2578,10 @@ import { makeSnowPaint } from './snow_paint.js';
                 sys._trans = null;
                 // Terrain and the reflection probe survive skybox rebuilds;
                 // restore their original roots so wrappers cannot stack.
-                const unwrap = () => {
-                    for (const [mat, { before, after }] of wrappedRoots) {
-                        for (const key of Object.keys(before)) {
-                            if (mat[key] !== after[key]) continue;
-                            if (before[key] === undefined) delete mat[key];
-                            else mat[key] = before[key];
-                        }
-                        mat.needsUpdate = true;
-                    }
-                };
-                // Leaves with snow on them may have been dusted before they were wrapped or after it.
-                unwrap(); snowDepth.dispose(); unwrap();
-                for (const { snowShine } of wrappedRoots.values()) snowShine?.off();
+                // Twice: the snow on a leaf may lie over this colour or under it.
+                for (const mat of wrappedRoots.keys()) { mat.removeEventListener?.('dispose', letGo); unwrap(mat); }
+                snowDepth.dispose();
+                for (const mat of wrappedRoots.keys()) unwrap(mat);
                 surfaceField.dispose();
                 listener.dispose();
                 accumulation.dispose();

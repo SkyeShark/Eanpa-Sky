@@ -1225,6 +1225,15 @@ function weatherMapValues() {
             if (el >= MOONRISE && el < 0) { u.cloudLightDir.value.y += (0.035 - u.cloudLightDir.value.y) * ramp(-1.2, -3, el); u.cloudLightDir.value.normalize(); }
         };
         const cloudShadowRoots = new Map();
+        /** Gives a material its own light back, also when its host throws it away: it has to leave the memory. */
+        const letGo = ({ target: material }) => {
+            const roots = cloudShadowRoots.get(material);
+            cloudShadowRoots.delete(material); material.removeEventListener?.('dispose', letGo);
+            if (!roots || material.setupLightingModel !== roots.wrapped) return;
+            if (roots.original === undefined) delete material.setupLightingModel;
+            else material.setupLightingModel = roots.original;
+            material.needsUpdate = true;
+        };
         const cloudMotion = createCloudMotion(), patternDrift = createPatternDrift(UNIT);
         const scales = () => ({ wScale: u.wScale.value, cellScale: u.cellScale.value, dScale: u.dScale.value });
         let cloudShadowMap = null;
@@ -1723,7 +1732,7 @@ function weatherMapValues() {
             setSolarOcclusion(nodeFactory = null) {
                 if (nodeFactory !== null && typeof nodeFactory !== 'function') throw new TypeError('Expected a solar visibility node factory');
                 if (sys._solarOcclusion === nodeFactory) return;
-                sys._solarOcclusion = nodeFactory;
+                sys._solarOcclusion = nodeFactory; sys._occluders = (sys._occluders ?? 0) + 1;
                 for (const material of cloudShadowRoots.keys()) material.needsUpdate = true;
                 sys.wrapCloudShadows(scene);
             },
@@ -1759,7 +1768,7 @@ function weatherMapValues() {
                             : T3.MeshStandardNodeMaterial.prototype.setupLightingModel);
                         const wrapped = function (builder) {
                             const model = setup.call(this, builder);
-                            if (disposed) return model;         // (somebody else's hook may still lie over this one)
+                            if (!cloudShadowRoots.has(m)) return model;         // (this sky is gone, and somebody who hooked in later still calls it)
                             const direct = model.direct, indirect = model.indirect;
                             // one look at the shadow map for the sun and the sky
                             let shadow = null;
@@ -1791,7 +1800,9 @@ function weatherMapValues() {
                             };
                             return model;
                         };
-                        cloudShadowRoots.set(m, { original, wrapped });
+                        // (three builds a shader anew when its key changes, and of a function the key holds only the text: each sky needs its own)
+                        wrapped.toString = () => `cloud shadows ${sys.cloudShadowMap?.target.texture.uuid} ${sys._occluders ?? 0}`;
+                        cloudShadowRoots.set(m, { original, wrapped }); m.addEventListener?.('dispose', letGo);
                         m.setupLightingModel = wrapped;
                         m.needsUpdate = true;
                         n++;
@@ -2275,13 +2286,7 @@ function weatherMapValues() {
                 sys._envFbPlaceholder = null;
                 sys._cloudTransition = null;
                 cloudTransitionInfo.active = false;
-                for (const [material, roots] of cloudShadowRoots) {
-                    if (material.setupLightingModel !== roots.wrapped) continue;
-                    if (roots.original === undefined) delete material.setupLightingModel;
-                    else material.setupLightingModel = roots.original;
-                    material.needsUpdate = true;
-                }
-                cloudShadowRoots.clear();
+                for (const material of [...cloudShadowRoots.keys()]) letGo({ target: material });
                 sys._solarOcclusion = null;
                 cloudShadowMap.dispose();
                 scene.remove(bgDome, cloudDome);

@@ -1884,8 +1884,8 @@ async function tick(now, dt) {
     // Whoever moves the slider jumps over hours. The land must not keep the light of noon into
     // the night, so what is still flowing in is dropped and the new sky follows at once.
     const hoursApart = reflectionBakedHours === null ? 0 : Math.abs(Number(document.getElementById('tod').value) - reflectionBakedHours);
-    // (the day cycle flows by itself, also on a slow machine)
-    const jumped = !document.getElementById('cycle').checked && Math.min(hoursApart, 24 - hoursApart) > 1.5;
+    // (While the day cycle runs, a slow machine alone comes up to four hours ahead of the fade: that is no jump.)
+    const jumped = Math.min(hoursApart, 24 - hoursApart) > (document.getElementById('cycle').checked ? 5 : 1.5);
     if (jumped && reflectionDirty && filteredEnvironment.busy) { filteredEnvironment.cancel(); reflectionFilterOwner = null; }
     if (filteredEnvironment.busy) {
         globalThis._frameStage = 'reflection-filter';
