@@ -5,7 +5,8 @@
 **Clouds.** Cumulus are solid bodies now, heaps of bulbs with flat bases, and every
 view ray knows the distance to their surface. Small ones, old ones and thin rims are
 torn into shreds by dry air. Edges are clean without dither, and no frame holds
-anything of the frames before it. Light passes through all of the
+anything of the frames before it. Where a ray passes from one bulge into the next, each has its
+own light. Light passes through all of the
 cloud on its way, so bases are dark, rims glow toward a low sun, and a closed deck
 is lit from above instead of being one grey tone. The clear sky is deeper blue
 overhead and air takes contrast, blue first, from the first metre on.

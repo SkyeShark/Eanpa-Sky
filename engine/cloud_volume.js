@@ -328,8 +328,9 @@ export function makeCloudVolume(T, {
     const reachOf = (body) => mix(float(190).sub(u.cellK.mul(75)), float(300), body.soft).mul(max(u.lumpK, 1)).add(25).mul(unit);
 
     /** s with its lumps, the crease between them (0 on a lump, 1 between) and how far they stand out.
-     *  `waves`: the long folds, where they are known from close by. */
-    const surface = (body, pixelReal, fine, waves = null) => {
+     *  `waves`: the long folds, where they are known from close by. `slant`: how many times shorter a level
+     *  patch looks from here than it is. */
+    const surface = (body, pixelReal, fine, waves = null, slant = null) => {
         const at = body.p.mul(u.dScale).div(unit).add(u.lumpShift).toVar(), pixel = pixelReal.div(unit), high = body.up.div(unit).toVar();
         const texel = lumpsAt(at.div(LUMP_TILE)).toVar();
         const [a, b, c] = faded(texel, LUMPS, shapes.billow.means, pixel);
@@ -380,6 +381,8 @@ export function makeCloudVolume(T, {
         const low = smoothstep(0, mix(float(260), float(110), heaped(body)), high).oneMinus().toVar();
         push.mulAssign(u.lumpK);
         const s = body.s.div(unit).add(push.mul(low.mul(body.hang.oneMinus()).mul(-0.45).add(1))).toVar();
+        // (1 below a cloud, where its level base is nearer than any of its sides)
+        const level = slant ? low.mul(smoothstep(0, 70, s.sub(high.mul(1.5)))).toVar() : null;
         // Below: nearly flat under fair clouds, hanging in shreds under storms.
         const shreds = texel.a.sub(0.5).mul(230).add(float(0.5).sub(a).mul(120)).add(float(0.5).sub(b).mul(78)).add(float(0.5).sub(c).mul(44));
         s.assign(min(s, high.mul(mix(float(1.5), float(1.15), body.hang)).add(mix(float(0.5).sub(c).mul(20), shreds, body.hang))));
@@ -390,17 +393,19 @@ export function makeCloudVolume(T, {
             // cumulus are shifted by the slow drift instead.
             const stir = mix(vec3(b, c, a).mul(46), vec3(b, c, a).mul(14).add(vec3(1, 0.6, -0.8).mul(texel.a.mul(130))), heaped(body));
             const grain = fineMap.sample(at.add(stir).div(FINE_TILE)).level(0).toVar();
-            const [d, e, g] = faded(grain, FINE, shapes.fine.means, pixel);
+            // A base is level, and at a slant it lies foreshortened: what is fine on it would turn into level threads.
+            const flat = slant ? pixel.mul(mix(float(1), slant, level)).toVar() : pixel;
+            const [d, e, g] = faded(grain, FINE, shapes.fine.means, flat);
             const small = float(0.5).sub(d).mul(42 * 0.46).add(float(0.5).sub(e).mul(19 * 0.44)).add(float(0.5).sub(g).mul(9 * 0.40));
             // round above, frayed below; old clouds dissolve into shreds all around
             const frayed = max(low, torn).toVar();
             s.addAssign(small.mul(frayed.mul(heaped(body).mul(0.8).sub(1.8)).add(1)).mul(u.fineK).mul(body.soft.mul(body.layered.oneMinus()).mul(0.9).add(1)));
             // Of a cumulus the frayed parts only grow thinner in places and keep their shape: a
             // shape as rugged as this could not be walked.
-            const threads = float(0.163).sub(abs(grain.a.sub(0.5))).mul(210).mul(seen(26, pixel)).mul(max(torn, low.mul(0.5)));
+            const threads = float(0.163).sub(abs(grain.a.sub(0.5))).mul(210).mul(seen(26, flat)).mul(max(torn, low.mul(0.5)));
             // (the shape is a little wider than the cloud, so that loose scraps can lie outside its rim)
             // (it ends softly, near and far: a step in the shape shows as crumbs)
-            const halo = frayed.mul(heaped(body)).mul(14).mul(seen(26, pixel)).mul(smoothstep(70, 105, abs(s)).oneMinus()).toVar();
+            const halo = frayed.mul(heaped(body)).mul(14).mul(seen(26, flat)).mul(smoothstep(70, 105, abs(s)).oneMinus()).toVar();
             s.addAssign(halo);
             lace.addAssign(threads.sub(small.mul(frayed).mul(1.8)).mul(heaped(body)).sub(halo));
             crease.addAssign(d.mul(0.45).add(e.mul(0.35)).add(g.mul(0.20)).sub(0.51).mul(0.5).mul(frayed.mul(-0.45).add(1)).mul(heaped(body)));
@@ -651,6 +656,8 @@ export function makeCloudVolume(T, {
         const steep = float(1.25).toVar(), beyond = float(-1).toVar(), sBeyond = float(0).toVar(), tries = float(0).toVar(), sLast = float(0).toVar(), tLast = float(-1).toVar();
         const hurry = float(0).toVar();
         const taken = float(0).toVar();                     // steps so far
+        const hung = float(0).toVar();                      // how much of the picture the latest note lights
+        const slant = float(1).div(abs(dir.y).max(0.125)).toVar();
         // free: metres that were surely clear around the last sample; leap: how far the ray went on from there
         const free = float(0).toVar(), leap = float(0).toVar();
         // One note per light look. where: distance, how far the lumps stand out, long folds, crease
@@ -669,7 +676,7 @@ export function makeCloudVolume(T, {
         const add = (mean, span, at, share = null) => {
             const left = exp(mean.mul(span).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
             if (!clouds) radiance.addAssign((share ? mix(earlier, source, share) : source).mul(gain));
-            else if (share) { weigh(now, gain.mul(share).toVar()); weigh(last, gain.mul(share.oneMinus()).toVar()); } else weigh(now, gain);
+            else { hung.addAssign(gain); if (share) { weigh(now, gain.mul(share).toVar()); weigh(last, gain.mul(share.oneMinus()).toVar()); } else weigh(now, gain); }
             distance.addAssign(gain.mul(at));
             gloom.addAssign(gain.mul(dark));
             through.mulAssign(left);
@@ -687,7 +694,7 @@ export function makeCloudVolume(T, {
                 s.assign(body.s);
                 close.assign(T.step(0, s.add(slack)));
                 If(close.greaterThan(0.5), () => {
-                    const it = surface(known(body), px, true);
+                    const it = surface(known(body), px, true, null, slant);
                     s.assign(it.s);
                     crease.assign(it.crease);
                     stands.assign(it.push);
@@ -756,12 +763,18 @@ export function makeCloudVolume(T, {
                         next.assign(entry.add(fine.mul(0.6)));
                     });
                 }).Else(() => {
-                    // The light changes slowly. It is looked up at the surface and ever more
+                    // In a deck the light changes slowly. It is looked up at the surface and ever more
                     // seldom behind it, for every ray at the same steps: a rule that depended
-                    // on the depth so far would draw contour lines.
+                    // on the depth so far would draw contour lines on the smooth grey.
+                    // Heaps are rough, and a ray may pass from one bulge into the next: there it is looked up at
+                    // every step, but a note on which hardly any cloud hangs yet moves on with the ray. So thin
+                    // fringes cost nothing, and no bulge shines in the light of the one before it.
                     // (A funnel is thin and has its own strides: there the light is looked up always.)
-                    const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(run.equal(2).or(run.equal(4)).or(run.equal(7)).or(run.equal(12)).or(run.equal(20)).or(run.equal(32)))).toVar();
-                    if (clouds) If(due.and(noted.greaterThan(NOTES - 0.5)), () => { full.assign(1); Break(); });     // (the same step again after the looks)
+                    const rough = clouds ? max(heaped(body), body.coming).greaterThan(0.02).toVar() : null;
+                    const atSteps = run.equal(2).or(run.equal(4)).or(run.equal(7)).or(run.equal(12)).or(run.equal(20)).or(run.equal(32));
+                    const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(rough ? rough.or(atSteps) : atSteps)).toVar();
+                    const moves = clouds ? rough.and(hung.lessThan(0.10)).and(now.lessThan(NOTES - 0.5)).and(tube.add(debris).lessThan(1e-6)).toVar() : null;
+                    if (clouds) If(due.and(moves.not()).and(noted.greaterThan(NOTES - 0.5)), () => { full.assign(1); Break(); });     // (the same step again after the looks)
                     beyond.assign(-1);
                     tries.assign(0);
                     leap.assign(0);
@@ -770,9 +783,13 @@ export function makeCloudVolume(T, {
                             // (a funnel below the cloud is no crease of it: it would come out dark up here and light in the pass below)
                             const fold = tube.greaterThan(1e-6).select(mix(float(0.5), crease, smoothstep(0, 12 * unit, s)), crease);
                             const where = vec4(t, stands, waves, fold).toVar(), what = vec4(px.mul(cut.mul(T.step(heaped(body), float(0.5))).mul(-2).add(1)), tube.div(whole), debris.div(whole), s).toVar();
-                            notes.forEach((note, k) => If(noted.equal(k), () => { note.where.assign(where); note.what.assign(what); note.weight.assign(0); }));
-                            now.assign(noted);
-                            noted.addAssign(1);
+                            If(moves.not(), () => {
+                                now.assign(noted);
+                                noted.addAssign(1);
+                                hung.assign(0);
+                                notes.forEach((note, k) => If(now.equal(k), () => { note.weight.assign(0); }));
+                            });
+                            notes.forEach((note, k) => If(now.equal(k), () => { note.where.assign(where); note.what.assign(what); }));
                             dark.assign(max(body.gloom, body.coming.mul(0.82)));
                         } else {
                             // A tornado's foot stands in the shade of the deck above it, and no
