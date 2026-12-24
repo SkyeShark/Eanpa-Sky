@@ -1,5 +1,38 @@
 # Release notes
 
+## Unreleased — clouds and weather
+
+**Clouds.** Cumulus are solid bodies now, heaps of bulbs with flat bases, and every
+view ray knows the distance to their surface. Edges are clean without dither, and
+no frame holds anything of the frames before it. Light passes through all of the
+cloud on its way, so bases are dark, rims glow toward a low sun, and a closed deck
+is lit from above instead of being one grey tone. The clear sky is deeper blue
+overhead and air takes contrast, blue first, from the first metre on.
+
+**A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
+closer, spreads its anvil overhead, passes with a shelf cloud, a gust and a wall of
+rain, and becomes `storm`.
+
+**Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
+turning base and is drawn by the same walk and light. The part in front of the
+land shares its density, so nothing shows where one ends and the other begins.
+
+**Other weather.** Fog, snow, blizzard and sandstorm are new. Showers fall from the
+largest clouds only and dim what stands behind them. A rainbow stands opposite a
+low sun. Lightning is a branching channel whose light reaches a few hundred metres
+instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
+show a halo. Rain, haze and mist take their light from the sky around them.
+
+**All three skies.** Ringworld's low, bent deck has clouds and storms to its own
+scale. Shieldworld keeps its order of shield, clouds and planet.
+
+**Work saved.** A ray crosses clear air in as many metres as are known to be free.
+Skies without low clouds skip the volume. A reflection refresh is spread over
+several frames. Performance still shows a panorama, and draws the clouds live only
+while a tornado or a storm line is near.
+
+See [docs/WEATHER.md](docs/WEATHER.md).
+
 ## 0.2.1 Three.js r186 update — 2026-09-12
 
 Fix black/flickering normal-mapped faces on rotated instances by transforming

@@ -14,6 +14,7 @@ import { sharedGroundMist } from '../engine/ground_mist.js';
 import { ditherToScreen } from '../src/screen_dither.js';
 import { makeReflectionEnvironment } from '../src/reflection_environment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { readsBeforeWrites } from './shader-assignments.mjs';
 
 const T = globalThis.THREE = { ...GPU, ...TSL };
 globalThis.GLTFLoader = GLTFLoader;       // the ring's parts are models
@@ -28,7 +29,6 @@ console.error = (...args) => { fail(args.join(' ')); consoleError(...args); };
 
 const search = new URLSearchParams(location.search);
 const kind = search.get('sky') ?? 'earth', tier = search.get('quality') ?? 'balanced';
-if (search.has('steps')) globalThis.EANPA_SHOW_STEPS = true;
 const lean = search.has('lean');      // for software rendering: no shadows, no light bake, coarse ground
 const quality = skyQualityPresets()[tier];
 if (lean) quality.cloudDiv = 1;
@@ -308,6 +308,27 @@ const look = globalThis.look = {
         return time;
     },
     profile: (frames = 60, dt = 1 / 60) => timePasses(frames, dt),
+    // Does any shader of the sky or the weather read a value before it is written?
+    async shaderCheck() {
+        const out = {}, seen = new Set();
+        const check = async (name, root, object) => {
+            if (!object?.material || seen.has(object.material)) return;
+            seen.add(object.material);
+            const shown = object.visible; object.visible = true;
+            try {
+                const { vertexShader, fragmentShader } = await renderer.debug.getShaderAsync(root, camera, object);
+                const found = [...readsBeforeWrites(vertexShader), ...readsBeforeWrites(fragmentShader)];
+                out[name] = found.length ? found.slice(0, 6).map((f) => `${f.name}, line ${f.line}: ${f.text}`) : 'fine';
+            } catch (error) { out[name] = String(error).slice(0, 200); }
+            object.visible = shown;
+        };
+        for (const [i, dome] of sky.domes.entries()) await check(['background', 'clouds'][i], dome.parent, dome);
+        for (const object of active.weatherWarmupObjects()) await check(object.name || object.type, scene, object);
+        for (const object of scene.children) if (object.isMesh && object.renderOrder < -9) await check(object.name || object.type, scene, object);
+        const bake = sky._envBake?.scene;
+        if (bake) await check('reflection bake', bake, bake.children[0]);
+        return out;
+    },
     // Can what falls be seen? The same moment with and without the rain, snow or sand:
     // the share of pixels that differ by more than a few of 255 steps.
     async fallCheck() {

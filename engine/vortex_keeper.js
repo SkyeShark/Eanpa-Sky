@@ -123,7 +123,7 @@ export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
             u.rGround.value = u.rTop.value = 1;
             u.dust.value = 0.5 * strong;
             u.dustRadius.value = live.size * 4.4 * swell * (0.5 + 0.5 * strong);
-            u.dustHeight.value = live.size * 34 * (0.35 + 0.65 * strong);
+            u.dustHeight.value = live.size * 25 * (0.35 + 0.65 * strong);
             u.lean.value.set(Math.sin(now * 0.31 + live.seed) * 9 * live.size, Math.cos(now * 0.23 + live.seed) * 9 * live.size);
             u.sway.value.set(Math.sin(now * 0.9) * 1.3, Math.cos(now * 0.7) * 1.3);
             u.spin.value = (u.spin.value - dt * 5.5) % (Math.PI * 2000);

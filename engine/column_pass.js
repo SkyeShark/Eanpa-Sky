@@ -103,7 +103,7 @@ export function makeDustPass(T, { sky, mist, funnel, steps = 40 }) {
             If(through.lessThan(0.02), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), it = funnel.debris(p, t.mul(pixel)).toVar();
             If(it.x.greaterThan(1e-6), () => {
-                const light = f.dustColor.mul(su.horizon.mul(0.55).add(su.zenith.mul(0.45)).add(su.cloudAmbGround.mul(0.8)).add(sun)).mul(it.y.mul(-0.8).add(1.45));
+                const light = f.dustColor.mul(su.horizon.mul(0.55).add(su.zenith.mul(0.45)).add(su.cloudAmbGround.mul(0.8)).add(sun)).mul(it.y.mul(-1.05).add(1.25));
                 const left = exp(it.x.mul(stride).negate()), gain = through.mul(left.oneMinus()).toVar();
                 radiance.addAssign(light.mul(gain));
                 distance.addAssign(gain.mul(t));

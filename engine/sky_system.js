@@ -870,18 +870,16 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // any distance under the cells that make it and drifts with them.
             const shaft = float(0).toVar(), trH = float(1).toVar(), lit = float(0).toVar(), wet = float(0).toVar(), wetFar = float(0).toVar();
             const coming = RING_R ? null : u.front.w;             // rain below a storm line
-            const falling = coming ? max(u.precipK, coming) : u.precipK;
-            If(u.shaftK.greaterThan(0.0005).or(falling.greaterThan(0.0005)).and(dir.y.greaterThan(0.0)), () => {
-                const highest = coming ? max(enter, coming.mul(shellFar(org, dir, u.frontBase.add(150)))) : enter;
-                const tEnd = min(highest, float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
-                const RAIN_STEPS = 40, tBefore = float(0).toVar();
+            If(u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005)).and(dir.y.greaterThan(0.0)), () => {
+                const tEnd = min(enter, float(26000)).toVar(), sy = max(u.cloudLightDir.y, 0.08);
+                const RAIN_STEPS = 32, tBefore = float(0).toVar();
                 Loop({ start: 0, end: RAIN_STEPS, type: 'int' }, ({ i }) => {
                     If(trH.lessThan(0.01), () => { Break(); });
                     // short steps near the viewer, long ones far out
                     const tNext = tEnd.mul(pow(float(i).add(1).div(RAIN_STEPS), 1.7)).toVar();
                     const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
                     const hp = org.add(dir.mul(tMid)).toVar();
-                    const altPhys = RING_R ? hp.y : atmoHeight(hp);
+                    const altPhys = (RING_R ? hp.y : atmoHeight(hp)).toVar();
                     const base = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
                     // how much cloud stands between this point and the sun
                     const mid = max(base.add((RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.3)).sub(altPhys), 0).div(sy);
@@ -895,23 +893,16 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     else If(u.cellK.greaterThan(0.02), () => { vis.assign(cloudVolume.lightBelow(hp, mid)); });
                     const precip = float(0).toVar();
                     // the ring keeps its rain columns off: they hide the deck's curve
-                    if (!RING_R) If(falling.greaterThan(0.0005), () => {
+                    if (!RING_R) If(u.precipK.greaterThan(0.0005), () => {
                         // The wind carries falling rain along: the column leans. All its
                         // shapes are broader than a step, or the steps would show.
                         const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
                         const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
                         const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
-                        If(u.precipK.greaterThan(0.0005), () => {
-                            const cover = clamp(wSampleL(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).sub(u.largeT).mul(u.largeA), 0, 2);
-                            const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
-                            precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
-                        });
-                        If(coming.greaterThan(0.001), () => {
-                            const line = cloudVolume.rainBehind(hp, stepH).mul(patches.add(0.9).max(0.25)).mul(6.0e-4);
-                            precip.assign(max(precip, line));
-                            // no sun reaches it there
-                            vis.mulAssign(line.mul(-1600).add(1).max(0.05));
-                        });
+                        // the broad regions of the map: its small cells would show the steps
+                        const cover = clamp(weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).b.sub(u.largeT).mul(u.largeA), 0, 2);
+                        const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
+                        precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
                         precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
                     });
                     const rho = u.shaftDen.mul(u.shaftK).mul(exp(altPhys.div(-900))).add(precip);
@@ -924,17 +915,27 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     trH.subAssign(gain);
                     tBefore.assign(tNext);
                 });
-                // Far rain falls in fine leaning strands. They only shade the finished
-                // veil, so no step can cut them into slices.
-                If(wet.greaterThan(0.01), () => {
-                    const far = wetFar.div(wet).toVar(), at = org.xz.add(dir.xz.mul(far)), high = dir.y.mul(far);
-                    const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
-                    const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
-                    const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
-                    const more = strands.mul(0.30).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
-                    trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
-                    shaft.mulAssign(more.mul(0.5).add(1));
-                });
+            });
+            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
+                const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
+                const gain = trH.mul(exp(it.depth.negate()).oneMinus()).toVar();
+                // no sun reaches it there
+                shaft.addAssign(gain.mul(0.29));
+                lit.addAssign(gain.mul(0.05));
+                wet.addAssign(gain);
+                wetFar.addAssign(gain.mul(it.distance));
+                trH.subAssign(gain);
+            });
+            // Far rain falls in fine leaning strands. They only shade the finished
+            // veil, so no step can cut them into slices.
+            If(wet.greaterThan(0.01), () => {
+                const far = wetFar.div(wet).toVar(), at = org.xz.add(dir.xz.mul(far)), high = dir.y.mul(far);
+                const side = vec2(dir.z.negate(), dir.x).div(max(length(dir.xz), 0.05));
+                const across = dot(at.sub(u.cloudDisplacement.xz), side).sub(dot(u.skyWind.xz, side).mul(high).mul(-0.055));
+                const strands = noise2(vec2(across.div(far.mul(0.010).max(14)), high.div(900))).sub(0.5).add(noise2(vec2(across.div(far.mul(0.026).max(36)).add(7.7), high.div(1500))).sub(0.5));
+                const more = strands.mul(0.30).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
+                shaft.mulAssign(more.mul(0.5).add(1));
             });
             const sunK = clamp(u.celestialVisibility, 0, 1);
             const skylight = mix(float(1), float(0.30), clamp(u.stormCanopy, 0, 1));
@@ -2093,7 +2094,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     front ? u.frontTop.value * 1.2 : 0);
                 if (RING_R) {
                     // the same in the ring's smaller measure
-                    const hangs = (u.relief.value * 0.5 + 60 + Math.max(u.scudK.value, f.wall.value) * 160) * UNIT;
+                    const hangs = Math.max(u.relief.value * 0.5 + 60 + Math.max(u.scudK.value, f.wall.value) * 160,
+                        front ? u.cloudStart.value - u.frontBase.value + 260 : 0) * UNIT;
                     uSlabHi.value = Math.max(RING_SLAB_HI, front ? RING_BASE + u.frontTop.value * 1.2 * UNIT : 0);
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
                         f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
