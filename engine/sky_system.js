@@ -23,7 +23,6 @@
 //   // per frame: sky.update(t, camera)
 import { makeCloudShadowMap } from './cloud_shadow_map.js';
 import { createCloudMotion } from './cloud_motion.js';
-import { makeAnalyticSkyNoise } from './sky_noise.js';
 import { makeCloudUniformSnapshot } from './cloud_uniform_snapshot.js';
 import { makeCloudVolume } from './cloud_volume.js';
 import { sharedGroundMist } from './ground_mist.js';
@@ -274,14 +273,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
             return noiseNode.sample(i.add(sm).add(0.5).div(NSZ)).level(0).r;   // EANPA: explicit LOD — Chrome/Tint forbids implicit-derivative sampling in divergent flow
         };
-        const noise3 = (p) => {
-            const i = floor(p), f = fract(p);
-            const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
-            const uvx = i.x.add(float(37).mul(i.z)).add(sm.x);
-            const uvy = i.y.add(float(17).mul(i.z)).add(sm.y);
-            const t = noiseNode.sample(vec2(uvx, uvy).add(0.5).div(NSZ)).level(0);   // EANPA: explicit LOD
-            return mix(t.r, t.g, sm.z);
-        };
         // tileable 1/f WEATHER map — thresholding white noise gives fuzz, not
         // cloud MASSES (equal power at all scales); masses need low-frequency
         // dominance. 5-octave fbm, .r = macro coverage field, .g = independent
@@ -346,18 +337,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         }
         const cirrusNode = T3.texture(cirrusTex);
 
-        const m0 = vec3(0.0, 0.8, 0.6), m1 = vec3(-0.8, 0.36, -0.48), m2 = vec3(-0.6, -0.48, 0.64);
-        const applyM = (p) => vec3(dot(p, m0), dot(p, m1), dot(p, m2));
-        const fbm3 = (p) => {
-            const pp = p.toVar();
-            const f = noise3(pp).mul(0.5).toVar();
-            pp.assign(applyM(pp).mul(2.02));
-            f.addAssign(noise3(pp).mul(0.25));
-            pp.assign(applyM(pp).mul(2.03));
-            f.addAssign(noise3(pp).mul(0.125));
-            return f;
-        };
-        const hash11 = (n) => fract(sin(n).mul(43758.5453));
         // Pixel jitter needs a genuine 2D decorrelating hash. Feeding screen
         // XY plus a constant Z through hash3 leaves one factor constant and
         // exposes product-hash ridges as intermittent diagonal/line grain in
@@ -369,77 +348,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const b = a.add(d);
             return fract(b.x.add(b.y).mul(b.z));
         };
-        // analytic 3D value noise — the texture-slice noise3 (uv = xy + (37,17)·z)
-        // carries a periodic diagonal correlation lattice; inside the cloud march
-        // it's integrated away, but painted bare (wisp layer, one sample/pixel)
-        // it renders as parallelogram shards. ALU hash + trilinear is artifact-free
-        // and only runs once per pixel. The hash must be sin-FREE: the wisp domain
-        // reaches ±250 lattice units and GPU sin() argument reduction breaks down
-        // there, banding fract(sin(big)*43758) into straight-edged plates (bisect-
-        // verified with wispOn=0). Bounded products only.
-        const {noise3A, fbm3A} = makeAnalyticSkyNoise(T3);
-        // Optional optimized-tier 3D density BASIS. This caches the random
-        // lattice used by the erosion FBM, not the animated cloudsAt result:
-        // weather, height, wind, both erosion stages, and all FBM octaves stay
-        // live. Cinematic never constructs or samples this texture.
-        const densityCacheOpts = opts.densityCache || null;
-        const densityCacheSize = densityCacheOpts ? Math.max(32, densityCacheOpts.size ?? 128) : 0;
-        let densityBasisTex = null;
-        let fbm3Cached = null;
-        if (densityCacheSize) {
-            const basisStore = globalThis._eanpaDensityBasisCache ??= new Map();
-            densityBasisTex = basisStore.get(densityCacheSize);
-            if (!densityBasisTex) {
-                const P = densityCacheSize;
-                const data = new Uint8Array(P * P * P);
-                const fractJS = (v) => v - Math.floor(v);
-                let k = 0;
-                for (let z = 0; z < P; z++) for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
-                    const qx = fractJS(x * 0.3183099 + 0.10) * 17;
-                    const qy = fractJS(y * 0.3183099 + 0.17) * 17;
-                    const qz = fractJS(z * 0.3183099 + 0.13) * 17;
-                    data[k++] = Math.min(255, Math.max(0, Math.floor(fractJS(qx * qy * qz * (qx + qy + qz)) * 256)));
-                }
-                densityBasisTex = new T3.Data3DTexture(data, P, P, P);
-                densityBasisTex.format = T3.RedFormat;
-                densityBasisTex.type = T3.UnsignedByteType;
-                densityBasisTex.wrapS = densityBasisTex.wrapT = densityBasisTex.wrapR = T3.RepeatWrapping;
-                densityBasisTex.minFilter = densityBasisTex.magFilter = T3.LinearFilter;
-                densityBasisTex.generateMipmaps = false;
-                densityBasisTex.flipY = false;
-                densityBasisTex.unpackAlignment = 1;
-                densityBasisTex.colorSpace = T3.NoColorSpace;
-                densityBasisTex.name = `eanpa_density_basis_${P}`;
-                densityBasisTex.needsUpdate = true;
-                basisStore.set(P, densityBasisTex);
-            }
-            const P = densityCacheSize;
-            const basisNode = T3.texture3D(densityBasisTex);
-            const noise3Cached = (p) => {
-                const i = floor(p), f = fract(p);
-                const sm = f.mul(f).mul(float(3).sub(f.mul(2)));
-                const uvw = fract(i.div(P)).add(sm.add(0.5).div(P));
-                return basisNode.sample(uvw).level(0).r;
-            };
-            fbm3Cached = (p) => {
-                const pp = p.toVar();
-                const f = noise3Cached(pp).mul(0.5).toVar();
-                pp.assign(applyM(pp).mul(2.02));
-                f.addAssign(noise3Cached(pp).mul(0.25));
-                pp.assign(applyM(pp).mul(2.03));
-                f.addAssign(noise3Cached(pp).mul(0.125));
-                return f;
-            };
-        }
-        // EROSION NOISE: true-3D ALU noise, NOT the texture-slice fbm3. The
-        // slice noise's diagonal correlation lattice prints PARALLELOGRAM
-        // PLATES through the density field wherever the march can't integrate
-        // it away — bare in thin night cloud, and the long-parked daytime
-        // "lines rolling over the clouds" share its geometry. fbm3A is the
-        // same octave structure with an artifact-free lattice (wisp-proven).
-        // opts.texSliceNoise = legacy path for A/B.
-        const fbmE = fbm3Cached ?? (opts.texSliceNoise ? fbm3 : fbm3A);
-
         // ---------------- weather map lookups shared by clouds, rain and lightning ----------------
         // One .r tile spans 20 km / wScale. Fragments pick an explicit level:
         // Chrome forbids implicit derivatives in branching code.
@@ -656,8 +564,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         // debug. Proper any-vantage rendering is future work.
         const CLOUD_DBG = opts.cloudDebug === true;
         const SHAFTS = (opts.shafts ?? 0) > 0;
-        // One high-cloud field drives both visible coverage and celestial
-        // transmittance. A shadow never invents a second, unrelated noise map.
         // Ice: the texture holds how much of the light the trails (r) and the thin
         // veil between them (g) stop, looking straight up; it is read as optical depth.
         const iceUV = (pC) => {
@@ -665,67 +571,13 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             return vec2(dot(at, shear).negate(), dot(at, vec2(shear.y.negate(), shear.x))).div(18000).add(vec2(.24, .47));
         };
         const iceDepth = (texel) => T3.log(min(texel.rg, 0.985).oneMinus()).negate().mul(vec2(0.17, 0.24));
-        const highCloudAlphaAt = Fn(([pC]) => {
-            // Broad sheets retain the filtered, domain-warped 3D field.
-            // Cirrus below samples the separate mipmapped ice-trail atlas.
-            // Both advect with the common world-space wind and supply the
-            // same opacity field to visibility and celestial shadows.
-            const wispAdvected = pC.add(vec3(
-                u.cloudDisplacement.x.negate(), 0, u.cloudDisplacement.z.negate(),
-            ));
-            const wispPatch = fbmE(wispAdvected.mul(0.00016).add(vec3(4.7, 1.3, -2.1)));
-            const wispWarp = fbmE(wispAdvected.mul(0.00031).add(vec3(-1.7, 3.1, 5.3))).sub(0.44);
-            const wispBend = fbmE(wispAdvected.mul(0.00009).add(vec3(8.2, -1.4, 2.7))).sub(0.44);
-            const wispP = wispAdvected.mul(u.wispStretch).mul(u.wispScale)
-                .add(vec3(
-                    wispWarp.mul(1.8).add(wispBend.mul(1.4)),
-                    wispWarp.mul(0.35),
-                    wispWarp.mul(-1.2).add(wispBend.mul(0.7)),
-                ));
-            const wispN = fbmE(wispP);
-            const authoredSheet = smoothstep(u.wispThreshold, u.wispThreshold.add(0.24), wispN)
-                .mul(smoothstep(0.30, 0.62, wispPatch));
-            const sheet = authoredSheet;
-            // The atlas records irregular emitter families and their curved
-            // fall trails. Advect and orient the entire field with the wind;
-            // its phase is shared by sky radiance and cloud transmittance.
-            const iceStraight = iceDepth(cirrusNode.sample(iceUV(pC)));
-            const fibers = exp(iceStraight.x.add(iceStraight.y).negate()).oneMinus();
-            // Do not execute the cirrus plume graph for ordinary cumulus,
-            // stratus, Ringworld, or storm sheets. A narrow transition band
-            // still crossfades both fields when weather morphs to/from High
-            // Cirrus, so there is no hard visual swap. This restores the
-            // optimized tiers' budget without removing either cloud element.
-            const wispShape = float(0).toVar();
-            If(u.wispFilament.lessThan(0.55), () => {
-                wispShape.assign(sheet);
-            }).Else(() => {
-                If(u.wispFilament.greaterThan(0.85), () => {
-                    wispShape.assign(fibers);
-                }).Else(() => {
-                    wispShape.assign(mix(sheet, fibers, smoothstep(0.55, 0.85, u.wispFilament)));
-                });
-            });
-            // Severe weather needs broad coverage, not a constant-opacity card.
-            // Treat wispFloor as the strength of a second low-frequency organic
-            // canopy so Dark Storm keeps holes, folds, and soft boundaries.
-            const canopyField = smoothstep(
-                0.18, 0.56,
-                wispPatch.mul(0.72).add(wispBend.add(0.44).mul(0.28)),
-            );
-            // Keep broad severe-weather coverage while preserving internal
-            // cloud structure.  Multiplying the low-frequency canopy by the
-            // already-filtered authored noise prevents its dense interiors
-            // from reading as one flat grey card overhead.
-            const canopyDetail = smoothstep(0.20, 0.82, wispN).mul(0.45).add(0.55);
-            const canopyShape = max(wispShape, canopyField.mul(u.wispFloor).mul(canopyDetail));
-            return min(canopyShape.mul(u.wispOn).mul(u.wispStrength).mul(u.wispOpacity), 0.88);
-        });
-        const highCloudHit = Fn(([org, dir]) => {
-            // One continuous atmospheric cap for every preset, ring included.
-            const flatY = u.cloudStart.add(u.cloudHeight).add(1000);
-            return vec2(shellFar(org,dir,flatY),1);
-        });
+        /** How much of the sun's light the ice trails take on their way down (0..1). */
+        const iceShade = (org) => {
+            const far = shellFar(org, u.cloudLightDir, u.cloudStart.add(u.cloudHeight).add(1000));
+            const depth = iceDepth(cirrusNode.sample(iceUV(org.add(u.cloudLightDir.mul(far)))).level(0));
+            return exp(depth.x.add(depth.y).negate()).oneMinus().mul(smoothstep(0.55, 0.85, u.wispFilament))
+                .mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).min(0.88).mul(mix(0.22, 0.42, u.wispFilament.oneMinus()));
+        };
         // The clear sky behind the clouds, without sun disc, moon or stars. Far
         // clouds take this colour as air fills the space in front of them.
         const skyGradient = (dir) => {
@@ -856,22 +708,6 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
                 if (captureDistance) ordinaryDistance.assign(low.distance);
-            });
-            If(u.wispOn.greaterThan(0.0001).and(dir.y.greaterThan(0.002)).and(Tr.greaterThan(0.008)), () => {
-                const hit = highCloudHit(org, dir);
-                const far = hit.x;
-                const clear = exp(pow(far.div(u.hazeDist.mul(1.8)), 1.5).negate());
-                const alpha = highCloudAlphaAt(org.add(dir.mul(far))).mul(hit.y).mul(smoothstep(0.002, 0.05, dir.y)).toVar();
-                // Straight sheet radiance times coverage. Severe weather greys it
-                // in the key light's own colour.
-                const key = u.cloudLightColor.div(max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z).max(.0001));
-                const sheet = mix(u.wispColor, vec3(dot(u.wispColor, vec3(.2126, .7152, .0722))).mul(key), u.cloudWeatherGrey)
-                    .mul(u.cloudRadiance).mul(u.cloudRadianceScale);
-                const light = mix(air, sheet, clear).toVar();
-                alpha.mulAssign(smoothstep(0.55, 0.85, u.wispFilament).oneMinus());   // ice trails follow below
-                col.addAssign(Tr.mul(alpha).mul(light));
-                if (captureDistance) ordinaryDistance.addAssign(Tr.mul(alpha).mul(far));
-                Tr.mulAssign(alpha.oneMinus());
             });
             const ice = iceLayer(dir, org).mul(withIce).toVar();
             col.addAssign(ice.rgb.mul(Tr));
@@ -1341,7 +1177,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             _solarOcclusion: null,
             domes: [bgDome, cloudDome],
             sunDir: V(0, 1, 0), moonDir: V(0, -1, 0),
-            cacheInfo: { densityBasis: densityBasisTex ? { size: densityCacheSize, texture: densityBasisTex } : null, shapes: cloudVolume.shapes },
+            cacheInfo: { shapes: cloudVolume.shapes },
             cloudShadowInfo: {
                 mode: 'cached-world-space-sun-column',
                 samples: N_CLOUD_SHADOW,
@@ -1670,9 +1506,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const iceOpacity = float(0).toVar();
                     If(u.wispOn.greaterThan(0.0001).and(u.celestialVisibility.greaterThan(0.001))
                         .and(u.cloudLightDir.y.greaterThan(0.001)), () => {
-                        const hit = highCloudHit(pWorld, u.cloudLightDir);
-                        iceOpacity.assign(highCloudAlphaAt(pWorld.add(u.cloudLightDir.mul(hit.x)))
-                            .mul(hit.y).mul(mix(0.22, 0.42, float(1).sub(u.wispFilament))));
+                        iceOpacity.assign(iceShade(pWorld));
                     });
                     return lowTransmission.mul(float(1).sub(iceOpacity));
                 })();

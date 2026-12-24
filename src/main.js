@@ -1309,7 +1309,7 @@ const SKYBOX_FACTORIES = Object.freeze({
     shieldworld: (ctx, cloudPreset, weatherState) => makeShieldworld({ ...ctx, cloudPreset, weatherState }),
 });
 
-const QUALITY = skyQualityPresets(new URLSearchParams(location.search).get('cache') || 'all');
+const QUALITY = skyQualityPresets();
 let spatialClouds = null;
 let skyResolutionPolicy = null;
 

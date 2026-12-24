@@ -380,7 +380,6 @@ export async function makeWeatherSky({
             clouds: selectedPreset,
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
-            densityCache: quality.densityCache,
             cloudShadowResolution: quality.cloudShadowResolution,
         },
     });
