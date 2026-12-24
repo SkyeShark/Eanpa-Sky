@@ -230,11 +230,13 @@ export function makeCloudVolume(T, {
         });
         const up = max(h.sub(sag).mul(level), lowest).toVar();
         // ---- one broad deck
-        const uneven = mix(macro.g.mul(1.1).add(0.55), macro.g.mul(0.35).add(0.92), u.rollK);     // (small cells of the map would stand on top as spikes)
+        // How much of its thickness goes by its rolls. In a deep one light comes through the thinner cells of the map
+        // instead; on a shallow one those would stand on top as spikes.
+        const shallow = min(float(900 * unit).div(thickness), 1).toVar(), uneven = mix(macro.g.mul(1.1).add(0.55), macro.g.mul(0.35).add(0.92), u.rollK.mul(shallow));
         // (thin at a rim, and open like a crater over a clear slot, so light falls in)
         // (a roll is some hundred metres thicker than the seam beside it, however deep the deck:
         // a seam cut right through a deep one would be a shaft of light)
-        const carved = rolls.add(u.rollK.mul(-0.28)).mul(min(float(900 * unit).div(thickness), 1));
+        const carved = rolls.add(u.rollK.mul(-0.28)).mul(shallow);
         const depth = min(thickness.mul(cover).mul(uneven.sub(u.weatherT.mul(0.9))).mul(carved.add(1)), slot.mul(sides()).mul(0.9)).toVar(), inside = min(depth, rim.mul(2)).toVar();
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)
