@@ -67,12 +67,14 @@ test('the panorama comes back only when one from after the storm is fully up', a
     const w = world(); await w.start(); w.sky.needsLiveClouds = true; await w.go(2); await w.finish(); await w.go(60);
     w.sky.needsLiveClouds = false;
     const over = w.uniforms.time.value, stats = w.pass.captureStats;
-    let seconds = 0;
-    while ((await w.go(1)).live && seconds < 60) {
-        seconds += .1;
-        if (stats.oldestTime <= over) assert.equal((await w.go(1)).live, 1, 'the live clouds stay until then');
+    // While a fade runs the panorama holds two captures. Neither may be older than the storm's end.
+    let seconds = 0, newer = stats.publishedTime, older = newer, live = 1;
+    while (live && seconds < 60) {
+        live = (await w.go(1)).live; seconds += .1;
+        if (stats.publishedTime !== newer) { older = newer; newer = stats.publishedTime; }
+        if ((stats.blend < 1 ? older : newer) < over) assert.equal(live, 1, 'the live clouds stay until then');
     }
-    assert.ok(seconds < 40, 'and it does come back'); assert.ok(stats.oldestTime > over);
+    assert.ok(seconds < 40, 'and it does come back');
     const calm = await w.go(120); assert.equal(calm.live, 0); assert.ok(calm.bands > 0);
     // the second storm needs no building
     w.sky.needsLiveClouds = true; assert.equal((await w.go(5)).live, 5); assert.equal(w.building.length, 0);

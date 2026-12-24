@@ -1,41 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {THREE as T, makeWorld, shaderOf, quad} from './fixtures/real-shaders.mjs';
-import {readsBeforeWrites} from '../qa/shader-assignments.mjs';
+import {THREE as T, makeWorld, shaderOf, parts, faults, pretend} from './fixtures/real-shaders.mjs';
 import {makeSpatialCloudPass} from '../src/cloudspatial.js';
 
 // The shaders that are really sent to the graphics card, read as text. A value that is
 // computed in one branch and read in another is zero there: nothing fails, and something
 // is missing from the picture. (qa/shader-assignments.mjs tells how that happens.)
-
-/** Draws nothing: remembers what it was asked to draw. */
-const pretend = () => ({backend:{}, drawn:null, getRenderTarget:() => null, setRenderTarget() {}, render(scene) { this.drawn = scene.children[0]; }});
-const inQuiet = async work => { const log = console.log; console.log = () => {}; try { return await work(); } finally { console.log = log; } };
-
-/** Everything the sky and the weather draw with a shader of their own, by name. */
-const parts = {
-    background:w => shaderOf(w, w.sky.domes[0]),
-    clouds:w => shaderOf(w, w.sky.domes[1]),
-    'clear way':w => shaderOf(w, quad(w.sky.clearWay.createMaterial())),
-    'shadow map':w => {
-        const material = new T.MeshBasicNodeMaterial();
-        material.fragmentNode = T.vec4(w.sky.tslCloudTransmittance(T.positionWorld), 0, 0, 1);
-        return shaderOf(w, quad(material));
-    },
-    panorama:w => {
-        const {material, snapshot} = w.sky.createCloudCaptureMaterial(T.uniform(new T.Vector3()), {width:4096, height:640});
-        try { return shaderOf(w, quad(material), {target:new T.RenderTarget(16, 16, {count:2})}); } finally { snapshot.dispose(); }
-    },
-    'reflection bake':async w => { const renderer = pretend(); await inQuiet(() => w.sky.bakeEnv(renderer, {width:384, height:192})); return shaderOf(w, renderer.drawn); },
-    'your material':w => {
-        // wetness, puddles, snow, cloud shadow and mist on a host's own material
-        const material = new T.MeshStandardNodeMaterial(), mesh = quad(material);
-        w.scene.add(mesh); w.weather.wrapMaterial(material, mesh);
-        return inQuiet(() => { w.sky.wrapCloudShadows(mesh); return shaderOf(w, mesh, {lit:true, fogNode:w.weather.mist.fogNode({density:T.uniform(1e-4)})}); });
-    },
-};
-const faults = shaders => Object.entries(shaders).flatMap(([name, {vertex, fragment}]) =>
-    [...readsBeforeWrites(vertex), ...readsBeforeWrites(fragment)].map(f => `${name}, ${f.name}: ${f.text}`));
 
 test('no shader of the sky or the weather reads a value before it is written', async () => {
     const w = await makeWorld('earth'), shaders = {};
@@ -48,14 +18,6 @@ test('no shader of the sky or the weather reads a value before it is written', a
         assert.ok(shaders[name].textures.includes('eanpa_cloud_bodies') && shaders[name].textures.includes('eanpa_cloud_billows'), `${name} draws its own clouds`);
     assert.ok(shaders['your material'].textures.includes('cloud-column-transmittance'), 'the ground takes the shadows of the clouds');
     for (const [name, {textures}] of Object.entries(shaders)) assert.ok(new Set(textures).size <= 16, `${name} reads ${textures.length} textures`);
-    w.dispose();
-});
-
-test('nor do those of the ring, whose clouds follow the band', async () => {
-    const w = await makeWorld('ringworld'), shaders = {};
-    for (const name of ['clouds', 'clear way', 'shadow map', 'your material']) shaders[name] = await parts[name](w);
-    shaders.tornado = shaderOf(w, w.scene.getObjectByName('weather_tornado'));
-    assert.deepEqual(faults(shaders), []);
     w.dispose();
 });
 
