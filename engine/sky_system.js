@@ -866,9 +866,13 @@ function weatherMapValues() {
                 // circle closes, and lean with the wind. (Metres of drift divided by a distance
                 // that differs from pixel to pixel would hatch the veil after an hour.)
                 const lean = atan2f(dir.z, dir.x).add(dot(u.skyWind.xz, side).mul(dir.y).mul(0.055)).div(Math.PI * 2);
-                const turn = lean.add(noise2(vec2(lean.mul(256).add(3.1), high.div(330).add(u.time.mul(0.05)))).sub(0.5).mul(0.003));      // (no strand is straight)
-                const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5));
-                const more = strands.mul(u.rollK.mul(0.22).add(0.12)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
+                // They come in bunches with gaps between them, some narrow and some broad:
+                // even bars would look like a curtain. (Read along a circle, so this closes too.)
+                const around = dir.xz.div(max(length(dir.xz), 0.05)).toVar();
+                const bunch = noise2(around.mul(8).add(vec2(high.div(2300).add(40), u.time.mul(0.012)))).sub(0.5).add(noise2(around.mul(21).add(vec2(9.4, high.div(1400)))).sub(0.5).mul(0.6)).toVar();
+                const turn = lean.add(bunch.mul(0.007)).add(noise2(vec2(lean.mul(256).add(3.1), high.div(330).add(u.time.mul(0.05)))).sub(0.5).mul(0.0035));      // (no strand is straight)
+                const strands = noise2(vec2(turn.mul(512).add(u.time.mul(0.04)), high.div(900))).sub(0.5).add(noise2(vec2(turn.mul(256).add(u.time.mul(0.015)).add(7.7), high.div(1500))).sub(0.5)).mul(smoothstep(-0.22, 0.34, bunch).mul(1.5));
+                const more = strands.mul(u.rollK.mul(0.25).add(0.09)).mul(mix(float(1), smoothstep(700, 3000, far), u.rollK)).mul(wet).mul(wet.oneMinus()).mul(4).toVar();
                 trH.assign(clamp(trH.sub(more.mul(0.5)), 0, 1));
                 shaft.mulAssign(more.mul(0.5).add(1));
             });
