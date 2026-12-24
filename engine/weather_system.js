@@ -1326,6 +1326,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 roughnessNode: mat.roughnessNode,
                 metalnessNode: mat.metalnessNode,
                 normalNode: mat.normalNode,
+                aoNode: mat.aoNode,
                 setupVariants: mat.setupVariants,
                 setupLightingModel: mat.setupLightingModel,
             };
@@ -1462,6 +1463,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
             const snowLies = snows ? snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: snowGate, beyond: thawed.y }) : null;
+            if (snows) snowPaint.fills(mat, snowLies);
             const snowed = (below, white) => snowLies ? mix(below, white, snowLies.w) : below;
             mat.colorNode = vec4(snowed(finalWetRgb, snowPaint.colour), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.

@@ -8,7 +8,7 @@
 //   const lies = paint.lies({ open, gate, beyond });    // vec4: x y slope of the snow, w how much covers the ground
 //   material.colorNode = mix(colour, paint.colour, lies.w);
 //   material.normalNode = normalize(mix(normal, paint.normal(lies), lies.w));
-//   paint.light(material, lies);
+//   paint.light(material, lies); paint.fills(material, lies);
 //   paint.coat(material, { open });                     // all of it at once, for a standard node material
 //
 // shading: snow_shading.js. cover: uniform, how far the snow has closed (0..1). open: how much of the
@@ -74,6 +74,11 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
     const normal = (l) => shading.normal(l.xy, normalWorldGeometry);
     // (its lumps shade each other only on the mean, and no single crystal glints: that is for the sheet, close by)
     const light = (material, l) => shading.light(material, { share: l.w, mean: true, glints: false });
+    /** Snow fills the cracks of the ground, and with them goes the shade that was baked for them. */
+    const fills = (material, l) => {
+        const own = material.aoNode ?? (material.aoMap ? T.materialAO : null);
+        if (own) material.aoNode = mix(float(own), float(1), l.w);
+    };
     const coat = (material, options = {}) => {
         const l = lies(options), snow = l.w, base = vec4(material.colorNode ?? T.materialColor);
         const rough = material.roughnessNode ?? T.materialRoughness, metal = material.metalnessNode ?? T.materialMetalness, facing = material.normalNode ?? T.materialNormal;
@@ -81,9 +86,9 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
         material.roughnessNode = mix(rough, shading.roughness, snow);
         material.metalnessNode = mix(metal, shading.metalness, snow);
         material.normalNode = normalize(mix(facing, normal(l), snow));
-        light(material, l);
+        fills(material, l); light(material, l);
         material.needsUpdate = true;
         return l;
     };
-    return { lies, colour, normal, light, roughness: shading.roughness, coat };
+    return { lies, colour, normal, light, fills, roughness: shading.roughness, coat };
 }

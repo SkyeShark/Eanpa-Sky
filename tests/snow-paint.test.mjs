@@ -73,3 +73,12 @@ test('no function that several shaders share reaches past what it is handed', as
     assert.deepEqual(reachesPast(shaderOf(w, box(w, culprit), {lit:true})), ['snowCulprit']);
     dressed.dispose(); w.dispose();
 });
+
+test('where snow lies, the shade baked for the cracks of the ground is gone, and it comes back with the ground', async () => {
+    // Without this the painted snow stood a quarter darker than the thick snow beside it under a grey sky.
+    const w = await makeWorld('earth'), log = console.log, own = T.uniform(0.3), material = Object.assign(new T.MeshStandardNodeMaterial(), {aoNode:own}), plain = new T.MeshStandardNodeMaterial(), bare = Object.assign(new T.MeshStandardNodeMaterial(), {aoNode:own, userData:{noSnow:true}});
+    console.log = () => {}; for (const m of [material, plain, bare]) { const mesh = box(w, m); w.weather.wrapMaterial(m, mesh); } console.log = log;
+    assert.notEqual(material.aoNode, own, 'the snow covers it'); assert.equal(plain.aoNode, null, 'a ground without such shade gets none'); assert.equal(bare.aoNode, own, 'nor is it touched where no snow may lie');
+    assert.deepEqual(faults({ground:shaderOf(w, w.scene.children.find(o => o.material === material), {lit:true})}), []);
+    w.weather.dispose(); assert.equal(material.aoNode, own); w.sky.dispose();
+});
