@@ -51,12 +51,12 @@ export function snowShading(T, { glints = true } = {}) {
     /** 1 while a pattern of this length in metres is larger than some pixels, 0 when it is lost between them */
     const seen = (metres, footprint) => smoothstep(metres * 0.12, metres * 0.45, footprint).oneMinus();
 
-    // Heaps, lumps, dimples, clumps, grains: the last ones only close by. New snow falls in clumps
-    // of three to ten centimetres; under a low sun half of them stand in their own shade. Where
-    // somebody trod it is pressed smooth, and crumbs of the walls lie on it.
+    // Heaps, lumps, dimples, clumps, grains: the last ones only close by. In photographs new snow
+    // is smooth: long soft waves, and only a breath of clumps and grain on them. Where
+    // somebody trod it is pressed smoother still, and crumbs of the walls lie on it.
     //      metres, turned by, seed, height in metres, how far the size before pushes it aside
-    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0125, 0.8], [0.095, 0.28, -0.96, 4, 0.0100, 1.0],
-        [0.041, -0.5, 0.87, 8, 0.0055, 1.2], [0.0165, 0.72, 0.69, 5, 0.0027, 1.4], [0.0061, -0.35, 0.94, 6, 0.0011, 1.2]];
+    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0058, 0.8], [0.095, 0.28, -0.96, 4, 0.0032, 1.0],
+        [0.041, -0.5, 0.87, 8, 0.0017, 1.2], [0.0165, 0.72, 0.69, 5, 0.0010, 1.4], [0.0061, -0.35, 0.94, 6, 0.0006, 1.2]];
     // (A function that several materials share gets its uniforms handed in: three writes its text only once,
     // with the names they have in the first of them.)
     const shapes = Fn(([xz, footprint, trampled, wind, ripple, high0]) => {
