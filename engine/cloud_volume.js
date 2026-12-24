@@ -30,6 +30,7 @@ const FOUR_PI = Math.PI * 4;
 const ENOUGH = 110;                             // optical depth at which hardly any sun is left
 const EVEN = [14, 26];                          // optical depth from which a deck lies in even light
 const DRAWN = 620;                              // depth of the cumulus layer the bodies were made for
+const NOTES = 5;                                // light looks a view ray may put off until its walk is over
 
 export function makeCloudVolume(T, {
     u, weatherMap, altitude, thickness, shear, soften = 0,
@@ -511,25 +512,46 @@ export function makeCloudVolume(T, {
      * Returns { radiance (premultiplied), transmittance, distance and gloom (both
      * weighted by opacity; gloom: how much of it belongs to a coming storm) }.
      * start: where to begin, if it is known that nothing comes before (see clearWay).
+     *
+     * The way to the sun costs more than everything else, and a graphics card runs
+     * neighbouring rays in step: while one of them looks up its light, all others wait.
+     * So the walk only notes where it needs light and how much of the picture each of
+     * these looks will light. The looks follow after it, all rays together.
      */
     const march = ({ dir, org, t0, t1, pixel, steps, mu, flash = float(1), part = 'sky', start = null }) => {
         const clouds = part !== 'ground', land = part !== 'sky';
         const radiance = vec3(0).toVar(), through = float(1).toVar(), distance = float(0).toVar(), gloom = float(0).toVar(), dark = float(0).toVar();
-        const t = float(start ?? t0).toVar(), before = t.toVar(), source = vec3(0).toVar(), earlier = vec3(0).toVar();
+        const t = float(start ?? t0).toVar(), before = t.toVar();
         const sBefore = float(-1).toVar(), extBefore = float(0).toVar(), run = float(0).toVar();
-        const steep = float(1.25).toVar(), beyond = float(-1).toVar(), tries = float(0).toVar(), sLast = float(0).toVar(), tLast = float(-1).toVar();
+        const steep = float(1.25).toVar(), beyond = float(-1).toVar(), sBeyond = float(0).toVar(), tries = float(0).toVar(), sLast = float(0).toVar(), tLast = float(-1).toVar();
         const hurry = float(0).toVar();
+        const taken = float(0).toVar();                     // steps so far
         // free: metres that were surely clear around the last sample; leap: how far the ray went on from there
         const free = float(0).toVar(), leap = float(0).toVar();
-        const add = (mean, span, at, light) => {
+        // One note per light look. where: distance, how far the lumps stand out, long folds, crease
+        // between lumps; what: size of a pixel (negative: no sun), shares of funnel and debris, metres
+        // inside the cloud; weight: how much opacity it lights. Only a ray through many shreds needs more than
+        // these: it looks up what it has and walks on, and `source` holds the light of the last one.
+        const notes = Array.from({ length: clouds ? NOTES : 0 }, () => ({ where: vec4(0).toVar(), what: vec4(0).toVar(), weight: float(0).toVar() }));
+        const source = vec3(0).toVar(), sourceWeight = float(0).toVar(), earlier = vec3(0).toVar();
+        const noted = float(0).toVar(), full = float(0).toVar();
+        const now = float(NOTES).toVar(), last = float(NOTES).toVar();      // the notes that light this sample and the one before; NOTES: `source`
+        const weigh = (which, gain) => {
+            notes.forEach((note, k) => { note.weight.addAssign(gain.mul(float(which.equal(k)))); });
+            sourceWeight.addAssign(gain.mul(float(which.equal(NOTES))));
+        };
+        /** adds a stretch of cloud in the light of this sample, or up to `share` in it and the rest in that of the one before */
+        const add = (mean, span, at, share = null) => {
             const left = exp(mean.mul(span).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
-            radiance.addAssign(light.mul(gain));
+            if (!clouds) radiance.addAssign((share ? mix(earlier, source, share) : source).mul(gain));
+            else if (share) { weigh(now, gain.mul(share).toVar()); weigh(last, gain.mul(share.oneMinus()).toVar()); } else weigh(now, gain);
             distance.addAssign(gain.mul(at));
             gloom.addAssign(gain.mul(dark));
             through.mulAssign(left);
         };
-        Loop({ start: 0, end: steps, type: 'int' }, ({ i }) => {
+        const walk = () => {
             If(t.greaterThanEqual(t1).or(through.lessThan(0.005)), () => { Break(); });
+            If(taken.greaterThanEqual(steps), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), px = max(t.mul(pixel), hurry.mul(0.30)).toVar();
             const rate = float(1).toVar();
             const grade = float(1).toVar();
@@ -551,7 +573,7 @@ export function makeCloudVolume(T, {
                     // A ray that skims the clouds until its steps run out ends in them;
                     // the bright sky behind would shine through as a dot. (One that is still
                     // well away from them, or where a ring's clouds thin out, does not.)
-                    If(float(i).greaterThan(steps - 1.5).and(s.greaterThan(max(px.mul(8), 30 * unit).negate())), () => {
+                    If(taken.greaterThan(steps - 1.5).and(s.greaterThan(max(px.mul(8), 30 * unit).negate())), () => {
                         s.assign(max(s, 1));
                         ext.assign(containment(p).pow(2).mul(1e3));
                         cut.assign(1);
@@ -598,6 +620,7 @@ export function makeCloudVolume(T, {
                     const entry = mix(before, t, clamp(sBefore.negate().div(s.sub(sBefore).max(1e-5)), 0, 1)).toVar();
                     If(t.sub(before).greaterThan(fine.mul(0.5)).and(tries.lessThan(6)), () => {
                         beyond.assign(t);
+                        sBeyond.assign(s);
                         tries.addAssign(1);
                         next.assign(mix(before, t, clamp(entry.sub(before).div(t.sub(before)), 0.2, 0.8)));
                     }).Else(() => {
@@ -607,36 +630,40 @@ export function makeCloudVolume(T, {
                         next.assign(entry.add(fine.mul(0.6)));
                     });
                 }).Else(() => {
-                    beyond.assign(-1);
-                    tries.assign(0);
-                    leap.assign(0);
                     // The light changes slowly. It is looked up at the surface and ever more
                     // seldom behind it, for every ray at the same steps: a rule that depended
                     // on the depth so far would draw contour lines.
                     // (A funnel is thin and has its own strides: there the light is looked up always.)
-                    const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(run.equal(2).or(run.equal(4)).or(run.equal(7)).or(run.equal(12)).or(run.equal(20)).or(run.equal(32))));
+                    const due = tube.add(debris).greaterThan(1e-6).or(run.equal(0)).or(through.greaterThan(0.06).and(run.equal(2).or(run.equal(4)).or(run.equal(7)).or(run.equal(12)).or(run.equal(20)).or(run.equal(32)))).toVar();
+                    if (clouds) If(due.and(noted.greaterThan(NOTES - 0.5)), () => { full.assign(1); Break(); });     // (the same step again after the looks)
+                    beyond.assign(-1);
+                    tries.assign(0);
+                    leap.assign(0);
                     If(due, () => {
-                        // A tornado's foot stands in the shade of the deck above it, and no
-                        // walk is needed to know how deep that is.
-                        const here = clouds ? body : known(dome(p)), deck = max(here.inside, 0).div(max(u.cloudLightDir.y, 0.06)).mul(u.finalMul).mul(density()).mul(0.92);
-                        const sun = clouds ? sunOn(p, s, body, stands, waves, mu, px).mul(cut.oneMinus()).toVar() : u.cloudLightColor.mul(scattered(deck, mu)).mul(u.cloudSunK).toVar();
-                        if (clouds) If(body.coming.greaterThan(0.5), () => { facing(p, body, s, px); });
-                        const lit = lightAt(p, here, crease, sun, flash).toVar();
-                        If(tube.add(debris).greaterThan(1e-6), () => {
-                            lit.assign(lit.mul(ext).add(funnelLight(at, sun, lit).mul(tube)).add(debrisLight(sun, lumps).mul(debris)).div(whole));
-                        });
-                        source.assign(lit);
-                        if (clouds) dark.assign(max(body.gloom, body.coming.mul(0.82)));
+                        if (clouds) {
+                            const where = vec4(t, stands, waves, crease).toVar(), what = vec4(px.mul(cut.mul(-2).add(1)), tube.div(whole), debris.div(whole), s).toVar();
+                            notes.forEach((note, k) => If(noted.equal(k), () => { note.where.assign(where); note.what.assign(what); note.weight.assign(0); }));
+                            now.assign(noted);
+                            noted.addAssign(1);
+                            dark.assign(max(body.gloom, body.coming.mul(0.82)));
+                        } else {
+                            // A tornado's foot stands in the shade of the deck above it, and no
+                            // walk is needed to know how deep that is.
+                            const here = known(dome(p)), deck = max(here.inside, 0).div(max(u.cloudLightDir.y, 0.06)).mul(u.finalMul).mul(density()).mul(0.92);
+                            const sun = u.cloudLightColor.mul(scattered(deck, mu)).mul(u.cloudSunK).toVar(), lit = lightAt(p, here, crease, sun, flash).toVar();
+                            source.assign(funnelLight(at, sun, lit).mul(tube).add(debrisLight(sun, lumps).mul(debris)).div(whole));
+                        }
                     });
                     // Between two samples shines the matter at both of them. (With the light of one
                     // alone, a line would show wherever a ray takes one step more than its neighbour.)
-                    add(extBefore.add(whole).mul(0.5), min(max(t.sub(before), 0), max(limit.mul(1.25), fine)), t, mix(earlier, source, whole.div(extBefore.add(whole))));
-                    earlier.assign(source);
+                    add(extBefore.add(whole).mul(0.5), min(max(t.sub(before), 0), max(limit.mul(1.25), fine)), t, whole.div(extBefore.add(whole)).toVar());
+                    last.assign(now);
+                    if (!clouds) earlier.assign(source);
                     run.addAssign(1);
                     next.assign(t.add(min(fine.mul(run.mul(run.mul(0.12).add(0.26)).add(1)), limit)));
                     // What is still to come lies in the same dark inside: it counts as cloud.
                     If(through.lessThan(0.035).and(s.greaterThan(fine.mul(3))), () => {
-                        radiance.addAssign(source.mul(through));
+                        if (clouds) weigh(now, through); else radiance.addAssign(source.mul(through));
                         distance.addAssign(through.mul(t));
                         gloom.addAssign(through.mul(dark));
                         through.assign(0);
@@ -648,7 +675,7 @@ export function makeCloudVolume(T, {
             }).Else(() => {
                 If(extBefore.greaterThan(0), () => {
                     const exit = mix(before, t, clamp(sBefore.div(sBefore.sub(s).max(1e-5)), 0, 1));
-                    add(extBefore.mul(0.5), min(max(exit.sub(before), 0), max(limit, fine)), before, source);
+                    add(extBefore.mul(0.5), min(max(exit.sub(before), 0), max(limit, fine)), before);
                 });
                 run.assign(0);
                 // With its lumps known, s itself is the way that is free; without them,
@@ -669,25 +696,60 @@ export function makeCloudVolume(T, {
                     // grazes it. Cumulus have fringes everywhere: there it must be half of that.
                     const least = clamp(px.mul(u.cellK.mul(-2).add(4)), 4 * unit, 120).toVar();
                     // hurry only when the steps run out: hurrying earlier jumps over thin edges
-                    hurry.assign(t1.sub(t).div(float(steps).sub(float(i)).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), float(i))));
+                    hurry.assign(t1.sub(t).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken)));
                     leap.assign(far.greaterThan(max(hurry, least)).select(min(far, limit), float(0)));
                     free.assign(max(go, 0));
                     next.assign(t.add(min(max(max(far, hurry), least), limit)));
                     // A stride that is longer than what is surely clear must not leave the layer
                     // unseen: look once more at its end.
                     next.assign(min(next, max(t.add(max(go, least)), t1.sub(1))));
-                    // Closing in from outside: halve the gap, and take the last piece in one go,
-                    // or a surface right at its end would be approached for ever.
-                    If(beyond.greaterThan(t), () => {
-                        leap.assign(0);
-                        next.assign(min(next, beyond.sub(t).greaterThan(fine.mul(0.5)).select(mix(t, beyond, 0.5), beyond)));
-                    }).Else(() => { tries.assign(0); });
                     before.assign(t);
                     sBefore.assign(min(s, -1e-4));
                     extBefore.assign(0);
+                    // Closing in from outside: halve the gap. Once it is small, the surface lies on
+                    // the line between its two ends, and the ray goes on just behind it.
+                    If(beyond.greaterThan(t), () => {
+                        leap.assign(0);
+                        If(beyond.sub(t).greaterThan(fine.mul(0.5)), () => { next.assign(min(next, mix(t, beyond, 0.5))); }).Else(() => {
+                            before.assign(mix(t, beyond, sBefore.negate().div(sBeyond.sub(sBefore).max(1e-5))));
+                            next.assign(before.add(fine.mul(0.6)));
+                            beyond.assign(-1);
+                            tries.assign(100);
+                        });
+                    }).Else(() => { tries.assign(0); });
                 });
             });
             t.assign(next);
+            taken.addAssign(1);
+        };
+        if (!clouds) Loop({ start: 0, end: steps, type: 'int' }, walk);
+        else Loop({ start: 0, end: steps, type: 'int' }, () => {
+            full.assign(0);
+            Loop({ start: 0, end: steps, type: 'int' }, walk);
+            radiance.addAssign(source.mul(sourceWeight));
+            Loop({ start: 0, end: NOTES, type: 'int' }, ({ i }) => {
+                const k = float(i).toVar();
+                If(k.greaterThanEqual(noted), () => { Break(); });
+                const where = vec4(0).toVar(), what = vec4(0).toVar(), weight = float(0).toVar();
+                notes.forEach((note, n) => { If(k.equal(n), () => { where.assign(note.where); what.assign(note.what); weight.assign(note.weight); }); });
+                const p = org.add(dir.mul(where.x)).toVar(), body = known(dome(p)), px = abs(what.x).toVar();
+                const sun = sunOn(p, what.w, body, where.y, where.z, mu, px).mul(T.step(0, what.x)).toVar();
+                If(body.coming.greaterThan(0.5), () => { facing(p, body, what.w, px); });
+                const lit = lightAt(p, body, where.w, sun, flash).toVar();
+                const strange = what.y.add(what.z).toVar();
+                If(strange.greaterThan(1e-6), () => {
+                    const mixed = lit.mul(strange.oneMinus()).add(funnelLight(funnel.body(p), sun, lit).mul(what.y)).toVar();
+                    if (land) If(what.z.greaterThan(0), () => { mixed.addAssign(debrisLight(sun, funnel.debris(p, px).y).mul(what.z)); });
+                    lit.assign(mixed);
+                });
+                radiance.addAssign(lit.mul(weight));
+                If(now.equal(k), () => { source.assign(lit); });
+            });
+            If(full.lessThan(0.5), () => { Break(); });
+            sourceWeight.assign(0);
+            noted.assign(0);
+            now.assign(NOTES);
+            last.assign(NOTES);
         });
         return { radiance, transmittance: through, distance, gloom };
     };
