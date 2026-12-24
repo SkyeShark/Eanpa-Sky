@@ -391,7 +391,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const ends = T.attribute('pieceEnds', 'vec4'), ways = T.attribute('pieceWays', 'vec4'), here1 = T.positionGeometry.x, side = T.positionGeometry.y;
         const xz = mix(ends.xy, ends.zw, here1).add(normalize(mix(ways.xy, ways.zw, here1)).mul(side.mul(HALF)).mul(select(abs(T.attribute('pieceRoom', 'vec4').w.sub(1)).lessThan(0.5), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
         besidePass.vertexNode = vec4(ndc.x, ndc.y.negate(), 0.5, 1); besidePass.fragmentNode = vec4(abs(T.varying(side)), 0, 0, 1);
-        Object.assign(besidePass, { side: T.DoubleSide, transparent: true, blending: T.CustomBlending, blendEquation: T.MinEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendEquationAlpha: T.MinEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor });
+        Object.assign(besidePass, { side: T.DoubleSide, forceSinglePass: true, transparent: true, blending: T.CustomBlending, blendEquation: T.MinEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendEquationAlpha: T.MinEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor });
     }
     const stripMesh = new T.Mesh(strips, besidePass); stripMesh.frustumCulled = false;
     const whole = shared(0), remembered = p => load(history, p).mul(vec4(1, vec3(whole)));        // whole: 0 while it holds the depth alone
@@ -553,7 +553,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const counts = mix(1, nearby(where).oneMinus(), into.coarse).mul(step(max(abs(q.x).sub(hl), abs(q.y).sub(hw)), MARGIN * 0.98));
             return vec4(-1000, press.mul(counts), inside.mul(exp(fell.mul(-70))).mul(counts), rim.mul(counts));
         })();
-        Object.assign(markMaterial, highest, { side: T.DoubleSide });
+        Object.assign(markMaterial, highest, { side: T.DoubleSide, forceSinglePass: true });
     }
     const markMesh = new T.Mesh(markGeometry, markMaterial); markMesh.frustumCulled = false;
     const flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -603,7 +603,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         // grass and low bushes stand in the snow; only what is well above the ground shelters it
         const over = smoothstep(0.7, 1.3, T.positionWorld.y.sub(support(T.positionWorld.xz)));
         material.colorNode = vec3(mix(1, 0.62, over));
-        Object.assign(material, { transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor });
+        // (in one pass: three would draw every leaf twice, once for each of its sides)
+        Object.assign(material, { transparent: true, forceSinglePass: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor });
         const release = () => { material.dispose(); leaves.delete(source); source.removeEventListener('dispose', release); };
         leaves.set(source, { material, version: source.version, release }); source.addEventListener('dispose', release);
         return material;

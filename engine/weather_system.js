@@ -955,7 +955,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 depthWrite: false,
                 depthTest: true,
                 fog: true,
-                side: T3.DoubleSide,
+                side: T3.DoubleSide, forceSinglePass: true,
                 polygonOffset: true,
                 polygonOffsetFactor: -2,
                 polygonOffsetUnits: -2,
