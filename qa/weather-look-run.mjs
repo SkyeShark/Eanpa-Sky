@@ -148,7 +148,9 @@ try {
             system.uniforms.wetness.value = system.uniforms.wetTarget.value;
             system.uniforms.surfaceWater.value = Math.pow(system.uniforms.wetTarget.value, 1.8);
             if (system.uniforms.snowCover) system.uniforms.snowCover.value = Math.min(1, (system.state.def.snow ?? 0) * system.state.def.rain * system.state.k * 1.3);
-            if (at) globalThis._c.position.set(...at);
+            // (every view starts where the visitor arrives, wherever the one before it stood)
+            const home = globalThis._home ??= globalThis._c.position.toArray();
+            globalThis._c.position.set(...(at ?? home));
             Object.assign(globalThis._look, { yaw: ${(view.yaw ?? 0) * Math.PI / 180}, pitch: ${(view.pitch ?? 6) * Math.PI / 180}, vyaw: 0, vpitch: 0 });
         })()`);
         if (view.eval) await evaluate(view.eval);
