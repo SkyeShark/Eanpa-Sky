@@ -12,6 +12,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // construction; antialias:false can never silently continue without edge AA.
 import { fxaa as requiredFxaaFactory } from 'three/addons/tsl/display/FXAANode.js';
 import { makeAudioSystem } from './audio_system.js';
+import { makeSnowSteps } from './snow_steps.js';
 import { fetchAssetBlob } from './asset_blob.js';
 import { preloadTasks, loadOptionalGLTF } from './asset_preload.js';
 import { FrameMetrics } from './frame_metrics.js';
@@ -429,6 +430,8 @@ const movementState = {
     // view-only offset eases the camera across the rise. This avoids the
     // stair-step bump without letting the player sink through architecture.
     stepViewOffset: 0,
+    // Metres the eye stands higher on snow that the boots have pressed together.
+    snowOffset: 0,
     horizontalSpeed: 0,
     // Collision contacts are edge-triggered into the articulated viewmodel.
     // Side is camera-relative: -1 left hand, +1 right hand, 0 both hands.
@@ -448,6 +451,7 @@ const movementState = {
     assistedStep: createAssistedStepState(),
 };
 const assistedStepSample = {};
+const snowSteps = makeSnowSteps();
 const navigationSurfaceAt = (x, z) => {
     const terrainHeight = Number(terrain?.heightAt?.(x, z) ?? 0);
     const templeSurface = temple?.walkSurfaceAt?.(x, z) ?? null;
@@ -548,7 +552,8 @@ const controls = {
         );
         const expectedViewY = movementState.physicalEyeY
             + movementState.bobOffset
-            + movementState.stepViewOffset;
+            + movementState.stepViewOffset
+            + movementState.snowOffset;
         if (!Number.isFinite(movementState.physicalEyeY)
             || Math.abs(camera.position.y - expectedViewY) > 0.005) {
             cancelAssistedStep(movementState.assistedStep);
@@ -888,9 +893,14 @@ const controls = {
         const stepBlend = 1 - Math.exp(-frameDt * 11.5);
         movementState.stepViewOffset += (0 - movementState.stepViewOffset) * stepBlend;
         if (Math.abs(movementState.stepViewOffset) < 0.0001) movementState.stepViewOffset = 0;
+        movementState.snowOffset = snowSteps.update({
+            snow: globalThis._weather?.system?.snow, x: camera.position.x, z: camera.position.z, heading: camera.rotation.y,
+            phase: movementState.bobPhase, walking, grounded: movementState.grounded, dt: frameDt,
+        });
         camera.position.y = movementState.physicalEyeY
             + movementState.bobOffset
-            + movementState.stepViewOffset;
+            + movementState.stepViewOffset
+            + movementState.snowOffset;
         camera.rotation.z = movementState.bobRoll;
     },
 };

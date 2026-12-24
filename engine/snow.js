@@ -1,77 +1,77 @@
 // Snow with thickness: lies on whatever the sky can see, takes footprints and
 // tracks, fills up again while it snows, melts afterwards.
 //
-//   const snow = makeSnow(T, { scene, quality, parts });
-//   snow.update(dt, camera, { fall, wind });       // every frame, processor only
-//   await snow.prepare(renderer, camera, time);    // every frame, before the scene is drawn
+//   const snow = weather.snow;                 // the weather system makes and drives it
+//   snow.depth                                 // metres on open, level ground now
+//   snow.limit = 0.4                           // metres it may reach; null: as each weather says
+//   snow.rate = 2                              // twice as fast; 1 closes the cover in half a minute, 20 cm in about four
+//   snow.set(0.2)                              // lay it at once
+//   snow.step({ x, z, heading, side: 'left' }) // a boot print; heading like rotation.y, 0 looks along -z
+//   snow.roll({ from: {x, z}, to: {x, z}, width: 0.22, tread: 'tyre' })
+//   snow.addPresser(mesh)                      // whatever it touches is pressed down
+//   snow.depthAt(x, z), snow.standAt(x, z)     // how deep it lies there, how high a boot stands in it
+//   snow.dressPlant(tree); snow.shake(tree)    // snow on boughs, and off again
 //
-//   snow.depth        metres on open, level ground now
-//   snow.limit        metres it may reach (0.25)
-//   snow.rate         1: a steady fall closes the cover in half a minute, 20 cm in about four
-//   snow.set(0.2)     lay it at once
-//   snow.step({ x, z, heading, side })    snow.roll({ from: {x, z}, to: {x, z}, width })
-//   snow.addPresser(mesh)                 whatever it touches is pressed down
-//   snow.depthAt(x, z)                    for sinking in
-//   snow.dressPlant(tree)                 snow on boughs; snow.shake(tree) throws it off
+// By itself (without the weather system):
+//   const snow = makeSnow(T, { scene });
+//   snow.update(dt, camera, { fall, thaw, wind, time });    // every frame, processor only
+//   await snow.prepare(renderer, camera, time);             // every frame, before the scene is drawn
 //
-// While no snow lies nothing is made, drawn or computed.
+// While no snow lies nothing is drawn or computed, and its pictures take no memory.
+import { makeSnowField } from './snow_field.js';
+import { makeSnowSurface } from './snow_surface.js';
+import { snowShading } from './snow_shading.js';
+import { dressPlant } from './snow_on_plants.js';
+
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const THIN = 0.004;        // metres from which the sheet is drawn; thinner snow is paint
 
-export function makeSnow(T, { scene, quality = {}, getMaterialRoots, parts = {} } = {}) {
-    const { enabled = true, limit = 0.25, rate = 1, ...tier } = quality;
-    const uniforms = {
-        depth: T.uniform(0).setGroup(T.renderGroup),        // metres on open, level ground
-        time: T.uniform(0).setGroup(T.renderGroup),
-    };
-    const wind = new T.Vector2(), plants = new Map(), waiting = [], pressers = new Set();
-    let field = null, surface = null, depth = 0, growing = 0, melting = 0, disposed = false, failed = null, seen = 0;
+export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null, parts = {} } = {}) {
+    const { enabled = true, limit = null, rate = 1 } = quality;
+    const make = { makeSnowField, makeSnowSurface, snowShading, dressPlant, ...parts };
+    const uniforms = { depth: T.uniform(0).setGroup(T.renderGroup), time: T.uniform(0).setGroup(T.renderGroup) };
+    const wind = new T.Vector2(), plants = new Map();
+    let field = null, surface = null, shading = null, depth = 0, growing = 0, melting = 0, disposed = false, pictured = false, most = 0.25;
 
-    // Made when the first snow falls, not before: its pictures take tens of megabytes.
-    const make = () => {
-        if (field || failed || disposed || !enabled) return !!field;
-        try {
-            field = parts.makeSnowField(T, { scene, getMaterialRoots, ...tier.field });
-            surface = parts.makeSnowSurface(T, { field, shading: shading(), quality: tier.surface ?? {} });
-            const mesh = surface.mesh;
-            mesh.traverse((o) => Object.assign(o.userData, { noRainOcclusion: true, noSupportCheck: true, noWet: true, noStrike: true, snowSurface: true }));
-            mesh.visible = false;
-            scene.add(mesh);
-            field.set(depth);
-            for (const mark of waiting.splice(0)) field[mark.kind](mark.what);
-            for (const object of pressers) field.addPresser(object);
-        } catch (error) { failed = error; console.error('[snow] ' + (error?.stack ?? error)); }
-        return !!field;
-    };
-    let shade = null;
-    const shading = () => (shade ??= parts.snowShading(T));
+    if (enabled) {
+        shading = make.snowShading(T);
+        field = make.makeSnowField(T, { scene, getMaterialRoots, ...quality.field });
+        surface = make.makeSnowSurface(T, { field, shading, quality: quality.surface ?? {} });
+        const { mesh } = surface;
+        // The same snow must be as bright as the paint it passes into at its border.
+        if (echo && mesh.material?.colorNode) mesh.material.colorNode = T.vec4(T.vec4(mesh.material.colorNode).rgb.mul(echo), 1);
+        mesh.traverse((o) => Object.assign(o.userData, { snowSurface: true, noSnow: true, noRainOcclusion: true, noSupportCheck: true, noWet: true }));
+        mesh.visible = false;
+        scene.add(mesh);
+    }
+    const reaches = () => Math.max(0.001, snow.limit ?? most);
+    const lies = () => enabled && !disposed && depth > THIN;
+    const remains = () => pictured && melting > 0 && field.stats.active === true;
 
-    const mark = (kind, what) => {
-        if (!enabled || depth < 0.002) return false;
-        if (field) field[kind](what); else waiting.push({ kind, what });
-        return true;
-    };
     const snow = {
-        uniforms, limit, rate, enabled,
+        uniforms, enabled, limit, rate, field, surface, shading,
+        /** metres on open, level ground */
         get depth() { return depth; },
-        get field() { return field; },
-        get surface() { return surface; },
-        get shading() { return shading(); },
-        get stats() { return { depth, growing, melting, field: field?.stats ?? null, surface: surface?.stats ?? null, plants: plants.size, failed: failed ? String(failed) : null }; },
-        /** Lay so many metres at once. */
-        set(metres) {
-            depth = Math.max(0, metres); uniforms.depth.value = depth;
-            if (depth > 0) make();
-            field?.set(depth);
+        /** 0..1, how much of the ground is white at least: the paint around the sheet follows it */
+        get cover() { return smooth(0, 0.06, depth); },
+        get wind() { return wind; },
+        get stats() { return { depth, growing, melting, limit: reaches(), field: field?.stats ?? null, surface: surface?.stats ?? null, plants: [...plants.values()].map((p) => p.stats ?? {}) }; },
+        set(metres) { depth = enabled ? Math.max(0, metres) : 0; uniforms.depth.value = depth; field?.set(depth); },
+        clear() { depth = 0; uniforms.depth.value = 0; field?.clear(); if (surface) surface.mesh.visible = false; },
+        step(what) { return lies() ? field.step(what) ?? true : false; },
+        roll(what) { return lies() ? field.roll(what) ?? true : false; },
+        addPresser(object) { field?.addPresser(object); },
+        removePresser(object) { field?.removePresser(object); },
+        depthAt(x, z) { return lies() ? field.depthAt(x, z) : 0; },
+        /** Metres above the solid ground at which a boot comes to rest (the snow below it is pressed together). */
+        standAt(x, z, weight = 1) {
+            const d = snow.depthAt(x, z), most = Math.max(1e-4, d * 0.94);
+            return d > 0 ? d - most * -Math.expm1(-0.17 * Math.sqrt(weight) / most) : 0;
         },
-        clear() { waiting.length = 0; depth = 0; uniforms.depth.value = 0; field?.clear(); field?.set(0); },
-        step: (what) => mark('step', what),
-        roll: (what) => mark('roll', what),
-        addPresser(object) { pressers.add(object); field?.addPresser(object); },
-        removePresser(object) { pressers.delete(object); field?.removePresser(object); },
-        depthAt: (x, z) => (field && depth > 0 ? field.depthAt(x, z) : 0),
         dressPlant(object, options = {}) {
+            if (!enabled || disposed) return null;
             if (plants.has(object)) return plants.get(object);
-            const handle = parts.dressPlant?.(T, object, { snow, ...options }) ?? null;
+            const handle = make.dressPlant?.(T, object, { snow, ...options });
             if (!handle) return null;
             const release = handle.dispose?.bind(handle);
             handle.dispose = () => { plants.delete(object); release?.(); };
@@ -79,29 +79,39 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, parts = {} 
             return handle;
         },
         shake(object, strength = 1) { plants.get(object)?.shake?.(strength); },
-        /** `fall`: 0..1, how hard it snows. `thaw`: 0..1, how warm it is while it does not. */
-        update(dt, camera, { fall = 0, thaw = 1, wind: air = null, time = null } = {}) {
+        /** For wrapped materials: how much of the paint stays, 1 except where the snow was trodden to the ground. */
+        left(world) { return field?.trodden ? field.trodden(world.xz).oneMinus() : T.float(1); },
+        /** What will be drawn once snow lies, for compiling ahead. */
+        meshes() { return surface ? [surface.mesh] : []; },
+        /**
+         * Processor only, once a frame. fall 0..1: how hard it snows; thaw 0..1: how warm it is
+         * while it does not; limit: how deep this weather may lay it.
+         */
+        update(dt, camera, { fall = 0, thaw = 1, limit: weather = null, wind: air = null, time = null } = {}) {
             if (disposed || !enabled) return;
             if (air) wind.set(air.x, air.z ?? air.y ?? 0);
             if (time !== null) uniforms.time.value = time;
-            // The first flakes stay on the ground as paint: half a minute of a steady
-            // fall closes the cover, and what falls from then on has thickness.
-            growing = fall > 0 ? 0.00092 * fall * snow.rate * (1 - smooth(0.9, 1, depth / Math.max(0.001, snow.limit))) : 0;
-            melting = fall > 0 || depth <= 0 ? 0 : 0.0007 * thaw;
+            if (fall > 0 && weather > 0) most = weather;
+            const full = reaches();
+            // Deeper than this weather lays it, it settles slowly to its depth.
+            growing = fall > 0 && depth < full ? 0.00092 * fall * snow.rate * (1 - smooth(0.85, 1, depth / full)) : 0;
+            melting = fall > 0 ? (depth > full * 1.02 ? 0.0002 : 0) : depth > 0 || remains() ? 0.0007 * thaw : 0;
             depth = Math.max(0, depth + (growing - melting) * dt);
+            if (depth < 1e-5 && melting) depth = 0;
             uniforms.depth.value = depth;
-            if (depth > 0.004) make();
-            if (surface) { surface.mesh.visible = depth > 0.004 && seen > 0; if (surface.mesh.visible) surface.update(camera); }
+            // Drifts outlive the mean depth: the field knows when the last of it is gone.
+            const { mesh } = surface; mesh.visible = pictured && (depth > THIN || remains());
+            if (mesh.visible && camera) surface.update(camera);
+            if (depth > THIN) for (const handle of plants.values()) if (growing) handle.settle?.(growing * dt / 0.05);
             for (const handle of plants.values()) handle.update?.(dt, camera, { depth, wind, growing });
         },
         async prepare(renderer, camera, time) {
-            if (disposed || !field || depth <= 0) { seen = 0; return false; }
-            const drawn = await field.prepare(renderer, camera, time, { active: depth > 0, growing, melting, wind });
-            seen++;
+            if (disposed || !enabled) return false;
+            if (depth <= 0 && !remains()) { if (pictured) { field.clear(); pictured = false; surface.mesh.visible = false; } return false; }
+            const drawn = await field.prepare(renderer, camera, time, { active: true, growing, melting, wind });
+            if (drawn && !pictured) { pictured = true; if (depth > THIN && camera) { surface.mesh.visible = true; surface.update(camera); } }
             return drawn;
         },
-        /** For compiling ahead: makes the parts and returns what will be drawn. */
-        warm() { return make() ? [surface.mesh] : []; },
         dispose() {
             if (disposed) return; disposed = true;
             for (const handle of [...plants.values()]) handle.dispose();

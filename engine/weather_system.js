@@ -47,6 +47,7 @@ import { makeFunnel, makeFunnelUniforms } from './funnel.js';
 import { makeStormFront } from './storm_front.js';
 import { makeDustDevils, makeTornadoKeeper } from './vortex_keeper.js';
 import { makeDustFront } from './dust_front.js';
+import { makeSnow } from './snow.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -298,9 +299,9 @@ import { makeDustFront } from './dust_front.js';
         fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 62, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
         // A quiet fall from a thin, bright deck: few flakes, hills still in sight, and grass
         // that stands out of what lies. (dense: few flakes, but each as clear as in heavy snow.)
-        lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9, wispOn: 0.86, wispThreshold: 0.32, wispStrength: 0.90, wispOpacity: 0.98, wispFilament: 0.05, wispStretch: [0.86, 0.24, 1.24], wispTint: [0.80, 0.85, 0.92] }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
-        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
-        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
+        lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9, wispOn: 0.86, wispThreshold: 0.32, wispStrength: 0.90, wispOpacity: 0.98, wispFilament: 0.05, wispStretch: [0.86, 0.24, 1.24], wispTint: [0.80, 0.85, 0.92] }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, snowLimit: 0.03, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
+        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, rollK: 0.7, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, snowLimit: 0.25, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.66, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
+        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, snowLimit: 0.45, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
         sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500, wispOn: 0.40, wispThreshold: 0.44, wispStrength: 0.60, wispOpacity: 1.0, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.95, 0.85] }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
         darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.45, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.27, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
@@ -398,6 +399,13 @@ import { makeDustFront } from './dust_front.js';
             // showers from single clouds wet about a third of the land, a deck all of it
             beyond:vec2(u.wetness,u.surfaceWater).mul(sky?.uniforms?.cellK?mix(float(1),float(0.35),clamp(sky.uniforms.cellK,0,1)):float(1)),
             radius:opts.moistureRadius??1024,resolution:opts.moistureResolution??((opts.surfaceResolution??768)<=512?128:256)});
+
+        // Under a closed cover light goes to and fro between snow and cloud: in photographs
+        // a snowy field is about half as bright again as the sky above the horizon.
+        const snowEcho = sky?.uniforms?.celestialVisibility ? mix(float(1.34), float(1), clamp(sky.uniforms.celestialVisibility, 0, 1)) : float(1);
+        // Snow with thickness. It makes and draws nothing until some of it lies.
+        const snowDepth = makeSnow(T3, { scene, quality: opts.snow ?? {}, echo: snowEcho,
+            getMaterialRoots: (material) => wrappedRoots.get(material)?.before ?? material });
 
         // ---------------- world-space rain (instanced streaks) ----------------
         // deterministic: every streak's world position is a pure function of
@@ -1467,15 +1475,12 @@ import { makeDustFront } from './dust_front.js';
                     const rise = slope.mul(0.42).add(bump.mul(0.33)).add(grain.mul(0.25));
                     lies.assign(vec4(slope.mul(0.30).add(bump.mul(0.055)).add(grain.mul(0.0028)).sub(rise.mul(rim)),
                         drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.24).add(0.84),
-                        cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate)));
+                        cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate).mul(snowDepth.left(positionWorld))));
                 });
                 return lies;
             })().toVar();
             const snow = snowLies.w;
-            // Under a closed cover light goes to and fro between snow and cloud: in photographs
-            // a snowy field is about half as bright again as the sky above the horizon.
-            const echo = sky?.uniforms?.celestialVisibility ? mix(float(1.34), float(1), clamp(sky.uniforms.celestialVisibility, 0, 1)) : float(1);
-            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.945, 0.935, 0.91).mul(echo).mul(snowLies.z), snow), baseColor4.a);
+            mat.colorNode = vec4(mix(finalWetRgb, vec3(0.945, 0.935, 0.91).mul(snowEcho).mul(snowLies.z), snow), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
@@ -2028,8 +2033,11 @@ import { makeDustFront } from './dust_front.js';
                 if(u.rainK.value>.001||captureOptions.force){
                     await listener.prepare(renderer,camera,u.time.value,!!captureOptions.force);
                 }
+                await snowDepth.prepare(renderer, camera, u.time.value);
                 return updated;
             },
+            /** Snow with thickness: depth, limit, set(), step(), roll(), depthAt() ... (see snow.js) */
+            snow: snowDepth,
             // Every pooled weather mesh, for boot-time pipeline warmup. These
             // spawn invisible, and compileAsync skips invisible objects — so
             // their pipelines compiled mid-switch (a multi-second stall) or
@@ -2039,7 +2047,7 @@ import { makeDustFront } from './dust_front.js';
                 return [
                     rainInst, splashInst, boltMesh, ...(tornado ? [tornado.mesh, dustFront.mesh] : []), ...(devil ? [devil.mesh] : []),
                     ...impactObjects,
-                    ...scorchSlots.map((slot) => slot.mesh),
+                    ...scorchSlots.map((slot) => slot.mesh), ...snowDepth.meshes(),
                 ];
             },
             update(t, camera) {
@@ -2110,6 +2118,9 @@ import { makeDustFront } from './dust_front.js';
                 // Snow gathers over about a minute of steady fall and melts more slowly.
                 const snowing = Math.min(1, (state.def.snow ?? 0) * state.def.rain * state.k * 1.3);
                 u.snowCover.value += (snowing - u.snowCover.value) * -Math.expm1(-motionDt / (snowing > u.snowCover.value ? 34 : 80));
+                // What has thickness lies longer than the paint at its border.
+                snowDepth.update(motionDt, camera, { fall: (state.def.snow ?? 0) * state.def.rain * state.k, limit: state.def.snowLimit, wind: u.windVec.value, time: finiteT });
+                u.snowCover.value = Math.max(u.snowCover.value, snowDepth.cover);
                 const fallVelocity = Math.max(
                     0.05,
                     Number(u.fallSpeed.value) * Math.max(0.05, Number(u.fallMul.value)),
@@ -2555,6 +2566,7 @@ import { makeDustFront } from './dust_front.js';
                     }
                     mat.needsUpdate = true;
                 }
+                snowDepth.dispose();
                 surfaceField.dispose();
                 listener.dispose();
                 accumulation.dispose();

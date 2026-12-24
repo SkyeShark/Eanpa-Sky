@@ -9,7 +9,7 @@
 //     from:  [x, y, z], y above the ground; at: the point looked at (y above the ground too)
 //     yaw, pitch: instead of `at`; degrees, yaw 0 = into the sun
 //     marks: false for untouched snow
-//   ?trees=/trees     SeedThree trees, from a folder the runner mounts there
+//   ?trees=/trees     SeedThree trees, from a folder the runner mounts there; &which=fir,oak,birch,pine
 //   ?only=field       the real field with a stand-in surface (or surface, or plants)
 import * as GPU from 'three';
 import * as TSL from 'three/tsl';
@@ -36,7 +36,6 @@ renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = T.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = T.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
 renderer.backend.device.addEventListener('uncapturederror', (e) => fail(e.error?.message ?? e.error));
 
@@ -77,7 +76,9 @@ const grain = (at, size) => T.mx_noise_float(T.vec3(at.mul(size), 2.2));
 const roots = [];
 const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = {}) => {
     const m = new T.MeshStandardNodeMaterial({ roughness, metalness }), p = T.positionWorld;
-    m.colorNode = T.color(color).mul(T.mx_noise_float(p.mul(size)).mul(rough).add(T.mx_noise_float(p.mul(size * 0.21)).mul(rough)).add(1));
+    // (each shader takes the processor a second or two to translate)
+    if (!lean) m.colorNode = T.color(color).mul(T.mx_noise_float(p.mul(size)).mul(rough).add(T.mx_noise_float(p.mul(size * 0.21)).mul(rough)).add(1));
+    else m.color.set(color);
     roots.push(m); return m;
 };
 {
@@ -88,7 +89,8 @@ const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = 
         g.computeVertexNormals();
     }
     const m = new T.MeshStandardNodeMaterial({ roughness: 0.96 }), p = T.positionWorld.xz;
-    m.colorNode = T.mix(T.color(0x6a6440), T.color(0x4e4130), grain(p, 0.7).mul(0.9).add(0.45).clamp(0, 1)).mul(grain(p, 23).mul(0.35).add(grain(p, 5).mul(0.25)).add(1));
+    m.colorNode = lean ? T.color(0x5c5238).mul(grain(p, 9).mul(0.5).add(1))
+        : T.mix(T.color(0x6a6440), T.color(0x4e4130), grain(p, 0.7).mul(0.9).add(0.45).clamp(0, 1)).mul(grain(p, 23).mul(0.35).add(grain(p, 5).mul(0.25)).add(1));
     roots.push(m);
     for (const g of [near, far]) { const ground = new T.Mesh(g, m); ground.receiveShadow = true; ground.castShadow = g === near; ground.name = g === near ? 'ground' : 'far ground'; scene.add(ground); }
 }
@@ -132,7 +134,7 @@ const box = (w, h, d) => new T.BoxGeometry(w, h, d);
 
 stage('scene built');
 // ---- the parts of the snow; whatever is not there yet is a plain stand-in
-const parts = {}, missing = [];
+const parts = {}, missing = [];                // (engine/snow.js imports the parts itself; this only swaps in stand-ins)
 const take = async (name, file, key, instead) => {
     try { if (only && !only.split(',').includes(name)) throw new Error('left out'); const m = await import('../engine/' + file); if (!m[key]) throw new Error(`${file} has no ${key}`); parts[key] = m[key]; }
     catch (error) { const absent = /left out|Failed to fetch|dynamically imported|404/.test(error.message); missing.push(name + (absent ? '' : ` (${error.message.slice(0, 200)})`)); if (instead) parts[key] = instead; }
@@ -140,24 +142,22 @@ const take = async (name, file, key, instead) => {
 await Promise.all([take('field', 'snow_field.js', 'makeSnowField', standInField), take('surface', 'snow_surface.js', 'makeSnowSurface', standInSurface),
     take('shading', 'snow_shading.js', 'snowShading', standInShading), take('plants', 'snow_on_plants.js', 'dressPlant', null)]);
 if (missing.length) console.warn('stand-ins for: ' + missing.join(', '));
-const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: search.has('resolution') ? { resolution: Number(search.get('resolution')) } : {} } });
+const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (lean ? 768 : 1536)) },
+    surface: lean ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
 
-// ---- trees, from a folder outside this repository
+// ---- trees, from a folder outside this repository: a fir and a bare oak
 const trees = [];
 if (search.has('trees')) {
-    const base = search.get('trees') || '/trees', tree = await import(base + '/src/api/seedthree.js');
-    globalThis.seedthree = tree;
-    const loader = new T.TextureLoader();
+    const base = search.get('trees') || '/trees', generator = await import(base + '/src/api/seedthree.js'), loader = new T.TextureLoader();
     const loadTexture = async (url, { srgb = false } = {}) => { const t = await loader.loadAsync(url); t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; return t; };
-    const wanted = (search.get('species') ?? 'douglasfir,redmaple').split(',');
-    for (const [i, key] of wanted.entries()) {
+    const PLANTS = { fir: { species: 'douglasFir', controls: { height: 11 }, x: -13.2, z: -12.5 }, oak: { species: 'whiteOak', controls: { height: 9, leavesPerBranch: 0 }, x: 13.8, z: 4.5 }, birch: { species: 'paperBirch', controls: { height: 9, leavesPerBranch: 0 }, x: -1, z: -17 }, pine: { species: 'pine', controls: { height: 10 }, x: 2, z: -19 } };
+    for (const name of (search.get('which') ?? 'fir,oak').split(',')) {
         try {
-            const made = await tree.createTree({ species: key, seed: 11 + i, loadTexture, assetBase: base + '/assets', baseUrl: base + '/assets' });
-            const object = made.object ?? made.lod ?? made.group ?? made, x = [-13.5, 13.8, -1][i % 3], z = [-15, 6.5, -17][i % 3];
-            object.position.set(x, groundHeight(x, z) - 0.05, z); object.name = 'tree ' + key;
-            object.traverse?.((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
-            scene.add(object); trees.push(object);
-        } catch (error) { console.warn(`tree ${key}: ${error.message}`); }
+            const { x, z, species, controls } = PLANTS[name], made = await generator.createTree({ species, seed: 7, controls, level: 'LOD0', loadTexture, assetsDir: base + '/assets' });
+            made.object.position.set(x, groundHeight(x, z) - 0.04, z); made.object.name = 'tree ' + name; made.object.visible = true;
+            made.object.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+            scene.add(made.object); trees.push(made.object); stage(`tree ${name}`);
+        } catch (error) { console.warn(`tree ${name}: ${error.stack}`); }
     }
 }
 
@@ -183,7 +183,7 @@ const setLight = (wanted) => {
 const walk = (points, stride = 0.68, spread = 0.09) => {
     const line = new T.CatmullRomCurve3(points.map(([x, z]) => new T.Vector3(x, 0, z))), total = line.getLength(), n = Math.floor(total / stride);
     for (let i = 0; i <= n; i++) {
-        const u = Math.min(1, i / n + (hash(i, 3) - 0.5) * 0.12 / n), p = line.getPointAt(u), d = line.getTangentAt(u), side = i % 2 ? 1 : -1, heading = Math.atan2(d.z, d.x) + side * 0.12 + (hash(i, 7) - 0.5) * 0.16;
+        const u = Math.min(1, i / n + (hash(i, 3) - 0.5) * 0.12 / n), p = line.getPointAt(u), d = line.getTangentAt(u), side = i % 2 ? 1 : -1, heading = Math.atan2(-d.x, -d.z) - side * 0.12 + (hash(i, 7) - 0.5) * 0.16;
         snow.step({ x: p.x - d.z * side * spread, z: p.z + d.x * side * spread, heading, side: side > 0 ? 'right' : 'left', length: 0.3, width: 0.11, weight: 1 });
     }
 };
@@ -197,15 +197,15 @@ const makeMarks = () => {
     drive([[20, 3.4], [11, 3.2], [5, 3.0], [-2, 2.2], [-9, 2.6], [-20, 5.2]]);
 };
 
-const pipeline = new T.RenderPipeline(renderer);
 let time = 0;
-const frame = async (t, { fall = 0, thaw = 0, wind = [0, 0] } = {}) => {
+// draw: false lets time pass for the snow alone, without a picture
+const frame = async (t, { fall = 0, thaw = 0, wind = [0, 0], draw = true } = {}) => {
     await new Promise(requestAnimationFrame);
     const dt = Math.max(0, Math.min(0.2, t - time)); time = t;
     camera.updateMatrixWorld(true); scene.updateMatrixWorld(true);
     snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t });
     await snow.prepare(renderer, camera, t);
-    await renderer.renderAsync(scene, camera);
+    if (draw) await renderer.renderAsync(scene, camera);
 };
 
 const look = globalThis.look = {
@@ -220,11 +220,11 @@ const look = globalThis.look = {
         if (at) camera.lookAt(at[0], groundHeight(at[0], at[2]) + at[1], at[2]);
         else { const a = (light.from + yaw) * Math.PI / 180, h = pitch * Math.PI / 180; camera.lookAt(camera.position.x + Math.cos(a) * Math.cos(h), camera.position.y + Math.sin(h), camera.position.z + Math.sin(a) * Math.cos(h)); }
         for (const object of trees) if (!object.userData.dressed) { object.userData.dressed = true; snow.dressPlant(object); }
-        await frame(t, { wind });
-        if (metres > 0 && marks) { makeMarks(); for (let i = 0; i < 8; i++) await frame(time + 0.05, { wind }); }
+        await frame(t, { wind, draw: false });
+        if (metres > 0 && marks) { makeMarks(); for (let i = 0; i < 3; i++) await frame(time + 0.12, { wind, draw: false }); }
         // fresh snow on old tracks falls in quick time
-        if (fresh > 0) { const rate = snow.rate; snow.rate = 40; const goal = metres + fresh; for (let i = 0; i < 400 && snow.depth < goal; i++) await frame(time + 0.1, { fall: 1, wind }); snow.rate = rate; }
-        for (let i = 0; i < 3; i++) await frame(time + 1 / 60, { wind });
+        if (fresh > 0) { const rate = snow.rate; snow.rate = 40; const goal = metres + fresh; for (let i = 0; i < 400 && snow.depth < goal; i++) await frame(time + 0.1, { fall: 1, wind, draw: false }); snow.rate = rate; }
+        for (let i = 0; i < (soft ? 1 : 3); i++) await frame(time + 1 / 60, { wind });
         await renderer.backend.device.queue.onSubmittedWorkDone();
         return { t: time, depth: +snow.depth.toFixed(3), standIns: missing, errors: errors.length };
     },
