@@ -11,7 +11,7 @@
 // 4. state    the history, in a window that follows the viewer by whole texels: fresh snow,
 //             and what objects have pressed: how far, how trampled, the rim beside it.
 // 5. cover    state, bed and marks put together: the one picture that everybody samples.
-//    near     the marks once more, three times as fine, around the viewer.
+//    near     the marks once more, four times as fine, around the viewer.
 //
 // Marks (boots, tyres) come from a list and are drawn as small rectangles, so they are still
 // there when the window comes back. While no snow lies nothing is drawn or even allocated.
@@ -203,13 +203,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return s;
     })());
     const coverPass = pass('Snow: the cover', Fn(() => {
-        const p = here().toVar(), s = remembered(p).toVar(), h = load(ownHeights, p).r.toVar(), edge = load(bedMap, p).g.mul(4).toVar();
-        // The edge runs in steps of a texel. Taking the neighbours along makes its line straight again.
-        for (const [x, z, k] of [[1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1]]) {
-            const q = p.add(vec2(x, z));
-            edge.addAssign(select(load(ownHeights, q).r.lessThan(h.sub(jump)), -texel * 0.5, load(bedMap, q).g).mul(k));
+        const p = here().toVar(), s = remembered(p).toVar(), h = load(ownHeights, p).r.toVar(), edge = load(bedMap, p).g.mul(4).toVar(), fresh = s.x.mul(4).toVar();
+        // The edge runs in steps of a texel, and so does the well along a wall. Taking the neighbours along makes both straight again.
+        // (two texels far: on something round the steps are long, and the cap would fall into folds)
+        for (const [x, z, k] of [[1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1.4], [-1, 1, 1.4], [1, -1, 1.4], [-1, -1, 1.4], [2, 0, 1], [-2, 0, 1], [0, 2, 1], [0, -2, 1],
+            [2, 1, 0.8], [2, -1, 0.8], [-2, 1, 0.8], [-2, -1, 0.8], [1, 2, 0.8], [-1, 2, 0.8], [1, -2, 0.8], [-1, -2, 0.8]]) {
+            const q = p.add(vec2(x, z)), rise = load(ownHeights, q).r.sub(h).toVar();
+            edge.addAssign(select(rise.lessThan(-jump * Math.max(1, Math.hypot(x, z) * 0.75)), -texel * (Math.hypot(x, z) - 0.5), load(bedMap, q).g).mul(k));
+            fresh.addAssign(select(abs(rise).lessThan(jump), load(history, q).r, s.x).mul(k));
         }
-        edge.assign(max(edge.div(16), 0));
+        edge.assign(max(edge.div(28), 0)); s.x.assign(fresh.div(28));
         // A cover is smoother than what it lies on: forms narrower than it is thick are filled up or
         // rounded off (a ridge, a stone, the lines of a car). Both sides together, so that a plane
         // stays a plane and an edge is left alone.
@@ -218,7 +221,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             for (const [r, k] of [[0.3, 0.124], [0.62, 0.082], [1, 0.044]]) for (const [x, z] of [[1, 0], [0, 1], [0.7, 0.7], [0.7, -0.7]]) {
                 const d = floor(vec2(x, z).mul(reach.mul(r)).add(0.5)).toVar();
                 const a = load(ownHeights, p.add(d)).r.sub(h).toVar(), b = load(ownHeights, p.sub(d)).r.sub(h).toVar();
-                even.addAssign(a.add(b).mul(k / 2).mul(step(max(abs(a), abs(b)), length(d).mul(texel * 1.3).add(jump * 0.6))));
+                even.addAssign(a.add(b).mul(k / 2).mul(smoothstep(0.6, 1, max(abs(a), abs(b)).div(length(d).mul(texel * 0.75).add(jump * 0.4))).oneMinus()));
             }
         });
         const deep = s.x.add(clamp(even, s.x.mul(-0.6), s.x.mul(0.6))).toVar();
@@ -501,7 +504,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             let push = false;
             if (pressers.size) { let s = 0; for (const o of pressers) s = (Math.imul(s, 31) + signature(o, false)) | 0; push = s !== pressed || (grow > 0 && time - lastState > 0.1); pressed = s; }
             const widen = pressers.size > 0 && states[current].texture.format !== T.RGBAFormat;
-            const age = moved || look || widen || (grow + melt > 0 && (time - lastState > 0.1 || time < lastState));
+            const age = moved || look || widen || (grow + melt > 0 && (time - lastState > 0.2 || time < lastState));
             const read = time - asked < 5 && !reading && Math.abs(time - lastRead) > 0.8;
             if (!look && !turned && !age && !push && !nearMoved && !waiting.length && !read) return false;
             const oldContext = renderer.contextNode;
