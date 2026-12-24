@@ -229,7 +229,8 @@ export function makeCloudVolume(T, {
             // slowly swell and settle, each region at its own time (ten minutes).
             const swell = sin(u.time.mul(0.011).add(p.x.mul(0.0023)).add(p.z.mul(0.0017))).mul(12);
             shrink.assign(smoothstep(0, 0.8, region).oneMinus().mul(280).add(dying.mul(420)).sub(swell));
-            s.assign(mix(s, heap(uv, up, shrink), u.cellK));
+            // (in front of a storm they are shrunk away for kilometres: nothing to look up there)
+            If(shrink.lessThan(580).or(u.cellK.lessThan(1)), () => { s.assign(mix(s, heap(uv, up, shrink), u.cellK)); }).Else(() => { s.assign(-1e4); });
         }).Else(() => { s.assign(mix(s, float(-300 * unit), u.cellK)); });
         s.assign(min(min(s, rim.mul(0.9)), up.mul(1.5)));
         If(stormy(), () => {
@@ -277,8 +278,8 @@ export function makeCloudVolume(T, {
         return body;
     };
 
-    /** How much faster than usual s changes at a place: at torn edges, among scud, and beside and over a deck, for rays that look into a hole. */
-    const haste = (body) => max(max(body.torn.mul(0.9), body.loose.mul(0.8)), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
+    /** How much faster than usual s changes at a place: at torn edges, among scud, in a coming storm, and beside and over a deck, for rays that look into a hole. */
+    const haste = (body) => max(max(max(body.torn.mul(0.9), body.loose.mul(0.8)), body.coming), smoothstep(-20 * unit, 60 * unit, body.up).mul(u.cellK.oneMinus()).mul(body.coming.oneMinus()).mul(1.4)).add(1);
 
     // 1 while a lump covers several pixels, 0 once it could only flicker between them
     const seen = (size, pixel) => smoothstep(1.8, 4.6, float(size).div(pixel.max(1e-3)));
@@ -666,6 +667,7 @@ export function makeCloudVolume(T, {
                 // A stride went over the surface. Close in on it from both sides until it
                 // is known to a pixel, then start again just behind it: every ray looks at
                 // the same depths below the surface, so neighbours never disagree.
+                // (A few hundredths of the soft edge are near enough: there is hardly any cloud in them.)
                 const seek = sBefore.lessThanEqual(0).and(tries.lessThan(50)).and(tube.add(debris).lessThan(1e-6));
                 If(seek.and(leap.greaterThan(free.add(s.div(steep)).add(fine))), () => {
                     // something may stand in between: from the last sample again, no further than is safe
@@ -674,7 +676,7 @@ export function makeCloudVolume(T, {
                 }).ElseIf(seek, () => {
                     leap.assign(0);
                     const entry = mix(before, t, clamp(sBefore.negate().div(s.sub(sBefore).max(1e-5)), 0, 1)).toVar();
-                    If(t.sub(before).greaterThan(fine.mul(0.5)).and(tries.lessThan(6)), () => {
+                    If(t.sub(before).greaterThan(fine.mul(0.5)).and(tries.lessThan(6)).and(s.greaterThan(u.edge.mul(0.04 * unit))), () => {
                         beyond.assign(t);
                         sBeyond.assign(s);
                         tries.addAssign(1);
@@ -752,7 +754,7 @@ export function makeCloudVolume(T, {
                     // grazes it. Cumulus have fringes everywhere: there it must be half of that.
                     const least = clamp(px.mul(u.cellK.mul(-2).add(4)), 4 * unit, 120).toVar();
                     // hurry only when the steps run out: hurrying earlier jumps over thin edges
-                    hurry.assign(t1.sub(t).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken)));
+                    If(taken.greaterThan(steps * 0.45), () => { hurry.assign(t1.sub(t).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken))); });
                     leap.assign(far.greaterThan(max(hurry, least)).select(min(far, limit), float(0)));
                     free.assign(max(go, 0));
                     next.assign(t.add(min(max(max(far, hurry), least), limit)));
@@ -766,7 +768,7 @@ export function makeCloudVolume(T, {
                     // the line between its two ends, and the ray goes on just behind it.
                     If(beyond.greaterThan(t), () => {
                         leap.assign(0);
-                        If(beyond.sub(t).greaterThan(fine.mul(0.5)), () => { next.assign(min(next, mix(t, beyond, 0.5))); }).Else(() => {
+                        If(beyond.sub(t).greaterThan(fine.mul(0.5)).and(s.lessThan(u.edge.mul(-0.04 * unit))), () => { next.assign(min(next, mix(t, beyond, 0.5))); }).Else(() => {
                             before.assign(mix(t, beyond, sBefore.negate().div(sBeyond.sub(sBefore).max(1e-5))));
                             next.assign(before.add(fine.mul(0.6)));
                             beyond.assign(-1);
@@ -821,8 +823,8 @@ export function makeCloudVolume(T, {
             If(t.greaterThanEqual(t1), () => { Break(); });
             const p = org.add(dir.mul(t)).toVar(), wide = t.mul(spread).toVar(), body = dome(p), slack = reachOf(body).toVar(), room = float(0).toVar();
             If(body.s.add(slack).greaterThan(0), () => {
-                // s falls by no more than 1.5 for every metre sideways or onward, faster at some places
-                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(haste(body).mul(1.5)).sub(wide));
+                // s falls by no more than 1.5 for every metre sideways or onward (2.1 in a deck), faster at some places
+                room.assign(surface(known(body), max(t.mul(pixel), 1), true).s.negate().div(haste(body).mul(u.cellK.mul(-0.6).add(2.1))).sub(wide));
             }).Else(() => { room.assign(body.s.negate().sub(slack).mul(0.8).add(slack.mul(0.3)).sub(wide.mul(1.2))); });
             If(twisting().and(p.y.lessThan(f.foot.y.add(f.height.mul(1.7)))), () => { room.assign(min(room, funnel.stride(p, funnel.distance(p), t.mul(pixel)).sub(wide.mul(1.2)))); });
             // where the bundle comes close to a cloud its rays go on by themselves
