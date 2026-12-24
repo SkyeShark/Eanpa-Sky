@@ -460,12 +460,14 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     const snowMaterial = ({ lies, edge, open, position }) => {
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, metalness: 0, roughness: 0.92 });
         const at = varying(T.positionGeometry), xz = at.xz.add(at.y.mul(vec3(0.71, 0, 0.37).xz)), size = shade ? shade.pixel() : float(0.01);
-        const small = shade ? shade.relief(xz.mul(1.6), size.mul(1.6), float(0.4), float(0)) : vec4(0);
+        // Clumps and grains from the noise alone. shade.relief is one shader function for all materials and reads uniforms by
+        // the numbers of the first material that was built with it: in a second one these are other values, or do not compile.
+        const clumps = (metres, high, seed) => shade.noise(xz.div(metres), float(seed)).yz.mul(high / metres).mul(smoothstep(metres * 0.12, metres * 0.45, size).oneMinus());
         const crumbs = shade ? shade.noise(xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(xz.div(0.014), float(23)).x.mul(0.4)) : float(0.5);
         // The rim frays out between the needles instead of ending in a line.
         material.maskNode = lies.greaterThan(mix(float(0.004), float(0.016), crumbs));
         const up = T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, 0.18, 0)));
-        const slope = small.xy.mul(1.5);
+        const slope = shade ? clumps(0.062, 0.011, 51).add(clumps(0.024, 0.0045, 52)).add(clumps(0.009, 0.0016, 53)) : T.vec2(0);
         material.normalNode = (shade ? shade.normal(slope, soft) : T.normalView).mul(T.faceDirection);
         // Less light below and at the rim, where it comes through snow or from under the bough.
         const low = smoothstep(0, 0.75, edge).mul(0.6).add(open.mul(0.4)).clamp();
