@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {THREE as T} from './fixtures/real-shaders.mjs';
+import {traceOutlines, PIECE} from '../engine/snow_outline.js';
+
+const SIZE = 160, CELL = 0.0625, LEFT = -5, TOP = -5;
+/** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls. */
+const picture = distance => {
+    const data = new Uint16Array(SIZE * SIZE * 4), half = T.DataUtils.toHalfFloat;
+    for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
+        const [cushion, ground = -cushion, falls = 0.9] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
+        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(Math.abs(near(cushion)));
+    }
+    return data;
+};
+/** Metres to the border of a box turned by an angle, positive inside. */
+const box = (cx, cz, w, d, turn) => (x, z) => {
+    const c = Math.cos(turn), s = Math.sin(turn), a = Math.abs((x - cx) * c + (z - cz) * s) - w / 2, b = Math.abs(-(x - cx) * s + (z - cz) * c) - d / 2;
+    return -(Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0));
+};
+const pieces = ({data, count}) => Array.from({length:count}, (_, i) => { const p = data.subarray(i * PIECE, (i + 1) * PIECE); return {a:[p[0], p[1]], b:[p[2], p[3]], way:[p[4], p[5]], next:[p[6], p[7]], drop:p[8], round:p[10], room:p[12], side:p[14]}; });
+const trace = distance => pieces(traceOutlines({picture:picture(distance), size:SIZE, cell:CELL, left:LEFT, top:TOP}));
+
+test('the outline of a slanted plank is one closed, smooth line, from both sides', () => {
+    const plank = box(0.3, -0.2, 2.6, 0.42, 0.43), all = trace((x, z) => [plank(x, z)]);
+    for (const side of [1, -1]) {
+        const line = all.filter(p => p.side === side), ends = new Map();
+        assert.ok(line.length > 60 && line.length < 200, `${line.length} pieces for six metres`);
+        for (const {a, b} of line) for (const e of [a, b]) { const key = e.map(v => v.toFixed(4)).join(); ends.set(key, (ends.get(key) ?? 0) + 1); }
+        assert.ok([...ends.values()].every(n => n === 2), 'every end belongs to two pieces: no gap, no loose end');
+        for (const {a, way, drop} of line) {
+            const off = Math.abs(plank(...a)), l = Math.hypot(...way);
+            assert.ok(off < 0.06, `${off} m from the edge`);         // (corners are round)
+            assert.ok(Math.abs(l - 1) < 1e-3 && plank(a[0] + way[0] * 0.1, a[1] + way[1] * 0.1) > 0.04, 'the way points to the higher side');
+            assert.ok(Math.abs(drop - 0.9) < 0.01);
+        }
+        const straight = line.map(({a}) => { const x = a[0] - 0.3, z = a[1] + 0.2, c = Math.cos(0.43), s = Math.sin(0.43); return [x * c + z * s, Math.abs(-x * s + z * c)]; }).filter(([u]) => Math.abs(u) < 0.9);
+        for (const [, v] of straight) assert.ok(Math.abs(v - 0.21) < 0.004, `along the plank it runs straight: ${v}`);
+    }
+    const rim = all.filter(p => p.side === 1 && Math.hypot(p.a[0] - 0.3, p.a[1] + 0.2) < 1);
+    assert.ok(rim.length > 40 && rim.every(p => p.round > 0.1 && p.round < 0.26 && p.room < 0.29), 'on something narrow the rim ends in the middle');
+});
+
+test('strips laid from the line look upward on both sides', () => {
+    const block = box(0, 0, 3, 2, 0.2);
+    for (const {a, b, way, side} of trace((x, z) => [block(x, z)])) {
+        const along = [b[0] - a[0], b[1] - a[1]], into = [way[0] * side, way[1] * side];
+        assert.ok(into[1] * along[0] - into[0] * along[1] >= -1e-6, 'row by row from the line inward, the faces look up');
+    }
+});
+
+test('halfway between two things the sign of the distance changes, but no line runs there', () => {
+    // a tread 0.3 m deep: beside the riser it counts as outside of the next step, then as its own
+    const treads = (x, z) => { const u = z / 0.3 - Math.floor(z / 0.3), riser = (1 - u) * 0.3, edge = u * 0.3; return [Math.abs(x) > 1.5 || Math.abs(z) > 0.9 ? -0.4 : riser < 0.0875 ? -riser : edge, -0.4, 0.17]; };
+    const line = trace(treads).filter(p => p.side === 1 && Math.abs(p.a[0]) < 1.3 && Math.abs(p.a[1]) < 0.8 && Math.abs(p.b[1]) < 0.8);
+    assert.ok(line.length > 80);
+    for (const {a} of line) { const u = a[1] / 0.3 - Math.round(a[1] / 0.3); assert.ok(Math.abs(u * 0.3) < 0.012, `${a} lies on the edge of a tread`); }
+});
+
+test('where an edge begins the line runs on flat for a foot, but not into another line', () => {
+    // a bank that begins at x = 0 and falls deeper and deeper
+    const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.1);
+    assert.ok(beyond.length >= 2 && beyond.every(p => Math.abs(p.a[1]) < 0.02 && p.drop < 0.5), `${beyond.length} pieces beyond the end`);
+    assert.ok(Math.min(...bank.map(p => Math.min(p.a[0], p.b[0]))) > -0.5);
+    // the same bank cut in two: each half finds the other going on
+    const gap = trace((x, z) => (Math.abs(x) < 0.1 ? [0.4, 0.4, 0] : [z, -z, 0.9])).filter(p => p.side === 1);
+    assert.ok(gap.every(p => Math.abs(p.a[0]) > 0.05 || Math.abs(p.b[0]) > 0.05), 'nothing is laid across');
+});
+
+test('what is far from the viewer is left out, the nearest first', () => {
+    const block = box(0, 0, 3, 2, 0.2), all = {picture:picture((x, z) => [block(x, z)]), size:SIZE, cell:CELL, left:LEFT, top:TOP, viewer:{x:-3, z:0}};
+    assert.ok(traceOutlines({...all, reach:2}).count < traceOutlines(all).count);
+    const few = pieces(traceOutlines({...all, most:10}));
+    assert.equal(few.length, 10); assert.ok(few.every(p => p.a[0] < -1), 'on the near side');
+    assert.equal(traceOutlines({...all, picture:picture(() => [0.4, 0.4, 0])}).count, 0, 'open ground has no outline');
+});

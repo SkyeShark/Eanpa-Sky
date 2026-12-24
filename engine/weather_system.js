@@ -48,6 +48,7 @@ import { makeStormFront } from './storm_front.js';
 import { makeDustDevils, makeTornadoKeeper } from './vortex_keeper.js';
 import { makeDustFront } from './dust_front.js';
 import { makeSnow } from './snow.js';
+import { makeSnowPaint } from './snow_paint.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -401,6 +402,7 @@ import { makeSnow } from './snow.js';
         // Snow with thickness. It makes and draws nothing until some of it lies.
         const snowDepth = makeSnow(T3, { scene, quality: opts.snow ?? {}, echo: snowEcho,
             getMaterialRoots: (material) => wrappedRoots.get(material)?.before ?? material });
+        const snowPaint = makeSnowPaint(T3, { shading: snowDepth.shading ?? undefined, cover: u.snowCover, pixelWorldScale: u.pixelWorldScale, echo: snowEcho, wind: u.windVec.xz });
 
         // ---------------- world-space rain (instanced streaks) ----------------
         // deterministic: every streak's world position is a pure function of
@@ -1292,16 +1294,6 @@ import { makeSnow } from './snow.js';
             const c = hash2(i.add(vec2(0, 1))), d = hash2(i.add(vec2(1, 1)));
             return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y);
         };
-        /** the same noise with its slope: x and y the slope, z the value */
-        const vnoise2Slope = Fn(([p]) => {
-            const i = floor(p).toVar(), f = fract(p).toVar();
-            const sm = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar();
-            const steep = f.mul(f).mul(f.mul(f.sub(2)).add(1)).mul(30).toVar();
-            const a = hash2(i).toVar(), b = hash2(i.add(vec2(1, 0))).sub(a).toVar(), c = hash2(i.add(vec2(0, 1))).sub(a).toVar();
-            const twist = hash2(i.add(vec2(1, 1))).sub(a).sub(b).sub(c).toVar();
-            return vec3(steep.x.mul(b.add(twist.mul(sm.y))), steep.y.mul(c.add(twist.mul(sm.x))),
-                a.add(b.mul(sm.x)).add(c.mul(sm.y)).add(twist.mul(sm.x).mul(sm.y)));
-        });
         const wrapped = new Set();
         const wrappedRoots = new Map();
         const receiverMeshes = new Set();
@@ -1333,6 +1325,7 @@ import { makeSnow } from './snow.js';
                 metalnessNode: mat.metalnessNode,
                 normalNode: mat.normalNode,
                 setupVariants: mat.setupVariants,
+                setupLightingModel: mat.setupLightingModel,
             };
             // A shared material may be used on a roof, a sheltered floor, and
             // foliage. Receiver flags must follow the draw, not the first mesh.
@@ -1452,41 +1445,15 @@ import { makeSnow } from './snow.js';
             // Weather color must not replace the alpha channel used by
             // foliage/decals for cutout silhouettes. Losing it turns distant
             // crossed cards into solid rectangular planes.
-            // Snow lies on open, fairly level surfaces. It fills the hollows first,
-            // while tufts and stones stand out of it, and then draws its own soft
-            // surface over everything. Like the water masks it costs nothing while
-            // there is none.  x, y its slope, z its shade, w how much covers the ground
-            const snowLies = Fn(() => {
-                const lies = vec4(0, 0, 1, 0).toVar(), up = normalWorldGeometry.y.toVar();
-                T3.If(u.snowCover.greaterThan(0.002), () => {
-                    const at = positionWorld.xz.toVar(), foot = footprint().toVar();
-                    const mid = seen(0.6, foot).toVar(), close = seen(0.10, foot).toVar(), closest = seen(0.045, foot).toVar();
-                    // Each size is turned against the others, or the squares of the noise show.
-                    const turn = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
-                    const drift = vnoise2Slope(turn(at, 0.8, 0.6).mul(0.31)).toVar(), heap = vnoise2Slope(turn(at, 0.96, -0.28).mul(1.7).add(5.3)).toVar();
-                    const tuft = vnoise2Slope(turn(at, 0.6, 0.8).mul(9.3).add(heap.xy.mul(0.45)).add(2.9)).toVar();
-                    const blade = vnoise2Slope(turn(at, 0.28, -0.96).mul(23).add(vec2(heap.y, heap.x.negate()).mul(0.8))).toVar();
-                    const slope = turn(drift.xy, 0.8, -0.6).mul(0.31).toVar(), bump = turn(heap.xy, 0.96, 0.28).mul(1.7).mul(mid).toVar();
-                    const grain = turn(tuft.xy, 0.6, -0.8).mul(close.mul(9.3 / 2)).add(turn(blade.xy, 0.28, 0.96).mul(closest.mul(23 / 2))).toVar();
-                    const ground = drift.z.mul(0.42).add(mix(float(0.5), heap.z, mid).mul(0.33))
-                        .add(mix(float(0.5), tuft.z, close).add(mix(float(0.5), blade.z, closest)).mul(0.125)).toVar();
-                    const cover = smoothstep(ground.sub(0.12), ground.add(0.12), mix(float(-0.12), float(0.96), u.snowCover)).toVar();
-                    // where the cover ends it rounds off toward the ground
-                    const rim = cover.mul(cover.oneMinus()).mul(4 * 0.05);
-                    const rise = slope.mul(0.42).add(bump.mul(0.33)).add(grain.mul(0.25));
-                    lies.assign(vec4(slope.mul(0.30).add(bump.mul(0.055)).add(grain.mul(0.0028)).sub(rise.mul(rim)),
-                        // (a snowy field under a grey sky varies by less than a fifth of a stop)
-                        drift.z.mul(0.55).add(mix(float(0.5), heap.z, mid).mul(0.45)).mul(0.12).add(0.91),
-                        cover.mul(smoothstep(0.40, 0.80, up)).mul(exposure()).mul(wetGate).mul(snowDepth.left(positionWorld))));
-                });
-                return lies;
-            })().toVar();
+            // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
+            // costs nothing while there is none.
+            const snowLies = snowPaint.lies({ open: () => snowDepth.open(positionWorld, normalWorldGeometry, exposure()), gate: wetGate, left: (world) => snowDepth.left(world) });
             const snow = snowLies.w;
-            mat.colorNode = vec4(mix(finalWetRgb, vec3(...snowDepth.white).mul(snowEcho).mul(snowLies.z), snow), baseColor4.a);
+            mat.colorNode = vec4(mix(finalWetRgb, snowPaint.colour(snowLies), snow), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
             mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
-                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), float(0.88), snow);
+                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), snowPaint.roughness, snow);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
             mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
@@ -1517,8 +1484,8 @@ import { makeSnow } from './snow.js';
             })(positionWorld.xz).mul(float(1).sub(smoothstep(6, 20, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
-            const snowViewNormal = T3.cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.sub(vec3(snowLies.x, 0, snowLies.y))), 0)).xyz;
-            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), snowViewNormal, snow.mul(0.9)));
+            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), snowPaint.normal(snowLies), snow));
+            snowPaint.light(mat, snowLies);
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.
