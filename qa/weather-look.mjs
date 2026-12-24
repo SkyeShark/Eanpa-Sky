@@ -32,6 +32,7 @@ const kind = search.get('sky') ?? 'earth', tier = search.get('quality') ?? 'bala
 const lean = search.has('lean');      // for software rendering: no shadows, no light bake, coarse ground
 const quality = skyQualityPresets()[tier];
 if (lean) quality.cloudDiv = 1;
+if (lean && quality.cloudDisplayCapture) Object.assign(quality.cloudDisplayCapture, { width: 1024, height: 160, bands: 10 });
 if (!quality) throw new Error('Unknown quality tier');
 
 const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true });
@@ -292,7 +293,7 @@ function pictures() {
 }
 
 const look = globalThis.look = {
-    T, renderer, scene, camera, sky, weather, spatial, active, errors, ready: false, kind, tier,
+    T, renderer, scene, camera, sky, weather, spatial, active, errors, ready: false, kind, tier, lean,
     get time() { return time; },
     async apply(view = {}) {
         const { weather: name = 'none', clouds = null, tod = 11, yaw = 90, pitch = 14, fov = 62, t = 40, x = 0, y = 1.7, z = 0, k = 1 } = view;

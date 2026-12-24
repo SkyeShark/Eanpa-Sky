@@ -24,7 +24,9 @@ try{
   const difference=(a,b)=>{if(!a)return null;let sum=0,color=0,max=0;for(let i=0;i<a.length;i++){
    const v=Math.abs(a[i]-b[i]);if(i%4===3){sum+=v;max=Math.max(max,v);}else color+=v;
   }return{alpha:sum/(a.length/4),rgb:color/(a.length/4*3),maxAlpha:max};};
-  const frames=[],samples=[],start=f.time,wall=performance.now();let previousCache,previousLive;
+  const frames=[],samples=[],start=f.time,wall=performance.now(),way=f.sky.uniforms.clearWay,looksAhead=way.value;let previousCache,previousLive;
+  // Performance does not draw the map of clear air while the panorama shows: a direct drawing must not start from an old one.
+  way.value=0;
   try{
    // Warm both exact diagnostic render contexts before measuring motion.
    await draw(f.sky.domes[1]);await draw(f.spatial.proxy);
@@ -40,7 +42,7 @@ try{
     await new Promise(done=>setTimeout(done,Math.max(1,(i+1)*1000/30-(performance.now()-begin))));
    }
    return globalThis.__cloudTemporalResult={date:new Date().toISOString(),quality:f.quality,seconds:${Number(seconds)},actualSeconds:(performance.now()-wall)/1000,frames,samples,errors:f.errors};
-  }finally{target.dispose();T.RendererUtils.restoreRendererState(r,saved);r.contextNode=oldContext;r.shadowMap.enabled=oldShadow;}
+  }finally{way.value=looksAhead;target.dispose();T.RendererUtils.restoreRendererState(r,saved);r.contextNode=oldContext;r.shadowMap.enabled=oldShadow;}
  })()`},300000);
  if(exceptionDetails)throw Error(exceptionDetails.exception?.description??exceptionDetails.text);
  const data=result.value,dir='.artifacts/cloud-performance/temporal-'+name;await mkdir(dir,{recursive:true});

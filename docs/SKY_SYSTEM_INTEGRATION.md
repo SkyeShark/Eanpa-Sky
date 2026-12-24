@@ -36,7 +36,7 @@ map, refreshed at 10 Hz. Receivers project their actual world position along
 the light direction onto its reference plane. That plane is a coordinate
 system, not a terrain proxy: a roof 200 metres up samples a different cloud
 column from the ground directly below it. Each material then uses one filtered
-texture lookup. The outer map border fades smoothly; applications with longer
+texture lookup, and a second while a new map fades in over the old one. The outer map border fades smoothly; applications with longer
 visible distances should configure an appropriate shadow extent and resolution.
 Above the cloud deck, attenuation fades out. Within-cloud receivers use a
 height-weighted column approximation.

@@ -1,0 +1,38 @@
+// What water and metal reflect is the sky above them: the same clouds in the same place, as
+// bright as the eye sees them. The bake is coarse on purpose, so whole regions are compared.
+(async () => {
+    const { makeList, makePainter, difference, likeness } = await import('/qa/contract-tools.mjs');
+    const list = makeList(), { T, renderer, sky, camera } = look, bake = { width: 384, height: 192, assign: false };
+    const painter = makePainter(look, 48, 27), quad = new T.QuadMesh(), rays = T.uniform(new T.Matrix4()), world = T.uniform(new T.Matrix4());
+    let material = null;
+    /** mean of blocks of 6 x 3 pixels, bright parts held at 1.5 so that the sun's disc does not decide */
+    const coarse = (data) => { const out = []; for (let y = 0; y < 27; y += 3) for (let x = 0; x < 48; x += 6) { const sum = [0, 0, 0, 0]; for (let j = 0; j < 3; j++) for (let i = 0; i < 6; i++) for (let c = 0; c < 4; c++) sum[c] += Math.min(1.5, data[((y + j) * 48 + x + i) * 4 + c]) / 18; out.push(...sum); } return out; };
+    const { x, y, z } = camera.position;
+    try {
+        for (const weather of ['fair', 'storm', 'fog']) {
+            await look.apply({ weather, tod: 15, yaw: 90, pitch: 20 });
+            const map = await sky.bakeEnv(renderer, bake);
+            if (!material) {
+                material = new T.NodeMaterial(); material.depthTest = material.depthWrite = material.toneMapped = false;
+                const view = T.getViewPosition(T.screenUV, T.float(0.5), rays), ray = world.mul(T.vec4(T.normalize(view), 0)).xyz.normalize();
+                material.fragmentNode = T.vec4(T.texture(map).sample(T.equirectUV(ray)).level(0).rgb, 1); quad.material = material;
+            }
+            const seen = [], mirrored = [];
+            for (const [ahead, up] of [[0, 35], [90, 35], [180, 35], [270, 35], [45, 62], [225, 18]]) {
+                const a = ahead * Math.PI / 180, e = up * Math.PI / 180;
+                camera.lookAt(x + Math.cos(a) * Math.cos(e), y + Math.sin(e), z + Math.sin(a) * Math.cos(e)); camera.updateMatrixWorld(true);
+                rays.value.copy(camera.projectionMatrixInverse); world.value.copy(camera.matrixWorld);
+                await look.step(0, 1);
+                const back = await painter.paint(look.spatial.backgroundProxy), front = await painter.paint(look.spatial.proxy);
+                seen.push(...coarse(back.map((v, i) => i % 4 === 3 ? 1 : v * (1 - front[i - i % 4 + 3]) + front[i])));
+                mirrored.push(...coarse(await painter.paint(quad)));
+            }
+            const apart = difference(seen, mirrored), mean = seen.reduce((s, v, i) => i % 4 === 3 ? s : s + v, 0) / (seen.length * 0.75), alike = likeness(seen, mirrored);
+            list.add(`${weather}: as bright as the sky`, apart.mean / mean < 0.2, { apart: apart.mean, brightness: mean });
+            // (fog is one grey: there is nothing to be alike in)
+            if (weather !== 'fog') list.add(`${weather}: every cloud where it stands`, alike > 0.85, { alike });
+            list.add(`${weather}: only finite light`, mirrored.every(Number.isFinite) && seen.every(Number.isFinite));
+        }
+        return list.result;
+    } finally { material?.dispose(); painter.dispose(); }
+})()
