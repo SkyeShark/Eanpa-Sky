@@ -237,6 +237,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             precipK: uniform(0),   // world rain: curtain density under dense weather cells (weather-system hook)
             precipLo: uniform(0.95), precipHi: uniform(1.55),
             virgaK: uniform(0),    // the part of it that never reaches the ground
+            underK: uniform(1),    // light in the air under a closed deck, as a share of the horizon's
             cloudDisplacement: uniform(V(0, 0, 0)),
             skyWind: uniform(V(0, 0, 10.3)), // ONE wind drives cloud drift, weather-cell motion, and (via weather system) rain shear
             // A storm line: (x, position, z, strength). It moves along (x, z); position
@@ -861,7 +862,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 // (but not in the far distance, where a storm ends in the common haze)
                 const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
                 // (and under a closed deck it gets its light from the cloud: grey, and less of it)
-                const between = mix(mix(air, dull.mul(0.85), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(air, dull, 0.45).mul(0.34), shade);
+                const between = mix(mix(air, dull.mul(u.underK), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(air, dull, 0.45).mul(0.34), shade);
                 stormy.assign(low.gloom);
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);

@@ -128,7 +128,9 @@ A cloud preset or a weather's `over` may set:
 `mistBanks` (0 even, 1 in banks), `hazeDist` (how far clouds stay clear), `rain`,
 `snow`, `sand` (what falls), `wet`, `windK`, `lightning`, `tornado`, `front`, `sunDim`,
 `cloudSun` (sunlight that reaches the clouds), `grey`, `dark` and `horMul` (how the sky's
-colours change).
+colours change), `under` (light in the air below a closed deck, as a share of the horizon's:
+a far deck fades into its own grey and not into bright sky), `virga` (rain that dries up on
+its way down and hangs from the cloud in streaks).
 
 ## Look at a weather
 
