@@ -35,7 +35,10 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0 }) {
         update(dt, camera, wanted, cut = false) {
             const now = time += dt;
             // the weather's own one goes with it, one that was placed by hand stays
-            if (live && !live.placed && wanted < 0.2) { if (cut) api.clear(); else live.ending ??= now; }
+            if (wanted < 0.2) {
+                quietUntil = 0;
+                if (live && !live.placed) { if (cut) api.clear(); else live.ending ??= now; }
+            }
             if (!live && wanted > 0.35 && now >= quietUntil && camera) {
                 // ahead of the viewer, off to one side, crossing the view
                 camera.getWorldDirection(view);

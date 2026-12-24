@@ -828,6 +828,12 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         noClearWay.needsUpdate = true;
         const clearWayMap = T3.texture(noClearWay);
 
+        // The wind carries falling rain along, so a column leans: the place under the clouds
+        // that the rain at `at` comes from. `drop`: metres below their base.
+        const rainBase = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
+        const RAIN_LEAN = 0.055;
+        const rainSource = (at, drop) => at.xz.sub(u.skyWind.xz.mul(max(drop, 0)).mul(RAIN_LEAN));
+
         // Clouds along a ray, premultiplied. `pixel` is the angle of one pixel of
         // the target (it decides how fine the detail may be); `flash` scales
         // lightning (0 for captures that outlive a flash); `captureDistance`
@@ -904,7 +910,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const stepH = tNext.sub(tBefore).toVar(), tMid = tNext.add(tBefore).mul(0.5);
                     const hp = org.add(dir.mul(tMid)).toVar();
                     const altPhys = (RING_R ? hp.y : atmoHeight(hp)).toVar();
-                    const base = RING_R ? float(RING_SLAB_LO + 20) : u.cloudStart;
+                    const base = rainBase;
                     // how much cloud stands between this point and the sun
                     const mid = max(base.add((RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.3)).sub(altPhys), 0).div(sy);
                     // (under a closed deck: next to nothing, and no need to look)
@@ -918,9 +924,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     const precip = float(0).toVar();
                     // the ring keeps its rain columns off: they hide the deck's curve
                     if (!RING_R) If(u.precipK.greaterThan(0.0005), () => {
-                        // The wind carries falling rain along: the column leans. All its
-                        // shapes are broader than a step, or the steps would show.
-                        const under = hp.xz.sub(u.skyWind.xz.mul(max(base.sub(altPhys), 0)).mul(0.055)).toVar();
+                        // All its shapes are broader than a step, or the steps would show.
+                        const under = rainSource(hp, base.sub(altPhys)).toVar();
                         const cz = under.y.sub(u.cloudDisplacement.z), cx = under.x.sub(u.cloudDisplacement.x);
                         const patches = cloudVolume.drift(cx.div(6400), float(0.4), cz.div(6400)).mul(2.2).toVar();
                         // the broad regions of the map: its small cells would show the steps
@@ -1206,6 +1211,26 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             }
             return q;
         };
+        // The maps of the clouds, read on the processor as the shader reads them.
+        const ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const mapAt = (data, size, channel, s, t) => {
+            const wrap = (v) => ((v % size) + size) % size;
+            const x = s * size - 0.5, y = t * size - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+            const at = (i, j) => data[(wrap(j) * size + wrap(i)) * 4 + channel];
+            return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+        };
+        const weatherUV = (x, z) => {
+            const drift = u.cloudDisplacement.value, stretch = u.stretch.value, scale = -0.00005 * u.wScale.value;
+            return [(z * stretch.z - drift.z) * scale, (x * stretch.x - drift.x) * scale];
+        };
+        /** the cumulus over a place: how tall it stands there (m), how close to the core of a large one, and its age */
+        const cumulusAt = (x, z) => {
+            const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + [0.37, 0.11][i]);
+            const region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value - (1 - UNIT) * 0.13) * u.largeA.value)), less = 1 - ramp(0, 0.8, region);
+            const read = (channel) => mapAt(map.data, map.width, channel, ...at) / 255;
+            return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
+        };
+
         const state = { hours: 12, azBase: opts.azimuth ?? 1.9, elMax: opts.maxElevationDeg ?? 62, azSpanK: opts.azSpanK ?? 0.9, preset: 'cumulus', palette: tintPal(todAt(40)) };
         // Cloud-type changes use the same persistent material graph as weather.
         // Capture every authored preset uniform so coverage, vertical profile,
@@ -1636,23 +1661,20 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 if(fog?.color)fog.color.multiplyScalar(u.solarSkyVisibility.value);
                 return pal;
             },
-            // world weather-field access — the SAME macro coverage the clouds
-            // use, so consumers (rain, lightning, gameplay) agree with the sky.
-            // JS sampler (bilinear over the CPU weather map, drift-aware):
+            // world weather-field access — the SAME clouds that are drawn, so
+            // consumers (rain, lightning, gameplay) agree with the sky.
+            // How much cloud stands over a place, 0 none .. 2 a thick one. Decks come
+            // from the weather map, separate cumulus from the map of their bodies.
             weatherAt(x, z) {
-                const sc = 0.00005 * u.wScale.value;
-                const t = u.time.value;
-                const wrap = (v) => { let f = v % 1; if (f < 0) f += 1; return f; };
-                const drift = u.cloudDisplacement.value;
-                const uu = wrap(-((z - drift.z) * sc)) * WSZ;
-                const vv = wrap(-((x - drift.x) * sc)) * WSZ;
-                const x0 = Math.floor(uu) % WSZ, y0 = Math.floor(vv) % WSZ;
-                const x1 = (x0 + 1) % WSZ, y1 = (y0 + 1) % WSZ;
-                const fx = uu - Math.floor(uu), fy = vv - Math.floor(vv);
-                const rAt = (xx, yy) => wpix[(yy * WSZ + xx) * 4];
-                const val = (rAt(x0, y0) * (1 - fx) + rAt(x1, y0) * fx) * (1 - fy)
-                          + (rAt(x0, y1) * (1 - fx) + rAt(x1, y1) * fx) * fy;
-                return Math.max(0, Math.min(2, (val - u.largeT.value) * u.largeA.value));
+                const deck = Math.max(0, Math.min(2, (mapAt(wpix, WSZ, 0, ...weatherUV(x, z)) - u.largeT.value) * u.largeA.value));
+                return deck + (2 * ramp(0, 160 * UNIT, cumulusAt(x, z).tall) - deck) * u.cellK.value;
+            },
+            // Do the showers that the sky draws under its cumulus fall on this place? 0..1,
+            // the same as tslShower. Decks answer 1: their rain is everywhere.
+            showerAt(x, z, y = 0) {
+                const lean = Math.max(0, sys.cloudBaseAt(x, z) - y) * RAIN_LEAN, wind = u.skyWind.value;
+                const cell = cumulusAt(x - wind.x * lean, z - wind.z * lean);
+                return 1 + (ramp(0.50, 0.86, cell.core) * ramp(0.30, 0.36, cell.age) - 1) * u.cellK.value;
             },
             // Transmittance toward the active celestial key, evaluated through
             // the same moving density field as the visible clouds. Apply this
@@ -1765,7 +1787,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             // (drive DirectionalLight intensity for "sun behind cloud")
             sunCoverageDim(x, z, strength = 0.7) {
                 const dy = Math.max(0.12, u.cloudLightDir.value.y);
-                const t = (u.cloudStart.value) / dy;
+                // a deck shades from its base, a cumulus from its middle
+                const t = (sys.cloudBaseAt(x, z) + (RING_R ? RING_THICK : u.cloudHeight.value) * 0.3 * u.cellK.value) / dy;
                 const cov = sys.weatherAt(x + u.cloudLightDir.value.x * t, z + u.cloudLightDir.value.z * t);
                 const k = Math.min(1, Math.max(0, (cov - 0.35) / 1.05));
                 return 1 - k * strength;
@@ -1775,6 +1798,9 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale));
                 return clamp(weatherNode.sample(uvW).level(0).r.sub(u.largeT).mul(u.largeA), 0, 2);   // EANPA: explicit LOD
             },
+            // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this
+            // place? Decks answer 1, their rain is gated by tslCoverage.
+            tslShower: Fn(([world]) => cloudVolume.rainUnder(rainSource(world, rainBase.sub(RING_R ? world.y : atmoHeight(world))), float(0))),
             // MOVING per-pixel cloud reflections on metals. The hook raymarches
             // THIS sky along the current reflected ray and returns a sharp live
             // cloud delta with the same sharp receiver weight as pinned r184
