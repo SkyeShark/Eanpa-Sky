@@ -205,8 +205,10 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(slopeAt(look, float(0.055)), -1.4, 1.4), open(look)));
         vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled))); vWhole.assign(float(1));
-        // (what carries no cushion is hidden well below the paint, for its edge may be rounder than the outline)
-        return vec3(spot.x, full.sub(cut.mul(rim)).sub(dive(deep).mul(4)), spot.y);
+        // (what carries no cushion is hidden well below the paint, for its edge may be rounder than the outline; where an edge
+        // fades out, what went on below the thing goes under the snow; and the last row dives below the net)
+        const under = clamp(x.negate(), 0, 0.06).mul(select(upper, float(0), rim.oneMinus())), last1 = select(select(upper, part.greaterThan(1.5), part.greaterThan(0.5)).and(a.greaterThan(0.99)), 0.010, 0);
+        return vec3(spot.x, full.sub(cut.mul(rim)).sub(dive(deep).mul(4)).sub(under).sub(last1), spot.y);
     });
 
     // ---- what a pixel sees

@@ -67,6 +67,25 @@ test('halfway between two things the sign of the distance changes, but no line r
     assert.ok(sides > 10, 'the open side has its line too');
 });
 
+test('at any angle, also along the axes, every piece of a flight of stairs faces the higher side', () => {
+    // treads 0.31 m deep and 1.7 m wide, each 0.17 m above the last: beside a riser a tread counts as outside, then as nobody's, then as its own
+    const DEEP = 0.31, HALF = 0.85, steps = (x, z) => {
+        const k = Math.floor(z / DEEP), u = z - k * DEEP, side = HALF - Math.abs(x); if (side < 0 || k < -2 || k > 2) return [Math.max(side, -0.4) < 0 ? Math.max(side, -0.4) : -0.4, Math.min(-side, 0.4), 0.5];
+        const riser = k < 2 ? DEEP - u : 9, own = Math.min(u, side); return [riser < CELL * 1.38 ? -riser : riser < CELL * 2.35 ? -0.4 : own, u < CELL * 1.38 || side < CELL * 1.38 ? -own : riser < 0.39 ? riser : -own, 0.17];
+    };
+    for (const angle of [0.2, 5, 43, 86, 122, 177, 233, 269, 304]) {
+        const turn = angle / 180 * Math.PI, c = Math.cos(turn), s = Math.sin(turn), own = (x, z) => [x * c - z * s, x * s + z * c], line = trace((x, z) => steps(...own(x, z))).filter(p => p.side === 1);
+        assert.ok(line.length > 120, `${line.length} pieces at ${angle} degrees`); let wrong = 0, sides = 0;
+        for (const {a, b, way, next} of line) for (const [[x, z], w] of [[a, way], [b, next]]) {
+            const [u, v] = own(x, z), [wu, wv] = own(...w), front = Math.min(...[-2, -1, 0, 1, 2].map(k => Math.abs(v - k * DEEP))), side = HALF - Math.abs(u);
+            if (front < 0.02 && side > 0.25 && wv < 0.97) wrong++;                    // a front looks up the stairs
+            if (Math.abs(side) < 0.02 && front > 0.2 && wu * -Math.sign(u) < 0.9) wrong++;      // a side looks inward
+            if (Math.abs(side) < 0.03) sides++;
+        }
+        assert.equal(wrong, 0, `${wrong} ends face the wrong way at ${angle} degrees`); assert.ok(sides > 20, `the sides are missing at ${angle} degrees`);
+    }
+});
+
 test('where an edge begins the line runs on flat for a hand, but not into another line', () => {
     // a bank that begins at x = 0 and falls deeper and deeper
     const bank = trace((x, z) => (x < 0 ? [0.4, 0.4, 0] : [z, -z, x < 0.4 ? 0.12 : 0.9])).filter(p => p.side === 1), beyond = bank.filter(p => Math.min(p.a[0], p.b[0]) < -0.05);

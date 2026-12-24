@@ -1338,6 +1338,11 @@ import { makeSnowPaint } from './snow_paint.js';
             const pools = !mat.userData?.noPuddles;
             const puddleGate = uniform(1).onObjectUpdate(({ object }) =>
                 object.userData.noPuddles || mat.userData?.noPuddles ? 0 : 1);
+            // No snow on what is marked so, or on anything it belongs to: hands, a car that drives. A material that says so
+            // gets a shader without any.
+            const snows = !(mat.userData?.noSnow || mat.userData?.noWet);
+            const spared = (object) => { for (let o = object; o; o = o.parent) if (o.userData.noSnow) return true; return object.userData.noWet === true; };
+            const snowGate = uniform(1).onObjectUpdate(({ object }) => spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
@@ -1454,16 +1459,16 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: wetGate, beyond: thawed.y });
-            const snow = snowLies.w;
-            mat.colorNode = vec4(mix(finalWetRgb, snowPaint.colour, snow), baseColor4.a);
+            const snowLies = snows ? snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: snowGate, beyond: thawed.y }) : null;
+            const snowed = (below, white) => snowLies ? mix(below, white, snowLies.w) : below;
+            mat.colorNode = vec4(snowed(finalWetRgb, snowPaint.colour), baseColor4.a);
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));
-            mat.roughnessNode = mix(mix(mix(baseRough, wetRough, upMask),
-                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), snowPaint.roughness, snow);
+            mat.roughnessNode = snowed(mix(mix(baseRough, wetRough, upMask),
+                float(0.045).add(u.rainK.mul(smoothstep(4, 20, viewDistance()).mul(0.09).add(0.03))), puddle), snowPaint.roughness);
             // Water remains dielectric; low roughness provides its native
             // Fresnel reflection without a metallic or white-albedo shortcut.
-            mat.metalnessNode = mix(baseMetal, float(0), max(puddle, snow));
+            mat.metalnessNode = mix(baseMetal, float(0), snowLies ? max(puddle, snowLies.w) : puddle);
             // Expanding capillary rings perturb the water normal, so the
             // reflected scene breaks up naturally without white painted rings:
             // drops of three sizes, close together, each ring in another place
@@ -1491,8 +1496,8 @@ import { makeSnowPaint } from './snow_paint.js';
             })(positionWorld.xz).mul(float(1).sub(smoothstep(6, 20, viewDistance())));
             const waterWorldNormal = normalize(vec3(rippleSlope.x.negate(), 1, rippleSlope.y.negate()));
             const waterViewNormal = T3.cameraViewMatrix.mul(vec4(waterWorldNormal, 0)).xyz;
-            mat.normalNode = normalize(mix(mix(baseNormal, waterViewNormal, puddle), snowPaint.normal(snowLies), snow));
-            snowPaint.light(mat, snowLies);
+            mat.normalNode = normalize(snowed(mix(baseNormal, waterViewNormal, puddle), snowLies && snowPaint.normal(snowLies)));
+            if (snowLies) snowPaint.light(mat, snowLies);
             const setupVariants = before.setupVariants
                 ?? (mat.isMeshPhysicalMaterial ? T3.MeshPhysicalNodeMaterial : T3.MeshStandardNodeMaterial).prototype.setupVariants;
             // Pinned Three r184 keeps its direct-light F0 register internal.

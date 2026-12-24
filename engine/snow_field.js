@@ -45,7 +45,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
     // (what the camera from above or from below has just seen; the heights are made from it)
     const seenNow = paper('snow-seen', { format: T.RedFormat, type: T.FloatType, depthBuffer: true });
-    const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType })), ground = paper('snow-ground', { format: T.RedFormat, type: T.FloatType });
+    const heights = paper('snow-heights', { format: T.RedFormat, type: T.FloatType }), ground = paper('snow-ground', { format: T.RedFormat, type: T.FloatType });
     // The outline and the bed are smooth: cells of some 6 to 8 cm are enough for them.
     const CELL = texel < 0.05 ? 2 : 1, lines = Math.max(64, Math.round(size / CELL / 32) * 32), wide = span / lines;
     const soft2 = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
@@ -65,9 +65,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     noLine.image.data[0] = 255; noLine.minFilter = noLine.magFilter = T.LinearFilter;
     const heightMap = texture(noHeight), groundMap = texture(noHeight), ownGround = texture(ground.texture), coverMap = texture(noCover), history = texture(states[0].texture);
     const nearMap = texture(noCover), seenMap = texture(seenNow.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
-    const paintMap = texture(noPaint), besideMap = texture(noLine), oldHeights = texture(heights[1].texture);
-    const ownHeights = texture(heights[0].texture), edgeMap = texture(edges.texture), brinkMap = texture(noCover), outlineMap = texture(outline.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
-    for (const map of [paintMap, besideMap, oldHeights, heightMap, groundMap, ownGround, coverMap, nearMap, seenMap, airMap, crownMap, history, ownHeights, ownCover, edgeMap, brinkMap, outlineMap, bedMap]) map.updateMatrix = false;
+    const paintMap = texture(noPaint), besideMap = texture(noLine), movedMap = texture(paint.texture);
+    const ownHeights = texture(heights.texture), edgeMap = texture(edges.texture), brinkMap = texture(noCover), outlineMap = texture(outline.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
+    for (const map of [paintMap, besideMap, movedMap, heightMap, groundMap, ownGround, coverMap, nearMap, seenMap, airMap, crownMap, history, ownHeights, ownCover, edgeMap, brinkMap, outlineMap, bedMap]) map.updateMatrix = false;
     const cell = T.uniform(1).setGroup(T.renderGroup);          // texels of the height picture that is bound, less one
 
     // ---------------- what others read ----------------
@@ -387,12 +387,19 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 max(old.y.sub(fill.mul(0.7)), 0), old.z.mul(exp(fill.mul(-70))), old.w.mul(exp(fill.mul(-20)).mul(exp(melted.mul(-12))))));
             // Something has moved in: it brings no snow along. Something has gone: its place looks like the land around.
             If(compare.greaterThan(0), () => {
-                const step = load(ownHeights, p).r.add(rose).sub(load(oldHeights, from).r).toVar();
-                s.assign(select(step.greaterThan(0.12), vec4(0), select(step.lessThan(-0.12), vec4(u.depth.mul(stays), 0, 0, 0), s)));
+                const step = load(movedMap, p).r.toVar();
+                s.assign(select(step.greaterThan(0.5), vec4(0), select(step.lessThan(-0.5), vec4(u.depth.mul(stays), 0, 0, 0), s)));
             });
         });
         return s;
     })());
+    // The new heights first go into the picture of the ground: beside the old ones it shows what has moved in (1) or gone (-1).
+    // The note stands in the picture for the paint, which is drawn anew afterwards. Then the new ones take the old ones' place.
+    const movedPass = pass('Snow: what has moved', Fn(() => {
+        const p = here().toVar(), from = p.add(shift).toVar(), step1 = load(ownGround, p).r.add(rose).sub(load(ownHeights, from).r).toVar();
+        return vec4(select(step1.greaterThan(0.12), 1, select(step1.lessThan(-0.12), -1, 0)), 0, 0, 1);
+    })());
+    const keepPass = pass('Snow: the new heights', Fn(() => vec4(load(ownGround, here()).r, 0, 0, 1))());
     const coverPass = pass('Snow: the cover', Fn(() => {
         const p = here().toVar(), s = remembered(p).toVar(), h = load(ownGround, p).r.toVar();
         // A cover is smoother than what it lies on: forms narrower than it is thick are filled up or
@@ -438,7 +445,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
 
     const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
         nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
-        get bytes() { return made ? size * size * (4 * 5 + 4 + 8 + (pressers.size ? 16 : 4)) + lines * lines * 21 + nearResolution * nearResolution * 8 + coarse * coarse * 20 : 0; } };
+        get bytes() { return made ? size * size * (4 * 4 + 4 + 8 + (pressers.size ? 16 : 4)) + lines * lines * 21 + nearResolution * nearResolution * 8 + coarse * coarse * 20 : 0; } };
 
     // ---------------- marks ----------------
     // x z cos sin | half length, half width, how deep in deep snow, kind | snow fallen when it was made, seed, metres along the track, side
@@ -630,7 +637,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const at = new T.Vector3();
     const blowing = new T.Vector2();
-    let lastAir = -Infinity, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    let lastAir = -Infinity, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
     const pictures = { seenNow, heights, ground, air, crown, edges, outline, bed, beside, states, cover, near, paint, probe, ...(notes === near ? {} : { notes }) };
     let made = false;          // the pictures take memory
     let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
@@ -653,7 +660,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         hems: { data: new Float32Array(0), count: 0, version: 0 },
         /** Resolves when the outline fits what was last seen from above. */
         traced: Promise.resolve(),
-        pictures, materials: [lowPass, solidPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, probePass, markMaterial, besidePass], markMesh, stripMesh,
+        pictures, materials: [lowPass, solidPass, movedPass, keepPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, probePass, markMaterial, besidePass], markMesh, stripMesh,
         /** Metres of snow there now, prints included; from a small picture that is at most a second old. */
         depthAt(x, z) {
             asked = lastTime ?? 0;
@@ -732,10 +739,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 if (look) {
                     const y = Math.round(at.y / 16) * 16; rose.value = y - below - u.floorY.value; u.floorY.value = y - below;
                     eye.position.set(u.center.value.x, y + above, u.center.value.y); eye.lookAt(eye.position.x, y, eye.position.z);
-                    oldHeights.value = heights[view].texture; view = 1 - view; ownHeights.value = heights[view].texture; compare.value = u.ready.value && !renew ? 1 : 0;
+                    compare.value = u.ready.value && !renew ? 1 : 0;
                     stats.solidMeshes = drawScene(renderer, eye, seenNow, (m, o) => (excluded(o) ? null : solid(m, o)), 0); stats.heightPictures++;
-                    draw(renderer, lowPass, cover); draw(renderer, solidPass, heights[view]);
-                    heightMap.value = heights[view].texture; cell.value = size - 1;
+                    draw(renderer, lowPass, cover); draw(renderer, solidPass, ground);
+                    if (compare.value) draw(renderer, movedPass, paint); draw(renderer, keepPass, heights);
+                    heightMap.value = heights.texture; cell.value = size - 1;
                     stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), 1);
                     stale = true;
                     lastHeights = time; seen = signature(scene, true);

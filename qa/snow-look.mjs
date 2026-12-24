@@ -13,6 +13,7 @@
 //   ?only=field       the real field with a stand-in surface (or surface, or plants)
 //   ?full=1           the net and the pictures of High on the processor too (slower to start)
 //   ?tier=performance the settings of a quality preset
+//   ?straight=1       everything stands along the axes, as houses are built
 import * as GPU from 'three';
 import * as TSL from 'three/tsl';
 import { makeSnow } from '../engine/snow.js';
@@ -103,7 +104,7 @@ const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = 
 const add = (geometry, mat, x, y, z, { turn = 0, tilt = 0, roll = 0, parent = scene, name = '' } = {}) => {
     const mesh = new T.Mesh(geometry, mat); mesh.position.set(x, y, z); mesh.rotation.set(tilt, turn, roll, 'YXZ'); mesh.castShadow = mesh.receiveShadow = true; mesh.name = name; parent.add(mesh); return mesh;
 };
-const place = (x, z, turn = 0, name = '') => { const g = new T.Group(); g.position.set(x, groundHeight(x, z), z); g.rotation.y = turn; g.name = name; scene.add(g); return g; };
+const place = (x, z, turn = 0, name = '') => { const g = new T.Group(); g.position.set(x, groundHeight(x, z), z); g.rotation.y = search.has('straight') ? 0 : turn; g.name = name; scene.add(g); return g; };
 const box = (w, h, d) => new T.BoxGeometry(w, h, d);
 {
     const planks = material(0x6d4a35, 0.88, { size: 9 }), roof = material(0x4a3f3b, 0.8, { size: 11 }), stone = material(0x8a857b, 0.93, { size: 6, rough: 0.3 }), concrete = material(0x9d9a92, 0.9, { size: 4 });

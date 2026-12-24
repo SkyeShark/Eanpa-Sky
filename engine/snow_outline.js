@@ -156,6 +156,12 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
     // that. Where an edge only fades out, it runs on for a hand's breadth without any drop: a strip along it lies flat on
     // the snow and covers the cells of the net that are left out for the last piece. Not where another line goes on.
     const traced = n, runsOn = new Set(), runsInto = new Set();
+    // (all points by squares of 0.4 m, laid out when the first end asks: nobody runs through all of them)
+    let squares = null; const SQUARE = 0.4, squareOf = (x, z) => Math.floor((x - left) / SQUARE) * 8192 + Math.floor((z - top) / SQUARE);
+    const pointsNear = (x, z) => {
+        if (!squares) { squares = new Map(); for (let q = 0; q < traced; q++) { const key = squareOf(points[q * POINT], points[q * POINT + 1]), list = squares.get(key); if (list) list.push(q); else squares.set(key, [q]); } }
+        const all = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const list = squares.get(squareOf(x + i * SQUARE, z + j * SQUARE)); if (list) all.push(...list); } return all;
+    };
     for (let p = 0; p < traced; p++) {
         if (links[p * 2 + 1] >= 0 || links[p * 2] < 0 || stray[p]) continue;
         // the line from this end backward: its points and their ways from the end
@@ -186,7 +192,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         const course = [[x, z, wx, wz, 0]];
         if (!c) {
             let twin = -1, nearest = 0.065;
-            for (let q = 0; q < traced; q++) if (sideOf[q]) { const away = Math.hypot(points[q * POINT] - x, points[q * POINT + 1] - z); if (away < nearest && points[q * POINT + 2] * wx + points[q * POINT + 3] * wz > 0.7) { nearest = away; twin = q; } }
+            for (const q of pointsNear(x, z)) if (sideOf[q]) { const away = Math.hypot(points[q * POINT] - x, points[q * POINT + 1] - z); if (away < nearest && points[q * POINT + 2] * wx + points[q * POINT + 3] * wz > 0.45) { nearest = away; twin = q; } }
             if (twin >= 0) {
                 const ox = x - points[twin * POINT], oz = z - points[twin * POINT + 1], lean = (q) => (points[q * POINT] - points[twin * POINT]) * dx + (points[q * POINT + 1] - points[twin * POINT + 1]) * dz;
                 let last = twin, q = links[twin * 2], other = links[twin * 2 + 1]; if (other >= 0 && (q < 0 || lean(other) > lean(q))) q = other;
@@ -234,7 +240,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
             const i = Math.min(size - 2, Math.max(0, Math.floor((x + dx * 0.085 * k - left) / cell - 0.5))), j = Math.min(size - 2, Math.max(0, Math.floor((z + dz * 0.085 * k - top) / cell - 0.5))), m = j * stride + i * 4 + c;
             if (Math.max(Math.abs(value[picture[m]]), Math.abs(value[picture[m + 4]]), Math.abs(value[picture[m + stride]]), Math.abs(value[picture[m + stride + 4]])) < 0.045 * k) free = false;
         }
-        for (let q = 0; q < traced && free; q++) if (q !== p && sideOf[q] === c) { const u = (points[q * POINT] - x) * dx + (points[q * POINT + 1] - z) * dz; if (u > 0.01 && u < 0.25 && Math.hypot(points[q * POINT] - x - dx * u, points[q * POINT + 1] - z - dz * u) < 0.12) free = false; }
+        if (free) for (const q of pointsNear(x, z)) if (q !== p && sideOf[q] === c) { const u = (points[q * POINT] - x) * dx + (points[q * POINT + 1] - z) * dz; if (u > 0.01 && u < 0.25 && Math.hypot(points[q * POINT] - x - dx * u, points[q * POINT + 1] - z - dz * u) < 0.12) free = false; }
         if (!free) continue;
         for (let k = 1, before = p; k <= 2; k++) {
             grow(); runsOn.add(n); const q = n * POINT;

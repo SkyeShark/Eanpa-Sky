@@ -63,8 +63,9 @@ Receiver controls apply to each draw, including meshes sharing one material:
 | --- | --- |
 | `object.userData.noWet = true` | Keep this object's authored material response. |
 | `object.userData.noPuddles = true` | Permit wet sheen but exclude accumulated puddles, useful for foliage. |
+| `object.userData.noSnow = true` | No snow lies on this object or on anything that belongs to it, and it is no ground for snow: hands, things that move. |
 | `object.userData.wetnessFactor = 0.5` | Scale wetting for this receiver, from 0 to 1. |
-| `material.userData.noWet / noPuddles` | Apply either exclusion to all users of the material. |
+| `material.userData.noWet / noPuddles / noSnow` | Apply an exclusion to all users of the material; without puddles or snow its shader is shorter. |
 | `material.userData.wetPorosity` | Darkening strength for porous dielectrics, from 0 to 1; default 0.65. |
 | `material.userData.puddleMaskNode` | Optional TSL cavity mask; 1 fills first. Set before wrapping. |
 | `object.userData.noRainOcclusion = true` | Exclude this object and its children from rain obstruction. |
@@ -91,7 +92,7 @@ stands at a level in the unevenness of the ground, with a dark, wet rim around i
 Snow uses the same capture. Flakes replace drops, splashes stop, and snow gathers
 over about a minute on open, fairly level surfaces: in the hollows first, with tufts
 and stones standing out of it, then as a soft surface of its own; not under
-roofs, and not on receivers marked `noWet`. It melts in about two minutes after
+roofs, and not on receivers marked `noWet` or `noSnow`. It melts in about two minutes after
 the weather leaves. `weather.uniforms.snowCover` (0 to 1) sets the depth directly
 for a cut to a scene that has been snowed in for hours.
 

@@ -46,6 +46,17 @@ test('in the material of anything else snow takes one texture and less than twel
     snow.dispose(); w.dispose();
 });
 
+test('what is marked noSnow stays bare, with everything that belongs to it, and a material that says so has no snow in its shader', async () => {
+    const w = await makeWorld('earth'), car = new T.Group(), material = new T.MeshStandardNodeMaterial(), door = new T.Mesh(new T.BoxGeometry(), material), wall = box(w, material);
+    car.userData.noSnow = true; car.add(door); w.scene.add(car); w.weather.wrapMaterial(material, wall);
+    // the gate is asked for every mesh that is drawn: the same material on a wall and on a door of that car
+    const gates = shaderOf(w, wall, {lit:true}).updates.filter(node => node.isUniformNode && node.updateType === 'object'), values = object => gates.map(node => { try { node.update({object, material, camera:w.camera}); } catch {} return node.value; });
+    const onWall = values(wall), onDoor = values(door); assert.ok(onWall.some((v, i) => v === 1 && onDoor[i] === 0), `${onWall} on the wall, ${onDoor} on the door`); assert.ok(onWall.some((v, i) => v === 1 && onDoor[i] === 1), 'it still gets wet');
+    const hand = new T.MeshStandardNodeMaterial(); hand.userData.noSnow = true; const glove = box(w, hand); w.weather.wrapMaterial(hand, glove);
+    const text = shaderOf(w, glove, {lit:true}); assert.ok(!/snowLaid|snowStray/.test(text.fragment) && /snowLaid/.test(shaderOf(w, wall, {lit:true}).fragment)); assert.deepEqual(faults({text}), []);
+    w.dispose();
+});
+
 test('no function that several shaders share reaches past what it is handed', async () => {
     const w = await makeWorld('earth'), snow = w.weather.snow, wrapped = box(w, new T.MeshStandardNodeMaterial()), shaders = {};
     w.weather.wrapMaterial(wrapped.material, wrapped); shaders.wrapped = shaderOf(w, wrapped, {lit:true});
