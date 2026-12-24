@@ -28,6 +28,7 @@ import { makeCloudVolume } from './cloud_volume.js';
 import { bakeDeckPattern } from './deck_pattern.js';
 import { sharedGroundMist } from './ground_mist.js';
 import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
+import { airAt, makeAir } from './sky_air.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -41,16 +42,23 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
     const V = (x, y, z) => new T3.Vector3(x, y, z);
 
     // ---------------- time-of-day palette (sun-elevation keyed, degrees) ----------------
+    // The colours of a high sun, which every weather is tuned to. Below 26 degrees they
+    // pass over into those of the computed air (sky_air.js), and after dusk into night.
     const TOD = [
-        { el: -18, zen: [0.0075, 0.0125, 0.031], hor: [0.021, 0.031, 0.060], sun: [0.55, 0.65, 0.95], int: 0.00, star: 1.00 },
-        { el: -6,  zen: [0.022, 0.045, 0.115], hor: [0.190, 0.120, 0.19], sun: [1.00, 0.42, 0.22], int: 0.10, star: 0.85 },
-        { el: 0,   zen: [0.070, 0.130, 0.300], hor: [1.000, 0.560, 0.32], sun: [1.00, 0.48, 0.23], int: 0.55, star: 0.25 },
-        { el: 8,   zen: [0.115, 0.255, 0.560], hor: [0.900, 0.690, 0.50], sun: [1.00, 0.69, 0.41], int: 1.60, star: 0.00 },
-        { el: 30,  zen: [0.060, 0.185, 0.500], hor: [0.400, 0.550, 0.72], sun: [1.00, 0.94, 0.86], int: 2.60, star: 0.00 },
-        { el: 70,  zen: [0.045, 0.160, 0.470], hor: [0.380, 0.530, 0.70], sun: [1.00, 1.00, 1.00], int: 3.00, star: 0.00 },
+        { el: 30,  zen: [0.060, 0.185, 0.500], hor: [0.400, 0.550, 0.72], sun: [1.00, 0.94, 0.86], int: 2.60, star: 0 },
+        { el: 70,  zen: [0.045, 0.160, 0.470], hor: [0.380, 0.530, 0.70], sun: [1.00, 1.00, 1.00], int: 3.00, star: 0 },
     ];
+    // The clear sky by day, as shares of what the computed air shows at its foot and overhead:
+    // a camera set for sunlit clouds shows the blue behind them deep.
+    const DEEP = { zen: [0.57, 0.66, 0.62], hor: [0.18, 0.247, 0.365] };
+    const NIGHT = { zen: [0.0075, 0.0125, 0.031], hor: [0.021, 0.031, 0.060] };
+    const ramp = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+    /** height of the sun (degrees) below which the moon is the light, and how much of it has come through */
+    const MOONRISE = -5.5, moonShare = (el) => ramp(MOONRISE, -13, el);
+    /** 1 by day, 0 while the light of a low sun is that of the computed air */
+    const highSun = (el) => ramp(8, 26, el);
     const lerpA = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
-    const todAt = (elDeg) => {
+    const dayAt = (elDeg) => {
         if (elDeg <= TOD[0].el) return TOD[0];
         if (elDeg >= TOD[TOD.length - 1].el) return TOD[TOD.length - 1];
         for (let i = 0; i < TOD.length - 1; i++) {
@@ -60,7 +68,18 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 return { el: elDeg, zen: lerpA(a.zen, b.zen, k), hor: lerpA(a.hor, b.hor, k), sun: lerpA(a.sun, b.sun, k), int: a.int + (b.int - a.int) * k, star: a.star + (b.star - a.star) * k };
             }
         }
-        return TOD[2];
+        return TOD[TOD.length - 1];
+    };
+    const todAt = (elDeg) => {
+        const day = dayAt(elDeg), high = highSun(elDeg);
+        if (high === 1) return day;
+        const air = airAt(elDeg), dark = ramp(-4, -16, elDeg), most = Math.max(...air.sun, 1e-6);
+        const add = (c, night) => c.map((v, i) => v + night[i] * dark);
+        return {
+            el: elDeg, star: ramp(-6.5, -15, elDeg),
+            zen: lerpA(add(air.zenith, NIGHT.zen), day.zen, high), hor: lerpA(add(air.horizon, NIGHT.hor), day.hor, high),
+            sun: lerpA(air.sun.map((v) => v / most), day.sun, high), int: most / 7 * (1 - high) + day.int * high,
+        };
     };
 
     // ---- finite-angular-size source (opts.sourceAngularRadiusDeg) ----------
@@ -174,6 +193,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             zenith: uniform(V(0.15, 0.38, 0.82)),
             horizon: uniform(V(0.62, 0.78, 0.92)),
             sunColor: uniform(V(1, 0.95, 0.9)),
+            airPlace: uniform(0.5),    // where in the volume of clear skies the sun stands
+            nightAir: uniform(0),      // 1 once the sky holds only the light of the night
+            moonPlace: uniform(0.5), moonAir: uniform(V(0, 0, 0)),   // the same air lit by the moon: a faint day
+            // the computed sky's own zenith and horizon: palette and weather change it by the difference
+            clearZenith: uniform(V(0.15, 0.38, 0.82)), clearHorizon: uniform(V(0.62, 0.78, 0.92)),
+            iceLightColor: uniform(V(1, 0.9, 0.8)),        // light at the height of the ice clouds: it lasts longest
+            cloudLightHigh: uniform(V(1, 0.9, 0.8)),       // light on the tops of deep clouds
+            coverOpen: uniform(1),                         // a camera set for a clear sunset is opened again under a closed cover
+            coverTint: uniform(V(1, 1, 1)),                // colour of all light that falls on a closed deck, strongest channel 1
             sunDiscI: uniform(48),
             solarVisibility: uniform(1),
             solarSkyVisibility: uniform(1),
@@ -588,17 +616,22 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             return exp(depth.x.add(depth.y).negate()).oneMinus().mul(smoothstep(0.55, 0.85, u.wispFilament))
                 .mul(u.wispOn.mul(u.wispStrength).mul(u.wispOpacity)).min(0.88).mul(mix(0.22, 0.42, u.wispFilament.oneMinus()));
         };
+        const clearAir = makeAir(T3, { wide: opts.celestial ? 16 : 0 });
         // The clear sky behind the clouds, without sun disc, moon or stars. Far
         // clouds take this colour as air fills the space in front of them.
-        const skyGradient = (dir) => {
+        // `glow`: how much of the light around the sun belongs to it.
+        const skyGradient = (dir, glow = 1) => {
             const upK = pow(clamp(dir.y.mul(1.35).add(0.02), 0, 1), 0.55);
-            const mu = dot(dir, u.sunDir);
-            // Air scatters least at right angles to the sun: there the blue is
-            // deepest. Light scattered many times evens out about half of it,
-            // and a covered sky all of it.
-            const depth = mix(float(1), mu.mul(mu).add(1).mul(0.75), mix(float(0.55), float(0), max(u.cloudWeatherGrey, u.moonLightK)));
-            return mix(u.horizon, u.zenith.mul(depth), upK)
-                .add(u.sunColor.mul(pow(max(mu, 0.0), 6.0)).mul(0.35).mul(float(1).sub(upK)));
+            // under a closed cover all sides are alike; in between, weather tints and dims the clear sky
+            const even = mix(u.horizon, u.zenith, upK);
+            if (!glow) return even;
+            const changed = mix(u.horizon.div(u.clearHorizon), u.zenith.div(u.clearZenith), upK);
+            const clear = clearAir.light(dir, u.sunDir, u.airPlace).add(mix(vec3(...NIGHT.hor), vec3(...NIGHT.zen), upK).mul(u.nightAir)).toVar();
+            If(u.moonAir.y.greaterThan(1e-5), () => { clear.addAssign(clearAir.light(dir, u.moonDir, u.moonPlace).mul(u.moonAir)); });
+            // Haze lies in thin uneven sheets: without them the foot of the sky is too clean.
+            const sheet = (size) => cloudVolume.drift(dir.x.mul(size), dir.y.mul(21 * size), dir.z.mul(size)), sheets = sheet(0.55).mul(1.5).add(sheet(1.4).mul(0.75));
+            clear.mulAssign(sheets.mul(exp(abs(dir.y).mul(-13))).mul(0.17).add(1));
+            return mix(clear.mul(changed), even, u.cloudWeatherGrey);
         };
 
         const DEGREES = 180 / Math.PI;
@@ -637,8 +670,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         /** Light an ice cloud sends to the viewer, per unit of opacity. Crystals throw most of it forward. */
         const iceLight = (dir, opacity, even) => {
-            const most = max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z);
-            const high = mix(u.cloudLightColor, vec3(most), 0.5);        // up there the sun has crossed a third of the air
+            const high = u.iceLightColor;
             const mu = dot(dir, u.cloudLightDir);
             const phase = float(0.22 * 0.36 / (4 * Math.PI)).div(pow(float(1.64).sub(mu.mul(1.6)), 1.5)).add(0.0055);   // per steradian
             return high.mul(phase).mul(iceHalo(dir, opacity, even).add(1)).mul(clamp(u.celestialVisibility, 0, 1))
@@ -715,7 +747,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const start = enter.toVar();
             if (screen) If(u.clearWay.greaterThan(0.5), () => { start.assign(max(enter, clearWayMap.sample(T3.screenUV).level(0).r)); });
             const mu = dot(u.cloudLightDir, dir);
-            const air = skyGradient(dir).toVar();
+            const behind = skyGradient(dir).toVar();
             const col = vec3(0).toVar(), Tr = float(1).toVar(), stormy = float(0).toVar();
             const ordinaryDistance = captureDistance ? float(0).toVar() : null;
             const marchVisible = CLOUD_DBG ? float(1).greaterThan(0) : dir.y.greaterThan(0.002).and(enter.lessThan(u.fadeDist));
@@ -729,9 +761,10 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     .mul(float(1).sub(smoothstep(u.fadeDist.mul(0.72), u.fadeDist, distance))).toVar();
                 // the air in front of a storm lies in its shade: slate, not blue
                 // (but not in the far distance, where a storm ends in the common haze)
-                const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), dull = vec3(dot(air, vec3(0.2126, 0.7152, 0.0722)));
+                const shade = low.gloom.div(cover.max(1e-4)).mul(smoothstep(u.fadeDist.mul(0.35), u.fadeDist.mul(0.92), distance).oneMinus()).toVar(), colourless = (c) => vec3(dot(c, vec3(0.2126, 0.7152, 0.0722)));
+                const quiet = skyGradient(dir, 0).toVar();      // (no sun shines into the air below a storm)
                 // (and under a closed deck it gets its light from the cloud: grey, and less of it)
-                const between = mix(mix(air, dull.mul(u.underK), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(air, dull, 0.45).mul(0.34), shade);
+                const between = mix(mix(behind, colourless(behind).mul(u.underK), u.rollK.mul(u.cloudWeatherGrey.mul(1.4).min(1))), mix(quiet, colourless(quiet), 0.45).mul(0.34), shade);
                 stormy.assign(low.gloom);
                 col.assign(low.radiance.mul(u.cloudTint).mul(clear).add(between.mul(cover).mul(clear.oneMinus())));
                 Tr.assign(low.transmittance);
@@ -840,7 +873,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 const it = cloudVolume.rainBehind(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar());
                 const gain = trH.mul(exp(it.depth.negate()).oneMinus()).mul(horizon).toVar(), near = exp(it.distance.div(u.hazeDist).mul(-0.9));
                 const grey = mix(u.horizon, vec3(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))), 0.35).mul(exp(dir.y.mul(-28)).add(1).mul(0.17));
-                shaftCol.addAssign(mix(air.mul(0.5), grey, near).add(u.lightningFlashColor.mul(it.spark.mul(flash).mul(0.40))).mul(gain));
+                shaftCol.addAssign(mix(behind.mul(0.5), grey, near).add(u.lightningFlashColor.mul(it.spark.mul(flash).mul(0.40))).mul(gain));
                 trH.subAssign(gain);
             });
             const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
@@ -1096,7 +1129,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
         };
 
-        const state = { hours: 12, azBase: opts.azimuth ?? 1.9, elMax: opts.maxElevationDeg ?? 62, azSpanK: opts.azSpanK ?? 0.9, preset: 'cumulus', palette: tintPal(todAt(40)) };
+        const state = { hours: 12, azBase: opts.azimuth ?? 1.9, elMax: opts.maxElevationDeg ?? 62, azSpanK: opts.azSpanK ?? 0.9, preset: 'cumulus', palette: tintPal(todAt(40)), air: airAt(40), high: 1, el: 40, foot: [[1, 1, 1], [1, 1, 1], [1, 1, 1]] };
         // Cloud-type changes use the same persistent material graph as weather.
         // Capture every authored preset uniform so coverage, vertical profile,
         // lighting, and the 2D/high-cloud morphology all move continuously.
@@ -1139,8 +1172,11 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const _pk = Math.max(pal.sun[0], pal.sun[1], pal.sun[2], 1e-4);
             const _neutral = V(pal.sun[0] / _pk, pal.sun[1] / _pk, pal.sun[2] / _pk);
             u.wispColor.value.set(...pal.sun).lerp(_neutral, 0.62)
-                .multiplyScalar(0.22 + pal.int * 0.34)
-                .multiply(u.wispTint.value);
+                .multiplyScalar(0.22 + pal.int * 0.34);
+            // A low sun lights the sheet at its own height, and the whole sky does.
+            const { air, high } = state, tint = opts.paletteTint?.sun ?? [1, 1, 1];
+            if (high < 1) u.wispColor.value.lerp(V(...air.middle.map((v, i) => (v * 0.075 * tint[i] + air.dome[i] * 0.42 + 0.004) * SKY_COLOR.cloud[i])), 1 - high);
+            u.wispColor.value.multiply(u.wispTint.value);
         };
         // Material wrappers live on persistent local-scene materials while a
         // sky instance is replaceable. Track exact roots so repeated calls do
@@ -1148,19 +1184,27 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         // uniforms/textures. Weather may restore an earlier root first, hence
         // the identity check during cleanup.
         const updateCloudKey = () => {
-            const pal = state.palette;
-            const nightK = u.moonLightK.value;
+            const { palette: pal, air, high, el } = state;
             const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
-            const moonGain = 2.3 * nightK * moonUp * moonUp * (3 - 2 * moonUp);
-            const sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1);
+            const moonGain = 2.3 * moonShare(el) * moonUp * moonUp * (3 - 2 * moonUp);
+            const sunGain = pal.int * 7 * (opts.cloudLightScale ?? 1), lowGain = (1.05 + 0.4 * ramp(4, 26, el)) * (opts.cloudLightScale ?? 1);
             const moonTint = opts.moonLightColor ?? [0.45, 0.55, 0.85];
-            const tint = opts.cloudLightTint;
-            u.cloudLightColor.value.set(
-                (pal.sun[0] * sunGain * (tint?.[0] ?? 1) * (1 - nightK) + moonTint[0] * moonGain * nightK) * SKY_COLOR.cloud[0],
-                (pal.sun[1] * sunGain * (tint?.[1] ?? 1) * (1 - nightK) + moonTint[1] * moonGain * nightK) * SKY_COLOR.cloud[1],
-                (pal.sun[2] * sunGain * (tint?.[2] ?? 1) * (1 - nightK) + moonTint[2] * moonGain * nightK) * SKY_COLOR.cloud[2],
-            );
-            u.cloudLightDir.value.copy(nightK > 0.5 ? sys.moonDir : sys.sunDir);
+            const tint = opts.cloudLightTint ?? [1, 1, 1], star = opts.paletteTint?.sun ?? [1, 1, 1];
+            // The light of a low sun changes with height: deep red at the foot of a cloud, gold on a
+            // high top, and it leaves the ice last. A high sun is the same for all.
+            const key = pal.sun.map((v) => v * sunGain), most = Math.max(...key);
+            // After sunset the glow on the horizon still lights one side of every cloud.
+            const glow = 0.4 * ramp(6, 0, el) * ramp(MOONRISE + 0.1, MOONRISE + 2, el);
+            const at = (low, noon) => low.map((v, i) => (((v * lowGain + air.toward[i] * glow) * star[i] * (1 - high) + noon[i] * high) * tint[i] + moonTint[i] * moonGain) * SKY_COLOR.cloud[i]);
+            u.cloudLightColor.value.set(...at(air.low, key));
+            u.cloudLightHigh.value.set(...at(air.high, key));
+            u.iceLightColor.value.set(...at(air.high, key.map((v) => (v + most) / 2)));
+            u.moonPlace.value = clearAir.place(Math.asin(Math.max(-1, Math.min(1, sys.moonDir.y))) * 180 / Math.PI);
+            u.moonAir.value.set(...moonTint).multiplyScalar(0.075 * moonGain / 2.3);
+            // They change places while neither shines, so no light ever jumps across the sky.
+            u.cloudLightDir.value.copy(el < MOONRISE ? sys.moonDir : sys.sunDir);
+            // The last sunlight comes from below the horizon, the glow that follows it from just above.
+            if (el >= MOONRISE && el < 0) { u.cloudLightDir.value.y += (0.035 - u.cloudLightDir.value.y) * ramp(-1.2, -3, el); u.cloudLightDir.value.normalize(); }
         };
         const cloudShadowRoots = new Map();
         const cloudMotion = createCloudMotion();
@@ -1271,14 +1315,20 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 sys.sunDir.set(Math.cos(elRad) * Math.cos(azRad), Math.sin(elRad), Math.cos(elRad) * Math.sin(azRad)).normalize();
                 u.sunDir.value.copy(sys.sunDir);
                 const elDeg = elRad * 180 / Math.PI;
-                const pal = tintPal(todDisc(elDeg, SRC_R_DEG));
-                state.palette = pal;
+                const plain = todDisc(elDeg, SRC_R_DEG), pal = tintPal(plain), air = airAt(elDeg), high = highSun(elDeg);
+                Object.assign(state, { palette: pal, air, high, el: elDeg });
                 u.zenith.value.set(...pal.zen);
                 u.horizon.value.set(...pal.hor);
-                u.sunColor.value.set(
-                    pal.sun[0] * SKY_COLOR.sun[0],
-                    pal.sun[1] * SKY_COLOR.sun[1],
-                    pal.sun[2] * SKY_COLOR.sun[2]);
+                // What the volume holds overhead and all around, so that weather changes it by as much as
+                // it changes the palette.
+                const dark = u.nightAir.value = ramp(-4, -16, elDeg);
+                u.clearZenith.value.set(...lerpA(air.zenith.map((v, i) => v + NIGHT.zen[i] * dark), plain.zen.map((v, i) => v / DEEP.zen[i]), high));
+                u.clearHorizon.value.set(...lerpA(air.horizon.map((v, i) => v + NIGHT.hor[i] * dark), plain.hor.map((v, i) => v / DEEP.hor[i]), high));
+                u.airPlace.value = clearAir.place(elDeg);
+                // the foot of the sky toward the sun, beside it and opposite, as shares of its mean
+                state.foot = [air.toward, air.beside, air.away].map((c) => c.map((v, i) => (v + NIGHT.hor[i] * dark) / u.clearHorizon.value.getComponent(i)));
+                // Low down the sun is a dim red disc with little glare, high up it blinds.
+                u.sunColor.value.set(...pal.sun.map((v, i) => (air.low[i] / 13 * (opts.paletteTint?.sun?.[i] ?? 1) * (1 - high) + v * high) * SKY_COLOR.sun[i]));
                 u.starFade.value = pal.star;
                 u.hdriDim.value = Math.max(0.04, Math.min(1, 0.1 + pal.int * 0.45));
                 const nightK = Math.max(0, Math.min(1, (-elDeg - 2) / 8));
@@ -1294,13 +1344,25 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 // Skylight on the clouds is the whole dome's average, so paler
                 // than the zenith; the ground sends the sun back in its own warm
                 // tone, which is what greys the undersides.
-                const ambDay = V(...pal.zen).lerp(V(...pal.hor), 0.45).multiplyScalar(
-                    0.46 * (0.25 + pal.int * 0.5) * (opts.cloudAmbScale ?? 1));
+                const ambDay = V(...pal.zen).lerp(V(...pal.hor), 0.30).multiplyScalar(
+                    0.50 * (0.25 + pal.int * 0.5) * (opts.cloudAmbScale ?? 1));
+                // Under a low sun nearly all of the dome is still blue: that light keeps the shaded
+                // sides of clouds slate while their lit sides burn.
+                const PZ = opts.paletteTint?.zen ?? [1, 1, 1], PH = opts.paletteTint?.hor ?? [1, 1, 1];
+                ambDay.lerp(V(...air.dome.map((v, i) => v * 0.5 * (PZ[i] * 0.55 + PH[i] * 0.45) * SKY_COLOR.sky[i] * (opts.cloudAmbScale ?? 1))), 1 - high);
                 const ambNight = V(0.04, 0.055, 0.10).multiplyScalar(0.6);
                 u.cloudAmbSky.value.copy(ambDay.lerp(ambNight, nightK));
                 const bounce = pal.int * Math.max(0.12, Math.sin(Math.max(0, elRad))) * 0.066;
-                u.cloudAmbGround.value.set(pal.sun[0] * 0.98, pal.sun[1] * 0.88, pal.sun[2] * 0.76)
+                u.cloudAmbGround.value.set(pal.sun[0] * 0.93, pal.sun[1] * 0.885, pal.sun[2] * 0.80)
                     .multiplyScalar(bounce * (1 - nightK)).addScalar(0.004);
+                // the land sends back the light of the sky too: all it has once the sun is low
+                u.cloudAmbGround.value.add(V(...air.dome).multiply(V(0.11, 0.095, 0.075)).multiplyScalar(1 - high));
+                // A closed deck is lit from above: by day in the colour of the sun, at sunset by the
+                // blue dome, though the last sunlight itself is red.
+                const key = u.cloudLightColor.value, shine = key.clone().multiplyScalar(Math.max(0, u.cloudLightDir.value.y)).add(u.cloudAmbSky.value.clone().multiplyScalar(2 * Math.PI));
+                const unit = (c) => c.multiplyScalar(1 / Math.max(c.x, c.y, c.z, 1e-6));
+                u.coverOpen.value = 1 + 0.75 * ramp(24, 8, elDeg) * ramp(-14, -4, elDeg);
+                u.coverTint.value.copy(unit(shine)).lerp(unit(key.clone()), high);
                 // High ice/sheet layer: straight radiance, sun-tinted and
                 // bright enough to scatter rather than read as charcoal.
                 // Preset tint differentiates cool stratus from warm cumulus
@@ -1487,27 +1549,35 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     // its own; defaults are the Earth values.
                     const ml = opts.moonLightColor ?? [0.5, 0.6, 0.95];
                     sun.color.setRGB(
-                        (pal.sun[0] * (1 - nightK) + ml[0] * nightK) * SKY_COLOR.sun[0],
-                        (pal.sun[1] * (1 - nightK) + ml[1] * nightK) * SKY_COLOR.sun[1],
-                        (pal.sun[2] * (1 - nightK) + ml[2] * nightK) * SKY_COLOR.sun[2],
+                        ...(state.el < MOONRISE ? ml : pal.sun).map((v, i) => v * SKY_COLOR.sun[i]),
                     );
                     const moonUp = Math.max(0, Math.min(1, sys.moonDir.y / 0.12));
                     // A spatial occluder shadows each receiver in its material.
                     // Camera coverage still dims the sky, not every sunlit roof.
                     const solarGain = sys._solarOcclusion ? 1 : u.solarVisibility.value;
-                    sun.intensity = Math.max(0.08, pal.int * 1.15) * (1 - nightK) * solarGain
-                        + (opts.moonLightIntensity ?? 0.35) * nightK * moonUp * moonUp * (3 - 2 * moonUp);
-                    const d = nightK > 0.5 ? sys.moonDir : sys.sunDir;
+                    sun.intensity = pal.int * 1.15 * solarGain
+                        + (opts.moonLightIntensity ?? 0.35) * moonShare(state.el) * moonUp * moonUp * (3 - 2 * moonUp);
+                    const d = state.el < MOONRISE ? sys.moonDir : sys.sunDir;
                     sun.position.copy(d).multiplyScalar(120);
                 }
                 if (hemi) {
                     // Match the weathered sky used by the view and IBL bake.
                     // A clear blue fill under grey rain lit buildings with a
                     // different spectrum from the clouds and reflected sky.
-                    const zen=u.zenith.value,hor=u.horizon.value;
-                    hemi.color.setRGB(zen.x,zen.y,zen.z).multiplyScalar(2.2);
-                    hemi.groundColor.setRGB(hor.x * 0.25, hor.y * 0.2, hor.z * 0.18);
-                    hemi.intensity = (0.25 + pal.int * 0.25 + nightK * 0.06) * u.solarSkyVisibility.value;
+                    const zen = u.zenith.value.toArray(), hor = u.horizon.value.toArray(), own = u.clearZenith.value.toArray();
+                    const { air, high, el } = state, full = 0.25 + pal.int * 0.25 + nightK * 0.06;
+                    // Under a low sun the land lives on the light of the whole dome, warm from the
+                    // horizon and blue from above. A camera opens for it, so grass and roads stay
+                    // visible until the sky itself is dark.
+                    const open = Math.PI * (0.35 + 0.7 * ramp(20, 8, el) + 0.95 * ramp(8, 0, el) - 1.2 * ramp(-5, -16, el));
+                    const sky = air.dome.map((v, i) => {
+                        const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open;
+                        return low + (zen[i] * 2.2 * full - low) * high;
+                    });
+                    const land = sky.map((v, i) => { const low = v * [0.24, 0.20, 0.13][i] + pal.sun[i] * pal.int * Math.max(0, sys.sunDir.y) * [0.2, 0.17, 0.11][i]; return low + (hor[i] * [0.25, 0.2, 0.18][i] * full - low) * high; });
+                    hemi.color.setRGB(...sky.map((v) => v / full));
+                    hemi.groundColor.setRGB(...land.map((v) => v / full));
+                    hemi.intensity = full * u.solarSkyVisibility.value;
                 }
                 // FOG FOLLOWS THE WEATHERED SKY, not the clean TOD palette.
                 // pal.hor is the authored time-of-day horizon; the weather
@@ -1520,9 +1590,15 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 // horMul, so it needs no extra dimming beyond the exposure
                 // term. Falls back to pal.hor when no weather is attached.
                 if (fog && fog.color) {
+                    // Far land fades into the sky that stands behind it: gold toward a setting
+                    // sun, slate opposite. A closed cover is grey all around.
+                    const grey = u.cloudWeatherGrey.value, flat = Math.max(Math.hypot(sys.sunDir.x, sys.sunDir.z), 1e-4);
+                    mist.set({ around: { way: [sys.sunDir.x / flat, sys.sunDir.z / flat], shares: state.foot.map((c) => c.map((v) => v + (1 - v) * grey)) } });
                     const F = SKY_COLOR.fog;
                     const h = u.horizon?.value;
-                    if (h) fog.color.setRGB(h.x * F[0], h.y * F[1], h.z * F[2]).multiplyScalar(0.5 + pal.int * 0.12);
+                    // Air between here and a far hill sends nearly as much light as the sky behind it.
+                    const low = 0.52 + 0.26 * ramp(-9, -1, state.el), much = low + (0.5 + pal.int * 0.12 - low) * state.high;
+                    if (h) fog.color.setRGB(h.x * F[0], h.y * F[1], h.z * F[2]).multiplyScalar(much);
                     else fog.color.setRGB(pal.hor[0] * F[0], pal.hor[1] * F[1], pal.hor[2] * F[2]).multiplyScalar(0.5 + pal.int * 0.12);
                 }
                 if(fog?.color)fog.color.multiplyScalar(u.solarSkyVisibility.value);

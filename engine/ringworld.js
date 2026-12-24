@@ -1443,7 +1443,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     }
                     if (U.cloudAmbSky) {
                         cu.tintAmb.value.copy(U.cloudAmbSky.value);
-                        const a=cu.tintAmb.value,k=U.cloudLightColor.value;
+                        const a=cu.tintAmb.value,k=(U.coverTint??U.cloudLightColor).value;
                         const luminance=a.x*.2126+a.y*.7152+a.z*.0722;
                         const peak=Math.max(k.x,k.y,k.z,.0001),grey=U.cloudWeatherGrey?.value??0;
                         a.set(a.x+(luminance*k.x/peak-a.x)*grey,
