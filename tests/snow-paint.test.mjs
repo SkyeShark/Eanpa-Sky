@@ -28,16 +28,16 @@ test('the paint goes on any lit material and keeps its own way of throwing light
     w.dispose();
 });
 
-test('in the material of anything else snow takes one texture and less than twelve thousand signs', async () => {
+test('in the material of anything else snow takes one texture and less than thirteen thousand signs', async () => {
     const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
-    const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
+    const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), deep:snow.uniforms.depth, pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
     for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
         const bare = shaderOf(w, box(w, make()), {lit:true}), mesh = box(w, make());
-        paint.coat(mesh.material, {open:beyond => snow.open(T.positionWorld, T.normalWorldGeometry, beyond), beyond:T.float(1)});
+        paint.coat(mesh.material, {seen:(beyond, foot) => snow.seen(T.positionWorld, T.normalWorldGeometry, beyond, foot), beyond:T.float(1), above:T.positionWorld.y});
         const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
         assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
         // (the leaves of a plant get a dusting on top of that, for some 1500)
-        assert.ok(more < 12000, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.ok(more < 13000, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
         assert.deepEqual(faults({white}), []);
     }
     // the same where the weather puts it on: beside the rain's own pictures there is one of the snow

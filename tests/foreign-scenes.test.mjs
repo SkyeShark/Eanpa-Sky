@@ -88,7 +88,7 @@ test('seen from above every leaf, print and strip is drawn once', async () => {
     const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 200), crown = new T.Mesh(new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial({name:'leaf', alphaTest:0.5}));
     crown.position.set(3, 4, -3); camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); scene.add(land(), crown); scene.updateMatrixWorld(true);
     const snow = makeSnow(T, {scene}); snow.set(0.2); snow.step({x:0, z:-2}); snow.update(0.1, camera, {}); await snow.prepare(renderer, camera); const count = name => gpu.draws.filter(d => name.test(d.pipeline)).length;
-    assert.equal(count(/snow-crowns:leaf/), 1); assert.equal(count(/Snow: marks/), 2, 'one for each window'); snow.dispose();
+    assert.equal(count(/snow-crowns:leaf/), 1); assert.equal(count(/Snow: marks/), 3, 'one for each window: at the feet, around the viewer, far out'); snow.dispose();
 });
 
 test('a tree with levels of detail shows the snow and the rain the level that the visitor sees', async () => {

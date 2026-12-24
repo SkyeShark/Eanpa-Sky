@@ -117,7 +117,7 @@ const snow = makeSnow(T, { scene, parts, quality: tier ? { limit: 0.4, ...tier }
 // Under and beyond the sheet lies the engine's own paint, the same that wrapMaterial gives to a host's materials.
 if (snow.field?.support) {
     const paint = makeSnowPaint(T, { shading: snow.shading?.relief ? snow.shading : undefined, cover: painted, pixelWorldScale, wind: snow.field.uniforms.wind });
-    for (const m of new Set(roots)) paint.coat(m, { open: () => snow.open(T.positionWorld, T.normalWorldGeometry) });
+    for (const m of new Set(roots)) paint.coat(m, { seen: (beyond, foot) => snow.seen(T.positionWorld, T.normalWorldGeometry, T.float(1), foot) });
 }
 
 // ---- trees, from a folder outside this repository: a fir and a bare oak

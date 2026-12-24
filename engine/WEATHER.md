@@ -154,7 +154,9 @@ snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 
 The sheet reaches about 17 m around the viewer; beyond it only the paint lies on your
 materials (`wrapScene`), where it takes one texture. The two have the same lumps, colour and
-light. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
+light. Tracks and prints go on in the paint for another 40 m, and what is lower than the snow is
+deep lies in it there too: steps turn into a slope, small stones vanish, a wall stands in the snow
+and not on it (as far as the rain's picture from above reaches, some 70 m). Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that

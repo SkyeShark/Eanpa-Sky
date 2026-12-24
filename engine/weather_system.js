@@ -417,7 +417,7 @@ import { makeSnowPaint } from './snow_paint.js';
         // Snow with thickness. It makes and draws nothing until some of it lies.
         const snowDepth = makeSnow(T3, { scene, quality: opts.snow ?? {}, echo: snowEcho,
             getMaterialRoots: (material) => wrappedRoots.get(material)?.before ?? material });
-        const snowPaint = makeSnowPaint(T3, { shading: snowDepth.shading ?? undefined, cover: u.snowCover, pixelWorldScale: u.pixelWorldScale, echo: snowEcho, wind: u.windVec.xz });
+        const snowPaint = makeSnowPaint(T3, { shading: snowDepth.shading ?? undefined, cover: u.snowCover, deep: snowDepth.uniforms.depth, pixelWorldScale: u.pixelWorldScale, echo: snowEcho, wind: u.windVec.xz });
 
         // ---------------- world-space rain (instanced streaks) ----------------
         // deterministic: every streak's world position is a pure function of
@@ -1421,14 +1421,13 @@ import { makeSnowPaint } from './snow_paint.js';
                 return masks;
             })();
             // Between patches of snow the ground is wet from what melts.
-            // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures
+            // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures,
+            // z: metres above the ground there. (For a steep face it is asked a step before it: that is the ground it rises from.)
             const thawed = Fn(() => {
-                normalWorldGeometry.toVar();
-                const wet = vec2(0, 1).toVar();
+                const n = normalWorldGeometry.toVar();
+                const wet = vec3(0, 1, 1000).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    // (Snow is judged more kindly than rain: what lies less than half a metre below its surroundings is
-                    // open. On uneven land the finer rule for rain left streaks of bare ground in deep snow.)
-                    wet.y.assign(surfaceField.visibilityAt(positionWorld, float(0.5), float(1)));
+                    wet.yz.assign(surfaceField.snowAt(positionWorld.add(vec3(n.x, 0, n.z).mul(smoothstep(0.45, 0.75, abs(n.y)).oneMinus().mul(0.16)))));
                     wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;
@@ -1464,11 +1463,11 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ open: (beyond) => snowDepth.open(positionWorld, normalWorldGeometry, beyond), gate: snowGate, beyond: thawed.y }) : null;
+            const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y, above: thawed.z }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
             const snowed = (below, white) => snowLies ? mix(below, white, snowLies.w) : below;
             // (A shadow asks for the alpha alone. Without this its shader would hold all of the rest as well.)
-            const seenColour = vec4(snowed(finalWetRgb, snowPaint.colour), baseColor4.a);
+            const seenColour = vec4(snowed(finalWetRgb, snowLies && snowPaint.colour(snowLies)), baseColor4.a);
             mat.colorNode = Fn((builder) => builder.material?.isShadowPassMaterial ? vec4(0, 0, 0, baseColor4.a) : seenColour)();
             // A film of water levels the grain of a surface; it never roughens a smooth one.
             const wetRough = min(baseRough, mix(baseRough.mul(0.76), max(float(0.13), baseRough.mul(0.36)), wetMasks.z));

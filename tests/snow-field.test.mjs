@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {THREE as T, shaderOf, quad, faults} from './fixtures/real-shaders.mjs';
+import {THREE as T, makeWorld, shaderOf, quad, faults} from './fixtures/real-shaders.mjs';
 import {makeSnowField} from '../engine/snow_field.js';
 
 /** Draws nothing and remembers what it was asked to draw, and into what. */
 const pretend = () => ({drawn:[], shadowMap:{enabled:true}, coordinateSystem:T.WebGPUCoordinateSystem, contextNode:null, target:null, autoClear:true, toneMapping:0, toneMappingExposure:1,
     outputColorSpace:'srgb', getRenderTarget() { return this.target; }, getActiveCubeFace:() => 0, getActiveMipmapLevel:() => 0, getRenderObjectFunction:() => null, getPixelRatio:() => 1, getMRT:() => null, getScissorTest:() => false,
     getClearColor:c => c, getClearAlpha:() => 1, setClearColor() {}, setRenderTarget(t) { this.target = t; }, setMRT() {}, setRenderObjectFunction() {}, setPixelRatio() {}, setScissorTest() {},
-    render(what) { this.drawn.push({what:what.material?.name || what.type, into:this.target?.texture?.name, instances:what.geometry?.instanceCount}); }});
+    render(what) { this.drawn.push({what:what.material?.name || what.type, into:this.target?.texture?.name, instances:what.geometry?.instanceCount, part:this.target?.viewport.toArray(), wiped:this.autoClear}); }});
 const place = () => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1.6, 0.1, 500); camera.position.set(0, 1.7, 0); camera.updateMatrixWorld(true);
     const ground = new T.Mesh(new T.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial()); scene.add(ground); scene.updateMatrixWorld(true);
@@ -19,7 +19,7 @@ test('every shader of the snow field builds and reads nothing before it is writt
     for (const material of field.materials) shaders[material.name] = shaderOf(world, [field.markMesh, field.stripMesh].find(m => m.material === material) ?? quad(material), {target:field.pictures.cover});
     const reader = new T.MeshBasicNodeMaterial();
     reader.positionNode = T.positionLocal.add(T.vec3(0, field.height(T.positionWorld.xz), 0));
-    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.white(T.positionWorld, T.float(0.05)));
+    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.seen(T.positionWorld, T.float(0.05), T.float(1), T.float(0.01)).w);
     shaders.reader = shaderOf(world, quad(reader));
     assert.deepEqual(faults(shaders), []);
     assert.ok(shaders.reader.fragment.match(/textureSampleLevel/g)?.length >= 2, 'the cover is read with a filter from the first shader on');
@@ -40,7 +40,7 @@ test('nothing is drawn while no snow lies, and prints are kept in a list', async
     assert.ok(Math.abs(field.uniforms.depth.value - 0.01) < 1e-9);
     field.step({x:0, z:0, heading:0, side:'left'}); renderer.drawn.length = 0;
     await field.prepare(renderer, camera, 1.01, {});
-    assert.deepEqual(renderer.drawn.map(d => d.what), ['Snow: marks', 'Snow: the cover', 'Snow: marks', 'Snow: for the paint']);
+    assert.deepEqual(renderer.drawn.map(d => d.what), ['Snow: marks', 'Snow: the cover', 'Snow: marks', 'Snow: marks', 'Snow: for the paint']);
     assert.equal(renderer.drawn[0].instances, 1);
     camera.position.x = 200; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 2, {});
     camera.position.x = 0; camera.updateMatrixWorld(true); renderer.drawn.length = 0;
@@ -92,4 +92,26 @@ test('the window moves by whole texels, and everything is given back', async () 
     field.set(0.1); await field.prepare(renderer, camera, 2);
     for (const into of ['snow-heights', 'snow-bed', 'snow-state', 'snow-cover', 'snow-near-marks']) assert.ok(renderer.drawn.some(d => d.into?.startsWith(into)), `the next snowfall draws ${into} anew`);
     field.dispose(); field.dispose(); assert.equal(released, all * 2);
+});
+
+test('tracks go on as paint where the sheet ends, in a half of its own of the picture that every material reads anyway', async () => {
+    const {camera, field} = place(), renderer = pretend(), size = field.stats.resolution, far = () => renderer.drawn.filter(d => d.into === 'snow-paint' && d.part[1] === size);
+    field.set(0.2); field.roll({from:{x:0, z:-40}, to:{x:0, z:-40.6}}); await field.prepare(renderer, camera, 0);
+    assert.ok(!renderer.drawn.some(d => d.what === 'Snow: marks' && d.into !== 'snow-paint' && d.instances), 'forty metres off is beyond both windows of the sheet');
+    assert.deepEqual(far().map(d => d.what), ['Snow: no marks far out', 'Snow: marks']); assert.equal(far()[1].instances, 1);
+    assert.ok(renderer.drawn.filter(d => d.into === 'snow-paint').every(d => !d.wiped), 'neither half is wiped when the other is drawn');
+    renderer.drawn.length = 0; field.step({x:0, z:-1}); await field.prepare(renderer, camera, 0.01);
+    assert.deepEqual(far().map(d => [d.what, d.instances]), [['Snow: marks', 1]], 'a new print is only added');
+    renderer.drawn.length = 0; camera.position.x = 12; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 0.02);
+    assert.deepEqual(far().map(d => d.instances), [undefined, 2], 'who has walked on sees all of them drawn again');
+    field.dispose();
+});
+
+test('what is lower than the snow is deep lies in it, whatever its shape', async () => {
+    const w = await makeWorld('earth'), wall = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardNodeMaterial()); w.scene.add(wall); w.weather.wrapMaterial(wall.material, wall);
+    const {fragment, textures} = shaderOf(w, wall, {lit:true}), snow = textures.filter(name => /^snow/.test(name));
+    // a steep face is asked for a step before it, and lost up to the depth of the snow
+    assert.match(fragment, /smoothstep\( 0\.92, 1\.12, nodeVar\d+ \)/); assert.match(fragment, /mix\( nodeVar\d+\.z, -1\.0, nodeVar\d+ \)/);
+    assert.ok(snow.length <= 1, snow.join()); assert.deepEqual(faults({wall:shaderOf(w, wall, {lit:true})}), []);
+    w.weather.dispose(); w.sky.dispose?.();
 });

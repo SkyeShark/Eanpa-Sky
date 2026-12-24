@@ -5,21 +5,25 @@
 // without a line.
 //
 //   const paint = makeSnowPaint(THREE, { shading, cover, pixelWorldScale, echo });
-//   const lies = paint.lies({ open, gate, beyond });    // vec4: x y slope of the snow, w how much covers the ground
-//   material.colorNode = mix(colour, paint.colour, lies.w);
+//   const lies = paint.lies({ seen, gate, beyond, above });    // vec4: x y slope of the snow, z what it covers, w how much
+//   material.colorNode = mix(colour, paint.colour(lies), lies.w);
 //   material.normalNode = normalize(mix(normal, paint.normal(lies), lies.w));
 //   paint.light(material, lies); paint.fills(material, lies);
 //   paint.coat(material, { open });                     // all of it at once, for a standard node material
 //
-// shading: snow_shading.js. cover: uniform, how far the snow has closed (0..1). open: how much of the
-// sky a place sees, a function that gets `beyond` and returns a node. gate: 0 where a mesh wants none.
+// shading: snow_shading.js. cover: uniform, how far the snow has closed (0..1). deep: uniform, metres of it.
+// open: how much of the sky a place sees, a function that gets `beyond` and returns a node; or
+// seen: a function that gets `beyond` and the size of a pixel on the ground and returns what snow.seen() says.
+// gate: 0 where a mesh wants none. above: metres from the ground before a steep face up to this place: what is
+// lower than the snow is deep lies in it, whatever its shape (steps, stones, the foot of a wall).
+// lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
-// most (what `open` reads), no more than six looks at the noise, and a text that adds less than twelve
+// most (what `open` reads), no more than six looks at the noise, and a text that adds less than thirteen
 // thousand signs to a shader (tests/snow-paint.test.mjs holds it to that).
 import { snowShading, oncePerPage } from './snow_shading.js';
 
-export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldScale, echo = 1, wind = null } = {}) {
+export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null, pixelWorldScale, echo = 1, wind = null } = {}) {
     const { Fn, If, float, vec2, vec3, vec4, mix, clamp, smoothstep, step, sqrt, abs, max, dot, length, normalize, positionWorld, cameraPosition, normalWorldGeometry } = T;
     const { noise, sizes, turned, seen } = shading;
     // Metres of ground that one pixel covers, longer where it is seen at a low angle.
@@ -38,18 +42,27 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = () => float(1), gate = float(1), beyond = null } = {}) => Fn(() => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null } = {}) => Fn(() => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
-        const out = vec4(0).toVar(), n = normalWorldGeometry.toVar(), rest = beyond ? float(beyond).toVar() : null;
-        If(cover.greaterThan(0.002).and(n.y.greaterThan(0.08)), () => {
-            out.assign(laid(positionWorld, n, footprint(), cover, windy));
-            If(out.w.greaterThan(0.002), () => { out.w.mulAssign(open(rest).mul(gate)); });
+        const out = vec4(0).toVar(), n = normalWorldGeometry.toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
+        If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
+            const foot = footprint().toVar();
+            out.assign(laid(positionWorld, n, foot, cover, windy));
+            If(out.w.greaterThan(0.002), () => {
+                if (seen) { const s = seen(rest, foot).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
+            });
+            if (rises) {
+                const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-2, -1, rises)).mul(smoothstep(0.55, 0.80, abs(n.y)).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).toVar();
+                out.assign(vec4(out.xy, mix(out.z, -1, lost), max(out.w, lost)));
+            }
+            out.w.mulAssign(gate);
         });
         return out;
     })().toVar();
-    const colour = shading.uniforms.fresh.mul(echo);
-    /** in view space */
-    const normal = (l) => shading.normal(l.xy, normalWorldGeometry);
+    /** Fresh snow; in a track it is pressed, and deep between its walls (as the sheet has it, snow_surface.js). */
+    const colour = (l = null) => (l ? mix(shading.uniforms.fresh, shading.uniforms.crushed.mul(shading.uniforms.deep), max(l.z, 0)) : shading.uniforms.fresh).mul(echo);
+    /** in view space; what is buried has the slope of the snow over it */
+    const normal = (l) => shading.normal(l.xy, mix(normalWorldGeometry, vec3(normalWorldGeometry.x.mul(0.6), 1, normalWorldGeometry.z.mul(0.6)), max(l.z.negate(), 0)));
     // (its lumps shade each other only on the mean, and no single crystal glints: that is for the sheet, close by)
     const light = (material, l) => shading.light(material, { share: l.w, mean: true, glints: false });
     /** Snow fills the cracks of the ground, and with them goes the shade that was baked for them. */
@@ -60,7 +73,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, pixelWorldSc
     const coat = (material, options = {}) => {
         const l = lies(options), snow = l.w, base = vec4(material.colorNode ?? T.materialColor);
         const rough = material.roughnessNode ?? T.materialRoughness, metal = material.metalnessNode ?? T.materialMetalness, facing = material.normalNode ?? T.materialNormal;
-        material.colorNode = vec4(mix(base.rgb, colour, snow), base.a);
+        material.colorNode = vec4(mix(base.rgb, colour(l), snow), base.a);
         material.roughnessNode = mix(rough, shading.roughness, snow);
         material.metalnessNode = mix(metal, shading.metalness, snow);
         material.normalNode = normalize(mix(facing, normal(l), snow));

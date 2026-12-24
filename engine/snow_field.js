@@ -20,6 +20,8 @@
 //    near     the marks once more, four times as fine, around the viewer.
 // 7. paint    all that a foreign material may ask, in one look: does the sky see this place, and does snow still
 //             lie there. (Such a material has few textures to spare: snow takes one, never more.)
+//             The lower half of this picture holds the marks once more, coarser and farther out: where the
+//             sheet ends, tracks and prints go on as paint.
 //
 // Marks (boots, tyres) come from a list and are drawn as small rectangles, so they are still
 // there when the window comes back. While no snow lies nothing is drawn or even allocated.
@@ -31,14 +33,15 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const { Fn, If, Loop, Break, float, vec2, vec3, vec4, ivec2, texture, select, max, min, abs, exp, sqrt, floor, fract,
         mix, smoothstep, step, clamp, dot, length, normalize } = T;
     const size = Math.max(128, Math.round(resolution)), span = radius * 2, texel = span / size;
+    const farRadius = radius * 2.6, farTexel = farRadius * 2 / size;
     const shared = value => T.uniform(value).setGroup(T.renderGroup);
     const u = {
         center: shared(new T.Vector2()), span: shared(span), ready: shared(0), depth: shared(0), wind: shared(new T.Vector2()),
-        viewer: shared(new T.Vector2()), floorY: shared(0), fallen: shared(0), nearCenter: shared(new T.Vector2()),
+        viewer: shared(new T.Vector2()), floorY: shared(0), fallen: shared(0), nearCenter: shared(new T.Vector2()), farCenter: shared(new T.Vector2()),
     };
     // ---------------- pictures ----------------
-    const paper = (name, options, wide = size) => {
-        const target = new T.RenderTarget(wide, wide, { depthBuffer: false, generateMipmaps: false, samples: 0,
+    const paper = (name, options, wide = size, tall = wide) => {
+        const target = new T.RenderTarget(wide, tall, { depthBuffer: false, generateMipmaps: false, samples: 0,
             minFilter: T.NearestFilter, magFilter: T.NearestFilter, type: T.HalfFloatType, ...options });
         target.texture.name = name; target.texture.colorSpace = T.NoColorSpace;
         return target;
@@ -59,7 +62,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const probe = paper('snow-probe', {}, 96);
     // (Materials of others read this one. A filtered picture would cost each of them a sampler, and a card has
     // sixteen for a shader: a cactus with two skins had none left. So it is filtered by hand.)
-    const paint = paper('snow-paint', { format: T.RGFormat });
+    const paint = paper('snow-paint', { format: T.RGFormat }, size, size * 2);
     // Until snow lies the readers hold a single texel, and the pictures are never made. It has the format and
     // the filters of the picture that replaces it: shaders are built after what is bound at first. And each
     // reader has one of its own: two that hold the same picture while a shader is built are one for good.
@@ -128,14 +131,26 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         });
         return vec2(found.x.add(below).add(u.floorY), found.y);
     });
-    /** For materials of others, in one look: 1 where the sky sees a place that lies at this height, allowing so many metres
-     *  of slack, and nobody has trodden the snow there down to the ground. What stands as high as everything within a
-     *  texel is open; what lies lower is open if the outline runs past it on the outside. */
-    const white = Fn(([world, slack]) => {
-        const p = clamp(world.xz.sub(u.center).div(u.span).add(0.5).mul(size).sub(0.5), 0, size - 1).toVar(), i = floor(p).toVar(), f = fract(p).toVar();
-        const at = (x, z) => T.textureLoad(paintMap, ivec2(min(i.add(vec2(x, z)), size - 1))).level(0).rg;
-        const seen = mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y).toVar();
-        return max(smoothstep(slack, slack.add(0.10), seen.r.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, seen.g).oneMinus());
+    /** For materials of others, all in one look.
+     *  w: 1 where snow may lie: where the sky sees a place that lies at this height, allowing so many metres of slack, and nobody has
+     *  trodden the snow there down to the ground. What stands as high as everything within a texel is open; what lies lower is open
+     *  if the outline runs past it on the outside. `beyond` says it for the rest of the world.
+     *  x y: how tracks and prints slope the snow, z: how deep in one the place lies (0..1). Both from where the sheet ends: up to
+     *  there it has them itself. foot: metres that a pixel covers; what is much smaller would only flicker. */
+    const seen = Fn(([world, slack, beyond, foot]) => {
+        const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.01, close).toVar();
+        const q = mix(world.xz.sub(u.farCenter).div(farRadius * 2), world.xz.sub(u.center).div(u.span), here), p = clamp(q.mul(size).add(size / 2 - 0.5), 0, size - 1.001).toVar();
+        const i = ivec2(floor(p).add(vec2(0, here.oneMinus().mul(size)))).toVar(), f = fract(p).toVar(), at = (x, z) => T.textureLoad(paintMap, i.add(ivec2(x, z))).level(0).rg.toVar();
+        const a = at(0, 0), b = at(1, 0), c = at(0, 1), d = at(1, 1), low = mix(a, b, f.x).toVar(), high = mix(c, d, f.x).toVar(), all = mix(low, high, f.y).toVar();
+        If(here.greaterThan(0.5), () => {
+            const open = max(smoothstep(slack, slack.add(0.10), all.r.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, all.g).oneMinus());
+            out.w.assign(mix(beyond, open, close));
+        }).Else(() => {
+            // (x: trodden down to the ground, y: how deep, in metres)
+            const sinks = vec3(mix(b.g.sub(a.g), d.g.sub(c.g), f.y), high.g.sub(low.g), all.g).mul(smoothstep(0.16, 0.55, foot).oneMinus()).toVar();
+            out.assign(vec4(sinks.xy.div(-farTexel), smoothstep(0.004, 0.10, sinks.z), beyond.mul(all.r.oneMinus())));
+        });
+        return out;
     });
     const height = Fn(([xz]) => support(xz).add(lying(xz).x));
     /** x: how high the snow nobody has touched reaches, y: how thick it lies there. Both from the same
@@ -148,7 +163,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return vec2(both.x.add(deep).add(u.floorY), deep);
     });
     // ---------------- passes ----------------
-    const here = () => floor(T.screenUV.mul(size));
+    const here = () => floor(T.screenUV.mul(size)), inUpper = () => floor(T.screenCoordinate.xy);          // (the picture for the paint has two halves)
     const load = (map, p) => T.textureLoad(map, ivec2(clamp(p, 0, size - 1))).level(0);
     const pass = (name, node) => { const m = new T.MeshBasicNodeMaterial({ toneMapped: false, fog: false, depthTest: false, depthWrite: false }); m.name = name; m.fragmentNode = node; return m; };
     // Narrow raised things go: first every place takes the lowest height around it, then the highest
@@ -417,7 +432,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // The new heights first go into the picture of the ground: beside the old ones it shows what has moved in (1) or gone (-1).
     // The note stands in the picture for the paint, which is drawn anew afterwards. Then the new ones take the old ones' place.
     const movedPass = pass('Snow: what has moved', Fn(() => {
-        const p = here().toVar(), from = p.add(shift).toVar(), step1 = load(ownGround, p).r.add(rose).sub(load(ownHeights, from).r).toVar();
+        const p = inUpper().toVar(), from = p.add(shift).toVar(), step1 = load(ownGround, p).r.add(rose).sub(load(ownHeights, from).r).toVar();
         return vec4(select(step1.greaterThan(0.12), 1, select(step1.lessThan(-0.12), -1, 0)), 0, 0, 1);
     })());
     const keepPass = pass('Snow: the new heights', Fn(() => vec4(load(ownGround, here()).r, 0, 0, 1))());
@@ -453,11 +468,12 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // Things lower than the snow is deep hide nothing. Where a load has reached the ground both say no: the place counts as
     // lying a hand's breadth below what the sky sees, and as covered. Both change over a texel or two, so the border is a line.
     const paintPass = pass('Snow: for the paint', Fn(() => {
-        const p = here().toVar(), high = float(-1000).toVar(), l = lying(worldOf(p)).toVar();
+        const p = inUpper().toVar(), high = float(-1000).toVar(), l = lying(worldOf(p)).toVar();
         for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) high.assign(max(high, load(ownHeights, p.add(vec2(x, z))).r));
         const trodden = smoothstep(0.002, 0.007, l.x).oneMinus().mul(smoothstep(0.004, 0.012, l.y)).toVar();
-        return vec4(high.sub(below).sub(drawn.mul(0.95)).add(trodden.mul(0.27)), max(outlineMap.sample(T.screenUV).level(0).x, trodden.sub(0.5).mul(0.1)), 0, 1);
+        return vec4(high.sub(below).sub(drawn.mul(0.95)).add(trodden.mul(0.27)), max(outlineMap.sample(p.add(0.5).div(size)).level(0).x, trodden.sub(0.5).mul(0.1)), 0, 1);
     })());
+    const wipePass = pass('Snow: no marks far out', vec4(0));
     const probePass = pass('Snow: for the host', Fn(() => vec4(lying(T.screenUV.sub(0.5).mul(u.span).add(u.center))))());
     const highest = { transparent: true, blending: T.CustomBlending, blendEquation: T.MaxEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor,
         blendEquationAlpha: T.MaxEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor };
@@ -465,8 +481,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const quad = new T.QuadMesh(statePass);
 
     const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
-        nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
-        get bytes() { return made ? size * size * (4 * 4 + 4 + 8 + (pressers.size ? 16 : 4)) + lines * lines * 21 + nearResolution * nearResolution * 8 + coarse * coarse * 20 : 0; } };
+        nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false, farRadius, farTexel, farPictures: 0,
+        get bytes() { return made ? size * size * (5 * 4 + 4 + 8 + (pressers.size ? 16 : 4)) + lines * lines * 21 + nearResolution * nearResolution * 8 + coarse * coarse * 20 : 0; } };
 
     // ---------------- marks ----------------
     // x z cos sin | half length, half width, how deep in deep snow, kind | snow fallen when it was made, seed, metres along the track, side
@@ -480,7 +496,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     markGeometry.instanceCount = 0;
     const MARGIN = 0.12;
     const markMaterial = pass('Snow: marks', null);
-    const into = { center: shared(new T.Vector2()), span: shared(1), texel: shared(texel), coarse: shared(1) };
+    const into = { center: shared(new T.Vector2()), span: shared(1), texel: shared(texel), coarse: shared(1), far: shared(0) };
     {
         const place = T.attribute('markPlace', 'vec4'), shape = T.attribute('markShape', 'vec4'), more = T.attribute('markMore', 'vec4');
         const local = T.positionGeometry.xy.mul(shape.xy.add(MARGIN)), ahead = place.zw, right = vec2(place.w.negate(), place.z);
@@ -551,7 +567,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const rim = max(pushed.mul(ends), stands.mul(inside)).mul(exp(fell.mul(-30)));
             // the coarse picture leaves out what the fine one shows
             const counts = mix(1, nearby(where).oneMinus(), into.coarse).mul(step(max(abs(q.x).sub(hl), abs(q.y).sub(hw)), MARGIN * 0.98));
-            return vec4(-1000, press.mul(counts), inside.mul(exp(fell.mul(-70))).mul(counts), rim.mul(counts));
+            // For the paint far out: how deep it really is there, so that no material has to work it out. It ends softly at the border.
+            const most = max(u.depth.mul(0.94), 1e-4), ends2 = abs(where.sub(into.center)).div(into.span).toVar();
+            const deep = most.mul(exp(press.div(most).negate()).oneMinus()).mul(smoothstep(0.43, 0.49, max(ends2.x, ends2.y)).oneMinus()).toVar();
+            const bare = smoothstep(0.002, 0.007, u.depth.sub(deep)).oneMinus().mul(smoothstep(0.004, 0.012, deep));
+            return mix(vec4(-1000, press.mul(counts), inside.mul(exp(fell.mul(-70))).mul(counts), rim.mul(counts)), vec4(bare, deep, 0, 0), into.far);
         })();
         Object.assign(markMaterial, highest, { side: T.DoubleSide, forceSinglePass: true });
     }
@@ -694,11 +714,13 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const at = new T.Vector3();
     const blowing = new T.Vector2();
-    let lastAir = -Infinity, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    let lastAir = -Infinity, farFallen = 0, farDeep = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
     const pictures = { seenNow, heights, ground, air, crown, edges, outline, bed, beside, states, cover, near, paint, probe, ...(notes === near ? {} : { notes }) };
     let made = false;          // the pictures take memory
-    let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
+    let looked = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
     const draw = (renderer, material, target) => { quad.material = material; renderer.setRenderTarget(target); quad.render(renderer); };
+    /** One half of the picture for the paint (0: what the sky sees around the viewer, 1: marks far out); the other stays as it is. */
+    const drawHalf = (renderer, half, material) => { paint.viewport.set(0, half * size, size, size); renderer.autoClear = false; draw(renderer, material, paint); renderer.autoClear = true; };
     let traces = 0, laid = 0;
     const trace = renderer => {
         const run = ++traces, left = u.center.value.x - radius, up = u.center.value.y - radius, viewer = { x: at.x, z: at.z }, deep = u.depth.value;
@@ -712,12 +734,12 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
 
     const api = {
-        uniforms: u, support, white, lying, height, share, top, edge, away, brink, stats, texel,
+        uniforms: u, support, seen, lying, height, share, top, edge, away, brink, stats, texel,
         /** The outline of raised things, traced anew whenever the heights have changed: { data, count, version }. */
         hems: { data: new Float32Array(0), count: 0, version: 0 },
         /** Resolves when the outline fits what was last seen from above. */
         traced: Promise.resolve(),
-        pictures, materials: [lowPass, solidPass, movedPass, keepPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, probePass, markMaterial, besidePass], markMesh, stripMesh,
+        pictures, materials: [lowPass, solidPass, movedPass, keepPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, wipePass, probePass, markMaterial, besidePass], markMesh, stripMesh,
         /** Metres of snow there now, prints included; from a small picture that is at most a second old. */
         depthAt(x, z) {
             asked = lastTime ?? 0;
@@ -743,8 +765,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 place: [(from.x + to.x) / 2, (from.z + to.z) / 2, dx / l, dz / l], shape: [l / 2, width / 2, 0.11 * Math.sqrt(Math.max(0, weight)), KINDS[tread] ?? KINDS.none],
                 more: [u.fallen.value, (++seed * 0.618) % 1 * 40, run, 1] });
         },
-        addPresser(object) { pressers.add(object); seen = pressed = null; },
-        removePresser(object) { pressers.delete(object); seen = pressed = null; },
+        addPresser(object) { pressers.add(object); looked = pressed = null; },
+        removePresser(object) { pressers.delete(object); looked = pressed = null; },
         /** An even cover of so many metres, at once. Prints stay as long as there is snow. */
         set(metres) {
             u.depth.value = Math.max(0, metres); most = u.depth.value * 2; grow = melt = 0; renew = listed = true;
@@ -752,8 +774,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         },
         /** No snow, no marks; the memory of the pictures is given back. */
         clear() {
-            u.depth.value = u.fallen.value = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
-            blank(); sample = seen = pressed = null;
+            u.depth.value = u.fallen.value = farFallen = farDeep = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
+            blank(); sample = looked = pressed = null;
             traces++; api.hems = { data: new Float32Array(0), count: 0, version: traces };
             if (made) { for (const target of Object.values(pictures).flat()) target.dispose(); made = false; }
         },
@@ -770,7 +792,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const moved = !u.ready.value || renew || Math.hypot(at.x - u.center.value.x, at.z - u.center.value.y) > radius * 0.18;
             const nearMoved = !u.ready.value || renew || Math.hypot(at.x - u.nearCenter.value.x, at.z - u.nearCenter.value.y) > nearRadius * 0.14;
             let look = moved;
-            if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== seen; }
+            if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== looked; }
             // gusts come and go; drifts follow the wind once it has really changed
             const turned = !look && grow > 0 && time - lastAir > 2 && u.wind.value.distanceTo(blowing) > 1.5;
             const widen = pressers.size > 0 && states[current].texture.format !== T.RGBAFormat;
@@ -804,11 +826,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                     compare.value = u.ready.value && !renew ? 1 : 0;
                     stats.solidMeshes = drawScene(renderer, eye, seenNow, (m, o) => (excluded(o) ? null : solid(m, o)), 0); stats.heightPictures++;
                     draw(renderer, lowPass, cover); draw(renderer, solidPass, ground);
-                    if (compare.value) draw(renderer, movedPass, paint); draw(renderer, keepPass, heights);
+                    if (compare.value) drawHalf(renderer, 0, movedPass); draw(renderer, keepPass, heights);
                     heightMap.value = heights.texture; groundMap.value = ground.texture; cell.value = size - 1;
                     stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), 1);
                     stale = true;
-                    lastHeights = time; seen = signature(scene, true);
+                    lastHeights = time; looked = signature(scene, true);
                 }
                 if (stale) { drawn.value = u.depth.value; draw(renderer, alonePass, cover); draw(renderer, notesPass, notes); draw(renderer, groundPass, ground); groundMap.value = ground.texture; brinkMap.value = edges.texture; draw(renderer, edgesPass, outline); draw(renderer, foldsPass, edges); draw(renderer, outlinePass, outline); trace(renderer); }
                 if (newLines || moved) {
@@ -831,19 +853,25 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                     if (drawScene(renderer, mole, seenNow, (m, o) => (m && isPresser(o) ? solid(m, o) : null))) { renderer.autoClear = false; draw(renderer, pressPass, states[current]); renderer.autoClear = true; }
                 }
                 const inWindow = (list, c, r) => list.filter(m => Math.abs(m.x - c.x) < r + m.reach && Math.abs(m.z - c.y) < r + m.reach);
-                const stamp = (target, list, clear, coarseOne) => {
+                const stamp = (target, list, clear, center, reach, fineness, coarseOne) => {
                     renderer.setRenderTarget(target); renderer.autoClear = clear; renderer.setClearColor(0x000000, 0);
-                    into.center.value.copy(coarseOne ? u.center.value : u.nearCenter.value); into.span.value = coarseOne ? span : nearRadius * 2;
-                    into.texel.value = coarseOne ? texel : stats.nearTexel; into.coarse.value = coarseOne ? 1 : 0;
+                    into.center.value.copy(center); into.span.value = reach * 2; into.texel.value = fineness; into.coarse.value = coarseOne; into.far.value = target === paint ? 1 : 0;
                     write(list); if (list.length || clear) renderer.render(markMesh, flat); renderer.autoClear = true;
                 };
                 while (marks.length && u.fallen.value - marks[0].more[0] > 0.6) marks.shift();
                 const all = nearMoved || age || listed || stale, added = waiting.length > 0;
-                stamp(near, inWindow(all ? marks : waiting, u.nearCenter.value, nearRadius), all, false);
-                if (all || push || waiting.length) { draw(renderer, coverPass, cover); stamp(cover, inWindow(marks, u.center.value, radius), false, true); }
+                stamp(near, inWindow(all ? marks : waiting, u.nearCenter.value, nearRadius), all, u.nearCenter.value, nearRadius, stats.nearTexel, 0);
+                if (all || push || waiting.length) { draw(renderer, coverPass, cover); stamp(cover, inWindow(marks, u.center.value, radius), false, u.center.value, radius, texel, 1); }
+                // Far out new marks are only added. All are drawn again when the viewer has gone some eight metres, when a centimetre has
+                // fallen into them, or when the snow has got a tenth deeper or thinner.
+                const farMoved = !u.ready.value || renew || Math.hypot(at.x - u.farCenter.value.x, at.z - u.farCenter.value.y) > farRadius * 0.12;
+                const anew = farMoved || listed || Math.abs(u.fallen.value - farFallen) > 0.01 || Math.abs(u.depth.value - farDeep) > Math.max(0.002, farDeep * 0.1);
+                if (farMoved) u.farCenter.value.set(Math.round(at.x / farTexel) * farTexel, Math.round(at.z / farTexel) * farTexel);
+                if (anew) { drawHalf(renderer, 1, wipePass); farFallen = u.fallen.value; farDeep = u.depth.value; stats.farPictures++; }
+                if (anew || waiting.length) { paint.viewport.set(0, size, size, size); stamp(paint, inWindow(anew ? marks : waiting, u.farCenter.value, farRadius), false, u.farCenter.value, farRadius, farTexel, 0); }
                 stats.marks = marks.length; waiting.length = 0; listed = false; renew = false;
                 coverMap.value = cover.texture; nearMap.value = near.texture; u.ready.value = 1; stats.active = true;
-                if (all || push || added || look) { draw(renderer, paintPass, paint); paintMap.value = paint.texture; }
+                if (all || push || added || look) { drawHalf(renderer, 0, paintPass); paintMap.value = paint.texture; }
                 if (read) {
                     draw(renderer, probePass, probe); reading = true; lastRead = time; const x = u.center.value.x, z = u.center.value.y;
                     renderer.readRenderTargetPixelsAsync?.(probe, 0, 0, 96, 96).then(half => {

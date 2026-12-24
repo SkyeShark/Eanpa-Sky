@@ -58,6 +58,18 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         // normal weather response rather than drawing a moving dry square.
         return mix(float(1), exposed, inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0));
     });
+    /** For snow. It is judged more kindly than rain: what lies less than half a metre below its surroundings is open (on uneven
+     *  land the finer rule left streaks of bare ground in deep snow), and it finds its way past leaves.
+     *  x: 1 where the sky sees the place, y: metres above what the sky sees there; a thousand where nobody knows. */
+    const snowAt = Fn(([world]) => {
+        const p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
+        const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
+        const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
+        const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus());
+        const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
+        const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();
+        return vec2(mix(float(1), open, known), mix(float(1000), away.y, T3.step(0.5, known)));
+    });
     const impactAt = Fn(([world]) => {
         const p = project(world).toVar();
         const sampleUV = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution);
@@ -153,7 +165,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     };
 
     return {
-        uniforms: u, target, camera, stats, project, visibilityAt, impactAt, normalAt,
+        uniforms: u, target, camera, stats, project, visibilityAt, snowAt, impactAt, normalAt,
         invalidate() { lastUpdate = lastLook = -Infinity; },
         async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, still = false } = {}) {
             if (disposed || !viewCamera || (!active && !force)) return false;
