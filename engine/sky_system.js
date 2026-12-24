@@ -741,14 +741,20 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
 
         const DEGREES = 180 / Math.PI;
         const bandAt = (deg, centre, width) => { const x = deg.sub(centre).div(width); return exp(x.mul(x).negate()); };
-        // Rainbow: light leaves a drop bent back by 42 degrees (red outside) and,
-        // after one more bounce, by 51 (red inside). Between them the sky is dark.
+        // Rainbow: light leaves a drop bent back by 42 degrees (red outside) and, after one
+        // more bounce, by 51 (red inside), a sixth as bright. Each colour piles up at its own
+        // edge and trails off on the far side of it, so the sky is pale within the bow and
+        // dark between the two. Numbers: rays through water spheres in sunlight, summed over
+        // the spectrum and the sun's disc; 1 = the brightest place.
         const rainbow = (dir) => {
             const deg = acos(clamp(dot(dir, u.sunDir).negate(), -1, 1)).mul(DEGREES).toVar();
-            const first = vec3(bandAt(deg, 42.15, 0.62), bandAt(deg, 41.5, 0.58), bandAt(deg, 40.8, 0.62));
-            const second = vec3(bandAt(deg, 50.5, 0.95), bandAt(deg, 51.6, 0.90), bandAt(deg, 52.9, 1.0)).mul(0.34);
-            const inside = smoothstep(38, 42.4, deg).oneMinus().mul(0.10).add(smoothstep(50.6, 55, deg).mul(0.03));
-            return first.add(second).add(inside);
+            const bow = (side, peak, at, width, tail, edge, reach, rest) => {
+                const x = deg.sub(vec3(...at)).div(vec3(...width)), beyond = vec3(...edge).sub(deg).mul(side);
+                return exp(x.mul(x).negate()).mul(vec3(...peak))
+                    .add(smoothstep(-0.35, 0.35, beyond).mul(exp(max(beyond, 0).div(vec3(...reach)).negate()).mul(vec3(...tail)).add(vec3(...rest))));
+            };
+            return bow(1, [1.232, 1.158, 1.061], [41.96, 41.57, 40.96], [0.326, 0.371, 0.352], [0.393, 0.414, 0.546], [41.94, 41.30, 40.72], [5.52, 2.05, 1.46], [0.05, 0.10, 0.12])
+                .add(bow(-1, [0.230, 0.166, 0.131], [51.10, 51.71, 52.73], [0.448, 0.505, 0.446], [0.056, 0.078, 0.102], [51.38, 52.08, 53.01], [7.10, 2.49, 1.86], [0, 0.015, 0.021]));
         };
         // Ice halo: hexagonal plates bend sunlight by 22 degrees at the least, so a
         // ring stands there, sharp and reddish inside. Plates that float level
@@ -967,7 +973,7 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             const shaftCol = mix(hazeLight.mul(shaft), rainLight.mul(trH.oneMinus()), drops).mul(u.cloudDim).mul(horizon).toVar();
             // Sunlit rain opposite the sun shows a bow while the sun is lower than 42 degrees.
             If(lit.greaterThan(0.0005).and(u.sunDir.y.greaterThan(0.01)).and(u.sunDir.y.lessThan(0.75)), () => {
-                shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.055).mul(horizon));
+                shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.034).mul(horizon));
             });
             const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
             // A premultiplied distance moment: filtering a straight depth against

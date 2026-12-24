@@ -28,7 +28,7 @@ export function makeGroundMist(T) {
         glow: shared(new T.Vector3(0, 0, 0)),       // extra light looking toward the sun or moon
         glowDir: shared(new T.Vector3(0, 1, 0)),
         lift: shared(0.25),                         // how much brighter it is overhead than along the ground
-        banks: shared(0),                           // 0 even .. 1 in drifting banks
+        banks: shared(0),                           // 0 even .. 1 in drifting banks, with a thick layer on the ground
         drift: shared(new T.Vector2(0, 0)),         // how far the banks have moved (m)
         shade: shared(0),                           // metres of air around the viewer that stand under a dark deck
         shadeLight: shared(1),                      // light in that air, as a share of the horizon's
@@ -49,28 +49,44 @@ export function makeGroundMist(T) {
         const inside = select(a.greaterThan(0), enters, leaves).div(max(distance, 1e-3));
         return mix(float(1), clamp(inside, 0, 1), u.front.w);
     };
-    // Slow banks from a few folded waves: no texture, because every material
-    // of the scene evaluates this and many have none to spare.
-    const bank = (origin, dir, distance) => {
-        const p = origin.xz.add(dir.xz.mul(min(distance, 95))).sub(u.drift).toVar();
-        const a = T.sin(p.x.div(41).add(T.sin(p.y.div(57)).mul(1.9))), b = T.sin(p.y.div(47).add(T.sin(p.x.div(73).add(1.3)).mul(2.1)));
-        const c = T.sin(p.x.add(p.y).div(19).add(a.mul(1.2)));
-        return float(1).add(a.mul(b).mul(0.45).add(c.mul(0.13)).mul(u.banks));
+    // Banks that thin and thicken and drift with the wind. No texture, because every material
+    // of the scene evaluates this and many have none to spare, and no steps along the ray:
+    // they are plane waves, whose mean over a straight stretch is known exactly (the sine at
+    // its middle, times sin x / x for half the phase it crosses). The mean goes into an
+    // exponent, which makes clear gaps and thick banks of what would be even ripples.
+    const waves = (lengths, sizes, turn) => {
+        const way = lengths.map((length, i) => [Math.cos(turn + i * 2.4) * 2 * Math.PI / length, Math.sin(turn + i * 2.4) * 2 * Math.PI / length]);
+        const kx = T.vec4(...way.map((w) => w[0])), kz = T.vec4(...way.map((w) => w[1])), size = T.vec4(...sizes), phase = T.vec4(0.4, 2.7, 4.9, 1.6);
+        return (origin, dir, distance) => {
+            const half = kx.mul(dir.x).add(kz.mul(dir.z)).mul(distance.mul(0.5)), wide = abs(half).add(1e-3);
+            const middle = kx.mul(origin.x.sub(u.drift.x)).add(kz.mul(origin.z.sub(u.drift.y))).add(phase).add(half);
+            return dot(T.sin(middle).mul(T.sin(wide).div(wide)), size);
+        };
     };
+    const broad = waves([330, 214, 139, 88], [0.62, 0.55, 0.50, 0.42], 0.3), patches = waves([83, 51, 34, 21], [0.66, 0.60, 0.50, 0.40], 1.1);
+    const bank = (origin, dir, distance) => exp(broad(origin, dir, distance).mul(u.banks)).mul(u.banks.mul(-0.12).add(1));
+    // Where there are banks, the thickest of the mist lies on the ground, no higher than a
+    // man: the feet of things drown in it and their tops stand clear.
+    const LOW = 2.4, SHARE = 4;
+    const lowBank = (origin, dir, distance) => u.thickness.mul(u.banks).mul(SHARE).mul(exp(patches(origin, dir, distance).mul(1.25)))
+        .mul(exp(max(origin.y.sub(u.ground), 0).div(-LOW)));
+    // (1 - e^-x) / x: the mean of what thins with height along a sloping ray, with its series near level ones
+    const thinning = (x) => select(abs(x).lessThan(1e-3), float(1).sub(x.mul(0.5)),
+        float(1).sub(exp(clamp(x, -30, 60).negate())).div(select(abs(x).lessThan(1e-3), float(1), x)));
 
     /** Optical depth from `origin` along `dir` over `distance` metres. */
     const depth = (origin, dir, distance) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
         const x = distance.mul(dir.y).div(u.top).toVar();
-        // (1 - e^-x) / x, with its series near level rays
-        const mean = select(abs(x).lessThan(1e-3), float(1).sub(x.mul(0.5)),
-            float(1).sub(exp(clamp(x, -30, 60).negate())).div(select(abs(x).lessThan(1e-3), float(1), x)));
-        return u.thickness.mul(start).mul(distance).mul(mean).mul(bank(origin, dir, distance)).mul(behind(origin, dir, distance));
+        const xLow = max(distance.mul(dir.y).div(LOW), max(origin.y.sub(u.ground), 0).div(-LOW)).toVar();   // it lies no deeper than the ground
+        return u.thickness.mul(start).mul(thinning(x)).mul(bank(origin, dir, distance)).add(lowBank(origin, dir, distance).mul(thinning(xLow)))
+            .mul(distance).mul(behind(origin, dir, distance));
     };
     /** ... to the end of the sky */
     const skyDepth = (origin, dir) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
-        return u.thickness.mul(start).mul(u.top).div(max(dir.y, 0.0015)).mul(bank(origin, dir, float(95)))
+        const rise = max(dir.y, 0.0015);
+        return u.thickness.mul(start).mul(u.top).div(rise).mul(bank(origin, dir, min(u.top.div(rise), 400))).add(lowBank(origin, dir, min(float(LOW).div(rise), 400)).mul(float(LOW).div(rise)))
             // seen from outside, a front's own wall is drawn by dust_front.js
             .mul(mix(float(1), smoothstep(-60, 20, origin.x.mul(u.front.x).add(origin.z.mul(u.front.z)).sub(u.front.y)).oneMinus(), u.front.w));
     };

@@ -41,6 +41,7 @@ import { makeWeatherListener } from './weather_listener.js';
 import { makeRainAccumulationField } from './rain_accumulation_field.js';
 import { makeImpactSmoke } from './impact_smoke.js';
 import { sharedGroundMist } from './ground_mist.js';
+import { makeGroundDrift } from './ground_drift.js';
 import { makeDustPass, makeTornadoPass } from './column_pass.js';
 import { makeFunnel, makeFunnelUniforms } from './funnel.js';
 import { makeStormFront } from './storm_front.js';
@@ -292,12 +293,13 @@ import { makeDustFront } from './dust_front.js';
         // A storm on the horizon, coming closer: fair weather in front of its line. It
         // brings the storm's own weather with it and becomes `storm` (storm_front.js).
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700, wispOn: 0.30, wispThreshold: 0.50, wispStrength: 0.55, wispOpacity: 1.05, wispFilament: 0.30, wispStretch: [0.60, 0.30, 1.80], wispTint: [0.98, 0.98, 1.00] }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
-        // Ground fog under a thin deck; the sun is a pale patch in it.
-        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 150, mistTop: 70, mistBanks: 0.8, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
-        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.8, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.0, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
-        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 75, mistTop: 140, mistBanks: 0.9, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
+        // Ground fog under a thin deck; the sun is a pale patch in it. The ground layer that
+        // comes with the banks leaves a third of this visibility at the height of the eyes.
+        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 62, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
+        snow:      { clouds: 'stratus', over: { largeT: 0.00, largeA: 2.6, weatherT: 0.08, finalMul: 0.14, start: 520, height: 800, wScale: 0.7, relief: 160, foldK: 0.80, scudK: 0.50, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.78, 0.83, 0.90] }, sunDim: 0.50, hemiDim: 0.95, cloudRadiance: 1.00, grey: 0.80, dark: 1.05, greyTint: [0.98, 1.00, 1.03], visibility: 650, mistTop: 160, mistBanks: 0.25, hazeDist: 7000, rain: 0.80, snow: 1, wet: 0.12, windK: 0.45, len: 0.2, fall: 0.13, dash: 0.0, lightning: 0.00, horMul: 1.0, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.18 },
+        blizzard:  { clouds: 'stratus', over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70, wispOn: 0.90, wispThreshold: 0.28, wispStrength: 0.94, wispOpacity: 1.00, wispFilament: 0.05, wispStretch: [0.80, 0.24, 1.30], wispTint: [0.70, 0.76, 0.84] }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
-        sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500, wispOn: 0.40, wispThreshold: 0.44, wispStrength: 0.60, wispOpacity: 1.0, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.95, 0.85] }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 95, mistTop: 620, mistBanks: 1.0, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
+        sandstorm: { clouds: 'cumulus', over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500, wispOn: 0.40, wispThreshold: 0.44, wispStrength: 0.60, wispOpacity: 1.0, wispFilament: 0.18, wispStretch: [0.72, 0.33, 1.66], wispTint: [1.02, 0.95, 0.85] }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
         darkstorm: { clouds: 'cumulus', over: { largeT: 0.00, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, wispOn: 1.00, wispScale: 0.00085, wispThreshold: 0.16, wispStrength: 0.95, wispOpacity: 1.05, wispFloor: 0.55, wispFilament: 0.14, wispStretch: [0.42, 0.26, 1.60], wispTint: [0.30, 0.33, 0.38], stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.45, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
     };
 
@@ -405,130 +407,112 @@ import { makeDustFront } from './dust_front.js';
             return mat;
         };
         const rainGeo = new T3.PlaneGeometry(1, 1);
-        rainGeo.translate(0, 0.5, 0);            // pivot at streak bottom
+        const airThickness = sharedGroundMist(T3).uniforms.thickness;
+        // Driven snow is lit by the whole sky; rain and sand take their colour from update().
+        const snowlight = sky ? sky.uniforms.horizon.mul(0.62).add(sky.uniforms.zenith.mul(0.38)).mul(1.18) : u.rainColor.mul(u.rainLight);
         const rainMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide }));
         {
-            const h1 = hashI(instanceIndex, 1), h2 = hashI(instanceIndex, 2), h3 = hashI(instanceIndex, 3), h4 = hashI(instanceIndex, 4);
-            // Two bounded integrated phases retain continuous falling motion
-            // through wind/speed transitions and each vertical tile recycle.
-            const small = h4.lessThan(0.65);
-            const fall = u.fallSpeed.mul(u.fallMul).mul(small.select(0.72, 1));
-            // world-tiled coordinates: streak lives at hash*P + k*P (+ wind drift),
-            // rendered in the tile containing the camera
-            const wtX = u.windOffset.x;
-            const wtZ = u.windOffset.z;
-            // Three nested world tiles: rain has depth because there is far more
-            // of it far away than close by, each streak fainter than the last.
-            const layer = hashI(instanceIndex, 5);
-            const layerRadius = layer.lessThan(0.30).select(7, layer.lessThan(0.68).select(18, RAD)), period = layerRadius.mul(2);
-            const px = u.camPos.x.add(fract(h1.add(wtX.sub(u.camPos.x).div(period))).sub(0.5).mul(period));
-            const pz = u.camPos.z.add(fract(h2.add(wtZ.sub(u.camPos.z).div(period))).sub(0.5).mul(period));
-            const fallPhase = small.select(u.fallPhaseSmall, u.fallPhase);
-            const py = u.camPos.y.add(fract(h3.sub(fallPhase.div(HGT)).sub(u.camPos.y.div(HGT))).sub(0.35).mul(HGT));
-            // Flakes wander; their quads face the viewer instead of the fall line.
-            const flutter = u.snowK.mul(0.16);
-            const base = vec3(
-                px.add(sin(u.time.mul(h1.mul(0.9).add(0.9)).add(h2.mul(41))).mul(flutter)), py,
-                pz.add(cos(u.time.mul(h2.mul(0.8).add(0.8)).add(h1.mul(37))).mul(flutter)),
-            );
-            // streak axis = velocity direction (wind shear tilts it)
-            const streakDir = normalize(vec3(u.windVec.x, fall.negate(), u.windVec.z));
-            // distance shaping: fade the nearest ~2 m (no lens-sized blobs) and
-            // thicken far streaks so they don't alias away — rain must read as
-            // LAYERS in depth, not a handful of near strokes at the camera
-            const dist = base.sub(cameraPosition).length();
-            const nearFade = smoothstep(0.9, 2.6, dist);
-            // A circular overlap feather replaces the finite square edge of
-            // the camera-centred rain tile. Severe states can raise density
-            // without revealing a rectangular falling-rain block.
-            const fieldDistance = vec2(px.sub(u.camPos.x), pz.sub(u.camPos.z)).length();
-            // GLSL/WGSL leave smoothstep undefined when edge0 >= edge1.
-            // Express the inward feather as one-minus a conventional ramp so
-            // every backend produces the same circular, block-free boundary.
-            const fieldFade = float(1).sub(smoothstep(layerRadius.mul(.70), layerRadius, fieldDistance));
-            const lenI = u.streakLen.mul(h1.mul(0.35).add(0.65)).mul(small.select(0.72, 1));
-            // A drop is millimetres wide. Below a pixel it keeps a pixel's width
-            // and pays for it in opacity, so far rain is a fine grey texture.
-            const diameter = h2.mul(h2).mul(0.0030).add(0.0016);
-            const wThick = max(diameter, dist.mul(u.pixelWorldScale).mul(1.4));
-            const slender = clamp(diameter.div(wThick), 0.28, 1).pow(0.38);
-            const viewDir = normalize(base.sub(cameraPosition));
-            const crossRight = T3.cross(streakDir, viewDir);
-            const streakRight = normalize(mix(u.camRight, crossRight,
-                smoothstep(0.001, 0.02, dot(crossRight, crossRight))));
-            const streak = streakRight.mul(positionLocal.x.mul(wThick))
-                .add(streakDir.mul(positionLocal.y.mul(lenI)));
-            const flakeSize = max(h2.mul(0.009).add(0.006), dist.mul(u.pixelWorldScale).mul(2.0));
-            const flake = u.camRight.mul(positionLocal.x.mul(flakeSize))
-                .add(u.camUp.mul(positionLocal.y.sub(0.5).mul(flakeSize)));
-            // Sleet while one turns into the other. A number and no branch: what both
-            // sides share would be computed in one of them only.
+            // In a picture of rain nearly every pixel of a dark wood holds a short dim
+            // stroke, and none of them stands out: many drops, each one faint. A single
+            // drop shows only close by, and there it is soft, because no lens is sharp
+            // at arm's length and at the horizon at once.
+            const [hx, size0, hy, h4, h5, population, hz, h8] = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => hashI(instanceIndex, k));
+            // Rain turns to snow drop by drop. Numbers and no branches: what both sides
+            // of a branch share would be computed in one of them only.
             const flaky = T3.step(h4.mul(0.98).add(0.01), u.snowK);
-            const wp = base.add(mix(streak, flake, flaky));
-            rainMat.positionNode = wp;
-            // WATER DROP texture (user-supplied): glassy teardrop with trailing
-            // tail — alpha is the streak shape, RGB carries the glass highlights.
-            // Drop head must sit at the FALLING end (uv.y=1 along streakDir).
-            const dropTexN = opts.textures?.drop ? T3.texture(opts.textures.drop) : null;
-            // the supplied drop texture is authored upside-down — rotate UVs 180°
-            const texC = dropTexN ? dropTexN.sample(vec2(float(1).sub(uv().x), float(1).sub(uv().y))).level(0) : null;   // EANPA: explicit LOD
-            const xProf = pow(max(float(1).sub(abs(uv().x.mul(2).sub(1))), 0), 1.6);
-            const endFade = smoothstep(0.0, 0.18, uv().y)
-                .mul(float(1).sub(smoothstep(0.72, 1.0, uv().y)));
-            // Integrate a narrow drop through the exposure rather than
-            // stretching its entire teardrop silhouette into a glass needle.
-            const highlight=texC?mix(float(.72),texC.a,.28):float(1);
-            const streakA = xProf.mul(endFade).mul(highlight)
-                .mul(mix(.42,1,smoothstep(.08,.80,uv().y))).mul(T3.varying(slender));
-            const flakeA = smoothstep(0.35, 1, uv().sub(0.5).length().mul(2)).oneMinus().mul(1.7)
-                .mul(T3.varying(clamp(h2.mul(0.009).add(0.006).div(flakeSize), 0.34, 1)));
-            const shapeA = mix(streakA, flakeA, T3.varying(flaky));
-            const stormRainCover = sky
-                ? clamp(sky.uniforms.stormCanopy, 0, 1)
-                : float(0);
-            const rawSunGlint = sky
-                ? pow(max(dot(viewDir, sky.uniforms.cloudLightDir ?? sky.uniforms.sunDir), 0), 6).mul(2.2).add(1)
-                : float(1);
-            // A sealed canopy has no direct sun glint. Lightning/TOD still
-            // reaches the drops through the bounded rainLight uniform.
-            const sunGlint = mix(rawSunGlint, float(1), stormRainCover);
-            // WORLD gating: streaks only materialize where the weather map says
-            // this cell is raining — walk out from under the cell and the rain
-            // stops around you while the far curtains keep falling on the cells
-            const ordinaryCellGate = rainCellAt(base);
-            const stormCellGate = h4.mul(0.18).add(0.82);
-            const cellGate = mix(ordinaryCellGate, stormCellGate, stormRainCover);
-            const population=hashI(instanceIndex,6);
+            // Three nested world tiles, the widest with most of the drops. Each stands in
+            // front of the viewer instead of around him, so few drops are spent behind his
+            // back; where a drop hangs in the world does not depend on where he looks. Tile
+            // widths divide the way after which the wind's offset wraps: nothing ever jumps.
+            const near = T3.step(h5, mix(float(0.13), float(0.34), u.snowK)), middle = T3.step(h5, mix(float(0.42), float(0.64), u.snowK)).sub(near);
+            const share = (a, b, c) => near.mul(a - c).add(middle.mul(b - c)).add(c);
+            const wide = share(P / 6, P / 3, P), laps = share(3, 2, 1);
+            // A 1 mm drop falls at 4 m/s, a 4 mm drop at nearly 9.
+            const drop = pow(size0, 2.2).mul(3.2).add(1.1);
+            const pace = mix(exp(drop.mul(-0.6)).mul(-1.12).add(1.05), h8.mul(0.5).add(0.75), flaky);
+            const tall = pace.mul(HGT).div(laps);
+            const ahead = T3.cross(u.camUp, u.camRight).mul(0.40);
+            const cx = u.camPos.x.add(ahead.x.mul(wide)), cy = u.camPos.y.add(ahead.y.mul(tall)), cz = u.camPos.z.add(ahead.z.mul(wide));
+            const fx = fract(hx.add(u.windOffset.x.sub(cx).div(wide))).sub(0.5);
+            const fz = fract(hz.add(u.windOffset.z.sub(cz).div(wide))).sub(0.5);
+            const fy = fract(hy.sub(u.fallPhase.mul(laps).div(HGT)).sub(cy.div(tall))).sub(0.5);
+            const fieldFade = smoothstep(0.80, 1, max(max(abs(fx), abs(fz)), abs(fy)).mul(2)).oneMinus();
+            const sway = flaky.mul(0.13);                    // flakes wander
+            const base = vec3(
+                cx.add(fx.mul(wide)).add(sin(u.time.mul(hx.mul(0.9).add(0.9)).add(hz.mul(41))).mul(sway)), cy.add(fy.mul(tall)),
+                cz.add(fz.mul(wide)).add(cos(u.time.mul(hz.mul(0.8).add(0.8)).add(hx.mul(37))).mul(sway)),
+            );
+            // Eddies: no two drops fall quite side by side, and flakes far from it.
+            const fall = u.fallSpeed.mul(u.fallMul).mul(pace), eddy = fall.mul(mix(float(0.12), float(1.3), flaky));
+            const velocity = vec3(u.windVec.x.add(h4.sub(0.5).mul(eddy)), fall.negate(), u.windVec.z.add(h8.sub(0.5).mul(eddy)));
+            const toDrop = base.sub(cameraPosition), dist = max(toDrop.length(), 0.05), viewDir = toDrop.div(dist);
+            const pixel = dist.mul(u.pixelWorldScale);
+            // The lens looks past the nearest drops and spreads them.
+            const blur = max(float(1).sub(dist.div(mix(float(11), float(7.5), flaky))), 0).mul(mix(float(0.0042), float(0.0080), flaky));
+            // A gale breaks flakes into grains.
+            const flake = pow(size0, 2.4).mul(0.0200).add(0.0060).mul(smoothstep(5, 16, length(u.windVec)).mul(-0.55).add(1));
+            const body = mix(drop.mul(0.001), flake, flaky);
+            // Flakes tumble and turn their edge to the viewer now and then.
+            const turned = mix(float(1), abs(cos(u.time.mul(hz.mul(3).add(2)).add(hx.mul(17)))).mul(0.38).add(0.62), flaky);
+            const spread = body.mul(turned).add(blur), thick = max(spread.mul(mix(float(1.2), float(1.5), flaky)), pixel.mul(mix(float(1.4), float(2.0), flaky)));
+            // The stroke is the way it travels while the shutter is open, as the viewer
+            // sees it: a drop that comes straight at him stays a dot.
+            const across = velocity.sub(viewDir.mul(dot(velocity, viewDir)));
+            const run = length(across).mul(mix(u.streakLen.mul(0.034), float(0.0045), flaky));
+            const long = thick.add(max(run, pixel.mul(2.2).mul(flaky.oneMinus())));
+            const alongDir = normalize(across.add(u.camUp.mul(1e-4))), acrossDir = T3.cross(alongDir, viewDir);
+            rainMat.positionNode = base.add(acrossDir.mul(positionLocal.x.mul(thick))).add(alongDir.mul(positionLocal.y.mul(long)));
+
+            // a soft stroke with round ends; close flakes are pale discs, a little out of shape
+            const tip = T3.varying(max(thick.div(long), flaky.oneMinus().mul(0.55)));
+            const core = T3.varying(flaky.mul(blur.div(spread).mul(0.30).add(0.28)));
+            const bend = T3.varying(vec3(flaky.mul(0.13), hx.mul(6.28), hz.mul(6.28)));
+            const at = uv().mul(2).sub(1);
+            const q = abs(at.add(vec2(sin(at.y.mul(3.3).add(bend.y)), sin(at.x.mul(2.9).add(bend.z))).mul(bend.x)));
+            const shape = smoothstep(core, 1, length(vec2(q.x, max(q.y.sub(tip.oneMinus()), 0).div(tip)))).oneMinus();
+
+            const canopy = sky ? clamp(sky.uniforms.stormCanopy, 0, 1) : float(0);
+            // Rain between the viewer and the sun lights up. Not under a sealed canopy.
+            const glint = sky ? mix(pow(max(dot(viewDir, sky.uniforms.cloudLightDir ?? sky.uniforms.sunDir), 0), 6).mul(1.6).add(1), float(1), max(canopy, flaky)) : float(1);
+            // WORLD gating: it rains where the weather map says so, and you can walk out of it.
+            const cellGate = mix(rainCellAt(base), h4.mul(0.18).add(0.82), canopy);
             const countGate = smoothstep(population, population.add(0.001), u.rainK);
-            // texture ALPHA is the shape; RGB under transparent pixels is black
-            // (premultiplied-style) and drags dark fringes in if multiplied —
-            // color comes from the lit rainColor alone. A drop bends the sky
-            // behind and above it toward the viewer: it gathers the brightest part of
-            // a dark sky, so rain shows as pale lines against land and storm alike.
-            // Flakes are lit from above and seen from below: darker than the sky.
-            const against = smoothstep(-0.10, 0.16, viewDir.y);
-            const contrast = mix(float(1.8), mix(float(1.32), float(0.60), u.snowK), against);
-            // One value per drop: worked out for its corners, not for its pixels.
-            rainMat.colorNode = T3.varying(u.rainColor.mul(u.rainLight).mul(mix(sunGlint, float(1), u.snowK)).mul(h4.mul(0.5).add(0.8)).mul(contrast));
-            const stormRainVisibility = sky
-                ? clamp(sky.uniforms.stormCanopy, 0, 1).mul(clamp(u.rainK, 0, 1))
-                : float(0);
-            const stormOpacityBoost = mix(float(1), float(1.28), stormRainVisibility);
-            const perDrop = T3.varying(nearFade.mul(fieldFade).mul(cellGate)
-                .mul(float(0.56).add(h3.mul(0.42)).mul(u.denseA))
-                .mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1)).mul(stormOpacityBoost));
-            rainMat.opacityNode = clamp(shapeA.mul(perDrop).mul(surfaceField.visibilityAt(positionWorld, float(0.025))), 0, 0.85);
+            // Rain comes in curtains that drift along with the wind.
+            const bx = base.x.sub(u.windOffset.x).mul(Math.PI * 2 / P), bz = base.z.sub(u.windOffset.z).mul(Math.PI * 2 / P);
+            const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
+            // A drop bends the light of half the sky toward the viewer: as bright as the sky,
+            // so it shows against land and hardly against cloud. Flakes are lit from above
+            // and seen from below: pale against land, grey against the sky.
+            const against = smoothstep(-0.06, 0.14, viewDir.y);
+            const contrast = mix(mix(float(1.05), float(0.92), against), mix(float(1.25), float(0.50), against), flaky);
+            rainMat.colorNode = T3.varying(mix(u.rainColor.mul(u.rainLight).mul(glint), snowlight, flaky).mul(contrast));
+            // What a pixel holds of the real drop. A far one stands for all its neighbours
+            // that are not drawn, so it fades more slowly than its size.
+            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(0.46);
+            const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
+            const strength = mix(water, ice, flaky);
+            const perDrop = T3.varying(strength.mul(smoothstep(0.28, 0.9, dist)).mul(fieldFade).mul(cellGate).mul(curtain).mul(h8.mul(0.7).add(0.65))
+                .mul(u.denseA).mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1)).mul(surfaceField.visibilityAt(base.add(alongDir.mul(long.mul(0.5))), float(0.025)))
+                .mul(exp(dist.mul(airThickness).negate())));
+            rainMat.opacityNode = clamp(shape.mul(perDrop), 0, 0.92);
         }
-        const rainInst = new T3.InstancedMesh(rainGeo, rainMat, N_RAIN);
+        // Far drops are a pixel wide: many cost little. A plain mesh with a count needs no matrices.
+        const rainInst = Object.assign(new T3.Mesh(rainGeo, rainMat), { count: Math.round(N_RAIN * 2.6) });
         rainInst.frustumCulled = false;
         rainInst.userData.noSupportCheck = true;
         rainInst.userData.noWet = true;
         rainInst.visible = false;
         scene.add(rainInst);
 
+        const drift = makeGroundDrift(T3, { uniforms: u, surfaceField, thickness: airThickness, light: snowlight, tile: P / 2 });
+        noGBuffer(drift.material);
+        rainInst.add(drift);
+
         // ---------------- ground splashes (the world-anchor cue) ----------------
         // Brief surface contacts and unequal ballistic ejecta. Puddle ripples
         // remain normal perturbations in the water shader, not painted rings.
+        // Where drops land shows on the first dozen metres of ground: a field of them in front
+        // of the viewer, thick with small ones, each no more than a glint.
         const SP = Math.min(9,RAD/3);
         // One contact quad and six droplets per impact, in a single draw.
         const splashPositions=[],splashUV=[],splashParts=[],splashIndices=[];
@@ -553,8 +537,9 @@ import { makeDustFront } from './dust_front.js';
             const cycle=T3.uint(floor(clock));
             const eventSeed=T3.uint(instanceIndex).add(cycle.mul(T3.uint(1597334677)));
             const s1=hashI(eventSeed,11),s2=hashI(eventSeed,12);
-            const px = u.camPos.x.add(fract(s1.sub(u.camPos.x.div(SP * 2))).sub(0.5).mul(SP * 2));
-            const pz = u.camPos.z.add(fract(s2.sub(u.camPos.z.div(SP * 2))).sub(0.5).mul(SP * 2));
+            const ahead = T3.cross(u.camUp, u.camRight).mul(SP * 0.8), mx = u.camPos.x.add(ahead.x), mz = u.camPos.z.add(ahead.z);
+            const px = mx.add(fract(s1.sub(mx.div(SP * 2))).sub(0.5).mul(SP * 2));
+            const pz = mz.add(fract(s2.sub(mz.div(SP * 2))).sub(0.5).mul(SP * 2));
             const age = fract(clock).div(s3.mul(1.4).add(2.1));
             const seed = vec3(px, u.camPos.y, pz);
             const hit = surfaceField.impactAt(seed);
@@ -602,7 +587,7 @@ import { makeDustFront } from './dust_front.js';
             );
             const population=hashI(instanceIndex,14);
             const countGate = smoothstep(population, population.add(0.001), u.rainK);
-            const fieldDistance = vec2(px.sub(u.camPos.x), pz.sub(u.camPos.z)).length();
+            const fieldDistance = vec2(px.sub(mx), pz.sub(mz)).length();
             const fieldFade = float(1).sub(smoothstep(SP * 0.70, SP, fieldDistance));
             const q=uv().sub(.5).mul(2);
             const footprint=exp(dot(q,q).mul(-3));
@@ -613,14 +598,14 @@ import { makeDustFront } from './dust_front.js';
                 // compensation prevents distant millimetre drops becoming dots.
                 .mul(clamp(diameter.div(beadSize),.12,1))
                 .mul(hashI(beadSeed,24).lessThan(.74).select(1,0));
-            const contactAlpha=footprint.mul(float(1).sub(smoothstep(.010,.038,age))).mul(.32);
-            splashMat.colorNode = u.rainColor.mul(u.rainLight).mul(1.7);
+            const contactAlpha=footprint.mul(float(1).sub(smoothstep(.010,.045,age))).mul(.26);
+            splashMat.colorNode = u.rainColor.mul(u.rainLight).mul(1.15);
             const shape=part.greaterThan(.5).select(beadAlpha,contactAlpha);
-            splashMat.opacityNode = shape.mul(.70).mul(u.snowK.max(u.sandK).oneMinus())
+            splashMat.opacityNode = shape.mul(s3.mul(.45).add(.25)).mul(u.snowK.max(u.sandK).oneMinus())
                 .mul(fieldFade).mul(cellGateS).mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1))
                 .mul(hit.w).mul(clamp(hitNormal.y, 0, 1));
         }
-        const splashInst = new T3.InstancedMesh(splashGeo, splashMat, N_SPLASH);
+        const splashInst = Object.assign(new T3.Mesh(splashGeo, splashMat), { count: Math.round(N_SPLASH * 3) });
         splashInst.frustumCulled = false;
         splashInst.userData.noSupportCheck = true;
         splashInst.userData.noWet = true;
@@ -673,25 +658,14 @@ import { makeDustFront } from './dust_front.js';
             blending: T3.AdditiveBlending, side: T3.DoubleSide,
         }));
         {
-            const prof = max(float(1).sub(abs(uv().x.mul(2).sub(1))), 0);
-            const core = pow(prof, 18).mul(1.3).add(pow(prof, 2).mul(0.18)); // narrow plasma core inside a softer corona
-            const energy=T3.attribute('boltEnergy','float');
-            const cloudFade = mix(float(1),smoothstep(0.0, 0.08, uv().y),T3.step(.99,energy));
-            const boltTexN = opts.textures?.bolt ? T3.texture(opts.textures.bolt) : null;
-            // trace_06.png alpha dies to zero at both v ends (lens-shaped
-            // streak): sampled 0..1 it erased the bottom ~10% of the channel,
-            // so bolts visibly stopped ~50 m above their own impact point.
-            // Sample only the dense 0.28-0.72 band; the ribbon's own core
-            // profile and cloudFade handle the shaping at the ends.
-            const texA = boltTexN
-                ? boltTexN.sample(vec2(uv().x, uv().y.mul(0.44).add(0.28))).level(0).a
-                : float(1);   // EANPA: explicit LOD
-            // The narrow core can run hot without erasing the selected hue in
-            // the wider channel and glow. Every other lightning consumer uses
-            // this same linear color uniform.
-            const coreTint = mix(boltColor, vec3(1, 1, 1), pow(prof, 10).mul(0.34));
-            boltMat.colorNode = coreTint.mul(boltChannelK.mul(22)).mul(energy);
-            boltMat.opacityNode = core.mul(mix(.65,1,texA)).mul(cloudFade).mul(clamp(boltChannelK.mul(3), 0, 1));
+            // The channel is far brighter than any picture can hold, so it is white with a
+            // coloured glow beside it. `boltEnergy` is negative in the wide ribbon of light
+            // that air and rain send back from around it.
+            const energy = T3.attribute('boltEnergy', 'float'), side = abs(uv().x.mul(2).sub(1)), inner = max(side.oneMinus(), 0);
+            const core = exp(side.mul(side).mul(-34)), glow = inner.mul(inner).mul(inner).mul(0.055);
+            const wide = float(1).div(side.mul(side).mul(30).add(1)).sub(1 / 31).mul(inner.mul(0.6).add(0.4)).mul(smoothstep(0, 0.10, uv().y)).mul(smoothstep(0, 0.06, uv().y.oneMinus()));
+            const line = mix(boltColor, vec3(1), 0.80).mul(core).add(boltColor.mul(glow)).mul(max(energy, 0));
+            boltMat.colorNode = line.add(boltColor.mul(wide).mul(max(energy.negate(), 0))).mul(boltChannelK.mul(22));
         }
         const boltGeo = new T3.BufferGeometry();
         // A strike changes the ribbon's contents, not its topology budget. The
@@ -700,10 +674,10 @@ import { makeDustFront } from './dust_front.js';
         // attributes that are still attached at final disposal, so every
         // superseded attribute could leave its GPU buffer behind. Keep one
         // bounded dynamic allocation for the lifetime of the weather system.
-        // A strike beside the viewer needs up to 6,500 vertices at 1080 rows and
-        // 13,000 at 2160; a ribbon that would not fit is left out.
-        const BOLT_MAX_VERTICES = 16384;
-        const BOLT_MAX_INDICES = 49152;
+        // A strike beside the viewer needs up to 17,000 vertices at 1080 rows and
+        // 30,000 at 2160; a ribbon that would not fit is left out.
+        const BOLT_MAX_VERTICES = 32768;
+        const BOLT_MAX_INDICES = 98304;
         const boltPositionAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES * 3), 3);
         const boltUvAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES * 2), 2);
         const boltEnergyAttribute = new T3.BufferAttribute(new Float32Array(BOLT_MAX_VERTICES), 1);
@@ -749,27 +723,25 @@ import { makeDustFront } from './dust_front.js';
             // start slightly INSIDE the deck — bolts come from the clouds
             const topY = (sky?.cloudBaseAt?.(gx, gz) ?? 500) + 40;
             const pos = [], uvs = [], energies = [], idx = [];
-            const addRibbon = (pts, w0, w1, trunkChannel = false) => {
+            // pts: points of a line; metres: how wide it shows close by; pixels: the least it may
+            // cover; power(t): its light along the way; flat: one direction across for all of it,
+            // for a broad glow, whose corners would fold over one another
+            const addRibbon = (pts, metres, pixels, power, flat = false) => {
                 const b0 = pos.length / 3, last = pts.length - 1, eye = camera.position, right = { x: 1, y: 0, z: 0 };
-                if (b0 + pts.length * 2 > BOLT_MAX_VERTICES) return;
+                if (last < 1 || b0 + pts.length * 2 > BOLT_MAX_VERTICES) return;
                 for (let i = 0; i <= last; i++) {
                     // Across the channel and across the view. The direction comes from both
                     // neighbours, so corners keep their width. Plain numbers: a near strike
                     // has thousands of points and must fit into one frame.
-                    const t = i / last, at = pts[i], q = pts[Math.min(i + 1, last)], o = pts[Math.max(i - 1, 0)];
-                    const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2], ex = eye.x - at[0], ey = eye.y - at[1], ez = eye.z - at[2];
+                    const t = i / last, p = pts[i], q = pts[flat ? last : Math.min(i + 1, last)], o = pts[flat ? 0 : Math.max(i - 1, 0)];
+                    const dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2], ex = eye.x - p[0], ey = eye.y - p[1], ez = eye.z - p[2];
                     const cx = dy * ez - dz * ey, cy = dz * ex - dx * ez, cz = dx * ey - dy * ex, size = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
                     right.x = cx / size; right.y = cy / size; right.z = cz / size;
-                    // Preserve a sub-metre close channel; distant strikes keep
-                    // a bounded pixel footprint instead of becoming a fat rod.
-                    const pixelWidth=Math.sqrt(ex*ex+ey*ey+ez*ez)*u.pixelWorldScale.value*(trunkChannel?3.4:2.2);
-                    const w = Math.max(w0 + (w1 - w0) * t,pixelWidth) / 2;
-                    const p = pts[i];
+                    const w = Math.max(metres, Math.sqrt(ex * ex + ey * ey + ez * ez) * u.pixelWorldScale.value * pixels) / 2, energy = power(t);
                     pos.push(p[0] - right.x * w, p[1] - right.y * w, p[2] - right.z * w);
                     pos.push(p[0] + right.x * w, p[1] + right.y * w, p[2] + right.z * w);
                     uvs.push(0, t, 1, t);
-                    const energy=trunkChannel?1:Math.max(.16,w0/.65)*(1-t*.7);
-                    energies.push(energy,energy);
+                    energies.push(energy, energy);
                     if (i > 0) {
                         const a = b0 + (i - 1) * 2;
                         idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -780,36 +752,55 @@ import { makeDustFront } from './dust_front.js';
             // a few long leans, each broken into shorter and sharper ones. Halving
             // each stretch and pushing its middle aside by a share of its length
             // gives that, and keeps both ends where they belong.
-            // A piece is split until it covers about seven pixels (at least 0.3 m), so a
+            // A piece is split until it covers a few pixels (at least 0.3 m), so a
             // strike beside the viewer is as crooked as one a kilometre away.
-            const wander = (points, seed, share, finest = 7) => {
-                const line = [points[0]];
+            const wander = (points, seed, share, finest = 6) => {
+                const line = [points[0]], eye = camera.position, shown = u.pixelWorldScale.value * finest;
                 const split = (a, b, s, level) => {
-                    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, mz = (a[2] + b[2]) / 2, len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-                    const away = Math.max(4, Math.hypot(mx - camera.position.x, my - camera.position.y, mz - camera.position.z) - len / 2);
-                    if (level > 13 || len < Math.max(0.3, away * u.pixelWorldScale.value * finest)) { line.push(b); return; }
-                    const push = len * share * (level < 3 ? 1.35 : 1);   // the long leans swing wider than the small kinks
-                    const m = [mx + (rng(s) - 0.5) * 2 * push, my + (rng(s + 0.31) - 0.5) * 0.5 * push, mz + (rng(s + 0.67) - 0.5) * 2 * push];
+                    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, mz = (a[2] + b[2]) / 2, dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+                    const ex = mx - eye.x, ey = my - eye.y, ez = mz - eye.z, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    const away = Math.max(4, Math.sqrt(ex * ex + ey * ey + ez * ez) - len / 2);
+                    if (level > 13 || len < Math.max(0.3, away * shown)) { line.push(b); return; }
+                    const push = len * share * (level < 3 ? 1.25 : 1);   // the long leans swing wider than the small kinks
+                    const m = [mx + (rng(s) - 0.5) * 2 * push, my + (rng(s + 0.31) - 0.5) * 0.9 * push, mz + (rng(s + 0.67) - 0.5) * 2 * push];
                     split(a, m, s * 2 + 1, level + 1); split(m, b, s * 2 + 2, level + 1);
                 };
                 for (let i = 1; i < points.length; i++) split(points[i - 1], points[i], seed + i * 7.3, 0);
                 return line;
             };
-            const high = topY - bottomY;
-            const spine = wander([[gx + (rng(2) - 0.5) * high * 0.55, topY, gz + (rng(4) - 0.5) * high * 0.55],
-                [gx + (rng(6) - 0.5) * high * 0.22, bottomY + high * 0.42, gz + (rng(8) - 0.5) * high * 0.22], [gx, bottomY, gz]], 500, 0.135);
-            addRibbon(spine, .30, .22, true);
-            // Forks leave the upper channel downward and outward, and most end in the air.
-            const fork = (parent, seed, width, reach, depth) => {
-                const at = Math.floor((0.06 + rng(seed) * 0.62) * (parent.length - 2)), from = parent[at];
-                const turn = rng(seed + 1) * Math.PI * 2, drop = reach * (0.45 + rng(seed + 2) * 0.55), out = reach * (0.35 + rng(seed + 3) * 0.6);
-                const end = [from[0] + Math.cos(turn) * out, Math.max(bottomY + high * 0.05, from[1] - drop), from[2] + Math.sin(turn) * out];
-                const line = wander([from, end], 900 + seed * 7, 0.15, 12);
-                addRibbon(line, width, width * 0.25);
-                if (depth < 2) for (let n = 0; n < 2; n++) if (rng(seed + 5 + n) > 0.35) fork(line, seed * 3 + 7 + n * 31, width * 0.5, reach * 0.5, depth + 1);
+            const high = topY - bottomY, lean = [(rng(2) - 0.5) * high * 0.60, (rng(4) - 0.5) * high * 0.60];
+            const spine = wander([[gx + lean[0], topY, gz + lean[1]],
+                [gx + lean[0] * 0.62 + (rng(6) - 0.5) * high * 0.20, bottomY + high * 0.63, gz + lean[1] * 0.62 + (rng(8) - 0.5) * high * 0.20],
+                [gx + lean[0] * 0.18 + (rng(10) - 0.5) * high * 0.16, bottomY + high * 0.28, gz + lean[1] * 0.18 + (rng(12) - 0.5) * high * 0.16], [gx, bottomY, gz]], 500, 0.165);
+            // the light around it: a close glow that follows the channel, and a wide faint one
+            const course = (count, reach) => Array.from({ length: count + 1 }, (_, i) => {
+                const at = i / count * (spine.length - 1), from = Math.max(0, Math.floor(at - reach)), to = Math.min(spine.length - 1, Math.ceil(at + reach)), sum = [0, 0, 0];
+                for (let n = from; n <= to; n++) for (let c = 0; c < 3; c++) sum[c] += spine[n][c] / (to - from + 1);
+                return i === 0 ? spine[0] : i === count ? spine.at(-1) : sum;
+            });
+            addRibbon(course(64, spine.length / 90), 1.2, 46, () => -0.0055, true);
+            addRibbon(course(32, spine.length / 26), 16, 460, () => -0.0024, true);
+            // brighter knots where it turns toward the viewer or splits
+            addRibbon(spine, 0.42, 9, (t) => 0.75 + 0.5 * jsHash(I * 3.7 + Math.floor(t * 23)));
+            // Branches leave the way the channel grew, downward and outward, and end in the
+            // air: a few long ones with twigs of their own, and many short ones.
+            const branch = (parent, seed, from, reach, power, depth) => {
+                const last = parent.length - 1, at = Math.min(last, Math.floor(from * last)), a = parent[at], p = parent[Math.max(0, at - 5)], q = parent[Math.min(last, at + 5)];
+                const len = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1, along = [(q[0] - p[0]) / len, (q[1] - p[1]) / len, (q[2] - p[2]) / len];
+                const open = 0.45 + rng(seed) * 0.65, turn = rng(seed + 1) * Math.PI * 2, aside = [Math.cos(turn), 0, Math.sin(turn)], off = aside[0] * along[0] + aside[2] * along[2];
+                const side = aside.map((v, c) => v - along[c] * off), wide = Math.hypot(...side) || 1;
+                const way = along.map((v, c) => v * Math.cos(open) + side[c] / wide * Math.sin(open)); way[1] = Math.min(way[1], 0.08) - 0.10;
+                const end = a.map((v, c) => v + way[c] * reach); end[1] = Math.max(bottomY + high * 0.04, end[1]);
+                const line = wander([a, end], 900 + seed * 7.1, 0.17, depth > 1 ? 12 : 8);
+                addRibbon(line, 0.10, depth > 1 ? 3.2 : 4.2, (t) => power * Math.pow(1 - t, 0.7) + power * 0.06);
+                const twigs = depth > 2 ? 0 : Math.min(6, Math.floor(reach / high * 14 * (0.6 + rng(seed + 2))));
+                for (let n = 0; n < twigs; n++) branch(line, seed * 1.7 + 11.3 + n * 5.9, 0.10 + 0.82 * rng(seed + 3 + n), reach * (0.16 + 0.34 * rng(seed + 9 + n)), power * 0.42, depth + 1);
             };
-            const forks = 4 + Math.floor(rng(50) * 4);
-            for (let n = 0; n < forks; n++) fork(spine, 60 + n * 23, .14, high * (0.22 + rng(70 + n) * 0.34), 1);
+            const branches = 9 + Math.floor(rng(50) * 8);
+            for (let n = 0; n < branches; n++) {
+                const size = Math.pow(rng(70 + n * 3.1), 2.4);          // many short, few long
+                branch(spine, 60 + n * 23.7, 0.04 + 0.80 * Math.pow(rng(130 + n * 7.7), 0.8), high * (0.05 + size * 0.42), 0.05 + size * 0.20, 1);
+            }
             if (pos.length > boltPositionAttribute.array.length
                 || uvs.length > boltUvAttribute.array.length
                 || idx.length > boltIndexAttribute.array.length) {
@@ -2445,6 +2436,8 @@ import { makeDustFront } from './dust_front.js';
                 }
                 for (const scorch of scorchSlots) scorch.material.dispose();
                 rainGeo.dispose();
+                drift.geometry.dispose();
+                drift.material.dispose();
                 splashGeo.dispose();
                 boltGeo.dispose();
                 impactSparkGeometry.dispose();

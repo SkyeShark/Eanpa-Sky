@@ -51,7 +51,7 @@ test('every weather applies, and every change between two of them stays finite',
 test('mist follows the weather and leaves with it', async () => {
     const w = await world();
     w.weather.setWeather('fog', 1); w.sky.update(1, w.camera); w.weather.update(1, w.camera);
-    assert.ok(Math.abs(w.weather.mist.visibility - 150) < 1);
+    assert.ok(Math.abs(w.weather.mist.visibility - w.weather.WEATHER.fog.visibility) < 1);
     w.weather.setWeather('clear', 1); w.weather.update(2, w.camera);
     assert.equal(w.weather.mist.visibility, Infinity);
     w.weather.setWeather('rain', .5); w.weather.update(3, w.camera);
@@ -112,7 +112,7 @@ test('a sandstorm arrives behind a moving front and stands evenly afterwards', a
     }
     assert.ok(ahead[0] > 2000); assert.ok(ahead.every((v, i) => !i || v <= ahead[i-1] + 1e-6), 'the wall only comes closer');
     assert.ok(ahead.at(-1) < 0, 'it passes the viewer'); assert.equal(front().w, 0, 'then the dust stands everywhere');
-    assert.ok(w.weather.mist.visibility < 110); assert.equal(w.weather.dustFront.mesh.visible, false);
+    assert.ok(w.weather.mist.visibility < w.weather.WEATHER.sandstorm.visibility + 1); assert.equal(w.weather.dustFront.mesh.visible, false);
     w.weather.dispose(); w.sky.dispose();
 });
 
