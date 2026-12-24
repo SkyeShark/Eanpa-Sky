@@ -48,6 +48,8 @@ export async function openHiddenBrowser({ root = ROOT, overlay = '', size = [128
     const launch = () => spawn(process.env.BROWSER_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
         ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${folder}`, '--no-first-run',
             '--no-default-browser-check', '--disable-background-networking', '--enable-unsafe-webgpu',
+            // A page nobody sees gets the lowest priority from Chrome and starves on a busy machine.
+            '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
             ...(soft ? ['--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []),
             '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'], { stdio: 'ignore', windowsHide: true });
     let browser = launch(), socket = null, nextId = 0;
