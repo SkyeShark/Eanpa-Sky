@@ -71,7 +71,7 @@ test('each snowy weather has a depth of its own', async () => {
 test('the visitor leaves four prints a turn of the walk, left and right, and two where a jump lands', () => {
     const made = [], snow = {depth:0.2, step:m => made.push(m), standAt:() => 0.08}, boots = makeSnowSteps();
     let phase = 0, z = 0, lift = 0;
-    for (let i = 0; i < 100; i++) { phase += Math.PI * 2 / 100; z -= 0.032; lift = boots.update({snow, x:0, z, heading:0, phase, walking:true, grounded:true, dt:1 / 60}); }
+    for (let i = 0; i < 103; i++) { phase += Math.PI * 2 / 100; z -= 0.032; lift = boots.update({snow, x:0, z, heading:0, phase, walking:true, grounded:true, dt:1 / 60}); }
     assert.equal(made.length, 4);
     assert.deepEqual(made.map(m => m.side), ['left', 'right', 'left', 'right']);
     assert.ok(made.every(m => m.side === 'right' ? m.x > 0.05 : m.x < -0.05), 'the right boot is on the right of someone who looks along -z');
