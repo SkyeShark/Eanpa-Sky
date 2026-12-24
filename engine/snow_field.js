@@ -1,0 +1,579 @@
+// Where snow lies, how deep it is, and what has stepped into it.
+//
+// 1. heights  the scene seen strictly from above: the height of whatever is topmost. Any
+//             opaque mesh counts, instanced and skinned ones too; no surface has to be named.
+//             Raised things too narrow to carry a cover (twigs, wires, rails) are taken out
+//             again, or they would cut trenches into the snow on the ground below them.
+// 2. air      coarse: where the wind lays drifts and where it scours, and how much of the sky
+//             the crowns above a place let through (leaves are no ground for this snow).
+// 3. bed      how much of the falling snow stays at a place, and how far it is to the next
+//             edge, where a cover rounds off.
+// 4. state    the history, in a window that follows the viewer by whole texels: fresh snow,
+//             and what objects have pressed: how far, how trampled, the rim beside it.
+// 5. cover    state, bed and marks put together: the one picture that everybody samples.
+//    near     the marks once more, four times as fine, around the viewer.
+//
+// Marks (boots, tyres) come from a list and are drawn as small rectangles, so they are still
+// there when the window comes back. While no snow lies nothing is drawn or even allocated.
+export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMaterialRoots, refreshHz = 4,
+    above = 400, below = 300, marksLimit = 4096,
+    nearRadius = 8, nearResolution = Math.min(2048, Math.round(resolution * 4 / 3)) } = {}) {
+    const { Fn, If, Loop, Break, float, vec2, vec3, vec4, ivec2, texture, select, max, min, abs, exp, sqrt, floor, fract,
+        mix, smoothstep, step, clamp, dot, length } = T;
+    const size = Math.max(128, Math.round(resolution)), span = radius * 2, texel = span / size;
+    const shared = value => T.uniform(value).setGroup(T.renderGroup);
+    const u = {
+        center: shared(new T.Vector2()), span: shared(span), ready: shared(0), depth: shared(0), wind: shared(new T.Vector2()),
+        viewer: shared(new T.Vector2()), floorY: shared(0), fallen: shared(0), nearCenter: shared(new T.Vector2()),
+    };
+    // ---------------- pictures ----------------
+    const paper = (name, options, wide = size) => {
+        const target = new T.RenderTarget(wide, wide, { depthBuffer: false, generateMipmaps: false, samples: 0,
+            minFilter: T.NearestFilter, magFilter: T.NearestFilter, type: T.HalfFloatType, ...options });
+        target.texture.name = name; target.texture.colorSpace = T.NoColorSpace;
+        return target;
+    };
+    // (what the camera from above or from below has just seen; the heights are made from it)
+    const seenNow = paper('snow-seen', { format: T.RedFormat, type: T.FloatType, depthBuffer: true });
+    const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType }));
+    const scan = paper('snow-edges', { format: T.RGFormat }), bed = paper('snow-bed', { format: T.RGFormat });
+    // The history holds the depth alone until there is something that presses the snow.
+    const history1 = i => paper(`snow-state-${i}`, { format: pressers.size ? T.RGBAFormat : T.RedFormat }), pressers = new Set();
+    const states = [history1(0), history1(1)];
+    const soft2 = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
+    const cover = paper('snow-cover', soft2), near = paper('snow-near-marks', soft2, nearResolution);
+    const COARSE = 8, coarse = Math.ceil(size / COARSE);
+    const air = paper('snow-air', { ...soft2, format: T.RGFormat }, coarse), crown = paper('snow-crowns', { ...soft2, type: T.UnsignedByteType }, coarse * 2);
+    const probe = paper('snow-probe', {}, 96);
+    const bare = paper('snow-trodden', { format: T.RedFormat, type: T.UnsignedByteType });
+    // Until snow lies the readers hold a single texel, and the pictures are never made. It has the format and
+    // the filters of the picture that replaces it: shaders are built after what is bound at first.
+    const nothing = (format, type) => { const t = new T.DataTexture(type === T.FloatType ? new Float32Array(1) : type === T.HalfFloatType ? new Uint16Array(4) : new Uint8Array(1), 1, 1, format, type); if (type === T.HalfFloatType) t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t; };
+    const noHeight = nothing(T.RedFormat, T.FloatType), noCover = nothing(T.RGBAFormat, T.HalfFloatType), noBare = nothing(T.RedFormat, T.UnsignedByteType);
+    const heightMap = texture(noHeight), coverMap = texture(noCover), history = texture(states[0].texture);
+    const nearMap = texture(noCover), seenMap = texture(seenNow.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
+    const bareMap = texture(noBare), oldHeights = texture(heights[1].texture);
+    const ownHeights = texture(heights[0].texture), scanMap = texture(scan.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
+    for (const map of [bareMap, oldHeights, heightMap, coverMap, nearMap, seenMap, airMap, crownMap, history, ownHeights, ownCover, scanMap, bedMap]) map.updateMatrix = false;
+    const cell = T.uniform(1).setGroup(T.renderGroup);          // texels of the height picture that is bound, less one
+
+    // ---------------- what others read ----------------
+    // The four texels around a place. At a jump only those of one side count, so that a roof's edge
+    // stays an edge; a slope is smooth. Which side: the one with the greater share. This cuts the
+    // corners of the texels, and an edge that runs aslant is a line instead of a stair.
+    const jump = Math.max(0.05, texel * 2.6);
+    const support = Fn(([xz]) => {
+        const p = clamp(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1)).sub(0.5), 0, cell).toVar();
+        const i = floor(p).toVar(), f = fract(p).toVar();
+        const at = (x, z) => T.textureLoad(heightMap, ivec2(min(i.add(vec2(x, z)), cell))).level(0).r;
+        const h = vec4(at(0, 0), at(1, 0), at(0, 1), at(1, 1)).toVar();
+        const g = f.oneMinus(), k = vec4(g.x.mul(g.y), f.x.mul(g.y), g.x.mul(f.y), f.x.mul(f.y)).add(1e-3).toVar();
+        const highest = v => max(max(v.x, v.y), max(v.z, v.w));
+        const upper = step(vec4(highest(h)).sub(h), vec4(jump)).toVar(), below = h.mul(upper.oneMinus()).toVar();
+        const lower = step(abs(h.sub(highest(below))), vec4(jump)).mul(upper.oneMinus());
+        k.mulAssign(select(dot(k, upper).greaterThan(0.502), upper, lower));
+        return dot(h, k).div(max(dot(k, vec4(1)), 1e-4)).add(u.floorY);
+    });
+    // What the pressed snow leaves: in deep snow a load sinks in part of the way, in thin
+    // snow it reaches the ground but for a trodden film.
+    // x fresh depth, y how deep a load would sink in deep snow, z how trampled, w the rim beside a
+    // print and, inside it, what the pattern of the sole leaves standing.
+    const settle = Fn(([raw]) => {
+        const most = max(raw.x.mul(0.94), 1e-4), down = most.mul(exp(raw.y.div(most).negate()).oneMinus()).toVar();
+        const stands = mix(raw.w.mul(smoothstep(0.012, 0.07, raw.x)), min(raw.w, down.mul(0.80)), smoothstep(0.002, 0.015, down)).toVar();
+        return vec3(max(raw.x.sub(down).add(stands), 0), down.sub(stands), min(raw.z, 1).mul(smoothstep(0.001, 0.008, raw.x)));
+    });
+    /** 1 where the fine picture of the marks counts, 0 where the coarse one does. */
+    const nearby = Fn(([xz]) => { const d = abs(xz.sub(u.nearCenter)).div(nearRadius); return smoothstep(0.80, 0.97, max(d.x, d.y)).oneMinus(); });
+    // The window ends softly around the viewer, not around its own middle: nothing pops when it moves.
+    const share = Fn(([xz]) => smoothstep(radius * 0.70, radius * 0.79, length(xz.sub(u.viewer))).oneMinus().mul(u.ready));
+    const lying = Fn(([xz]) => {
+        const raw = coverMap.sample(xz.sub(u.center).div(u.span).add(0.5)).level(0);
+        const fine = nearMap.sample(xz.sub(u.nearCenter).div(nearRadius * 2).add(0.5)).level(0).mul(nearby(xz));
+        return vec4(settle(vec4(raw.x, raw.yzw.add(fine.yzw))), share(xz));
+    });
+    const height = Fn(([xz]) => support(xz).add(lying(xz).x));
+    // 1 where a load has pressed the snow down to the ground. One texel, no sampler: for materials that have few to spare.
+    const trodden = Fn(([xz]) => {
+        const p = floor(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1))).toVar();
+        const inside = step(0, min(p.x, p.y)).mul(step(max(p.x, p.y), cell));
+        return T.textureLoad(bareMap, ivec2(clamp(p, 0, cell))).level(0).r.mul(inside).mul(u.ready);
+    });
+
+    // ---------------- passes ----------------
+    const here = () => floor(T.screenUV.mul(size));
+    const load = (map, p) => T.textureLoad(map, ivec2(clamp(p, 0, size - 1))).level(0);
+    const pass = (name, node) => { const m = new T.MeshBasicNodeMaterial({ toneMapped: false, fog: false, depthTest: false, depthWrite: false }); m.name = name; m.fragmentNode = node; return m; };
+    // Narrow raised things go: first every place takes the lowest height around it, then the highest
+    // of those. What is wider than the circle comes back as it was, slopes too; the rest is ground.
+    const NARROW = Math.max(1, Math.round(0.065 / texel)), circle = [];
+    for (let x = -NARROW; x <= NARROW; x++) for (let z = -NARROW; z <= NARROW; z++) if (NARROW < 2 || Math.abs(x) + Math.abs(z) < NARROW * 2) circle.push([x, z]);
+    const lowPass = pass('Snow: the lowest around', Fn(() => {
+        const p = here().toVar(), low = float(1e6).toVar();
+        for (const [x, z] of circle) low.assign(min(low, load(seenMap, p.add(vec2(x, z))).r));
+        return vec4(floor(low), fract(low), 0, 1);          // (a half float alone is too coarse for some hundred metres)
+    })());
+    const solidPass = pass('Snow: solid ground', Fn(() => {
+        const p = here().toVar(), h = load(seenMap, p).r.toVar(), high = float(0).toVar();
+        for (const [x, z] of circle) { const low = load(scanMap, p.add(vec2(x, z))); high.assign(max(high, low.r.add(low.g))); }
+        If(h.sub(high).greaterThan(0.1), () => {
+            // the ground as it is seen beside the thing
+            const sum = float(0).toVar(), n = float(0).toVar();
+            for (const [x, z] of circle) { const b = load(seenMap, p.add(vec2(x, z))).r.toVar(), k = step(abs(b.sub(high)), 0.1).toVar(); sum.addAssign(b.sub(high).mul(k)); n.addAssign(k); }
+            h.assign(high.add(sum.div(max(n, 1))));
+        });
+        return vec4(h, 0, 0, 1);
+    })());
+    // Distance to the next edge (x) and to the next tall thing (y), found along rows and then along columns.
+    // An edge is a place where the ground drops at once; anything that rises stops the search.
+    const REACH = 12, far = (REACH + 1) * texel;
+    const worldOf = p => p.add(0.5).div(size).sub(0.5).mul(u.span).add(u.center);
+    // The wind: behind whatever stands higher the snow comes to rest, close before it the air is
+    // squeezed and scours. Seen over a few directions, for wind is never quite steady.
+    const airPass = pass('Snow: drifts and crowns', Fn(() => {
+        const p = T.screenUV.mul(size).toVar(), h = load(ownHeights, floor(p)).r.toVar(), speed = length(u.wind).toVar(), blow = smoothstep(1, 9, speed).toVar();
+        const way = u.wind.div(max(speed, 1e-3)).toVar(), lee = float(0).toVar(), scour = float(0).toVar();
+        If(blow.greaterThan(0.01), () => {
+            for (const turn of [-0.5, -0.25, 0, 0.25, 0.5]) {
+                const c = Math.cos(turn), z = Math.sin(turn), d = vec2(way.x.mul(c).sub(way.y.mul(z)), way.x.mul(z).add(way.y.mul(c))).div(texel);
+                const calm = float(0).toVar(), rough = float(0).toVar();
+                for (const far of [0.35, 0.7, 1.2, 1.9, 2.9, 4.2, 6]) {
+                    const up = load(ownHeights, floor(p.sub(d.mul(far)))).r.sub(h), ahead = load(ownHeights, floor(p.add(d.mul(far)))).r.sub(h);
+                    calm.assign(max(calm, smoothstep(0.10, 0.55, up.div(far)).mul(smoothstep(0.12, 0.5, up))));
+                    rough.assign(max(rough, smoothstep(0.5, 1.5, ahead.div(far)).mul(smoothstep(0.2, 0.7, ahead))));
+                }
+                lee.addAssign(calm.mul(0.2)); scour.addAssign(rough.mul(0.2));
+            }
+        });
+        const open = float(0).toVar();
+        for (const [x, z] of [[0, 0], [1, 0.4], [-1, -0.4], [0.4, -1], [-0.4, 1]]) open.addAssign(crownMap.sample(T.screenUV.add(vec2(x, z).mul(0.35 / span))).level(0).r.mul(0.2));
+        return vec4(blow.mul(lee.mul(0.95).sub(scour.mul(0.7))).add(1), open, 0, 1);
+    })());
+    const walk = (p, axis, visit) => {
+        const best = vec2(far).toVar();
+        for (const sign of [1, -1]) {
+            const last = load(ownHeights, p).r.toVar();
+            Loop(REACH, ({ i }) => {
+                const n = float(i).add(1), q = p.add(vec2(...axis).mul(n.mul(sign))), h = load(ownHeights, q).r.toVar();
+                If(h.lessThan(last.sub(jump)), () => { best.x.assign(min(best.x, n.sub(0.5).mul(texel))); Break(); });
+                If(h.greaterThan(last.add(jump)), () => { best.y.assign(select(h.greaterThan(last.add(0.35)), min(best.y, n.sub(0.5).mul(texel)), best.y)); Break(); });
+                visit?.(best, q, n);
+                last.assign(h);
+            });
+        }
+        return best;
+    };
+    const scanPass = pass('Snow: edges along the rows', Fn(() => vec4(walk(here().toVar(), [1, 0]), 0, 1))());
+    const bedPass = pass('Snow: how much stays, and the way to the next edge', Fn(() => {
+        const p = here().toVar(), h = load(ownHeights, p).r.toVar();
+        const ways = min(load(scanMap, p).rg, walk(p, [0, 1], (best, q, n) => {
+            const across = load(scanMap, q).rg;
+            best.assign(min(best, sqrt(across.mul(across).add(n.mul(texel).mul(n.mul(texel))))));
+        })).toVar(), edge = ways.x;
+        // around a trunk or along a wall lies a shallow well
+        const well = smoothstep(0, 0.36, ways.y).oneMinus().mul(0.55).oneMinus();
+        // the gentler of both sides: beside an edge or a wall only its own surface counts
+        const lean = (a, b) => select(abs(a).lessThan(abs(b)), a, b);
+        const slope = vec2(
+            lean(load(ownHeights, p.add(vec2(1, 0))).r.sub(h), h.sub(load(ownHeights, p.sub(vec2(1, 0))).r)),
+            lean(load(ownHeights, p.add(vec2(0, 1))).r.sub(h), h.sub(load(ownHeights, p.sub(vec2(0, 1))).r))).div(texel);
+        const blown = airMap.sample(T.screenUV).level(0).toVar(), xz = worldOf(p).toVar();
+        const uneven = T.mx_noise_float(xz.mul(0.34)).mul(0.11).add(T.mx_noise_float(xz.mul(1.25)).mul(0.05)).add(1);
+        const stays = smoothstep(0.95, 1.45, length(slope)).oneMinus().mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well);
+        return vec4(stays, edge, 0, 1);
+    })());
+    const whole = shared(0), remembered = p => load(history, p).mul(vec4(1, vec3(whole)));        // whole: 0 while it holds the depth alone
+    const shift = shared(new T.Vector2()), grown = shared(0), melted = shared(0), keep = shared(0), rose = shared(0), compare = shared(0);
+    const statePass = pass('Snow: the history', Fn(() => {
+        const p = here().toVar(), from = p.add(shift).toVar(), stays = load(bedMap, p).r.toVar();
+        const s = vec4(u.depth.mul(stays), 0, 0, 0).toVar();
+        const inside = from.x.greaterThanEqual(0).and(from.y.greaterThanEqual(0)).and(from.x.lessThan(size)).and(from.y.lessThan(size));
+        If(keep.greaterThan(0).and(inside), () => {
+            const old = remembered(from).toVar();
+            // new snow falls into the prints, and what stood sharp grows round
+            const fill = grown.mul(stays).toVar();
+            s.assign(vec4(max(old.x.add(fill).sub(melted.mul(old.z.mul(0.6).add(1))), 0),
+                max(old.y.sub(fill.mul(0.7)), 0), old.z.mul(exp(fill.mul(-70))), old.w.mul(exp(fill.mul(-20)).mul(exp(melted.mul(-12))))));
+            // Something has moved in: it brings no snow along. Something has gone: its place looks like the land around.
+            If(compare.greaterThan(0), () => {
+                const step = load(ownHeights, p).r.add(rose).sub(load(oldHeights, from).r).toVar();
+                s.assign(select(step.greaterThan(0.12), vec4(0), select(step.lessThan(-0.12), vec4(u.depth.mul(stays), 0, 0, 0), s)));
+            });
+        });
+        return s;
+    })());
+    const coverPass = pass('Snow: the cover', Fn(() => {
+        const p = here().toVar(), s = remembered(p).toVar(), h = load(ownHeights, p).r.toVar(), edge = load(bedMap, p).g.mul(4).toVar(), fresh = s.x.mul(4).toVar();
+        // The edge runs in steps of a texel, and so does the well along a wall. Taking the neighbours along makes both straight again.
+        // (two texels far: on something round the steps are long, and the cap would fall into folds)
+        for (const [x, z, k] of [[1, 0, 2], [-1, 0, 2], [0, 1, 2], [0, -1, 2], [1, 1, 1.4], [-1, 1, 1.4], [1, -1, 1.4], [-1, -1, 1.4], [2, 0, 1], [-2, 0, 1], [0, 2, 1], [0, -2, 1],
+            [2, 1, 0.8], [2, -1, 0.8], [-2, 1, 0.8], [-2, -1, 0.8], [1, 2, 0.8], [-1, 2, 0.8], [1, -2, 0.8], [-1, -2, 0.8]]) {
+            const q = p.add(vec2(x, z)), rise = load(ownHeights, q).r.sub(h).toVar();
+            edge.addAssign(select(rise.lessThan(-jump * Math.max(1, Math.hypot(x, z) * 0.75)), -texel * (Math.hypot(x, z) - 0.5), load(bedMap, q).g).mul(k));
+            fresh.addAssign(select(abs(rise).lessThan(jump), load(history, q).r, s.x).mul(k));
+        }
+        edge.assign(max(edge.div(28), 0)); s.x.assign(fresh.div(28));
+        // A cover is smoother than what it lies on: forms narrower than it is thick are filled up or
+        // rounded off (a ridge, a stone, the lines of a car). Both sides together, so that a plane
+        // stays a plane and an edge is left alone.
+        const even = float(0).toVar(), reach = min(s.x, 0.34).div(texel).toVar();
+        If(s.x.greaterThan(0.012), () => {
+            for (const [r, k] of [[0.3, 0.124], [0.62, 0.082], [1, 0.044]]) for (const [x, z] of [[1, 0], [0, 1], [0.7, 0.7], [0.7, -0.7]]) {
+                const d = floor(vec2(x, z).mul(reach.mul(r)).add(0.5)).toVar();
+                const a = load(ownHeights, p.add(d)).r.sub(h).toVar(), b = load(ownHeights, p.sub(d)).r.sub(h).toVar();
+                even.addAssign(a.add(b).mul(k / 2).mul(smoothstep(0.6, 1, max(abs(a), abs(b)).div(length(d).mul(texel * 0.75).add(jump * 0.4))).oneMinus()));
+            }
+        });
+        const deep = s.x.add(clamp(even, s.x.mul(-0.6), s.x.mul(0.6))).toVar();
+        // a cap: round over about its own thickness
+        const wide = clamp(s.x.mul(0.9), 0.01, far * 0.95), t = clamp(edge.div(wide), 0, 1).oneMinus();
+        return vec4(deep.mul(sqrt(max(T.pow(t, 2.4).oneMinus(), 0))), max(s.yzw, 0));
+    })());
+    // Objects seen from below: snow that stands higher than their underside is pressed down to it.
+    const beneath = p => load(seenMap, vec2(p.x, float(size - 1).sub(p.y))).r;
+    const pressPass = pass('Snow: pressed by objects', Fn(() => {
+        const p = here().toVar(), h = load(ownHeights, p).r.toVar(), deep = load(ownCover, p).r.toVar(), b = beneath(p).toVar();
+        const sunk = b0 => select(b0.greaterThan(1e-3).and(b0.greaterThan(h.sub(0.5))), clamp(h.add(deep).sub(b0), 0, deep), 0);
+        const down = sunk(b).toVar(), beside = float(0).toVar(), most = max(deep.mul(0.94), 1e-4).toVar();
+        for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) beside.assign(max(beside, sunk(beneath(p.add(floor(vec2(x, z).mul(0.06 / texel).add(0.5)))))));
+        const broken = T.mx_noise_float(worldOf(p).mul(19)).mul(0.5).add(0.5);
+        // as deep as a load in deep snow would have to sink for this
+        const press = most.mul(T.log(clamp(down.div(most), 0, 0.985).oneMinus())).negate();
+        return vec4(-1000, press, smoothstep(0.002, 0.01, down), select(down.greaterThan(0.002), 0, min(beside.mul(0.25), 0.035).mul(broken)));
+    })());
+    const barePass = pass('Snow: trodden to the ground', Fn(() => {
+        const l = lying(worldOf(here())).toVar();
+        return vec4(smoothstep(0.002, 0.007, l.x).oneMinus().mul(smoothstep(0.004, 0.012, l.y)), 0, 0, 1);
+    })());
+    const probePass = pass('Snow: for the host', Fn(() => vec4(lying(T.screenUV.sub(0.5).mul(u.span).add(u.center))))());
+    const highest = { transparent: true, blending: T.CustomBlending, blendEquation: T.MaxEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor,
+        blendEquationAlpha: T.MaxEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor };
+    Object.assign(pressPass, highest);
+    const quad = new T.QuadMesh(statePass);
+
+    const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
+        nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
+        get bytes() { return made ? size * size * (4 * 4 + 4 + 4 + 1 + 8 + (pressers.size ? 16 : 4)) + nearResolution * nearResolution * 8 + coarse * coarse * 20 : 0; } };
+
+    // ---------------- marks ----------------
+    // x z cos sin | half length, half width, how deep in deep snow, kind | snow fallen when it was made, seed, metres along the track, side
+    const KINDS = { boot: 0, tyre: 1, sledge: 2, none: 3 };
+    const marks = [], waiting = [];
+    const data = ['markPlace', 'markShape', 'markMore'].map(() => new T.InstancedBufferAttribute(new Float32Array(marksLimit * 4), 4));
+    const markGeometry = new T.InstancedBufferGeometry();
+    markGeometry.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    markGeometry.setIndex([0, 1, 2, 0, 2, 3]);
+    ['markPlace', 'markShape', 'markMore'].forEach((name, i) => { data[i].setUsage(T.DynamicDrawUsage); markGeometry.setAttribute(name, data[i]); });
+    markGeometry.instanceCount = 0;
+    const MARGIN = 0.12;
+    const markMaterial = pass('Snow: marks', null);
+    const into = { center: shared(new T.Vector2()), span: shared(1), texel: shared(texel), coarse: shared(1) };
+    {
+        const place = T.attribute('markPlace', 'vec4'), shape = T.attribute('markShape', 'vec4'), more = T.attribute('markMore', 'vec4');
+        const local = T.positionGeometry.xy.mul(shape.xy.add(MARGIN)), ahead = place.zw, right = vec2(place.w.negate(), place.z);
+        const xz = place.xy.add(ahead.mul(local.x)).add(right.mul(local.y));
+        const ndc = xz.sub(into.center).div(into.span).mul(2);
+        markMaterial.vertexNode = vec4(ndc.x, ndc.y.negate(), 0.5, 1);
+        const at = T.varying(local), where = T.varying(xz), s = T.varying(shape), m = T.varying(more);
+        // two circles and what lies between them
+        const capsule = (q, a, b, r1, r2) => {
+            const axis = b.sub(a), l = length(axis), y = dot(q.sub(a), axis.div(l)), x = abs(dot(q.sub(a), vec2(axis.y.negate(), axis.x).div(l)));
+            const k = r1.sub(r2).div(l), c = sqrt(max(k.mul(k).oneMinus(), 0)), side = y.mul(c).sub(x.mul(k)).toVar();
+            return select(side.lessThan(0), length(vec2(x, y)).sub(r1), select(side.greaterThan(c.mul(l)), length(vec2(x, y.sub(l))).sub(r2), x.mul(c).add(y.mul(k)).sub(r1)));
+        };
+        // a bar every `RIB` metres; without edges finer than a texel, which would swim
+        const RIB = Math.max(0.026, stats.nearTexel * 2.9), wave = v => T.cos(v.mul(Math.PI * 2 / RIB)).mul(-0.5).add(0.5);
+        markMaterial.fragmentNode = Fn(() => {
+            const q = at.toVar(), hl = s.x.toVar(), hw = s.y.toVar(), fell = max(u.fallen.sub(m.x), 0).toVar(), fine = into.coarse.oneMinus();
+            const d = float(0).toVar(), stands = float(0).toVar(), ends = float(1).toVar(), pushed = float(0).toVar(), harder = float(1).toVar();
+            const noise = (scale, shift) => T.mx_noise_float(vec3(where.mul(scale), m.y.add(shift)));
+            const broken = noise(17, 0).mul(0.5).add(0.5).toVar(), crumbs = noise(43, 0).toVar();
+            If(s.w.lessThan(0.5), () => {
+                // The sole, seen from above, outer side toward +y, drawn for a boot of 30 x 11 cm:
+                // a heel cut straight in front, a waist, the ball, round toes.
+                const k = hl.div(0.15).toVar(), c = vec2(q.x.div(k), q.y.mul(m.w).mul(0.055).div(hw)).toVar();
+                const part = (ax, ay, bx, by, r1, r2) => capsule(c, vec2(ax, ay), vec2(bx, by), float(r1), float(r2));
+                const heel = max(part(-0.108, 0, -0.030, 0, 0.040, 0.041), c.x.add(0.046));
+                const ball = max(min(part(-0.010, 0.002, 0.045, 0.003, 0.043, 0.053), part(0.045, 0.003, 0.104, -0.006, 0.053, 0.044)), c.x.add(0.013).negate());
+                const waist = max(abs(c.y.add(0.002)).sub(0.036), abs(c.x.add(0.0295)).sub(0.022));
+                d.assign(min(min(heel, ball), waist).mul(k));
+                // the bar before the heel stays standing, and ribs between the lugs
+                const bar = smoothstep(-0.050, -0.041, c.x).mul(smoothstep(-0.018, -0.009, c.x).oneMinus());
+                stands.assign(max(wave(c.x.add(abs(c.y).mul(0.30))).mul(smoothstep(-0.016, -0.006, d).oneMinus()).mul(fine).mul(0.007), bar.mul(0.034)));
+                harder.assign(smoothstep(-0.05, -0.03, c.x).oneMinus().mul(0.15).add(smoothstep(0.07, 0.13, c.x).mul(0.10)).add(1));
+                // pushed up at the toes and on the outer side, and only here and there
+                const front = smoothstep(-0.015, 0.135, c.x).mul(0.55).add(smoothstep(-0.01, 0.04, c.y).mul(0.30));
+                pushed.assign(smoothstep(0, 0.010, d).mul(smoothstep(0.012, 0.042, d).oneMinus()).mul(smoothstep(0.45, 0.80, front.add(broken.sub(0.5).mul(1.1))))
+                    .mul(min(s.z.mul(0.09), 0.015)).mul(clamp(crumbs, -0.4, 0.6).mul(0.9).add(0.55)));
+            }).Else(() => {
+                const across = abs(q.y).toVar(), a = across.div(hw).toVar(), tyre = step(s.w, 1.5).mul(fine).toVar();
+                // straight bars across each half, shifted against each other, and what the groove in the middle leaves
+                const bars = wave(m.z.add(q.x).add(across.mul(0.14)).add(select(q.y.greaterThan(0), RIB / 2, 0))).toVar(), worn = smoothstep(0.30, 0.55, noise(5, 3).mul(0.5).add(0.5)).mul(0.55).add(0.45);
+                d.assign(across.sub(hw).add(bars.sub(0.5).mul(0.008).mul(tyre)).add(crumbs.mul(0.003))); ends.assign(step(abs(q.x), hl.add(0.02)));
+                stands.assign(max(bars.mul(smoothstep(0.90, 1, a).oneMinus()).mul(worn).mul(0.0095), smoothstep(0.05, 0.15, a).oneMinus().mul(0.013)).mul(tyre));
+                // clods: many at the edge, single ones farther out, none beside shallow tracks
+                const lump = broken.sub(0.40).sub(d.mul(0.55 / 0.12));
+                pushed.assign(smoothstep(0, 0.010, d).mul(smoothstep(0, 0.22, lump)).mul(smoothstep(0.09, 0.118, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)).mul(crumbs.mul(0.6).add(0.7)).mul(0.034));
+            });
+            // the wall stands crisp on some sides and has crumbled on others
+            const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(into.texel.mul(0.9), 0.006).add(loose.mul(0.012)).toVar();
+            const inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(loose.mul(0.010).add(0.002)))).oneMinus().mul(ends).toVar();
+            const press = max(s.z.mul(harder).mul(inside).sub(fell.mul(0.7)), 0);
+            const rim = max(pushed.mul(ends), stands.mul(inside)).mul(exp(fell.mul(-30)));
+            // the coarse picture leaves out what the fine one shows
+            const counts = mix(1, nearby(where).oneMinus(), into.coarse).mul(step(max(abs(q.x).sub(hl), abs(q.y).sub(hw)), MARGIN * 0.98));
+            return vec4(-1000, press.mul(counts), inside.mul(exp(fell.mul(-70))).mul(counts), rim.mul(counts));
+        })();
+        Object.assign(markMaterial, highest, { side: T.DoubleSide });
+    }
+    const markMesh = new T.Mesh(markGeometry, markMaterial); markMesh.frustumCulled = false;
+    const flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const write = list => {
+        list.forEach((m, i) => { data[0].array.set(m.place, i * 4); data[1].array.set(m.shape, i * 4); data[2].array.set(m.more, i * 4); });
+        for (const a of data) { a.clearUpdateRanges?.(); a.addUpdateRange?.(0, list.length * 4); a.needsUpdate = true; }
+        markGeometry.instanceCount = list.length;
+    };
+    const remember = mark => { marks.push(mark); waiting.push(mark); if (marks.length > marksLimit) marks.splice(0, marks.length - marksLimit); return mark; };
+    let seed = 0;
+
+    // ---------------- the scene from above ----------------
+    const eye = new T.OrthographicCamera(-radius, radius, radius, -radius, 0, above + below);
+    eye.up.set(0, 0, -1);
+    const mole = eye.clone(); mole.up.set(0, 0, 1);            // looks up from below; its picture is upside down
+    const solids = new Map(), swapped = [];
+    const hidden = new T.MeshBasicNodeMaterial({ visible: false });
+    const rises = T.positionWorld.y.sub(u.floorY);
+    const soft = (material, object) => !!(material.alphaTest > 0 || material.alphaTestNode || material.userData?.snowSoft || object.userData.snowSoft);
+    const solid = (source, object) => {
+        if (!source || source.visible === false || soft(source, object) || (source.transparent && source.userData?.rainOccluder !== true)) return null;
+        const known = solids.get(source);
+        if (known?.version === source.version) return known.material;
+        known?.release();
+        const material = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, fog: false, toneMapped: false });
+        material.name = `snow-heights:${source.name || source.type}`;
+        material.fragmentNode = vec4(rises, 0, 0, 1);
+        material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null;
+        material.vertexNode = source.vertexNode ?? null;
+        for (const key of ['displacementMap', 'displacementScale', 'displacementBias']) material[key] = source[key];
+        const release = () => { material.dispose(); solids.delete(source); source.removeEventListener('dispose', release); };
+        solids.set(source, { material, version: source.version, release });
+        source.addEventListener('dispose', release);
+        return material;
+    };
+    // Leaves let part of the snow through. Every layer that is crossed takes its share.
+    const leaves = new Map();
+    const leaf = source => {
+        const known = leaves.get(source);
+        if (known?.version === source.version) return known.material;
+        known?.release();
+        const roots = getMaterialRoots?.(source) ?? source, material = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
+        material.name = `snow-crowns:${source.name || source.type}`;
+        for (const key of ['map', 'alphaMap', 'alphaTest', 'alphaTestNode', 'displacementMap', 'displacementScale', 'displacementBias']) material[key] = source[key];
+        material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null; material.vertexNode = source.vertexNode ?? null;
+        material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
+        // grass and low bushes stand in the snow; only what is well above the ground shelters it
+        const over = smoothstep(0.7, 1.3, T.positionWorld.y.sub(support(T.positionWorld.xz)));
+        material.colorNode = vec3(mix(1, 0.62, over));
+        Object.assign(material, { transparent: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor });
+        const release = () => { material.dispose(); leaves.delete(source); source.removeEventListener('dispose', release); };
+        leaves.set(source, { material, version: source.version, release }); source.addEventListener('dispose', release);
+        return material;
+    };
+    const excluded = object => {
+        for (let p = object; p && p !== scene; p = p.parent)
+            if (p.isCamera || p.userData.noSnow || p.userData.snowOnPlant || p.userData.noRainOcclusion || p.userData.firstPersonViewmodel || p.userData.noSupportCheck || p.renderOrder < -90 || pressers.has(p)) return true;
+        return false;
+    };
+    const rendererState = {}, sceneState = {}, context = T.context({});
+    // The scene drawn once with other materials: `dress` gives a mesh's material, or null to leave it out.
+    // Without any such mesh nothing is drawn, unless `empty` says how bright the picture is then.
+    const drawScene = (renderer, camera, target, dress, empty = null) => {
+        T.RendererUtils.saveSceneState(scene, sceneState);
+        const shadows = renderer.shadowMap.enabled; let drawn = 0;
+        try {
+            scene.traverseVisible(object => {
+                if (!object.isMesh && !object.isLine && !object.isPoints && !object.isSprite) return;
+                const original = object.material;
+                swapped.push([object, original, object.visible]);
+                const other = !object.isMesh ? null : Array.isArray(original) ? original.map(m => dress(m, object)) : dress(original, object);
+                // (an invisible mesh would take its children along)
+                if (!other || (Array.isArray(other) && other.every(m => !m))) { if (object.children.length) object.material = hidden; else object.visible = false; }
+                else { object.material = Array.isArray(other) ? other.map(m => m ?? hidden) : other; drawn++; }
+            });
+            if (!drawn && empty === null) return 0;
+            scene.background = scene.backgroundNode = scene.overrideMaterial = null;
+            renderer.shadowMap.enabled = false;
+            camera.coordinateSystem = renderer.coordinateSystem; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+            renderer.setRenderTarget(target); renderer.setClearColor(empty ? 0xffffff : 0x000000, empty ? 1 : 0); renderer.autoClear = true;
+            renderer.render(scene, camera);
+        } finally {
+            for (const [object, material, visible] of swapped) { object.material = material; object.visible = visible; }
+            swapped.length = 0; renderer.shadowMap.enabled = shadows; T.RendererUtils.restoreSceneState(scene, sceneState);
+        }
+        return drawn;
+    };
+    const isPresser = object => { for (let p = object; p; p = p.parent) if (pressers.has(p)) return true; return false; };
+    // What could change the picture from above, as one number: which meshes, and where they are.
+    const reachOf = new T.Sphere();
+    const signature = (root, solidOnly) => {
+        let n = 0;
+        const add = v => { n = (Math.imul(n ^ Math.round(v * 512), 16777619) + 40503) | 0; };
+        root.traverseVisible(object => {
+            if (!object.isMesh || !object.geometry) return;
+            if (solidOnly && excluded(object)) return;
+            const g = object.geometry, e = object.matrixWorld.elements;
+            if (!g.boundingSphere) g.computeBoundingSphere?.();
+            if (!object.isInstancedMesh && !object.isSkinnedMesh && g.boundingSphere && !g.isInstancedBufferGeometry) {
+                reachOf.copy(g.boundingSphere).applyMatrix4(object.matrixWorld);
+                if (Math.abs(reachOf.center.x - u.center.value.x) > radius + reachOf.radius || Math.abs(reachOf.center.z - u.center.value.y) > radius + reachOf.radius) return;
+            }
+            add(object.id); add(g.id); add(g.attributes.position?.version ?? 0);
+            for (const k of [0, 2, 4, 5, 6, 8, 10, 12, 13, 14]) add(e[k]);
+            if (object.isInstancedMesh) { add(object.count); add(object.instanceMatrix.version); }
+            if (object.isSkinnedMesh) for (const bone of object.skeleton.bones) { const b = bone.matrixWorld.elements; add(b[12]); add(b[13]); add(b[14]); }
+        });
+        return n;
+    };
+
+    // ---------------- time ----------------
+    const at = new T.Vector3();
+    const blowing = new T.Vector2();
+    let lastAir = -Infinity, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    const pictures = { seenNow, heights, air, crown, scan, bed, states, cover, near, bare, probe };
+    let made = false;          // the pictures take memory
+    let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
+    const draw = (renderer, material, target) => { quad.material = material; renderer.setRenderTarget(target); quad.render(renderer); };
+
+    const api = {
+        uniforms: u, support, lying, height, trodden, share, stats, texel,
+        pictures, materials: [lowPass, solidPass, scanPass, bedPass, airPass, statePass, coverPass, pressPass, barePass, probePass, markMaterial], markMesh,
+        /** Metres of snow there now, prints included; from a small picture that is at most a second old. */
+        depthAt(x, z) {
+            asked = lastTime ?? 0;
+            if (!sample) return u.depth.value;
+            const n = 96, f = v => Math.min(n - 1.001, Math.max(0, v)), a = f(((x - sample.x) / span + 0.5) * n - 0.5), b = f(((z - sample.z) / span + 0.5) * n - 0.5), i = Math.floor(a), j = Math.floor(b);
+            if (Math.abs(x - sample.x) > radius || Math.abs(z - sample.z) > radius) return u.depth.value;
+            const v = (p, q) => sample.data[q * n + p], s = a - i, t = b - j;
+            return (v(i, j) * (1 - s) + v(i + 1, j) * s) * (1 - t) + (v(i, j + 1) * (1 - s) + v(i + 1, j + 1) * s) * t;
+        },
+        /** A boot print. heading in radians like rotation.y of an object that looks along -z. */
+        step({ x, z, heading = 0, ahead = null, side = 'left', length: l = 0.30, width = 0.11, weight = 1 }) {
+            if (ahead) heading = Math.atan2(-ahead.x, -ahead.z);
+            return remember({ x, z, reach: l / 2 + MARGIN, place: [x, z, -Math.sin(heading), -Math.cos(heading)], shape: [l / 2, width / 2, 0.17 * Math.sqrt(Math.max(0, weight)), KINDS.boot],
+                more: [u.fallen.value, (++seed * 0.618) % 1 * 40, 0, side === 'left' ? -1 : 1] });
+        },
+        /** A piece of a track. Pieces that follow each other join without a seam. */
+        roll({ from, to, width = 0.22, weight = 3, tread = 'tyre' }) {
+            const dx = to.x - from.x, dz = to.z - from.z, l = Math.hypot(dx, dz);
+            if (l < 1e-4) return null;
+            const last = marks[marks.length - 1], joined = last?.end && Math.hypot(last.end.x - from.x, last.end.z - from.z) < 0.02;
+            const run = (joined ? last.run : 0) + l / 2;
+            return remember({ x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, reach: l / 2 + width + MARGIN, end: { x: to.x, z: to.z }, run: run + l / 2,
+                place: [(from.x + to.x) / 2, (from.z + to.z) / 2, dx / l, dz / l], shape: [l / 2, width / 2, 0.11 * Math.sqrt(Math.max(0, weight)), KINDS[tread] ?? KINDS.none],
+                more: [u.fallen.value, (++seed * 0.618) % 1 * 40, run, 1] });
+        },
+        addPresser(object) { pressers.add(object); seen = pressed = null; },
+        removePresser(object) { pressers.delete(object); seen = pressed = null; },
+        /** An even cover of so many metres, at once. Prints stay as long as there is snow. */
+        set(metres) {
+            u.depth.value = Math.max(0, metres); most = u.depth.value * 2; grow = melt = 0; renew = listed = true;
+            if (!u.depth.value) api.clear();
+        },
+        /** No snow, no marks; the memory of the pictures is given back. */
+        clear() {
+            u.depth.value = u.fallen.value = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
+            heightMap.value = noHeight; coverMap.value = nearMap.value = noCover; bareMap.value = noBare; cell.value = 0; sample = seen = pressed = null;
+            if (made) { for (const target of Object.values(pictures).flat()) target.dispose(); made = false; }
+        },
+        /** Every frame while snow lies, before the scene is drawn. growing, melting: metres a second since the last call. */
+        async prepare(renderer, camera, time = 0, { active = true, growing = 0, melting = 0, wind = null } = {}) {
+            if (disposed || !camera) return false;
+            const dt = lastTime === null ? 0 : Math.max(0, time - lastTime); lastTime = time;
+            const up = growing * dt, down = melting * dt;
+            u.depth.value = Math.max(0, u.depth.value + up - down); u.fallen.value += up;
+            grow += up; melt += down; most = Math.max(0, most + up * 2 - down);
+            if (wind) u.wind.value.set(wind.x, wind.z ?? wind.y);
+            if (most <= 0 || !active) { if (most <= 0 && u.ready.value) api.clear(); return false; }
+            camera.getWorldPosition(at); u.viewer.value.set(at.x, at.z);
+            const moved = !u.ready.value || renew || Math.hypot(at.x - u.center.value.x, at.z - u.center.value.y) > radius * 0.18;
+            const nearMoved = !u.ready.value || renew || Math.hypot(at.x - u.nearCenter.value.x, at.z - u.nearCenter.value.y) > nearRadius * 0.14;
+            let look = moved;
+            if (!moved && (time - lastHeights > 1 / refreshHz || time < lastHeights)) { lastHeights = time; const s = signature(scene, true); look = s !== seen; }
+            // gusts come and go; drifts follow the wind once it has really changed
+            const turned = !look && grow > 0 && time - lastAir > 2 && u.wind.value.distanceTo(blowing) > 1.5;
+            let push = false;
+            if (pressers.size) { let s = 0; for (const o of pressers) s = (Math.imul(s, 31) + signature(o, false)) | 0; push = s !== pressed || (grow > 0 && time - lastState > 0.1); pressed = s; }
+            const widen = pressers.size > 0 && states[current].texture.format !== T.RGBAFormat;
+            const age = moved || look || widen || (grow + melt > 0 && (time - lastState > 0.2 || time < lastState));
+            const read = time - asked < 5 && !reading && Math.abs(time - lastRead) > 0.8;
+            if (!look && !turned && !age && !push && !nearMoved && !waiting.length && !read) return false;
+            const oldContext = renderer.contextNode;
+            T.RendererUtils.saveRendererState(renderer, rendererState); made = true;
+            try {
+                renderer.contextNode = context; renderer.setMRT(null); renderer.setRenderObjectFunction(null); renderer.setScissorTest(false);
+                shift.value.set(0, 0);
+                if (moved) {
+                    const grid = texel * COARSE, x = Math.round(at.x / grid) * grid, z = Math.round(at.z / grid) * grid;
+                    shift.value.set(Math.round((x - u.center.value.x) / texel), Math.round((z - u.center.value.y) / texel));
+                    u.center.value.set(x, z);
+                }
+                if (nearMoved) { const grid = stats.nearTexel; u.nearCenter.value.set(Math.round(at.x / grid) * grid, Math.round(at.z / grid) * grid); }
+                if (look) {
+                    const y = Math.round(at.y / 16) * 16; rose.value = y - below - u.floorY.value; u.floorY.value = y - below;
+                    eye.position.set(u.center.value.x, y + above, u.center.value.y); eye.lookAt(eye.position.x, y, eye.position.z);
+                    oldHeights.value = heights[view].texture; view = 1 - view; ownHeights.value = heights[view].texture; compare.value = u.ready.value && !renew ? 1 : 0;
+                    stats.solidMeshes = drawScene(renderer, eye, seenNow, (m, o) => (excluded(o) ? null : solid(m, o)), 0); stats.heightPictures++;
+                    draw(renderer, lowPass, scan); draw(renderer, solidPass, heights[view]);
+                    heightMap.value = heights[view].texture; cell.value = size - 1;
+                    stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), 1);
+                    draw(renderer, scanPass, scan);
+                    lastHeights = time; seen = signature(scene, true);
+                }
+                if (look || turned) { draw(renderer, airPass, air); draw(renderer, bedPass, bed); blowing.copy(u.wind.value); lastAir = time; }
+                if (age) {
+                    keep.value = u.ready.value && !renew ? 1 : 0; grown.value = grow; melted.value = melt; grow = melt = 0;
+                    const last = current; current = 1 - current; history.value = states[last].texture; whole.value = states[last].texture.format === T.RGBAFormat ? 1 : 0;
+                    if (widen) { states[current].dispose(); states[current] = history1(current); }
+                    draw(renderer, statePass, states[current]); stats.statePasses++; lastState = time; compare.value = 0;
+                    if (widen) { history.value = states[current].texture; states[last].dispose(); states[last] = history1(last); }
+                }
+                history.value = states[current].texture; whole.value = states[current].texture.format === T.RGBAFormat ? 1 : 0;
+                if (push) {
+                    if (age) draw(renderer, coverPass, cover);
+                    const y = u.floorY.value; mole.position.set(u.center.value.x, y, u.center.value.y); mole.lookAt(mole.position.x, y + 1, mole.position.z);
+                    if (drawScene(renderer, mole, seenNow, (m, o) => (m && isPresser(o) ? solid(m, o) : null))) { renderer.autoClear = false; draw(renderer, pressPass, states[current]); renderer.autoClear = true; }
+                }
+                const inWindow = (list, c, r) => list.filter(m => Math.abs(m.x - c.x) < r + m.reach && Math.abs(m.z - c.y) < r + m.reach);
+                const stamp = (target, list, clear, coarseOne) => {
+                    renderer.setRenderTarget(target); renderer.autoClear = clear; renderer.setClearColor(0x000000, 0);
+                    into.center.value.copy(coarseOne ? u.center.value : u.nearCenter.value); into.span.value = coarseOne ? span : nearRadius * 2;
+                    into.texel.value = coarseOne ? texel : stats.nearTexel; into.coarse.value = coarseOne ? 1 : 0;
+                    write(list); if (list.length || clear) renderer.render(markMesh, flat); renderer.autoClear = true;
+                };
+                while (marks.length && u.fallen.value - marks[0].more[0] > 0.6) marks.shift();
+                const all = nearMoved || age || listed, added = waiting.length > 0;
+                stamp(near, inWindow(all ? marks : waiting, u.nearCenter.value, nearRadius), all, false);
+                if (all || push || waiting.length) { draw(renderer, coverPass, cover); stamp(cover, inWindow(marks, u.center.value, radius), false, true); }
+                stats.marks = marks.length; waiting.length = 0; listed = false; renew = false;
+                coverMap.value = cover.texture; nearMap.value = near.texture; u.ready.value = 1; stats.active = true;
+                if (all || push || added || look) { draw(renderer, barePass, bare); bareMap.value = bare.texture; }
+                if (read) {
+                    draw(renderer, probePass, probe); reading = true; lastRead = time; const x = u.center.value.x, z = u.center.value.y;
+                    renderer.readRenderTargetPixelsAsync?.(probe, 0, 0, 96, 96).then(half => {
+                        const data = new Float32Array(96 * 96); for (let i = 0; i < data.length; i++) data[i] = T.DataUtils.fromHalfFloat(half[i * 4]);
+                        sample = { data, x, z }; stats.readBacks++;
+                    }).catch(() => {}).finally(() => { reading = false; });
+                }
+            } finally { renderer.contextNode = oldContext; T.RendererUtils.restoreRendererState(renderer, rendererState); }
+            return true;
+        },
+        dispose() {
+            if (disposed) return; disposed = true; u.ready.value = 0; heightMap.value = noHeight; coverMap.value = nearMap.value = noCover; bareMap.value = noBare;
+            for (const { release } of [...solids.values(), ...leaves.values()]) release();
+            for (const t of [...Object.values(pictures).flat(), noBare, noHeight, noCover]) t.dispose();
+            for (const m of [...api.materials, hidden]) m.dispose();
+            markGeometry.dispose(); marks.length = waiting.length = 0; pressers.clear();
+        },
+    };
+    return api;
+}

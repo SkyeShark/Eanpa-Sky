@@ -104,6 +104,34 @@ clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, under `clear`
 It is a picture and a position: it does not move your objects. `position` is
 there for a game to act on.
 
+### Snow with thickness
+
+While it snows, a sheet of snow with real depth grows on whatever the sky can see: ground,
+roofs, walls, cars, stones. No surface has to be named. Under a roof or a plank the ground
+stays bare. Afterwards it melts. `lightsnow` lays up to 2 cm, `snow` 25 cm, `blizzard` 45 cm.
+
+```js
+const { snow } = weather;
+snow.depth;                                    // metres on open, level ground now
+snow.limit = 0.4;                              // your own limit; null: each weather's
+snow.rate = 2;                                 // twice as fast
+snow.thaw = 0;                                 // it stays, also under a clear sky; 1 melts it
+snow.set(0.2);                                 // lay it at once, in any weather
+snow.step({ x, z, heading, side: 'left' });    // a boot print; heading like rotation.y, 0 looks along -z
+snow.roll({ from: { x, z }, to: { x, z }, width: 0.22, tread: 'tyre' });
+snow.addPresser(mesh);                         // whatever this touches is pressed down
+snow.depthAt(x, z); snow.standAt(x, z);        // how deep it lies, how high a boot stands in it
+snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
+```
+
+The sheet reaches about 17 m around the viewer; beyond it the snow is paint on your
+materials (`wrapScene`), without thickness. Things that move need a word: give them to
+`addPresser` if they plough through the snow, or `userData.noSnow` if they should take no
+part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards); whole
+forests in one instanced mesh get the paint only. Without snow it draws nothing.
+`opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
+`opts.snow.enabled = false` leaves only the paint.
+
 ## How the clouds work
 
 - **Shape** (`engine/cloud_shapes.js`): cumulus are heaps of bulbs, stored as the
@@ -171,6 +199,9 @@ and a barn for scale. Open it through the local server:
 ```
 http://127.0.0.1:8378/qa/weather-look.html?weather=storm&tod=16
 ```
+
+`qa/snow-look.html` is a small page of its own for snow: a shed, a wall, steps, a car, prints
+and tyre tracks under a plain sun, without the sky (`--page qa/snow-look.html` below).
 
 `qa/weather-look-run.mjs` renders a list of views to pictures or clips in a hidden
 browser and measures each pass on the GPU:

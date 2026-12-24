@@ -6,6 +6,9 @@
 // --profile: a browser profile of its own, for runs side by side
 // --overlay: files found there are served instead of the checkout's, so a run
 // can use a frozen copy of the code while the checkout is being edited.
+// --page: another page with the same interface (look.apply, look.step ...), such as
+// qa/snow-look.html. A view's "query" is added to its address, and its "mount",
+// {"/trees": "a folder"}, lets the page read files that lie outside the checkout.
 //
 // views.json: [{name, sky, quality, weather, clouds, tod, yaw, pitch, fov, t,
 //   clip: {seconds, fps, speed}, gpu: frames, eval: 'js run after apply'}]
@@ -23,6 +26,7 @@ const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 
 const root = resolve(option('--root', fileURLToPath(new URL('../', import.meta.url))));
 const overlay = option('--overlay', '');
 const ownProfile = option('--profile', '');
+const lookPage = option('--page', '') || 'qa/weather-look.html';
 const size = option('--size', '1920x1080').split('x').map(Number);
 const serveOnly = args.includes('--serve');
 const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
@@ -33,12 +37,15 @@ if (!serveOnly) await mkdir(out, { recursive: true });
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.ktx2': 'image/ktx2' };
+const mounts = Object.assign({}, ...views.map((view) => view.mount ?? {}));
 const server = createServer(async (request, response) => {
-    const asked = decodeURIComponent(new URL(request.url, 'http://x').pathname);
-    const path = resolve(root, '.' + (asked.endsWith('/') ? asked + 'index.html' : asked));
-    if (path !== root && !path.startsWith(root + sep)) { response.writeHead(403).end(); return; }
+    const whole = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    const mount = Object.keys(mounts).find((name) => whole.startsWith(name + '/'));
+    const base = mount ? resolve(mounts[mount]) : root, asked = mount ? whole.slice(mount.length) : whole;
+    const path = resolve(base, '.' + (asked.endsWith('/') ? asked + 'index.html' : asked));
+    if (path !== base && !path.startsWith(base + sep)) { response.writeHead(403).end(); return; }
     try {
-        const own = overlay && resolve(overlay, '.' + path.slice(root.length));
+        const own = overlay && !mount && resolve(overlay, '.' + path.slice(base.length));
         const body = own ? await readFile(own).catch(() => readFile(path)) : await readFile(path);
         response.writeHead(200, { 'Content-Type': types[extname(path).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
         response.end(body);
@@ -165,7 +172,7 @@ try {
         const pageKey = `${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`;
         const started = Date.now();
         if (loaded !== pageKey) {
-            await send('Page.navigate', { url: `${origin}/qa/weather-look.html?automated=1&sky=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
+            await send('Page.navigate', { url: `${origin}/${lookPage}?automated=1&sky=${view.sky ?? 'earth'}&quality=${view.quality ?? 'balanced'}${view.query ?? ''}` });
             for (let i = 0; ; i++) {
                 await sleep(400);
                 const state = await evaluate('({ready: !!globalThis.look?.ready, text: document.getElementById("status")?.textContent ?? ""})').catch(() => null);

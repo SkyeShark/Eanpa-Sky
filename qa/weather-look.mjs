@@ -2,8 +2,9 @@
 // known size (a road, 9 m poles every 60 m, a barn), for judging a weather by
 // eye beside photographs and for timing its passes. No demo assets are loaded.
 //
-//   look.apply({weather, clouds, tod, yaw, pitch, fov, t, x, y, z, after, dry, snowCover})
+//   look.apply({weather, clouds, tod, yaw, pitch, fov, t, x, y, z, after, dry, snowCover, snowDepth, steps})
 //     yaw: degrees from the sun's side of the horizon (0 = into the sun)
+//     snowDepth: metres of snow with thickness; steps: true for a path of prints and a pair of tracks
 //   look.step(dt, n)      advance n frames of dt seconds
 //   look.profile(n)       GPU milliseconds of each pass over n frames
 import * as GPU from 'three';
@@ -366,6 +367,16 @@ const look = globalThis.look = {
         camera.updateProjectionMatrix();
         camera.lookAt(camera.position.x + Math.cos(azimuth) * Math.cos(lift), camera.position.y + Math.sin(lift),
             camera.position.z + Math.sin(azimuth) * Math.cos(lift));
+        const { snow } = weather;
+        snow?.clear();
+        if (snow && view.snowDepth) {
+            snow.set(view.snowDepth); weather.uniforms.snowCover.value = Math.max(weather.uniforms.snowCover.value, snow.cover);
+            if (view.steps) {
+                const turn = (view.stepsYaw ?? yaw) * Math.PI / 180 + Math.atan2(light.z, light.x), ax = Math.cos(turn), az = Math.sin(turn);
+                for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, d = 1.4 + i * 0.7; snow.step({ x: x + ax * d - az * (0.5 + s * 0.1), z: z + az * d + ax * (0.5 + s * 0.1), heading: Math.atan2(-ax, -az), side: s > 0 ? 'right' : 'left' }); }
+                for (const s of [-1, 1]) for (let i = 0; i < 40; i++) { const p = (k) => ({ x: x - az * (k - 20) + ax * (7 + s * 0.73), z: z + ax * (k - 20) + az * (7 + s * 0.73) }); snow.roll({ from: p(i), to: p(i + 1), width: 0.2, weight: 3, tread: 'tyre' }); }
+            }
+        }
         // Performance shows a captured panorama: give each view its own capture.
         const cached = sky.cachedCloudDisplay;
         await frame(Math.max(0, t - 0.2));
