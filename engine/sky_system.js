@@ -1570,9 +1570,12 @@ import { airAt, makeAir } from './sky_air.js';
                     // horizon and blue from above. A camera opens for it, so grass and roads stay
                     // visible until the sky itself is dark.
                     const open = Math.PI * (0.35 + 0.7 * ramp(20, 8, el) + 0.95 * ramp(8, 0, el) - 1.2 * ramp(-5, -16, el));
+                    // By day too the land is lit by the whole sky, its pale foot and the clouds with
+                    // it. The top alone, as bright, is several times as blue: roads in the shade turned navy.
+                    const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = 0.8 * lum(zen) / Math.max(lum(hor), 1e-6);
                     const sky = air.dome.map((v, i) => {
                         const low = ((v + NIGHT.zen[i] * u.nightAir.value) * zen[i] / own[i] * 0.7 + hor[i] * 0.3) * open;
-                        return low + (zen[i] * 2.2 * full - low) * high;
+                        return low + ((zen[i] * 0.2 + hor[i] * pale) * 2.2 * full - low) * high;
                     });
                     const land = sky.map((v, i) => { const low = v * [0.24, 0.20, 0.13][i] + pal.sun[i] * pal.int * Math.max(0, sys.sunDir.y) * [0.2, 0.17, 0.11][i]; return low + (hor[i] * [0.25, 0.2, 0.18][i] * full - low) * high; });
                     hemi.color.setRGB(...sky.map((v) => v / full));
