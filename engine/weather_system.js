@@ -295,7 +295,7 @@ import { makeDustFront } from './dust_front.js';
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700, wispOn: 0.30, wispThreshold: 0.50, wispStrength: 0.55, wispOpacity: 1.05, wispFilament: 0.30, wispStretch: [0.60, 0.30, 1.80], wispTint: [0.98, 0.98, 1.00] }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
         // Ground fog under a thin deck; the sun is a pale patch in it. The ground layer that
         // comes with the banks leaves a third of this visibility at the height of the eyes.
-        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 62, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
+        fog:       { clouds: 'stratus', over: { largeT: 0.10, largeA: 2.2, weatherT: 0.16, finalMul: 0.13, start: 700, height: 300, wScale: 0.8, relief: 120, wispOn: 0.60, wispThreshold: 0.36, wispStrength: 0.80, wispOpacity: 0.95, wispFilament: 0.05, wispStretch: [0.92, 0.24, 1.18], wispTint: [0.76, 0.81, 0.88] }, sunDim: 0.42, cloudRadiance: 1.00, grey: 0.55, dark: 1.00, greyTint: [1, 1, 1.01], visibility: 420, mistTop: 90, mistBanks: 0.9, mistLift: 0.5, hazeDist: 22000, rain: 0.00, wet: 0.40, windK: 0.15, len: 0.3, fall: 1.0, dash: 0.0, lightning: 0.00, horMul: 1.0, celestialVisibility: 0.55 },
         // A quiet fall from a thin, bright deck: few flakes, hills still in sight, and grass
         // that stands out of what lies. (dense: few flakes, but each as clear as in heavy snow.)
         lightsnow: { clouds: 'stratus', over: { largeT: 0.02, largeA: 2.4, weatherT: 0.12, finalMul: 0.13, start: 840, height: 520, wScale: 0.75, relief: 150, foldK: 0.30, scudK: 0.12, rollK: 0.9, wispOn: 0.86, wispThreshold: 0.32, wispStrength: 0.90, wispOpacity: 0.98, wispFilament: 0.05, wispStretch: [0.86, 0.24, 1.24], wispTint: [0.80, 0.85, 0.92] }, sunDim: 0.52, hemiDim: 1.00, cloudRadiance: 1.00, grey: 0.68, dark: 1.05, greyTint: [0.99, 1.00, 1.02], visibility: 3600, mistTop: 240, hazeDist: 13000, rain: 0.30, snow: 1, wet: 0.06, windK: 0.22, len: 0.2, fall: 0.11, dash: 0.0, lightning: 0.00, horMul: 1.00, under: 0.72, cellLo: -0.2, cellHi: 0.1, dense: 1.6, celestialVisibility: 0.26 },
@@ -415,9 +415,12 @@ import { makeDustFront } from './dust_front.js';
             return mat;
         };
         const rainGeo = new T3.PlaneGeometry(1, 1);
-        const airThickness = sharedGroundMist(T3).uniforms.thickness;
-        // Driven snow is lit by the whole sky; rain and sand take their colour from update().
-        const snowlight = sky ? sky.uniforms.horizon.mul(0.62).add(sky.uniforms.zenith.mul(0.38)).mul(1.18) : u.rainColor.mul(u.rainLight);
+        // What falls is seen in the light of the air it falls through. Taken from there, a
+        // drop or flake can never stand out from the sky behind it by more than its own
+        // contrast: under a dark deck, toward the sun and in a flash of lightning alike.
+        const airAround = sky?.mist ?? sharedGroundMist(T3);
+        const airThickness = airAround.uniforms.thickness;
+        const snowlight = sky ? airAround.uniforms.color.mul(1.12) : u.rainColor.mul(u.rainLight);
         const rainMat = noGBuffer(new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide }));
         {
             // In a picture of rain nearly every pixel of a dark wood holds a short dim
@@ -489,14 +492,17 @@ import { makeDustFront } from './dust_front.js';
             const bx = base.x.sub(u.windOffset.x).mul(Math.PI * 2 / P), bz = base.z.sub(u.windOffset.z).mul(Math.PI * 2 / P);
             const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
             // A drop bends the light of half the sky toward the viewer: as bright as the sky,
-            // so it shows against land and hardly ever against cloud. Flakes are lit from
-            // above and seen from below: pale against land, grey against the sky.
+            // so it shows against land and hardly ever against cloud. Flakes too: pale before
+            // a dark wood, next to nothing before the sky.
             const against = smoothstep(-0.06, 0.14, viewDir.y);
-            const contrast = mix(mix(float(1.05), float(0.92), against), mix(float(1.25), float(0.50), against), flaky);
-            rainMat.colorNode = T3.varying(mix(u.rainColor.mul(u.rainLight).mul(glint), snowlight, flaky).mul(contrast));
+            const contrast = mix(mix(float(1.20), float(1.06), against), mix(float(1.20), float(1.0), against).mul(h8.mul(0.13).add(0.96)), flaky);
+            const inAir = sky ? airAround.light(viewDir) : vec3(u.rainLight);
+            // sand brings its own colour and light from update()
+            const water3 = mix(inAir, vec3(u.rainLight), u.sandK).mul(u.rainColor).mul(glint);
+            rainMat.colorNode = T3.varying(mix(water3, inAir, flaky).mul(contrast));
             // What a pixel holds of the real drop. A far one stands for all its neighbours
             // that are not drawn, so it fades more slowly than its size.
-            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(against.mul(-0.27).add(0.46));
+            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(against.mul(-0.11).add(0.28));
             const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
             const strength = mix(water, ice, flaky);
             const perDrop = T3.varying(strength.mul(smoothstep(0.28, 0.9, dist)).mul(fieldFade).mul(cellGate).mul(curtain).mul(h8.mul(0.7).add(0.65))
@@ -604,7 +610,7 @@ import { makeDustFront } from './dust_front.js';
                 .mul(clamp(diameter.div(beadSize),.12,1))
                 .mul(hashI(beadSeed,24).lessThan(.74).select(1,0));
             const contactAlpha=footprint.mul(float(1).sub(smoothstep(.010,.045,age))).mul(.26);
-            splashMat.colorNode = u.rainColor.mul(u.rainLight).mul(1.15);
+            splashMat.colorNode = sky ? airAround.uniforms.color.mul(u.rainColor).mul(1.35) : u.rainColor.mul(u.rainLight).mul(1.15);
             const shape=part.greaterThan(.5).select(beadAlpha,contactAlpha);
             splashMat.opacityNode = shape.mul(s3.mul(.45).add(.25)).mul(u.snowK.max(u.sandK).oneMinus())
                 .mul(fieldFade).mul(cellGateS).mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1))
@@ -786,7 +792,7 @@ import { makeDustFront } from './dust_front.js';
             addRibbon(course(64, spine.length / 90), 1.2, 46, () => -0.0055, true);
             addRibbon(course(32, spine.length / 26), 16, 460, () => -0.0024, true);
             // brighter knots where it turns toward the viewer or splits
-            addRibbon(spine, 0.42, 9, (t) => 0.75 + 0.5 * jsHash(I * 3.7 + Math.floor(t * 23)));
+            addRibbon(spine, 0.30, 6.5, (t) => 0.75 + 0.5 * jsHash(I * 3.7 + Math.floor(t * 23)));
             // Branches leave the way the channel grew, downward and outward, and end in the
             // air: a few long ones with twigs of their own, and many short ones.
             const branch = (parent, seed, from, reach, power, depth) => {
@@ -797,7 +803,7 @@ import { makeDustFront } from './dust_front.js';
                 const way = along.map((v, c) => v * Math.cos(open) + side[c] / wide * Math.sin(open)); way[1] = Math.min(way[1], 0.08) - 0.10;
                 const end = a.map((v, c) => v + way[c] * reach); end[1] = Math.max(bottomY + high * 0.04, end[1]);
                 const line = wander([a, end], 900 + seed * 7.1, 0.17, depth > 1 ? 12 : 8);
-                addRibbon(line, 0.10, depth > 1 ? 3.2 : 4.2, (t) => power * Math.pow(1 - t, 0.7) + power * 0.06);
+                addRibbon(line, 0.08, depth > 1 ? 2.8 : 3.6, (t) => power * Math.pow(1 - t, 0.7) + power * 0.06);
                 const twigs = depth > 2 ? 0 : Math.min(6, Math.floor(reach / high * 14 * (0.6 + rng(seed + 2))));
                 for (let n = 0; n < twigs; n++) branch(line, seed * 1.7 + 11.3 + n * 5.9, 0.10 + 0.82 * rng(seed + 3 + n), reach * (0.16 + 0.34 * rng(seed + 9 + n)), power * 0.42, depth + 1);
             };
@@ -2391,7 +2397,7 @@ import { makeDustFront } from './dust_front.js';
                         if (ownsActiveStrike) {
                             state.strike.flash = flash;
                             const lightY = state.strike.local
-                                ? state.strike.y + 50      // the lit length of the channel, not a lamp at its foot
+                                ? state.strike.y + 22      // low enough for a pool of light round the foot, as a long channel gives it
                                 : 120;
                             bolt.position.set(state.strike.x, lightY, state.strike.z);
                         }
@@ -2413,7 +2419,7 @@ import { makeDustFront } from './dust_front.js';
                     const boundedSceneFlash = Math.max(
                         0, Math.min(1, flash + impactAfterglow),
                     );
-                    bolt.intensity = boundedSceneFlash * LIGHTNING_LIGHT_PEAK;
+                    bolt.intensity = boundedSceneFlash * LIGHTNING_LIGHT_PEAK * (state.strike?.local ? 0.32 : 1);
                     if (sky.uniforms.lightningFlashColor?.value) {
                         sky.uniforms.lightningFlashColor.value.set(
                             activeStrikeColor.r,
