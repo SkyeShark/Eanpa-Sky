@@ -16,7 +16,7 @@ export function snowShading(T, { glints = true } = {}) {
     const uniforms = {
         fresh: uniform(new T.Vector3(0.90, 0.92, 0.95)),        // light thrown back by new snow
         crushed: uniform(new T.Vector3(0.69, 0.725, 0.78)),     // trampled: larger grains, more light lost, a little ground in it
-        deep: uniform(new T.Vector3(0.74, 0.85, 0.95)),          // what comes out of a hollow has gone through snow: red is lost first (the sky's own blue comes on top)
+        deep: uniform(new T.Vector3(0.71, 0.765, 0.805)),       // a hollow: darker, and hardly tinted: under a blue sky its light is blue by itself, on a grey day it stays grey
         relief: uniform(1),
         ripple: uniform(new T.Vector2()),                        // the way the wind blew that laid ripples, as long as they are strong (0..1)
         astray: uniform(0.22),                                   // how far light creeps round a lump
@@ -55,7 +55,7 @@ export function snowShading(T, { glints = true } = {}) {
     // somebody trod it is pressed smooth, and crumbs of the walls lie on it.
     //      metres, turned by, seed, height in metres, how far the size before pushes it aside
     const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0125, 0.8], [0.095, 0.28, -0.96, 4, 0.0100, 1.0],
-        [0.041, -0.5, 0.87, 8, 0.0055, 1.2], [0.0165, 0.72, 0.69, 5, 0.0032, 1.4], [0.0061, -0.35, 0.94, 6, 0.0016, 1.2]];
+        [0.041, -0.5, 0.87, 8, 0.0055, 1.2], [0.0165, 0.72, 0.69, 5, 0.0027, 1.4], [0.0061, -0.35, 0.94, 6, 0.0011, 1.2]];
     const relief = Fn(([xz, footprint, trampled, wind]) => {
         const slope = vec2(0).toVar(), high = float(0).toVar(), low = float(0).toVar(), last = float(0).toVar();
         const pressed = trampled.clamp().toVar(), soft = pressed.mul(-0.72).add(1).toVar();

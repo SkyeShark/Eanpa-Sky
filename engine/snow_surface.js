@@ -25,7 +25,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const side = Math.max(4, Math.round((quality.side ?? 12) / 4) * 4), largest = cell * 2 ** (levels - 1);
     // The field's snow fades out before the border of its window: farther out there is nothing to draw.
     const reach = quality.reach ?? (field.stats?.radius ?? 24) * 0.79 + largest;
-    const shadowSteps = quality.shadowSteps ?? 8, raySteps = quality.raySteps ?? 7;
+    const shadowSteps = quality.shadowSteps ?? 8, raySteps = quality.raySteps ?? 14;
     const eye = uniform(new T.Vector2()).setGroup(T.renderGroup);
 
     // ---- the net
@@ -76,6 +76,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         });
         return sum.div(n.mul(wide));
     });
+    /** 1 where the eye follows its ray down into prints, 0 where the net itself is lowered into them */
+    const closeBy = (xz) => smoothstep(4.5, 7, length(xz.sub(eye))).oneMinus();
     const place = Fn(() => {
         // Counted in whole cells of the smallest size, so that squares and rings which share a corner
         // get the very same numbers for it: a difference in the last digit shows as a row of dots.
@@ -86,7 +88,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         flat.assign(whole.sub(fract(T.positionGeometry.xz.mul(0.5)).mul(2).mul(T.round(size.div(cell))).mul(slide)).mul(cell));
 
         const own = field.support(flat).toVar(), height = own.toVar(), at = flat.toVar(), stand = flat.toVar(), limit = jumpOver(size).toVar();
-        const deep = depthOf(field.lying(flat)).toVar();
+        const lies = field.lying(flat).toVar(), deep = depthOf(lies).toVar(), pressed = lies.y.toVar(), hang = float(0).toVar();
         // Thick snow shows no small bumps of the ground below it.
         const wide = max(size, clamp(deep.mul(0.7), 0.05, 0.16)).toVar(), lean = leanAt(flat, own, wide).toVar();
         const lower = ring.w.toVar(), way = lower.mul(-2).add(1).toVar();       // look up for the upper side, down for the lower
@@ -97,11 +99,16 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             toward.addAssign(select(jump.greaterThan(limit), d, vec2(0)));
             best.assign(select(jump.greaterThan(max(limit, most)), d, best));
             most.assign(max(most, jump));
+            if (raySteps > 0) pressed.assign(min(pressed, field.lying(flat.add(d)).y));
             // An edge within a hand's breadth: the pixels here have to look twice.
             const e = turned.mul(wider), off = abs(field.support(flat.add(e)).sub(own).sub(dot(lean, e)));
             beside.assign(max(beside, select(off.greaterThan(wider.mul(0.35).add(0.05)).or(abs(rise).greaterThan(limit)), float(1), float(0))));
             turn(turned);
         });
+        // Over a print close by the net stays as high as the snow nobody touched, but for places where everything
+        // around is pressed as well. The eye's ray goes down from there: the walls stand as steep as the
+        // field has them, whatever the size of the cells.
+        if (raySteps > 0) deep.addAssign(max(lies.y.sub(max(pressed, 0)), 0).mul(lies.w).mul(closeBy(flat)));
         If(most.greaterThan(limit), () => {
             // Straight toward the edge where there is one side to go to, else to the greatest jump.
             const far = max(abs(toward.x), abs(toward.y)).toVar();
@@ -121,9 +128,10 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             const inward = normalize(line).toVar(), thick = depthOf(field.lying(there.add(inward.mul(0.3)))).toVar();
             const over = clamp(thick.sub(0.05).mul(0.3), 0, 0.07).mul(lower.oneMinus()).toVar();
             stand.assign(mix(there.sub(inward.mul(over)), flat, lower));
+            hang.assign(over.mul(0.8));         // and hangs down a little beyond it
         });
         vSupport.assign(height); vCell.assign(size.mul(way)); vAt.assign(at); vDeep.assign(deep); vLean.assign(lean); vEdge.assign(beside);
-        return vec3(stand.x, height.add(deep).add(size.mul(slide.add(1)).mul(0.012).add(0.002)), stand.y);
+        return vec3(stand.x, height.add(deep).add(size.mul(slide.add(1)).mul(0.012).add(0.002)).sub(hang), stand.y);
     });
 
     // ---- what a pixel sees
@@ -152,6 +160,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     /** x y: where to look in the field, z: 1 where this side of the net belongs to the snow here */
     const root = Fn(() => {
         const at = vAt.toVar(), fits = float(1).toVar();
+        // Triangles that hang between a rim and the ground beyond it are steeper than anything snow lies on.
+        const steep = T.fwidth(vSupport).div(max(T.fwidth(vAt.x).add(T.fwidth(vAt.y)), 1e-5)).toVar();
         If(edgy(), () => {
             const allowed = abs(vCell).mul(0.6).add(0.05).toVar(), off = misfit(field.support(at)).toVar();
             // One texel beyond an edge the neighbour answers: the snow goes on up to the wall.
@@ -165,7 +175,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             });
             // Under eaves no wall hides where the lower side ends: there it stops along the edge, not in teeth.
             const past = length(T.positionWorld.xz.sub(vAt));
-            fits.assign(select(off.lessThan(allowed).and(vCell.greaterThan(0).or(past.lessThan(texel * 1.8))), float(1), float(0)));
+            fits.assign(select(steep.lessThan(1.5).and(off.lessThan(allowed)).and(vCell.greaterThan(0).or(past.lessThan(texel * 1.8))), float(1), float(0)));
         });
         return vec3(at, fits);
     })().toVar();
@@ -184,21 +194,25 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     // net down to where it really meets the snow, and there it is shaded.
     const seat = Fn(() => {
         const at = root.xy.toVar();
-        if (raySteps > 0) If(around.y.greaterThan(0.003).and(footprint.lessThan(0.022)).and(root.z.greaterThan(0.5)), () => {
-            const ray = T.positionWorld.sub(T.cameraPosition).normalize().toVar();
-            const falls = dot(vLean, ray.xz).sub(ray.y).toVar();               // how fast the ray nears the ground
-            const way = ray.xz.div(max(falls, 0.16)).toVar();                   // how far it goes while it sinks a metre
-            const from = clamp(max(around.x, vDeep).sub(vDeep), 0, 0.06).add(0.02).toVar(), step = from.add(max(vDeep, around.x)).div(raySteps).toVar();
-            const sunk = from.negate().toVar(), before = from.negate().toVar(), above = float(0.02).toVar(), found = float(0).toVar(), last = float(0.02).toVar();
-            Loop(raySteps + 1, () => {
-                const q = root.xy.add(way.mul(sunk)).toVar(), over = vDeep.sub(sunk).sub(deepAt(q, field.lying(q), vDeep)).toVar();
-                If(over.lessThan(0), () => { above.assign(over); found.assign(1); Break(); });
-                before.assign(sunk); last.assign(over); sunk.addAssign(step);
+        if (raySteps > 0) {
+            const near = closeBy(vAt).toVar();
+            If(around.y.greaterThan(0.003).and(near.greaterThan(0)).and(root.z.greaterThan(0.5)), () => {
+                const ray = T.positionWorld.sub(T.cameraPosition).normalize().toVar();
+                const falls = dot(vLean, ray.xz).sub(ray.y).toVar();            // how fast the ray nears the ground
+                const way = ray.xz.div(max(falls, 0.14)).toVar();                // how far it goes while it sinks a metre
+                // from a little above, for rims stand up, to the deepest that was pressed near here
+                const step = around.y.add(0.035).div(raySteps).toVar(), sunk = float(-0.025).toVar(), before = float(-0.025).toVar();
+                const last = float(0.025).toVar(), over = float(0.025).toVar();
+                Loop(raySteps + 1, () => {
+                    const q = root.xy.add(way.mul(sunk)).toVar();
+                    over.assign(vDeep.sub(sunk).sub(deepAt(q, field.lying(q), vDeep)));
+                    If(over.lessThan(0), () => { Break(); });
+                    before.assign(sunk); last.assign(over); sunk.addAssign(step);
+                });
+                const hit = select(over.lessThan(0), mix(before, sunk, last.div(max(last.sub(over), 1e-4)).clamp()), before).toVar();
+                at.assign(root.xy.add(way.mul(hit).mul(near).mul(smoothstep(0.02, 0.09, falls))));
             });
-            const hit = mix(before, sunk, last.div(max(last.sub(above), 1e-4)).clamp()).toVar();
-            const moved = root.xy.add(way.mul(hit)).toVar();
-            at.assign(mix(at, moved, found.mul(smoothstep(0.014, 0.022, footprint).oneMinus()).mul(smoothstep(0.03, 0.12, falls))));
-        });
+        }
         return at;
     })().toVar();
     /** x: depth, y: how deep the place lies between its surroundings, z: trampled */
@@ -235,13 +249,13 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         return open;
     })().toVar();
     // From below, the underside of a cover that hangs over the eaves: a dark, blue line.
-    const under = select(T.frontFacing, vec3(1), vec3(0.30, 0.38, 0.50));
-    material.colorNode = vec4(shading.colour({ slope, depth: here.x, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(mix(vec3(0.58, 0.66, 0.76), vec3(1), rim)), 1);
+    const under = select(T.frontFacing, vec3(1), vec3(0.36, 0.40, 0.45));
+    material.colorNode = vec4(shading.colour({ slope, depth: here.x, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(mix(vec3(0.63, 0.66, 0.70), vec3(1), rim)), 1);
     material.roughnessNode = shading.roughness;
     material.metalnessNode = shading.metalness;
     material.normalNode = shading.normal(slope);
     // A hollow sees less of the sky, but white walls throw most of it back.
-    material.aoNode = mix(float(1), float(0.52), hollow).mul(rim);
+    material.aoNode = mix(float(1), float(0.76), hollow).mul(rim);
 
     // Which pixels are snow: those whose own support is the one the net stands on here, and
     // where the cover gets thin, those between the tufts and stones.
