@@ -99,7 +99,7 @@ test('dust stays behind its wall when the sandstorm is called off, and older mis
     w.weather.setWeather('fair', 1); w.step(); w.weather.transitionTo('sandstorm', 1, 45); w.run(26);
     const there = -mist.front.value.y; w.weather.transitionTo('sandstorm', 1, 45); w.step();
     assert.ok(Math.abs(-mist.front.value.y - there) < 10 && mist.front.value.w === 1); w.run(50);
-    assert.ok(w.weather.mist.visibility < 100 && mist.front.value.w === 0, 'in the end the dust is everywhere');
+    assert.ok(w.weather.mist.visibility < w.weather.WEATHER.sandstorm.visibility * 1.05 && mist.front.value.w === 0, 'in the end the dust is everywhere');
     // a host's own dust weather comes with its own dust, and at its own strength
     w.weather.WEATHER.ash = {...w.weather.WEATHER.sandstorm, visibility:200, mistTint:[.9, .9, 1]};
     w.weather.setWeather('fair', 1); w.step(); w.weather.transitionTo('ash', .5, 20); w.run(10);
@@ -112,7 +112,7 @@ test('a scene with a mist of its own keeps its fog to itself, and a clear sky sh
     const {makeGroundMist} = await import('../engine/ground_mist.js');
     const a = await world({sky:{mist:makeGroundMist(THREE)}}), b = await world();
     a.weather.setWeather('fog', 1); a.step(); b.weather.setWeather('clear', 1); b.step();
-    assert.notEqual(a.weather.mist, b.weather.mist); assert.ok(Math.abs(a.weather.mist.visibility - 150) < 1); assert.equal(b.weather.mist.visibility, Infinity);
+    assert.notEqual(a.weather.mist, b.weather.mist); assert.ok(Math.abs(a.weather.mist.visibility - a.weather.WEATHER.fog.visibility) < 1); assert.equal(b.weather.mist.visibility, Infinity);
     assert.equal(b.sky.domes[1].visible, false, 'nothing to draw'); b.weather.WEATHER.haze = {...b.weather.WEATHER.clear, visibility:800};
     b.weather.setWeather('haze', 1); b.step(); assert.equal(b.sky.domes[1].visible, true, 'the dome draws the mist into the sky'); a.end(); b.end();
 });
