@@ -990,7 +990,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
         };
         // Mist lies between the viewer and everything above. It is laid over the
         // finished clouds, so a captured panorama never holds an old fog.
-        const mist = sharedGroundMist(T3);
+        // (one mist for the page, unless the host gives this sky its own: opts.mist)
+        const mist = opts.mist ?? sharedGroundMist(T3);
         const underMist = (rgba, dir, org) => {
             const veil = mist.overSky(org, dir).toVar();
             return veil.add(vec4(rgba).mul(veil.a.oneMinus()));
@@ -1326,6 +1327,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
             get needsLiveClouds() { return u.front.value.w > 0.001 || cloudVolume.funnel.uniforms.wall.value > 0.001; },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
+            /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
+            get cloudedLand() { return RING_R ? { x: uBandHalf.value, z: RING_VISIBLE_END - RING_END_FADE } : null; },
             /** height of the clouds' mean base over a place (m): on the ring it climbs with the band */
             cloudBaseAt: (x, z) => RING_R ? _deckY(z) : u.cloudStart.value,
             /** shape and light of the low clouds, for passes that draw a part of them */
@@ -2156,10 +2159,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                 }
                 return target.texture;
             },
-            update(t, camera) {
-                const finiteT = Number.isFinite(t) ? t : 0;
-                u.time.value = finiteT;
-                u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+            /** Lowest and highest point any low cloud reaches now. The weather calls it again once it has moved a storm line or a tornado. */
+            fitLayer() {
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;
                 u.cloudFloor.value = Math.min(u.cloudStart.value - u.relief.value * 0.5 - 60 - Math.max(u.scudK.value, f.wall.value) * 160
                         - f.drop.value * f.wall.value,
@@ -2177,6 +2178,12 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                     uSlabLo.value = Math.min(RING_SLAB_LO, RING_BASE - hangs - f.drop.value * f.wall.value,
                         f.strength.value > 0.001 ? f.foot.value.y + f.height.value - f.handover.value - 20 : Infinity);
                 }
+            },
+            update(t, camera) {
+                const finiteT = Number.isFinite(t) ? t : 0;
+                u.time.value = finiteT;
+                u.cloudDisplacement.value.copy(cloudMotion.update(finiteT,u.skyWind.value));
+                sys.fitLayer();
                 if (sys._cloudTransition) {
                     const transition = sys._cloudTransition;
                     if (transition.t0 === null) transition.t0 = finiteT;

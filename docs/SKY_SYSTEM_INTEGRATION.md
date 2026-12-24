@@ -130,7 +130,9 @@ in an environment bake. The first full capture completes during shader warmup.
 
 While a tornado or a coming storm is near (`sky.needsLiveClouds`), the clouds are drawn
 live at the Balanced size and faded over to: those move too fast for a picture that is
-seconds old. The panorama takes over again once it holds a sky without them.
+seconds old. The panorama is kept up to date behind them, since reflections are made
+from it, and takes over again 10 to 20 seconds after they have gone, once every
+picture of it that still shows is a sky without them.
 
 The display looks up a world ray, so camera rotation remains immediate. Between
 captures, integrated wind, cloud stretch and observer
@@ -180,6 +182,11 @@ Custom hosts can instead import `makeCachedCloudDisplay` from
 `sky.setCachedCloudDisplay(display)`, await `display.ensureReady()`, call
 `display.update()` once per frame, and composite
 `display.sample(worldDirection, observerPosition)` as premultiplied cloud RGBA.
+The panorama holds no mist: lay it over with
+`sky.tslUnderMist(rgba, worldDirection, observerPosition)`, or fog, snow and dust
+end at the horizon. While `sky.needsLiveClouds` is true, draw the cloud dome itself:
+a tornado or a storm line in a panorama is seconds old. `display.stats.oldestTime`
+says when the oldest picture that still shows was taken, so you know when to return.
 Keep capture/render work serialized on the renderer. Detach with
 `sky.setCachedCloudDisplay(null)` and dispose the display when changing paths.
 The provider exposes capture counters through `stats`; the spatial adapter

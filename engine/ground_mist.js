@@ -10,7 +10,10 @@
 // `visibility` is the meteorological range: the distance at which a dark
 // object keeps 2 % of its contrast. Infinity switches the mist off.
 
-/** The page's one mist, shared by the sky, the weather and the host's fog. */
+/**
+ * The page's one mist, shared by the sky, the weather and the host's fog. A page with
+ * two skies at a time gives each its own: makeSkySystem({ opts: { mist: makeGroundMist(THREE) } }).
+ */
 export function sharedGroundMist(T) {
     const store = globalThis.__eanpaGroundMist ??= new WeakMap();
     if (!store.has(T.Vector3)) store.set(T.Vector3, makeGroundMist(T));

@@ -1677,7 +1677,7 @@ import { makeDustFront } from './dust_front.js';
             }
             return out;
         };
-        const mist = sharedGroundMist(T3);
+        const mist = sky?.mist ?? sharedGroundMist(T3);
         const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
@@ -1854,6 +1854,8 @@ import { makeDustFront } from './dust_front.js';
                 state.name = resolvedName; state.k = k; state.def = w;
                 if (sky) {
                     sky.setClouds(w.clouds, w.over);
+                    // the dome of the clouds also draws the mist into the sky, under a clear one too
+                    if (Number.isFinite(w.visibility) && k > 0 && sky.domes?.[1]) sky.domes[1].visible = true;
                     sky.uniforms.cloudDim.value = Math.max(0.1, 1 - (1 - w.sunDim) * k);
                     const authoredCloudRadiance = w.cloudRadiance ?? w.sunDim;
                     sky.uniforms.cloudRadiance.value = Math.max(0.1, 1 - (1 - authoredCloudRadiance) * k);
@@ -2178,12 +2180,15 @@ import { makeDustFront } from './dust_front.js';
                                 }
                             }
                             // while a storm is coming, its lightning strikes inside it
-                            if (stormFront?.active && stormFront.distance > 500) {
-                                const from = stormFront.way, back = stormFront.distance + 300 + jsHash(I * 17 + 5) * 3200, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(14000, 5000 + stormFront.distance);
+                            const unit = sky.cloudUnit ?? 1, land = sky.cloudedLand;
+                            if (stormFront?.active && stormFront.distance > 500 * unit) {
+                                const from = stormFront.way, back = stormFront.distance + (300 + jsHash(I * 17 + 5) * 3200) * unit, side = (jsHash(I * 19 + 3) - 0.5) * Math.min(land ? land.x * 1.8 : 14000, 5000 + stormFront.distance);
                                 sx = camera.position.x - from.x * back - from.z * side;
                                 sz = camera.position.z - from.z * back + from.x * side;
                             }
-                            let bottomY = 2;
+                            // a ring has land and clouds only so far
+                            if (land) { const end = land.z - jsHash(I * 23 + 9) * 700; sx = Math.max(-land.x, Math.min(land.x, sx)); sz = Math.max(-end, Math.min(end, sz)); }
+                            let bottomY = groundAt(sx, sz) + 2;
                             let local = false;
                             let localHitObject = null;
                             let hitKind = 'distant_world_cell';
@@ -2445,6 +2450,7 @@ import { makeDustFront } from './dust_front.js';
                         sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1 && !coming);
                     vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut);
                     cut = false;
+                    sky.fitLayer?.();
                 }
                 diagnostics.precipitation.rainVisible = rainInst.visible;
                 diagnostics.precipitation.intensity = Number(u.rainK.value);
