@@ -19,18 +19,21 @@
     try{
         r.setMRT(null);r.setRenderTarget(target);await quad.renderAsync(r);
         const cells=await r.readRenderTargetPixelsAsync(target,0,0,256,256);
-        const candidates={wet:null,dry:null};
-        for(let z=0;z<256;z++)for(let x=0;x<256;x++){
-            const cell=cells[(z*256+x)*4],p=[((x+.5)/256-.5)*reach,2,((z+.5)/256-.5)*reach];
-            const distance=Math.hypot(p[0],p[2]);
-            const kind=cell>.98?'wet':cell<1e-6?'dry':null;
-            if(kind&&(!candidates[kind]||distance<candidates[kind].distance))candidates[kind]={p,cell,distance};
+        const candidates={wet:null,dry:null},kindAt=(x,z)=>{const cell=cells[(z*256+x)*4];return cell>.98?'wet':cell<1e-6?'dry':null;};
+        // the nearest places of either kind, away from the edge of a shower
+        for(let z=1;z<255;z++)for(let x=1;x<255;x++){
+            const kind=kindAt(x,z);if(!kind||[-1,0,1].some(a=>[-1,0,1].some(b=>kindAt(x+a,z+b)!==kind)))continue;
+            const p=[((x+.5)/256-.5)*reach,2,((z+.5)/256-.5)*reach],distance=Math.hypot(p[0],p[2]);
+            if(!candidates[kind]||distance<candidates[kind].distance)candidates[kind]={p,cell:cells[(z*256+x)*4],distance};
         }
         if(!candidates.wet||!candidates.dry)throw new Error('Sunshower needs both raining and dry cloud cells');
         const results=[];
         for(const [name,candidate]of Object.entries(candidates)){
             plane.position.fromArray(candidate.p);camera.position.copy(plane.position).add(new T.Vector3(0,8,0));
             camera.lookAt(plane.position);camera.updateMatrixWorld(true);
+            // The ground learns from the history of its water whether it rains there: take that history along.
+            await w.accumulation.prepare(r,camera,time,{force:true});
+            r.setMRT(null);r.setRenderTarget(target);
             for(const advance of [0,.27]){
                 w.uniforms.time.value=time+advance;await new Promise(requestAnimationFrame);
                 await r.renderAsync(scene,camera);
