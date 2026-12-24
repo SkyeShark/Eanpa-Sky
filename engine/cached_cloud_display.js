@@ -44,7 +44,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     // temporarily replaces it, which would create a second pipeline at startup.
     capture.material.vertexNode = T.vec4(T.positionGeometry,1);
     let ready = false, disposed = false, released = false, band = -1, publishedAt = 0;
-    let lastUpdateTime = null, bandSeconds = .5;
+    let lastUpdateTime = null, bandSeconds = .5, catching = false;
     let initialization = null, updating = null;
     let savedState;
     const observer = new T.Vector3();
@@ -212,7 +212,10 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                 const responsive = changed||moved||sunMoved;
                 const cadence = responsive ? Math.min(refreshSeconds,3) : refreshSeconds;
                 const duration = responsive ? Math.min(blendSeconds,3) : blendSeconds;
-                const dt = lastUpdateTime===null ? 0 : Math.max(0,time-lastUpdateTime);
+                // Another weather chosen while the clock stands still (a photo mode) is taken
+                // and faded in frame by frame. Otherwise a moment keeps its picture.
+                if(time!==lastUpdateTime)catching=false;else if(changed)catching=true;
+                const dt = lastUpdateTime===null ? 0 : catching ? .05 : Math.max(0,time-lastUpdateTime);
                 // Continuous interpolation, not a held image followed by a
                 // half-second catch-up pulse. Changing weather may accelerate
                 // the fade, but never jumps its weight or replaces a live slot.
@@ -221,14 +224,14 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                 setBlend(rewound ? 1 : Math.min(1,blend.value+dt/duration));
                 lastUpdateTime = time;stats.activeBlendSeconds=duration;
                 const lead = Math.min(bandSeconds,cadence*.5);
-                if(band<0 && (1-blend.value)*duration<=lead && (age>=cadence-lead || age<0)) {
+                if(band<0 && (1-blend.value)*duration<=lead && (age>=cadence-lead || age<0 || catching&&changed)) {
                     if(!await begin())return;
                 }
                 if(band>=0 && band<bands && await renderBand(false) && band>=bands) {
                     // Measure drawing, not time waiting for the previous fade.
                     // Otherwise a slow frame period permanently schedules all
                     // later captures too early after the frame rate recovers.
-                    bandSeconds=Math.max(.01,Math.min(refreshSeconds,time-staging.time));
+                    if(!catching)bandSeconds=Math.max(.01,Math.min(refreshSeconds,time-staging.time));
                 }
                 if(band>=bands && blend.value>=1)publish(time);
             })().finally(()=>{updating=null;release();});

@@ -68,9 +68,11 @@ weather.stormFront.distance = 6000;      // put it somewhere yourself
 weather.stormFront.pace = 2;             // twice as fast
 ```
 
-Another weather calls it off: the storm fades once the new clouds have grown, about 20
-seconds after half of the change, also when the change itself is shorter. Its rain, light
-and wind lie over the weather below them, so `stormfront` can be chosen again at any time.
+Another weather calls it off: halfway through the change the new clouds have grown, and the
+storm fades within about 20 seconds, faster in a change shorter than 26 seconds. `stormfront`
+can be chosen again at any time. A storm that is still to come goes on from where it is; one
+whose rain has already reached the viewer leaves, and a new one comes from the horizon.
+`setWeather` with any other weather takes it away at once.
 
 ### Tornado
 

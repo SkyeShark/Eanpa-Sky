@@ -1830,8 +1830,11 @@ import { makeDustFront } from './dust_front.js';
                 const fromPreset = sky?.state?.preset ?? null;
                 const fromCloudVisible = cloudDome?.visible ?? false;
                 const snap = _capture();
-                sys.setWeather(name, k);            // writes targets + swaps state
-                cut = false;
+                // Writes the targets and swaps the state. This is no cut, but one that was made
+                // in this same frame still counts: nobody has shown it yet.
+                const pending = cut, line = coming;
+                sys.setWeather(name, k, true);
+                cut = pending; coming = line; hold = held;
                 ownAir = standing && standing.ahead <= 0 ? 1 : air;
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
                     wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
@@ -1886,7 +1889,8 @@ import { makeDustFront } from './dust_front.js';
                 return { ...COLOR };
             },
             getColors() { return { ...COLOR }; },
-            setWeather(name, k = 1) {
+            /** `blended`: for transitionTo, whose storm line fades by itself */
+            setWeather(name, k = 1, blended = false) {
                 name = LEGACY_STATES[name] ?? name;
                 // An immediate state application supersedes any old morph.
                 // Without this, a caller applying a settled/debug/initial
@@ -1894,13 +1898,14 @@ import { makeDustFront } from './dust_front.js';
                 // frame, making weather changes appear to do nothing until a
                 // full None/rebuild cycle.
                 sys._trans = null;
-                below = null; cut = true; ownAir = 1;
+                below = coming = null; hold = 0; cut = true; ownAir = 1;
                 const standing = wall;
                 wall = null;
                 diagnostics.transition.active = false;
                 if (!WEATHER[name]) console.warn(`[weather] unknown state "${name}" — falling back to clear (valid: ${Object.keys(WEATHER).join(', ')})`);
                 const resolvedName = WEATHER[name] ? name : 'clear';
                 const w = WEATHER[resolvedName];
+                if (!w.front) blended ? stormFront?.forget() : stormFront?.clear();
                 Object.assign(diagnostics.transition, {
                     active: false,
                     from: resolvedName,
@@ -2057,6 +2062,7 @@ import { makeDustFront } from './dust_front.js';
                 if (sys._trans) {
                     const tr = sys._trans;
                     if (tr.t0 === null) tr.t0 = t;
+                    else if (t < lastMotionT) tr.t0 += t - lastMotionT;     // a clock that jumps back does not undo it
                     const rawS = Math.max(0, Math.min(1, (t - tr.t0) / tr.dur));
                     let s = rawS;
                     s = s * s * (3 - 2 * s);                        // ease
@@ -2089,7 +2095,7 @@ import { makeDustFront } from './dust_front.js';
                 // A storm line brings its weather with it: as it passes, the numbers of the
                 // storm take over from those of the air in front of it.
                 const front = state.k > 0 ? state.def.front ?? 0 : 0;
-                coming = stormFront?.update(motionDt, camera, front, cut) ?? null;
+                coming = stormFront?.update(motionDt, camera, front, cut, sys._trans?.dur) ?? null;
                 hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
                 if (hold > 0) layStorm();
                 if (!sys._trans || u.rainK.value > 0.001) {
