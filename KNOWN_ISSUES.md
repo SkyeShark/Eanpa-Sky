@@ -24,8 +24,10 @@ The final red giant and rain-arrival corrections are in
   Physical materials participate through scene registration; custom lighting
   shaders must apply the supplied attenuation to their celestial direct light.
 - **Snow has thickness only near the viewer.** Beyond about 17 m it is paint on the
-  materials, without a rim or tracks. Trees are dressed one by one; a forest in one
-  instanced mesh gets the paint only.
+  materials, without a rim or tracks. Things and ledges narrower than about 15 cm carry
+  paint only. Trees are dressed one by one; a forest in one instanced mesh gets the paint
+  only. The snow on things is laid after a picture from above that is renewed four times a
+  second: what drives about with snow on it should take none (`userData.noSnow`).
 - **Some weather is simpler on a ring.** Rain seen from afar, the rainbow and the rain
   below a coming storm are left out there.
 - **Surface water is a shading model.** The local rain field resolves the first

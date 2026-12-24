@@ -11,9 +11,14 @@
 //     marks: false for untouched snow
 //   ?trees=/trees     SeedThree trees, from a folder the runner mounts there; &which=fir,oak,birch,pine
 //   ?only=field       the real field with a stand-in surface (or surface, or plants)
+//   ?full=1           the net and the pictures of High on the processor too (slower to start)
+//   ?tier=performance the settings of a quality preset
+//   ?straight=1       everything stands along the axes, as houses are built
 import * as GPU from 'three';
 import * as TSL from 'three/tsl';
 import { makeSnow } from '../engine/snow.js';
+import { makeSnowPaint } from '../engine/snow_paint.js';
+import { skyQualityPresets } from '../engine/quality_presets.js';
 import { standInField, standInShading, standInSurface } from './snow-stand-ins.mjs';
 import { readsBeforeWrites } from './shader-assignments.mjs';
 
@@ -28,6 +33,7 @@ console.error = (...args) => { fail(args.join(' ')); consoleError(...args); };
 const search = new URLSearchParams(location.search), only = search.get('only');
 const adapter = await navigator.gpu?.requestAdapter(), soft = /swiftshader/i.test(`${adapter?.info?.vendor} ${adapter?.info?.architecture} ${adapter?.info?.description}`);
 const lean = search.has('lean') || soft;       // on the processor: no smoothing of edges, a smaller shadow picture
+const coarse = lean && !search.has('full');    // and a coarser net
 const stage = (text) => console.warn(`${((performance.now() - began) / 1000).toFixed(1)} s  ${text}`);
 const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true });
 await renderer.init();
@@ -43,7 +49,7 @@ const scene = new T.Scene(), camera = new T.PerspectiveCamera(50, innerWidth / i
 globalThis._c = camera;
 const sun = new T.DirectionalLight(0xffffff, 3), hemi = new T.HemisphereLight(0xa6c8ef, 0x655447, 1);
 sun.castShadow = true;
-sun.shadow.mapSize.set(lean ? 1024 : 2048, lean ? 1024 : 2048);
+sun.shadow.mapSize.setScalar(coarse ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 140 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target, hemi);
@@ -73,7 +79,7 @@ const groundHeight = (x, z) => {
     return soft * level + bank;
 };
 const grain = (at, size) => T.mx_noise_float(T.vec3(at.mul(size), 2.2));
-const roots = [], painted = T.uniform(0);
+const roots = [], painted = T.uniform(0), pixelWorldScale = T.uniform(0.001);
 let land = null;
 const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = {}) => {
     const m = new T.MeshStandardNodeMaterial({ roughness, metalness }), p = T.positionWorld;
@@ -98,7 +104,7 @@ const material = (color, roughness, { rough = 0.18, size = 7, metalness = 0 } = 
 const add = (geometry, mat, x, y, z, { turn = 0, tilt = 0, roll = 0, parent = scene, name = '' } = {}) => {
     const mesh = new T.Mesh(geometry, mat); mesh.position.set(x, y, z); mesh.rotation.set(tilt, turn, roll, 'YXZ'); mesh.castShadow = mesh.receiveShadow = true; mesh.name = name; parent.add(mesh); return mesh;
 };
-const place = (x, z, turn = 0, name = '') => { const g = new T.Group(); g.position.set(x, groundHeight(x, z), z); g.rotation.y = turn; g.name = name; scene.add(g); return g; };
+const place = (x, z, turn = 0, name = '') => { const g = new T.Group(); g.position.set(x, groundHeight(x, z), z); g.rotation.y = search.has('straight') ? 0 : turn; g.name = name; scene.add(g); return g; };
 const box = (w, h, d) => new T.BoxGeometry(w, h, d);
 {
     const planks = material(0x6d4a35, 0.88, { size: 9 }), roof = material(0x4a3f3b, 0.8, { size: 11 }), stone = material(0x8a857b, 0.93, { size: 6, rough: 0.3 }), concrete = material(0x9d9a92, 0.9, { size: 4 });
@@ -143,16 +149,14 @@ const take = async (name, file, key, instead) => {
 await Promise.all([take('field', 'snow_field.js', 'makeSnowField', standInField), take('surface', 'snow_surface.js', 'makeSnowSurface', standInSurface),
     take('shading', 'snow_shading.js', 'snowShading', standInShading), take('plants', 'snow_on_plants.js', 'dressPlant', null)]);
 if (missing.length) console.warn('stand-ins for: ' + missing.join(', '));
-const snow = makeSnow(T, { scene, parts, quality: { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (lean ? 768 : 1536)) },
-    surface: lean ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
+const tier = skyQualityPresets()[search.get('tier')]?.weather.snow;
+const snow = makeSnow(T, { scene, parts, quality: tier ? { limit: 0.4, ...tier } : { limit: 0.4, field: { radius: 24, resolution: Number(search.get('resolution') ?? (coarse ? 768 : 1536)) },
+    surface: coarse ? { cell: 0.08, side: 8, levels: 4, shadowSteps: 5 } : {} } });
 
-// Under and beyond the sheet lies a coat of white on whatever is open to the sky and fairly
-// level: in the engine that is the paint of wrapMaterial, here a plain stand-in for it.
-if (snow.field?.share) {
-    const p = T.positionWorld, up = T.smoothstep(0.4, 0.8, T.normalWorldGeometry.y), white = T.vec3(...snow.white);
-    const open = T.Fn(([at]) => T.max(T.smoothstep(0.10, 0.25, T.abs(at.y.sub(snow.field.support(at.xz)))).oneMinus(), snow.field.share(at.xz).oneMinus()));
-    const lies = open(p).mul(up).mul(painted);
-    for (const m of new Set(roots)) m.colorNode = T.mix(m.colorNode ? T.vec3(m.colorNode) : T.materialColor, m === land ? white.mul(T.mx_noise_float(p.xz.mul(0.31)).mul(0.05).add(0.97)) : white, lies);
+// Under and beyond the sheet lies the engine's own paint, the same that wrapMaterial gives to a host's materials.
+if (snow.field?.support) {
+    const paint = makeSnowPaint(T, { shading: snow.shading?.relief ? snow.shading : undefined, cover: painted, pixelWorldScale, wind: snow.field.uniforms.wind });
+    for (const m of new Set(roots)) paint.coat(m, { open: () => snow.open(T.positionWorld, T.normalWorldGeometry) });
 }
 
 // ---- trees, from a folder outside this repository: a fir and a bare oak
@@ -173,15 +177,17 @@ if (search.has('trees')) {
 
 // ---- light
 // Measured on panoramas of snowy fields: on level snow the sun gives four fifths of the light and
-// the sky one fifth; lit snow stands at about 235 of 255, the low sky 0.7 stops under it, the zenith 2.5.
+// the sky one fifth; the low sky stands 0.7 stops under lit snow, the zenith 2.5. Exposed like photographs:
+// lit snow at 180 to 200 of 255 in a low sun, 215 in a high one. (At 240 its relief drowns.)
 const LIGHTS = {
-    low: { height: 16, from: 118, warm: [1.16, 1, 0.82], power: 13.4, zenith: [0.16, 0.243, 0.42], horizon: [0.78, 0.83, 0.92], glow: [1.1, 0.72, 0.38], air: 0.94, tint: [0.66, 1, 1.74] },
-    day: { height: 27, from: 118, warm: [1.08, 1, 0.92], power: 8.3, zenith: [0.15, 0.235, 0.42], horizon: [0.70, 0.83, 1.0], glow: [0.9, 0.85, 0.7], air: 0.94, tint: [0.66, 1, 1.74] },
+    low: { height: 16, from: 118, warm: [1.16, 1, 0.82], power: 13.4, zenith: [0.16, 0.243, 0.42], horizon: [0.78, 0.83, 0.92], glow: [1.1, 0.72, 0.38], exposure: 0.40, air: 0.94, tint: [0.66, 1, 1.74] },
+    day: { height: 27, from: 118, warm: [1.08, 1, 0.92], power: 8.3, zenith: [0.15, 0.235, 0.42], horizon: [0.70, 0.83, 1.0], glow: [0.9, 0.85, 0.7], exposure: 0.62, air: 0.94, tint: [0.66, 1, 1.74] },
     grey: { height: 45, from: 118, warm: [1, 0.98, 0.95], power: 0.12, zenith: [0.52, 0.55, 0.60], horizon: [0.60, 0.62, 0.65], glow: [0, 0, 0], air: 2.3, tint: [0.96, 1, 1.06] },
 };
 const setLight = (wanted) => {
     const l = typeof wanted === 'object' && wanted ? { ...LIGHTS[wanted.like ?? 'day'], ...wanted } : LIGHTS[wanted ?? 'low'];
     const a = l.from * Math.PI / 180, h = l.height * Math.PI / 180, way = sky.way.value.set(Math.cos(a) * Math.cos(h), Math.sin(h), Math.sin(a) * Math.cos(h));
+    renderer.toneMappingExposure = l.exposure ?? 1;
     sun.color.setRGB(...l.warm); sun.intensity = l.power; sun.position.copy(way).multiplyScalar(70); sun.target.position.set(0, 0, -4); sun.position.add(sun.target.position);
     sky.zenith.value.setRGB(...l.zenith); sky.horizon.value.setRGB(...l.horizon); sky.glow.value.setRGB(...l.glow);
     // light from the sky above; from below half of what the snow throws back (things stand in their own shade)
@@ -204,19 +210,19 @@ const drive = (points, gauge = 1.46) => {
     for (const side of [-1, 1]) { let last = null; for (let i = 0; i <= n; i++) { const p = line.getPointAt(i / n), d = line.getTangentAt(i / n), at = { x: p.x - d.z * side * gauge / 2, z: p.z + d.x * side * gauge / 2 }; if (last) snow.roll({ from: last, to: at, width: 0.2, weight: 3, tread: 'tyre' }); last = at; } }
 };
 const makeMarks = () => {
-    walk([[2.4, 5.2], [1.6, 2.4], [0.4, 0], [-2.6, -2.2], [-5.6, -6.2], [-7.1, -8.9]]);
+    walk([[2.4, 5.2], [1.6, 2.4], [0.4, 0], [-2.6, -1.9], [-5.4, -3.0], [-6.9, -5.4], [-7.1, -8.9]]);
     walk([[9.5, 2.6], [6.2, 0.2], [2.6, -0.6], [0.2, -3.2], [-0.1, -8], [1.6, -13]], 0.74);
     drive([[20, 3.4], [11, 3.2], [5, 3.0], [-2, 2.2], [-9, 2.6], [-20, 5.2]]);
 };
 
-let time = 0;
+let time = 0, laid = '';
 const told = new Set();        // on the processor: says how far a slow run has come
 // draw: false lets time pass for the snow alone, without a picture
 const frame = async (t, { fall = 0, thaw = 0, wind = [0, 0], draw = true } = {}) => {
     await new Promise(requestAnimationFrame);
     const dt = Math.max(0, Math.min(0.2, t - time)); time = t;
     camera.updateMatrixWorld(true); scene.updateMatrixWorld(true);
-    snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t }); painted.value = snow.cover;
+    snow.update(dt, camera, { fall, thaw, wind: { x: wind[0], z: wind[1] }, time: t }); painted.value = snow.cover; pixelWorldScale.value = 2 * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
     const said = soft && told.size < 8 && ((text) => { if (!told.has(text)) { told.add(text); stage(text); } });
     await snow.prepare(renderer, camera); if (said && snow.depth > 0) { await renderer.backend.device.queue.onSubmittedWorkDone(); said(told.has('first snow laid') ? 'tracks pressed' : 'first snow laid'); }
     if (draw) { await renderer.renderAsync(scene, camera); if (said) { await renderer.backend.device.queue.onSubmittedWorkDone(); said('first picture drawn'); } }
@@ -229,18 +235,22 @@ const look = globalThis.look = {
         const { snow: metres = 0.18, fresh = 0, marks = true, from = [0, 1.7, 4], at = null, yaw = 90, pitch = -8, fov = 50, wind = [0, 0], t = time + 1 } = view;
         const [x, y, z] = from;
         camera.position.set(x, groundHeight(x, z) + y, z); camera.fov = fov; camera.updateProjectionMatrix();
-        snow.clear(); snow.set(metres);
+        // (the next view of the same snow finds it lying: only the light and the viewer change)
+        const wanted = JSON.stringify([metres, fresh, marks, wind]), again = wanted === laid && metres > 0; laid = wanted;
+        if (!again) { snow.clear(); snow.set(metres); }
         const light = setLight(view.light);
         if (at) camera.lookAt(at[0], groundHeight(at[0], at[2]) + at[1], at[2]);
         else { const a = (light.from + yaw) * Math.PI / 180, h = pitch * Math.PI / 180; camera.lookAt(camera.position.x + Math.cos(a) * Math.cos(h), camera.position.y + Math.sin(h), camera.position.z + Math.sin(a) * Math.cos(h)); }
         for (const object of trees) if (!object.userData.dressed) { object.userData.dressed = true; snow.dressPlant(object); }
         await frame(t, { wind, draw: false });
-        if (metres > 0 && marks) { makeMarks(); for (let i = 0; i < 3; i++) await frame(time + 0.12, { wind, draw: false }); }
+        if (metres > 0 && marks && !again) { makeMarks(); for (let i = 0; i < 3; i++) await frame(time + 0.12, { wind, draw: false }); }
         // fresh snow on old tracks falls in quick time
-        if (fresh > 0) { const rate = snow.rate; snow.rate = 40; const goal = metres + fresh; for (let i = 0; i < 400 && snow.depth < goal; i++) await frame(time + 0.1, { fall: 1, wind, draw: false }); snow.rate = rate; }
+        if (fresh > 0 && !again) { const rate = snow.rate; snow.rate = 40; const goal = metres + fresh; for (let i = 0; i < 400 && snow.depth < goal; i++) await frame(time + 0.1, { fall: 1, wind, draw: false }); snow.rate = rate; }
+        await snow.field?.traced;          // (the outline of things comes back from the graphics card a few frames later)
         for (let i = 0; i < (soft ? 1 : 3); i++) await frame(time + 1 / 60, { wind });
         await renderer.backend.device.queue.onSubmittedWorkDone();
-        return { t: time, depth: +snow.depth.toFixed(3), standIns: missing, errors: errors.length };
+        return { t: time, depth: +snow.depth.toFixed(3), standIns: missing, errors: errors.length, triangles: snow.surface?.stats.triangles, hems: snow.surface?.stats.hems,
+            traceMs: snow.field?.stats.traceMs, traceError: snow.field?.stats.traceError, megabytes: snow.field?.stats.bytes / 2 ** 20 };
     },
     async step(dt = 1 / 30, n = 1, weather = {}) { for (let i = 0; i < n; i++) await frame(time + dt, weather); await renderer.backend.device.queue.onSubmittedWorkDone(); return time; },
     // Does any shader here read a value before it is written? (see shader-assignments.mjs)

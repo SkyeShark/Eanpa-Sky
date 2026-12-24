@@ -58,7 +58,7 @@ export function shaderOf({scene, camera, lights}, mesh, {target = null, lit = fa
     builder.build();
     const textures = builder.uniforms.fragment.filter(u => u.type?.startsWith?.('texture') || u.node?.value?.isTexture)
         .map(u => u.node?.value?.name || 'without a name');
-    return {vertex:builder.vertexShader, fragment:builder.fragmentShader, textures};
+    return {vertex:builder.vertexShader, fragment:builder.fragmentShader, textures, updates:builder.updateNodes};
 }
 
 /** Draws nothing: remembers what it was asked to draw. */

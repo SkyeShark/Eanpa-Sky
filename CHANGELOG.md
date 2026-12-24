@@ -25,7 +25,8 @@ low sun. Lightning is a branching channel whose light reaches a few hundred metr
 instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
 show a halo. Rain, haze and mist take their light from the sky around them.
 
-**Snow with thickness.** Snow lies in real depth on whatever the sky can see, takes
+**Snow with thickness.** Snow lies in real depth on whatever the sky can see, ends in round
+rims at eaves, wall tops and on cars, swallows stones and steps, takes
 footprints and tyre tracks, lies on boughs, fills up while it snows and melts afterwards,
 or stays under a clear sky if you want it so (`snow.thaw = 0`; in the sample scene the menu
 "Snow on the ground" also lays it at once).

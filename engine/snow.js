@@ -46,7 +46,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         surface = make.makeSnowSurface(T, { field, shading, quality: quality.surface ?? {} });
         const { mesh } = surface;
         // The same snow must be as bright as the paint it passes into at its border.
-        if (echo && mesh.material?.colorNode) mesh.material.colorNode = T.vec4(T.vec4(mesh.material.colorNode).rgb.mul(echo), 1);
+        if (echo) for (const m of surface.materials ?? [mesh.material]) if (m?.colorNode) m.colorNode = T.vec4(T.vec4(m.colorNode).rgb.mul(echo), 1);
         mesh.traverse((o) => Object.assign(o.userData, { snowSurface: true, noSnow: true, noRainOcclusion: true, noSupportCheck: true, noWet: true }));
         mesh.visible = false;
         scene.add(mesh);
@@ -88,10 +88,16 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             return handle;
         },
         shake(object, strength = 1) { plants.get(object)?.shake?.(strength); },
-        /** For wrapped materials: how much of the paint stays, 1 except where the snow was trodden to the ground. */
-        left(world) { return field?.trodden ? field.trodden(world.xz).oneMinus() : T.float(1); },
+        /** For wrapped materials: does the sky see this place, and does snow still lie there? Around the viewer the snow's own
+         *  picture from above knows it to a hand's breadth, in one look; `beyond` is the answer for the rest of the world. */
+        open(world, normal, beyond = T.float(1)) {
+            if (!field?.white) return beyond;
+            // a steep face lies lower than the texel that saw its upper end
+            const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2.5).add(0.05);
+            return T.mix(beyond, field.white(world, slack), field.share(world.xz));
+        },
         /** What will be drawn once snow lies, for compiling ahead. */
-        meshes() { return surface ? [surface.mesh] : []; },
+        meshes() { return surface ? [surface.mesh, surface.hem].filter(Boolean) : []; },
         /**
          * Processor only, once a frame. fall 0..1: how hard it snows; thaw 0..1: how warm it is
          * while it does not; limit: how deep this weather may lay it.

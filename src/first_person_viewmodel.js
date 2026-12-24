@@ -95,11 +95,13 @@ export async function makeFirstPersonViewmodel(
         object.userData.firstPersonViewmodel = true;
         object.userData.cannotReceiveAO = true;
         object.userData.noPuddles = true;
+        object.userData.noSnow = true;          // (in a fall of snow they turned into white plaster)
         const materials = Array.isArray(object.material)
             ? object.material
             : [object.material];
         for (const material of materials) {
             if (!material) continue;
+            material.userData.noSnow = true;
             material.depthTest = true;
             material.depthWrite = true;
             material.toneMapped = true;

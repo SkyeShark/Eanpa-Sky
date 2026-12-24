@@ -122,10 +122,14 @@ there for a game to act on.
 
 ### Snow with thickness
 
-While it snows, a sheet of snow with real depth grows on whatever the sky can see: ground,
-roofs, walls, cars, stones. No surface has to be named. Under a roof or a plank the ground
-stays bare. Afterwards it melts. `lightsnow` lays about 1 cm, `snow` 25 cm, `blizzard` 45 cm.
-
+Snow is painted first: projected from above, like the puddles, on everything the sky can see,
+also on steep, narrow and small things (a sill, a rail, the flank of a stone, where it thins
+out to patches). Out of that paint grows a sheet with real depth wherever there is room for
+it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
+car's roof it ends in a round rim; toward steep places it dives back into the paint. What is
+hardly higher than the snow is deep is swallowed: stones become mounds, steps become waves.
+Under a roof the ground stays bare. Afterwards it melts. `lightsnow` lays about 1 cm, `snow`
+25 cm, `blizzard` 45 cm.
 ```js
 const { snow } = weather;
 snow.depth;                                    // metres on open, level ground now
@@ -140,10 +144,10 @@ snow.depthAt(x, z); snow.standAt(x, z);        // how deep it lies, how high a b
 snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 ```
 
-The sheet reaches about 17 m around the viewer; beyond it the snow is paint on your
-materials (`wrapScene`), without thickness. Things that move need a word: give them to
-`addPresser` if they plough through the snow, or `userData.noSnow` if they should take no
-part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
+The sheet reaches about 17 m around the viewer; beyond it only the paint lies on your
+materials (`wrapScene`), where it takes one texture. The two have the same lumps, colour and
+light. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
+should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
