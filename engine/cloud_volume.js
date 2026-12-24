@@ -364,11 +364,15 @@ export function makeCloudVolume(T, {
         const sharp = mix(lobe(0.80 * spread, mu), lobe(-0.25 * spread, mu), 0.26);
         return soften > 0 ? mix(sharp, float(1 / FOUR_PI), soften) : sharp;
     };
+    // A low sun strokes along a flat deck, but it shines squarely on the side of a heap.
+    const facing = () => mix(max(u.cloudLightDir.y, 0).mul(0.65).add(0.35), float(0.90), smoothstep(0.15, 0.55, u.cloudLightDir.y).oneMinus().mul(u.cellK));
     /** Sunlight scattered toward the viewer behind `depth`: once, a few times, very often. */
     const scattered = (depth, mu) => phase(1, mu).mul(exp(depth.negate()))
         .add(phase(0.58, mu).mul(0.60).mul(exp(depth.mul(-0.34))))
-        .add(float(0.95 / FOUR_PI).div(depth.mul(0.13).add(1)).mul(max(u.cloudLightDir.y, 0).mul(0.65).add(0.35))).mul(0.86);
-    const sunOn = (p, body, push, waves, mu, pixel) => u.cloudLightColor.mul(scattered(depthToLight(p, body, push, waves, pixel), mu)).mul(u.cloudSunK);
+        .add(float(0.95 / FOUR_PI).div(depth.mul(u.cellK.mul(0.055).add(0.13)).add(1)).mul(facing())).mul(0.86);   // a heap loses light at its sides, a deck does not
+    /** sunlight at a height: the tops of deep clouds see a low sun through less air */
+    const keyAt = (up) => mix(u.cloudLightColor, u.cloudLightHigh, clamp(u.cloudStart.add(up).sub(1600).div(7400), 0, 1));
+    const sunOn = (p, body, push, waves, mu, pixel) => keyAt(body.up).mul(scattered(depthToLight(p, body, push, waves, pixel), mu)).mul(u.cloudSunK);
 
     /** What a point of cloud sends to the viewer, per unit of opacity. `sun`: sunOn(p). */
     const lightAt = (p, body, crease, sun, flash) => {
@@ -382,8 +386,7 @@ export function makeCloudVolume(T, {
             .mul(mix(float(0.30), float(1), float(1).div(column.mul(0.05).add(1))));
         const ambient = sky.add(land).mul(between.mul(-0.55).add(1)).toVar();
         // Under a closed wet deck colour is mixed out, but the star or moon keeps its tint.
-        const tint = u.cloudLightColor.div(max(max(u.cloudLightColor.x, u.cloudLightColor.y), u.cloudLightColor.z).max(1e-4));
-        const grey = vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))).mul(tint);
+        const grey = vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))).mul(u.coverTint);
         // Lightning: a line of light from the ground into the cloud. Its light falls as
         // 1/d - 1/sqrt(d^2 + H^2), so a few hundred metres off the storm is dark again,
         // with a wide faint glow from inside the cloud.

@@ -35,6 +35,9 @@ export function makeGroundMist(T) {
         flash: shared(new T.Vector3(0, 0, 0)),      // light a lightning channel throws into the rain
         flashWay: shared(new T.Vector2(1, 0)),      // unit direction to it, x z
         gloom: shared(new T.Vector3(1, 0, 0)),      // x, y: unit direction to a coming storm (x z), z: how dark the air below it is
+        // The host's haze has the colour of the sky behind it, which differs all around:
+        // share = even + turn * c + bend * c * c, c the cosine of the angle from the sun's side.
+        sunSide: shared(new T.Vector2(1, 0)), even: shared(new T.Vector3(1, 1, 1)), turn: shared(new T.Vector3(0, 0, 0)), bend: shared(new T.Vector3(0, 0, 0)),
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
@@ -77,6 +80,7 @@ export function makeGroundMist(T) {
     /** Colour of the mist itself in a direction. */
     /** the air under a coming storm lies in its shade: 1 in the open .. 0.4 below it */
     const shaded = (dir) => smoothstep(-0.25, 0.85, dot(dir.xz, u.gloom.xy).div(max(dir.xz.length(), 1e-3))).mul(u.gloom.z).mul(-0.6).add(1);
+    const around = (dir) => { const c = dot(dir.xz, u.sunSide).div(max(dir.xz.length(), 1e-3)); return u.even.add(u.turn.mul(c)).add(u.bend.mul(c).mul(c)).max(0); };
     const light = (dir) => {
         const toward = max(dot(dir, u.glowDir), 0);
         // Rain and mist round a line of light: (pi - a) / sin a, with a the angle beside it.
@@ -111,7 +115,7 @@ export function makeGroundMist(T) {
             // The mist lies on the ground around the viewer, so it hides the haze
             // of the distance behind it, not the other way round.
             const far = throughHaze.oneMinus().mul(throughMist), near = throughMist.oneMinus();
-            const tint = vec3(color).mul(shaded(dir)).mul(far).add(veil.rgb), weight = far.add(near);
+            const tint = vec3(color).mul(around(dir)).mul(shaded(dir)).mul(far).add(veil.rgb), weight = far.add(near);
             return vec4(tint.div(max(weight, 1e-4)), both.oneMinus());
         })().toVar();
         return T.fog(amount.rgb, amount.a);
@@ -119,7 +123,7 @@ export function makeGroundMist(T) {
     return {
         uniforms: u, depth, skyDepth, light, veil, overSky, fogNode,
         /** visibility in metres (Infinity = none), top in metres, colour as [r, g, b] */
-        set({ visibility, top, ground, color, glow, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom } = {}) {
+        set({ visibility, top, ground, color, glow, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom, around } = {}) {
             if (visibility !== undefined) u.thickness.value = Number.isFinite(visibility) ? 3.912 / Math.max(1, visibility) : 0;
             if (top !== undefined) u.top.value = Math.max(1, top);
             if (ground !== undefined) u.ground.value = ground;
@@ -134,6 +138,11 @@ export function makeGroundMist(T) {
             if (flash) u.flash.value.set(...flash);
             if (flashWay) u.flashWay.value.set(...flashWay);
             if (gloom) u.gloom.value.set(...gloom);
+            if (around) {        // [toward, beside, away] the sun, each as a share of the haze's own colour
+                const [to, side, from] = around.shares;
+                u.sunSide.value.set(...around.way); u.even.value.set(...side);
+                u.turn.value.set(...to.map((v, i) => (v - from[i]) / 2)); u.bend.value.set(...to.map((v, i) => (v + from[i]) / 2 - side[i]));
+            }
         },
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
     };
