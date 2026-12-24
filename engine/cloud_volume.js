@@ -227,7 +227,8 @@ export function makeCloudVolume(T, {
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
             open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15))).mul(own));
             gloom.assign(own.mul(0.85));
-            bulk.assign(smoothstep(200, 1700, inner).mul(here).mul(460 * unit));
+            // (its rim too lies in the shade of a storm that stands far higher than what is drawn of it)
+            bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(here).mul(unit));
             soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
         });
         const up = max(h.sub(sag).mul(level), lowest).toVar();
