@@ -35,8 +35,11 @@ export function makeCloudShadowMap(T, {transmittance, lightDirection, time, disp
     // written first: the low clouds and the ice ask for the place in branches of their own
     material.fragmentNode=T.Fn(()=>T.vec4(transmittance(p.toVar(),pixel),0,0,1))();
     const quad=new T.QuadMesh(material),captureContext=T.context({});
-    // The blur: a bell of 17 looks across, then the same along.
-    const LOOKS=17,sharp=softness?[0,1].map(()=>new T.RenderTarget(size,size,{type:T.HalfFloatType,depthBuffer:false,
+    // The blur: a bell of looks across, then the same along. They never stand farther
+    // apart than their filter reaches (1.6 texels), or the wide rim of a giant star
+    // would show the steps between them: 17 looks for the sun, some 60 under a star of 32 degrees.
+    const half=T.uniform(8,'int').setGroup(T.renderGroup);
+    const sharp=softness?[0,1].map(()=>new T.RenderTarget(size,size,{type:T.HalfFloatType,depthBuffer:false,
         minFilter:T.LinearFilter,magFilter:T.LinearFilter,generateMipmaps:false})):null;
     const blurs=sharp?.map((source,k)=>{
         const spread=shared(new T.Vector2()),blurring=new T.MeshBasicNodeMaterial();blurring.name='Cloud shadow rim '+(k?'along':'across');
@@ -44,8 +47,8 @@ export function makeCloudShadowMap(T, {transmittance, lightDirection, time, disp
         const image=T.texture(source.texture,T.screenUV);
         blurring.fragmentNode=T.Fn(()=>{
             const at=T.uv().toVar(),sum=T.float(0).toVar(),all=T.float(0).toVar();
-            T.Loop({start:0,end:LOOKS,type:'int'},({i})=>{
-                const q=T.float(i).div((LOOKS-1)/2).sub(1).toVar(),w=T.exp(q.mul(q).mul(-2.42)).toVar();
+            T.Loop({start:0,end:half.mul(2).add(1),type:'int',condition:'<'},({i})=>{
+                const q=T.float(i).div(T.float(half)).sub(1).toVar(),w=T.exp(q.mul(q).mul(-2.42)).toVar();
                 sum.addAssign(image.sample(at.add(spread.mul(q))).level(0).r.mul(w));all.addAssign(w);
             });
             return T.vec4(sum.div(all),0,0,1);
@@ -116,6 +119,7 @@ export function makeCloudShadowMap(T, {transmittance, lightDirection, time, disp
             renderer.setMRT(null);renderer.contextNode=captureContext;renderer.autoClear=false;
             if(blurs){
                 const wide=1.1*Math.max(0,softness()); // 2.2 sigma of a disc of that radius
+                half.value=Math.min(40,Math.max(8,Math.ceil(wide/(1.6*Math.min(next.span.value.x,next.span.value.y)/size))));
                 blurs[0].spread.value.set(wide/next.span.value.x,0);blurs[1].spread.value.set(0,wide/next.span.value.y);
                 renderer.setRenderTarget(sharp[0]);await quad.renderAsync(renderer);
                 renderer.setRenderTarget(sharp[1]);await blurs[0].quad.renderAsync(renderer);
