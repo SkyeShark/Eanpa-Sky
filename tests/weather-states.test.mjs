@@ -121,8 +121,10 @@ test('snow gathers while it falls and melts later than it came', async () => {
     const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; w.sky.update(t, w.camera); w.weather.update(t, w.camera); } };
     w.weather.setWeather('snow', 1); run(60);
     const deep = w.weather.uniforms.snowCover.value; assert.ok(deep > .7);
+    const lies = w.weather.snow.depth; assert.ok(lies > .02 && lies < .08, `${lies} m after a minute`);
     w.weather.setWeather('clear', 1); run(20); const left = w.weather.uniforms.snowCover.value;
-    assert.ok(left > .4 && left < deep); w.weather.dispose(); w.sky.dispose();
+    assert.ok(left > .4 && left <= deep && w.weather.snow.depth < lies);
+    run(260); assert.ok(w.weather.uniforms.snowCover.value < .2 && w.weather.snow.depth === 0, 'and in the end it is gone'); w.weather.dispose(); w.sky.dispose();
 });
 test('dust devils rise only on hot dry days, wander, and fall apart', async () => {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(); camera.position.set(0, 2, 0); camera.updateMatrixWorld(true);

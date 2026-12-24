@@ -567,7 +567,7 @@ export function makeCloudVolume(T, {
         const below = mix(land, vec3(dot(land, vec3(0.2126, 0.7152, 0.0722))), body.coming.mul(0.6));
         // The light in a cumulus is soft: only the sun draws its creases, and not from behind.
         // Toward the base it is ever greyer: what bulges above takes the light from it.
-        const lower = clamp(body.up.div(max(body.deep.mul(0.62), 80 * unit)), 0, 1).oneMinus().toVar(), fall = lower.mul(own).mul(body.torn.mul(-0.7).add(1)).mul(-0.34).add(1).toVar();
+        const lower = clamp(body.up.div(max(body.deep.mul(0.62), 80 * unit)), 0, 1).oneMinus().toVar(), fall = lower.mul(own).mul(body.torn.mul(-0.7).add(1)).mul(-0.24).add(1).toVar();
         // (and the thin mist just over the base gets little of the sun: it would shine as a white line below a dark cloud)
         const mist = smoothstep(-30 * unit, 110 * unit, body.up).oneMinus().mul(own).mul(-0.65).add(1);
         const ambient = sky.add(below).mul(between.mul(own.mul(0.27).sub(0.55)).add(1)).mul(body.shaded.y.oneMinus()).toVar();
