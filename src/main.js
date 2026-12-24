@@ -1434,7 +1434,7 @@ async function buildSkybox() {
             hours,
             cloudPreset,
             // hot still days raise a dust devil in this desert
-            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30] },
+            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);

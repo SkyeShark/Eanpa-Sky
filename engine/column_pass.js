@@ -60,7 +60,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
     const corner = new T.Vector4(), foot = new T.Vector3();
     /** Fits the rectangle around everything that shows from this camera. */
     const place = (camera, height) => {
-        const lean = f.lean.value, wide = Math.max(lean.length() * 0.62 + f.sway.value.length() + f.rTop.value * 1.9, f.dustRadius.value * 1.7 + lean.length() * 0.45) * 1.05;
+        const lean = f.lean.value, wide = Math.max(lean.length() * 0.62 + f.sway.value.length() + f.bend.value.length() + f.rTop.value * 1.9 + 40, f.dustRadius.value * 1.7 + lean.length() * 0.45) * 1.05;
         const x = f.foot.value.x + lean.x * 0.45, z = f.foot.value.z + lean.y * 0.45, near = camera.near * 2;
         let x0 = 1, y0 = 1, x1 = -1, y1 = -1, closest = -Infinity;
         for (let i = 0; i < 8; i++) {

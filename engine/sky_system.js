@@ -922,6 +922,8 @@ import { panoramaDirection, panoramaPixel } from './cloud_panorama_map.js';
                         const cover = clamp(weatherNode.sample(vec2(cz, cx).mul(float(-0.00005).mul(u.wScale))).level(0).b.sub(u.largeT).mul(u.largeA), 0, 2);
                         const everywhere = mix(smoothstep(u.precipLo, u.precipHi, cover), float(0.85), clamp(u.stormCanopy, 0, 1)).mul(patches.add(0.75).max(0.15)).mul(2.2e-4);
                         precip.assign(u.precipK.mul(mix(everywhere, cloudVolume.rainUnder(under, stepH).mul(1.5e-3), u.cellK)));
+                        const alone = cloudVolume.funnel.uniforms.storm.w;      // a tornado's storm has its own rain
+                        If(alone.greaterThan(0.001), () => { precip.assign(mix(precip, cloudVolume.rainCore(under), alone)); });
                         precip.mulAssign(smoothstep(base.mul(0.8), base.mul(1.05), altPhys).oneMinus());
                     });
                     const rho = u.shaftDen.mul(u.shaftK).mul(exp(altPhys.div(-900))).add(precip);
