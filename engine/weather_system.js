@@ -481,14 +481,14 @@ import { makeDustFront } from './dust_front.js';
             const bx = base.x.sub(u.windOffset.x).mul(Math.PI * 2 / P), bz = base.z.sub(u.windOffset.z).mul(Math.PI * 2 / P);
             const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
             // A drop bends the light of half the sky toward the viewer: as bright as the sky,
-            // so it shows against land and hardly against cloud. Flakes are lit from above
-            // and seen from below: pale against land, grey against the sky.
+            // so it shows against land and hardly ever against cloud. Flakes are lit from
+            // above and seen from below: pale against land, grey against the sky.
             const against = smoothstep(-0.06, 0.14, viewDir.y);
             const contrast = mix(mix(float(1.05), float(0.92), against), mix(float(1.25), float(0.50), against), flaky);
             rainMat.colorNode = T3.varying(mix(u.rainColor.mul(u.rainLight).mul(glint), snowlight, flaky).mul(contrast));
             // What a pixel holds of the real drop. A far one stands for all its neighbours
             // that are not drawn, so it fades more slowly than its size.
-            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(0.46);
+            const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(against.mul(-0.27).add(0.46));
             const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
             const strength = mix(water, ice, flaky);
             const perDrop = T3.varying(strength.mul(smoothstep(0.28, 0.9, dist)).mul(fieldFade).mul(cellGate).mul(curtain).mul(h8.mul(0.7).add(0.65))
