@@ -451,7 +451,6 @@ const movementState = {
     assistedStep: createAssistedStepState(),
 };
 const assistedStepSample = {};
-const snowSteps = makeSnowSteps();
 const navigationSurfaceAt = (x, z) => {
     const terrainHeight = Number(terrain?.heightAt?.(x, z) ?? 0);
     const templeSurface = temple?.walkSurfaceAt?.(x, z) ?? null;
@@ -893,10 +892,6 @@ const controls = {
         const stepBlend = 1 - Math.exp(-frameDt * 11.5);
         movementState.stepViewOffset += (0 - movementState.stepViewOffset) * stepBlend;
         if (Math.abs(movementState.stepViewOffset) < 0.0001) movementState.stepViewOffset = 0;
-        movementState.snowOffset = snowSteps.update({
-            snow: globalThis._weather?.system?.snow, x: camera.position.x, z: camera.position.z, heading: camera.rotation.y,
-            phase: movementState.bobPhase, walking, grounded: movementState.grounded, dt: frameDt,
-        });
         camera.position.y = movementState.physicalEyeY
             + movementState.bobOffset
             + movementState.stepViewOffset
@@ -1811,9 +1806,15 @@ if (benchmark) globalThis._benchmark = benchmark;
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) benchmark?.invalidate('page hidden during capture');
 });
+// The visitor's own boots; the eye follows them a frame later.
+const snowSteps = makeSnowSteps();
 async function tick(now, dt) {
     globalThis._frameStage = 'controls';
     controls.update(dt);
+    movementState.snowOffset = snowSteps.update({
+        snow: globalThis._weather?.system?.snow, x: camera.position.x, z: camera.position.z, heading: camera.rotation.y,
+        phase: movementState.bobPhase, walking: movementState.horizontalSpeed > 0.05, grounded: movementState.grounded, dt,
+    });
     firstPersonViewmodel.update(dt, movementState);
     terrain.updateLods?.(camera);
     temple.update(t, camera, dt);
