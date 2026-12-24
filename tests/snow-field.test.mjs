@@ -61,16 +61,18 @@ test('the scene is drawn from above again only when something in it has moved', 
 });
 
 test('what presses the snow is seen from below and is no ground for it', async () => {
-    const {scene, camera, field} = place(), renderer = pretend(), seen = {};
+    const {scene, camera, field} = place(), renderer = pretend(); let seen = {};
     const ball = new T.Mesh(new T.SphereGeometry(0.4), new T.MeshStandardNodeMaterial()); ball.position.set(1, 0.3, 0); scene.add(ball); scene.updateMatrixWorld(true);
-    renderer.render = function (what) { const into = this.target?.texture?.name; if (what.isScene) { seen[into] = []; what.traverseVisible(o => o.isMesh && seen[into].push(o)); } this.drawn.push({what:what.material?.name || what.type, into}); };
+    renderer.render = function (what, eye) { const into = this.target?.texture?.name; if (what.isScene && into === 'snow-seen') { const from = eye.up.z < 0 ? 'above' : 'below'; seen[from] = []; what.traverseVisible(o => o.isMesh && seen[from].push(o)); } this.drawn.push({what:what.material?.name || what.type, into}); };
     field.addPresser(ball); field.set(0.2); await field.prepare(renderer, camera, 0);
-    assert.ok(!seen['snow-heights-1'].includes(ball) && seen['snow-pressers'].includes(ball) && seen['snow-pressers'].length === 1);
+    assert.ok(!seen.above.includes(ball) && seen.below.includes(ball) && seen.below.length === 1);
     assert.ok(renderer.drawn.some(d => d.what === 'Snow: pressed by objects'));
     assert.equal(ball.visible, true); assert.equal(ball.material.isMeshStandardNodeMaterial, true, 'the scene has its own materials back');
     renderer.drawn.length = 0; await field.prepare(renderer, camera, 0.05); assert.equal(renderer.drawn.length, 0, 'at rest it costs nothing');
-    ball.position.x = 1.1; ball.updateMatrixWorld(true); await field.prepare(renderer, camera, 0.1);
-    assert.ok(renderer.drawn.some(d => d.into === 'snow-pressers'));
+    ball.position.x = 1.1; ball.updateMatrixWorld(true); seen = {}; await field.prepare(renderer, camera, 0.1);
+    assert.ok(seen.below?.includes(ball) && !seen.above);
+    ball.visible = false; renderer.drawn.length = 0; await field.prepare(renderer, camera, 0.2);
+    assert.ok(!renderer.drawn.some(d => d.what === 'Snow: pressed by objects'), 'what is not there leaves no imprint');
     field.dispose();
 });
 
@@ -80,6 +82,11 @@ test('the window moves by whole texels, and everything is given back', async () 
     field.set(0.1); camera.position.set(123.456, 2, -77.7); camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 0);
     for (const v of [u.center.value.x, u.center.value.y]) assert.ok(Math.abs(v / field.texel - Math.round(v / field.texel)) < 1e-6);
     assert.ok(Math.hypot(u.center.value.x - 123.456, u.center.value.y + 77.7) < field.texel * 8);
-    field.clear(); assert.equal(u.ready.value, 0); renderer.drawn.length = 0; await field.prepare(renderer, camera, 1); assert.equal(renderer.drawn.length, 0);
-    field.dispose(); field.dispose(); assert.equal(released, Object.values(field.pictures).flat().length);
+    const all = Object.values(field.pictures).flat().length;
+    field.clear(); assert.equal(u.ready.value, 0); assert.equal(released, all, 'after a thaw the memory is free again');
+    renderer.drawn.length = 0; await field.prepare(renderer, camera, 1); assert.equal(renderer.drawn.length, 0);
+    field.clear(); assert.equal(released, all, 'and is not given back twice');
+    field.set(0.1); await field.prepare(renderer, camera, 2);
+    for (const into of ['snow-heights', 'snow-bed', 'snow-state', 'snow-cover', 'snow-near-marks']) assert.ok(renderer.drawn.some(d => d.into?.startsWith(into)), `the next snowfall draws ${into} anew`);
+    field.dispose(); field.dispose(); assert.equal(released, all * 2);
 });

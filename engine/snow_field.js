@@ -2,6 +2,8 @@
 //
 // 1. heights  the scene seen strictly from above: the height of whatever is topmost. Any
 //             opaque mesh counts, instanced and skinned ones too; no surface has to be named.
+//             Raised things too narrow to carry a cover (twigs, wires, rails) are taken out
+//             again, or they would cut trenches into the snow on the ground below them.
 // 2. air      coarse: where the wind lays drifts and where it scours, and how much of the sky
 //             the crowns above a place let through (leaves are no ground for this snow).
 // 3. bed      how much of the falling snow stays at a place, and how far it is to the next
@@ -31,24 +33,26 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         target.texture.name = name; target.texture.colorSpace = T.NoColorSpace;
         return target;
     };
-    const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType, depthBuffer: true }));
+    // (what the camera from above or from below has just seen; the heights are made from it)
+    const seenNow = paper('snow-seen', { format: T.RedFormat, type: T.FloatType, depthBuffer: true });
+    const heights = [0, 1].map(i => paper(`snow-heights-${i}`, { format: T.RedFormat, type: T.FloatType }));
     const scan = paper('snow-edges', { format: T.RGFormat }), bed = paper('snow-bed', { format: T.RGFormat });
     const states = [paper('snow-state-0'), paper('snow-state-1')];
     const soft2 = { minFilter: T.LinearFilter, magFilter: T.LinearFilter };
     const cover = paper('snow-cover', soft2), near = paper('snow-near-marks', soft2, nearResolution);
     const COARSE = 8, coarse = Math.ceil(size / COARSE);
     const air = paper('snow-air', { ...soft2, format: T.RGFormat }, coarse), crown = paper('snow-crowns', { ...soft2, type: T.UnsignedByteType }, coarse * 2);
-    const under = paper('snow-pressers', { format: T.RedFormat, type: T.FloatType, depthBuffer: true }), probe = paper('snow-probe', {}, 96);
+    const probe = paper('snow-probe', {}, 96);
     const bare = paper('snow-trodden', { format: T.RedFormat, type: T.UnsignedByteType });
     // Until snow lies the readers hold a single texel, and the pictures are never made. It has the format and
     // the filters of the picture that replaces it: shaders are built after what is bound at first.
     const nothing = (format, type) => { const t = new T.DataTexture(type === T.FloatType ? new Float32Array(1) : type === T.HalfFloatType ? new Uint16Array(4) : new Uint8Array(1), 1, 1, format, type); if (type === T.HalfFloatType) t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; return t; };
     const noHeight = nothing(T.RedFormat, T.FloatType), noCover = nothing(T.RGBAFormat, T.HalfFloatType), noBare = nothing(T.RedFormat, T.UnsignedByteType);
     const heightMap = texture(noHeight), coverMap = texture(noCover), history = texture(states[0].texture);
-    const nearMap = texture(noCover), underMap = texture(under.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
+    const nearMap = texture(noCover), seenMap = texture(seenNow.texture), airMap = texture(air.texture), crownMap = texture(crown.texture);
     const bareMap = texture(noBare), oldHeights = texture(heights[1].texture);
     const ownHeights = texture(heights[0].texture), scanMap = texture(scan.texture), bedMap = texture(bed.texture), ownCover = texture(cover.texture);
-    for (const map of [bareMap, oldHeights, heightMap, coverMap, nearMap, underMap, airMap, crownMap, history, ownHeights, ownCover, scanMap, bedMap]) map.updateMatrix = false;
+    for (const map of [bareMap, oldHeights, heightMap, coverMap, nearMap, seenMap, airMap, crownMap, history, ownHeights, ownCover, scanMap, bedMap]) map.updateMatrix = false;
     const cell = T.uniform(1).setGroup(T.renderGroup);          // texels of the height picture that is bound, less one
 
     // ---------------- what others read ----------------
@@ -94,6 +98,26 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const here = () => floor(T.screenUV.mul(size));
     const load = (map, p) => T.textureLoad(map, ivec2(clamp(p, 0, size - 1))).level(0);
     const pass = (name, node) => { const m = new T.MeshBasicNodeMaterial({ toneMapped: false, fog: false, depthTest: false, depthWrite: false }); m.name = name; m.fragmentNode = node; return m; };
+    // Narrow raised things go: first every place takes the lowest height around it, then the highest
+    // of those. What is wider than the circle comes back as it was, slopes too; the rest is ground.
+    const NARROW = Math.max(1, Math.round(0.065 / texel)), circle = [];
+    for (let x = -NARROW; x <= NARROW; x++) for (let z = -NARROW; z <= NARROW; z++) if (NARROW < 2 || Math.abs(x) + Math.abs(z) < NARROW * 2) circle.push([x, z]);
+    const lowPass = pass('Snow: the lowest around', Fn(() => {
+        const p = here().toVar(), low = float(1e6).toVar();
+        for (const [x, z] of circle) low.assign(min(low, load(seenMap, p.add(vec2(x, z))).r));
+        return vec4(floor(low), fract(low), 0, 1);          // (a half float alone is too coarse for some hundred metres)
+    })());
+    const solidPass = pass('Snow: solid ground', Fn(() => {
+        const p = here().toVar(), h = load(seenMap, p).r.toVar(), high = float(0).toVar();
+        for (const [x, z] of circle) { const low = load(scanMap, p.add(vec2(x, z))); high.assign(max(high, low.r.add(low.g))); }
+        If(h.sub(high).greaterThan(0.1), () => {
+            // the ground as it is seen beside the thing
+            const sum = float(0).toVar(), n = float(0).toVar();
+            for (const [x, z] of circle) { const b = load(seenMap, p.add(vec2(x, z))).r.toVar(), k = step(abs(b.sub(high)), 0.1).toVar(); sum.addAssign(b.sub(high).mul(k)); n.addAssign(k); }
+            h.assign(high.add(sum.div(max(n, 1))));
+        });
+        return vec4(h, 0, 0, 1);
+    })());
     // Distance to the next edge (x) and to the next tall thing (y), found along rows and then along columns.
     // An edge is a place where the ground drops at once; anything that rises stops the search.
     const REACH = 12, far = (REACH + 1) * texel;
@@ -184,7 +208,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return vec4(s.x.mul(sqrt(max(T.pow(t, 2.4).oneMinus(), 0))), max(s.yzw, 0));
     })());
     // Objects seen from below: snow that stands higher than their underside is pressed down to it.
-    const beneath = p => load(underMap, vec2(p.x, float(size - 1).sub(p.y))).r;
+    const beneath = p => load(seenMap, vec2(p.x, float(size - 1).sub(p.y))).r;
     const pressPass = pass('Snow: pressed by objects', Fn(() => {
         const p = here().toVar(), h = load(ownHeights, p).r.toVar(), deep = load(ownCover, p).r.toVar(), b = beneath(p).toVar();
         const sunk = b0 => select(b0.greaterThan(1e-3).and(b0.greaterThan(h.sub(0.5))), clamp(h.add(deep).sub(b0), 0, deep), 0);
@@ -324,7 +348,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
     const rendererState = {}, sceneState = {}, context = T.context({});
     // The scene drawn once with other materials: `dress` gives a mesh's material, or null to leave it out.
-    const drawScene = (renderer, camera, target, dress, white = false) => {
+    // Without any such mesh nothing is drawn, unless `empty` says how bright the picture is then.
+    const drawScene = (renderer, camera, target, dress, empty = null) => {
         T.RendererUtils.saveSceneState(scene, sceneState);
         const shadows = renderer.shadowMap.enabled; let drawn = 0;
         try {
@@ -337,11 +362,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 if (!other || (Array.isArray(other) && other.every(m => !m))) { if (object.children.length) object.material = hidden; else object.visible = false; }
                 else { object.material = Array.isArray(other) ? other.map(m => m ?? hidden) : other; drawn++; }
             });
-            if (!drawn && !white) return 0;
+            if (!drawn && empty === null) return 0;
             scene.background = scene.backgroundNode = scene.overrideMaterial = null;
             renderer.shadowMap.enabled = false;
             camera.coordinateSystem = renderer.coordinateSystem; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
-            renderer.setRenderTarget(target); renderer.setClearColor(white ? 0xffffff : 0x000000, white ? 1 : 0); renderer.autoClear = true;
+            renderer.setRenderTarget(target); renderer.setClearColor(empty ? 0xffffff : 0x000000, empty ? 1 : 0); renderer.autoClear = true;
             renderer.render(scene, camera);
         } finally {
             for (const [object, material, visible] of swapped) { object.material = material; object.visible = visible; }
@@ -375,16 +400,18 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // ---------------- time ----------------
     const stats = { resolution: size, radius, texel, heightPictures: 0, statePasses: 0, marks: 0, solidMeshes: 0,
         nearResolution, nearTexel: nearRadius * 2 / nearResolution, readBacks: 0, active: false,
-        bytes: size * size * (4 * 4 + 4 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 };
+        bytes: size * size * (4 * 4 + 4 + 4 + 1 + 8 * 3) + nearResolution * nearResolution * 8 + coarse * coarse * 20 };
     const at = new T.Vector3();
     const blowing = new T.Vector2();
     let lastAir = -Infinity, view = 0, current = 0, lastTime = null, lastHeights = -Infinity, lastState = -Infinity, disposed = false, most = 0, grow = 0, melt = 0, renew = true, listed = true;
+    const pictures = { seenNow, heights, air, crown, scan, bed, states, cover, near, bare, probe };
+    let made = false;          // the pictures take memory
     let seen = null, pressed = null, asked = -Infinity, reading = false, lastRead = -Infinity, sample = null;
     const draw = (renderer, material, target) => { quad.material = material; renderer.setRenderTarget(target); quad.render(renderer); };
 
     const api = {
         uniforms: u, support, lying, height, trodden, share, stats, texel,
-        pictures: { heights, air, crown, scan, bed, states, cover, near, under }, materials: [scanPass, bedPass, airPass, statePass, coverPass, pressPass, barePass, probePass, markMaterial], markMesh,
+        pictures, materials: [lowPass, solidPass, scanPass, bedPass, airPass, statePass, coverPass, pressPass, barePass, probePass, markMaterial], markMesh,
         /** Metres of snow there now, prints included; from a small picture that is at most a second old. */
         depthAt(x, z) {
             asked = lastTime ?? 0;
@@ -417,7 +444,13 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             u.depth.value = Math.max(0, metres); most = u.depth.value * 2; grow = melt = 0; renew = listed = true;
             if (!u.depth.value) api.clear();
         },
-        clear() { u.depth.value = u.fallen.value = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false; heightMap.value = noHeight; coverMap.value = nearMap.value = noCover; bareMap.value = noBare; cell.value = 0; sample = null; },
+        /** No snow, no marks; the memory of the pictures is given back. */
+        clear() {
+            u.depth.value = u.fallen.value = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
+            heightMap.value = noHeight; coverMap.value = nearMap.value = noCover; bareMap.value = noBare; cell.value = 0; sample = seen = pressed = null;
+            if (made) { for (const target of Object.values(pictures).flat()) target.dispose(); made = false; }
+        },
+        /** Every frame while snow lies, before the scene is drawn. growing, melting: metres a second since the last call. */
         async prepare(renderer, camera, time = 0, { active = true, growing = 0, melting = 0, wind = null } = {}) {
             if (disposed || !camera) return false;
             const dt = lastTime === null ? 0 : Math.max(0, time - lastTime); lastTime = time;
@@ -439,7 +472,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const read = time - asked < 5 && !reading && Math.abs(time - lastRead) > 0.8;
             if (!look && !turned && !age && !push && !nearMoved && !waiting.length && !read) return false;
             const oldContext = renderer.contextNode;
-            T.RendererUtils.saveRendererState(renderer, rendererState);
+            T.RendererUtils.saveRendererState(renderer, rendererState); made = true;
             try {
                 renderer.contextNode = context; renderer.setMRT(null); renderer.setRenderObjectFunction(null); renderer.setScissorTest(false);
                 shift.value.set(0, 0);
@@ -453,9 +486,10 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                     const y = Math.round(at.y / 16) * 16; rose.value = y - below - u.floorY.value; u.floorY.value = y - below;
                     eye.position.set(u.center.value.x, y + above, u.center.value.y); eye.lookAt(eye.position.x, y, eye.position.z);
                     oldHeights.value = heights[view].texture; view = 1 - view; ownHeights.value = heights[view].texture; compare.value = u.ready.value && !renew ? 1 : 0;
-                    stats.solidMeshes = drawScene(renderer, eye, heights[view], (m, o) => (excluded(o) ? null : solid(m, o))); stats.heightPictures++;
+                    stats.solidMeshes = drawScene(renderer, eye, seenNow, (m, o) => (excluded(o) ? null : solid(m, o)), 0); stats.heightPictures++;
+                    draw(renderer, lowPass, scan); draw(renderer, solidPass, heights[view]);
                     heightMap.value = heights[view].texture; cell.value = size - 1;
-                    stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), true);
+                    stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), 1);
                     draw(renderer, scanPass, scan);
                     lastHeights = time; seen = signature(scene, true);
                 }
@@ -469,8 +503,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 if (push) {
                     if (age) draw(renderer, coverPass, cover);
                     const y = u.floorY.value; mole.position.set(u.center.value.x, y, u.center.value.y); mole.lookAt(mole.position.x, y + 1, mole.position.z);
-                    drawScene(renderer, mole, under, (m, o) => (m && isPresser(o) ? solid(m, o) : null), false);
-                    renderer.autoClear = false; draw(renderer, pressPass, states[current]); renderer.autoClear = true;
+                    if (drawScene(renderer, mole, seenNow, (m, o) => (m && isPresser(o) ? solid(m, o) : null))) { renderer.autoClear = false; draw(renderer, pressPass, states[current]); renderer.autoClear = true; }
                 }
                 const inWindow = (list, c, r) => list.filter(m => Math.abs(m.x - c.x) < r + m.reach && Math.abs(m.z - c.y) < r + m.reach);
                 const stamp = (target, list, clear, coarseOne) => {
@@ -499,7 +532,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         dispose() {
             if (disposed) return; disposed = true; u.ready.value = 0; heightMap.value = noHeight; coverMap.value = nearMap.value = noCover; bareMap.value = noBare;
             for (const { release } of [...solids.values(), ...leaves.values()]) release();
-            for (const t of [...heights, bare, noBare, scan, bed, air, crown, cover, near, under, probe, ...states, noHeight, noCover]) t.dispose();
+            for (const t of [...Object.values(pictures).flat(), noBare, noHeight, noCover]) t.dispose();
             for (const m of [...api.materials, hidden]) m.dispose();
             markGeometry.dispose(); marks.length = waiting.length = 0; pressers.clear();
         },
