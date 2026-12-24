@@ -62,7 +62,7 @@ Receiver controls apply to each draw, including meshes sharing one material:
 | Control | Meaning |
 | --- | --- |
 | `object.userData.noWet = true` | Keep this object's authored material response. |
-| `object.userData.noPuddles = true` | Permit wet sheen but exclude accumulated puddles, useful for foliage. |
+| `object.userData.noPuddles = true` | Permit wet sheen but exclude accumulated puddles, useful for foliage. On the material it also leaves the puddles out of its shader, which is then built much faster. |
 | `object.userData.wetnessFactor = 0.5` | Scale wetting for this receiver, from 0 to 1. |
 | `material.userData.noWet / noPuddles` | Apply either exclusion to all users of the material. |
 | `material.userData.wetPorosity` | Darkening strength for porous dielectrics, from 0 to 1; default 0.65. |

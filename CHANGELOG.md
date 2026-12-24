@@ -12,7 +12,8 @@ overhead and air takes contrast, blue first, from the first metre on.
 
 **A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
 closer and becomes `storm`: a wall of towers under an anvil, a shelf cloud at its
-foot, then a gust and the rain.
+foot, then a gust and the rain. It grows tower by tower out of a flat base, and one that
+is called off breaks up into bright shreds.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
 turning base and is drawn by the same walk and light. The part in front of the
@@ -37,12 +38,16 @@ shadow no longer falls on the shield as dark patches beside them.
 A small pass finds that distance first for blocks of pixels, so rays start close to
 their cloud. Skies without low clouds skip the volume. A reflection refresh is spread over
 several frames. Performance still shows a panorama, and draws the clouds live only
-while a tornado or a storm line is near.
+while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
+clear air no material works out any mist, and a material marked `noPuddles` gets a shader
+without puddles.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
 rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land
-fades into the sky behind it. `sky.exposure` is what a camera would be set to.
+fades into the sky behind it, in every weather. `sky.exposure` is what a camera would be set
+to: closed on a bright day, open in rain and over snow. The brightest stars of the map are
+points instead of discs.
 
 **The land.** Cloud shadows reach the hills on the horizon and have soft rims. Puddles stand at
 a level and shrink as they dry; snow lights walls from below. Reflections flow into a new state
