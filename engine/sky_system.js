@@ -1209,7 +1209,9 @@ function weatherMapValues() {
             // After sunset the glow on the horizon still lights one side of every cloud.
             const glow = 0.4 * ramp(6, 0, el) * ramp(MOONRISE + 0.1, MOONRISE + 2, el);
             const at = (low, noon) => low.map((v, i) => (((v * lowGain + air.toward[i] * glow) * star[i] * (1 - high) + noon[i] * high) * tint[i] + moonTint[i] * moonGain) * SKY_COLOR.cloud[i]);
-            u.cloudLightColor.value.set(...at(air.low, key));
+            // (as the sun sets, the last of it is salmon a little higher up: it catches undersides and bellies)
+            const last = [0.165, 0.135, 0.30].map((v) => v * ramp(4, 0.5, el) * ramp(-3.6, -1.2, el));
+            u.cloudLightColor.value.set(...at(air.low.map((v, i) => v + air.high[i] * last[i]), key));
             u.cloudLightHigh.value.set(...at(air.high, key));
             // Thin edges in front of the glow around a low sun burn brighter than the glow itself.
             u.cloudGlow.value.set(...air.toward.map((v, i) => v * 3.6 * star[i] * tint[i] * SKY_COLOR.cloud[i] * ramp(13, 5, el) * ramp(-6, -2, el)));
@@ -1590,7 +1592,7 @@ function weatherMapValues() {
                     // Under a low sun the land lives on the light of the whole dome, warm from the
                     // horizon and blue from above. A camera opens for it, so grass and roads stay
                     // visible until the sky itself is dark.
-                    const open = Math.PI * (0.35 + 0.7 * ramp(20, 8, el) + 0.95 * ramp(8, 0, el) - 1.2 * ramp(-5, -16, el));
+                    const open = Math.PI * (0.35 + 0.7 * ramp(20, 8, el) + 0.45 * ramp(8, 0, el) + 0.5 * ramp(1, -5, el) - 1.2 * ramp(-5, -16, el));
                     // By day too the land is lit by the whole sky, its pale foot and the clouds with
                     // it. The top alone, as bright, is several times as blue: roads in the shade turned navy.
                     const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = 0.8 * lum(zen) / Math.max(lum(hor), 1e-6);
