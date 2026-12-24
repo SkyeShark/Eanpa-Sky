@@ -124,9 +124,11 @@ export function makeFunnel(T, { f, billows, detail }) {
         const wide = size.mul(mix(bowl, smoothstep(0, 1.3, up).mul(0.66).add(0.34), f.column)).toVar();
         const lumps = large.a.mul(0.45).add(large.r.oneMinus().mul(0.33)).add(small.r.oneMinus().mul(0.22)).toVar();
         const near = float(1).sub(length(from).div(wide));
-        const amount = smoothstep(0.05, 0.85, near.add(lumps.sub(0.56).mul(1.5))).mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(0.5))).oneMinus());
+        const amount = smoothstep(0.08, 0.72, near.add(lumps.sub(0.56).mul(mix(float(2.5), float(1.5), f.column))))
+            .mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(mix(float(1.1), float(0.5), f.column)))).oneMinus());
         // a dust devil is densest where it lifts the dust, and thins out as it widens
-        const across = mix(size, wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
+        // (a tornado's debris is thickest near the ground too, where it is torn loose)
+        const across = mix(size.mul(up.clamp(0, 1.2).mul(0.85).add(0.42)), wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
         return vec2(amount.mul(f.dust).mul(2.1).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), lumps);
     };
 

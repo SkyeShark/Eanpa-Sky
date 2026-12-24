@@ -31,22 +31,27 @@ export function seeded(seed) {
  * far). `near` holds the distance where it is known, `limit` elsewhere.
  */
 function spread(near, size, layers, wide, tall) {
-    const at = (x, y, z) => (z * size + ((y + size) % size)) * size + ((x + size) % size), steps = [];
-    for (let z = -1; z <= 0; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
-        // half of the 26 neighbours; the way back takes the other half
-        if (z < 0 || y < 0 || (y === 0 && x < 0)) steps.push([x, y, z, Math.hypot(x * wide, y * wide, z * tall) * 0.94]);
-    }
+    // Two sweeps there and back. Each cell asks the 13 neighbours the sweep has already
+    // passed; the way back takes the other half. (The weights never overshoot.)
+    const sheet = size * size, side = wide * 0.94, corner = Math.hypot(wide, wide) * 0.94;
+    const up = Math.hypot(0, 0, tall) * 0.94, upSide = Math.hypot(wide, 0, tall) * 0.94, upCorner = Math.hypot(wide, wide, tall) * 0.94;
     for (let round = 0; round < 2; round++) for (const way of [1, -1]) {
-        for (let n = 0; n < layers; n++) for (let m = 0; m < size; m++) for (let k = 0; k < size; k++) {
-            const z = way > 0 ? n : layers - 1 - n, y = way > 0 ? m : size - 1 - m, x = way > 0 ? k : size - 1 - k, own = at(x, y, z);
-            let best = near[own];
-            for (const [dx, dy, dz, far] of steps) {
-                const from = z + dz * way;
-                if (from < 0 || from >= layers) continue;
-                const d = near[at(x + dx * way, y + dy * way, from)] + far;
-                if (d < best) best = d;
+        for (let n = 0; n < layers; n++) {
+            const z = way > 0 ? n : layers - 1 - n, floor = z * sheet, other = n > 0 ? -way * sheet : 0;
+            for (let m = 0; m < size; m++) {
+                const y = way > 0 ? m : size - 1 - m, row = floor + y * size;
+                const back = floor + (y - way + size) % size * size, on = floor + (y + way + size) % size * size;
+                for (let k = 0; k < size; k++) {
+                    const x = way > 0 ? k : size - 1 - k, l = x > 0 ? x - 1 : size - 1, r = x < size - 1 ? x + 1 : 0;
+                    let best = Math.min(near[row + x], near[row + (way > 0 ? l : r)] + side, near[back + x] + side, near[back + l] + corner, near[back + r] + corner);
+                    if (other) {
+                        const here = row + other, a = back + other, b = on + other;
+                        best = Math.min(best, near[here + x] + up, near[here + l] + upSide, near[here + r] + upSide, near[a + x] + upSide, near[b + x] + upSide,
+                            near[a + l] + upCorner, near[a + r] + upCorner, near[b + l] + upCorner, near[b + r] + upCorner);
+                    }
+                    near[row + x] = best;
+                }
             }
-            near[own] = best;
         }
     }
     return near;
@@ -88,7 +93,7 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
     let bulbs = 0, large = false;
     const bulb = (x, y, z, r, age) => {
         bulbs++;
-        const far = r + range, k0 = Math.max(0, Math.ceil((y - far) / rise - 0.5)), k1 = Math.min(layers - 1, Math.floor((y + far) / rise - 0.5));
+        const far = r + range;
         const j0 = Math.ceil((z - far) / texel - 0.5), j1 = Math.floor((z + far) / texel - 0.5);
         for (let j = j0; j <= j1; j++) {
             const dz = (j + 0.5) * texel - z, row = wrap(j) * size, side = far * far - dz * dz;
@@ -99,7 +104,8 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
                 const away = flat - r * r;               // the cloud a place belongs to, or lies next to
                 if (away < own[at]) { own[at] = away; phase[at] = age; }
                 if (large && away < 0) core[at] = 1;
-                for (let k = k0; k <= k1; k++) {
+                const reach = Math.sqrt(Math.max(0, far * far - flat)), k1 = Math.min(layers - 1, Math.floor((y + reach) / rise - 0.5));
+                for (let k = Math.max(0, Math.ceil((y - reach) / rise - 0.5)); k <= k1; k++) {
                     const dy = (k + 0.5) * rise - y, d2 = flat + dy * dy, cell = k * sheet + at, gone = r - inside[cell];
                     // only where this bulb's surface is the nearest one so far
                     if (gone > 0 && d2 < gone * gone) inside[cell] = r - Math.sqrt(d2);
@@ -150,23 +156,20 @@ export function bakeCumulus({ size = 512, layers = 32, tile = 20000, ceiling = 8
     const body = new Uint8Array(sheet * layers), top = new Float32Array(sheet);
     // clear air on a grid half as fine, each cell as near as its nearest corner
     const half = size / 2, floors = layers / 2, air = new Float32Array(half * half * floors).fill(beyond);
-    for (let cell = 0; cell < body.length; cell++) {
-        if (inside[cell] <= -range) continue;
-        const k = Math.floor(cell / sheet), rest = cell % sheet, j = Math.floor(rest / size), i = rest % size;
-        const at = ((k >> 1) * half + (j >> 1)) * half + (i >> 1);
-        air[at] = Math.min(air[at], Math.max(0, -inside[cell]));
+    for (let k = 0, cell = 0; k < layers; k++) for (let j = 0; j < size; j++) {
+        const row = ((k >> 1) * half + (j >> 1)) * half;
+        for (let i = 0; i < size; i++, cell++) if (inside[cell] > -range) air[row + (i >> 1)] = Math.min(air[row + (i >> 1)], Math.max(0, -inside[cell]));
     }
     spread(air, half, floors, texel * 2, rise * 2);
     const slip = Math.hypot(texel, texel, rise);
-    for (let cell = 0; cell < body.length; cell++) {
-        const v = inside[cell];
-        if (v > -range) body[cell] = Math.round((Math.min(range, v) / range * 0.375 + 0.625) * 255);
-        else {
-            const k = Math.floor(cell / sheet), rest = cell % sheet, j = Math.floor(rest / size), i = rest % size;
-            const d = Math.max(range, air[((k >> 1) * half + (j >> 1)) * half + (i >> 1)] - slip);
-            body[cell] = Math.floor(Math.max(0, beyond - d) / (beyond - range) * 0.25 * 255);
+    for (let k = 0, cell = 0; k < layers; k++) for (let j = 0, at = 0; j < size; j++) {
+        const row = ((k >> 1) * half + (j >> 1)) * half;
+        for (let i = 0; i < size; i++, cell++, at++) {
+            const v = inside[cell];
+            if (v > -range) body[cell] = Math.round((Math.min(range, v) / range * 0.375 + 0.625) * 255);
+            else body[cell] = Math.floor(Math.max(0, beyond - Math.max(range, air[row + (i >> 1)] - slip)) / (beyond - range) * 0.25 * 255);
+            if (v > 0) top[at] = Math.max(top[at], (k + 0.5) * rise + Math.min(v, rise));
         }
-        if (v > 0) { const at = cell % sheet; top[at] = Math.max(top[at], (Math.floor(cell / sheet) + 0.5) * rise + Math.min(v, rise)); }
     }
     const gap = outlineDistance(top, size, texel, reach), map = new Uint8Array(sheet * 4);
     for (let k = 0; k < sheet; k++) {
@@ -221,18 +224,19 @@ function drift(out, channel, size, cells, random) {
         total += gain;
         const lattice = new Float32Array(c * c * c);
         for (let k = 0; k < lattice.length; k++) lattice[k] = random();
-        const axis = Array.from({ length: size }, (_, v) => {
+        const low = new Int32Array(size), high = new Int32Array(size), soft = new Float64Array(size);
+        for (let v = 0; v < size; v++) {
             const p = (v + 0.5) / size * c, i = Math.floor(p), f = p - i;
-            return [i % c, (i + 1) % c, f * f * f * (f * (f * 6 - 15) + 10)];
-        });
+            low[v] = i % c; high[v] = (i + 1) % c; soft[v] = f * f * f * (f * (f * 6 - 15) + 10);
+        }
         let at = 0;
         for (let z = 0; z < size; z++) {
-            const [z0, z1, fz] = axis[z];
+            const z0 = low[z], z1 = high[z], fz = soft[z];
             for (let y = 0; y < size; y++) {
-                const [y0, y1, fy] = axis[y];
+                const y0 = low[y], y1 = high[y], fy = soft[y];
                 const a = (z0 * c + y0) * c, b = (z0 * c + y1) * c, d = (z1 * c + y0) * c, e = (z1 * c + y1) * c;
                 for (let x = 0; x < size; x++, at++) {
-                    const [x0, x1, fx] = axis[x];
+                    const x0 = low[x], x1 = high[x], fx = soft[x];
                     const p = lattice[a + x0] + (lattice[a + x1] - lattice[a + x0]) * fx;
                     const q = lattice[b + x0] + (lattice[b + x1] - lattice[b + x0]) * fx;
                     const r = lattice[d + x0] + (lattice[d + x1] - lattice[d + x0]) * fx;

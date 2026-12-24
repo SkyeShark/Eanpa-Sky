@@ -3,15 +3,16 @@
 ## Unreleased — clouds and weather
 
 **Clouds.** Cumulus are solid bodies now, heaps of bulbs with flat bases, and every
-view ray knows the distance to their surface. Edges are clean without dither, and
-no frame holds anything of the frames before it. Light passes through all of the
+view ray knows the distance to their surface. Small ones, old ones and thin rims are
+torn into shreds by dry air. Edges are clean without dither, and no frame holds
+anything of the frames before it. Light passes through all of the
 cloud on its way, so bases are dark, rims glow toward a low sun, and a closed deck
 is lit from above instead of being one grey tone. The clear sky is deeper blue
 overhead and air takes contrast, blue first, from the first metre on.
 
 **A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
-closer, spreads its anvil overhead, passes with a shelf cloud, a gust and a wall of
-rain, and becomes `storm`.
+closer and becomes `storm`: a wall of towers under an anvil, a shelf cloud at its
+foot, then a gust and the rain.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
 turning base and is drawn by the same walk and light. The part in front of the
@@ -24,10 +25,12 @@ instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
 show a halo. Rain, haze and mist take their light from the sky around them.
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
-scale. Shieldworld keeps its order of shield, clouds and planet.
+scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun
+shadow no longer falls on the shield as dark patches beside them.
 
 **Work saved.** A ray crosses clear air in as many metres as are known to be free.
-Skies without low clouds skip the volume. A reflection refresh is spread over
+A small pass finds that distance first for blocks of pixels, so rays start close to
+their cloud. Skies without low clouds skip the volume. A reflection refresh is spread over
 several frames. Performance still shows a panorama, and draws the clouds live only
 while a tornado or a storm line is near.
 

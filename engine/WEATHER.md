@@ -34,7 +34,7 @@ and the dust wall stand on it. Without it they use y = 0.
 | `storm` | deep dark deck, heavy rain, lightning | 10 km |
 | `stormfront` | a storm on the horizon that comes closer, passes over with a gust and a wall of rain, and becomes `storm` | everything in front of it |
 | `tornado` | a lowered, turning storm base with a funnel and its debris, brighter cloud behind | 15 km |
-| `cyclone` | racing low cloud, rain nearly sideways | 800 m |
+| `cyclone` | racing low cloud, rain nearly sideways | 2 km |
 | `darkstorm` | a sealed, almost black sky lit by lightning | 1.7 km |
 | `snow` | slow flakes; snow settles on open, level surfaces | 650 m |
 | `blizzard` | driven snow | 75 m |
@@ -49,9 +49,11 @@ low one.
 ### A storm that rolls in
 
 `setWeather('stormfront')` puts a storm on the horizon where the viewer looks, a
-little to one side. Its anvil spreads over the sky, the shelf cloud passes
-overhead with a gust, the rain follows a few hundred metres behind, and after
-about five minutes the weather is `storm`.
+little to one side: a wall of towers that spreads into an anvil, with a flat dark
+base and a shelf cloud at its foot. It comes closer, the shelf passes overhead with
+a gust, the rain follows a few hundred metres behind, and after about five minutes
+the weather is `storm`. With the sun behind the viewer its towers are lit; against
+the sun it is a dark mass with a bright rim.
 
 ```js
 weather.stormFront.distance;             // metres to its line, negative once it has passed
@@ -80,10 +82,13 @@ there for a game to act on.
 - **Shape** (`engine/cloud_shapes.js`): cumulus are heaps of bulbs, stored as the
   distance to their surface in a small volume; two more volumes hold rounded
   lumps for the relief. All are baked once per page. Broad decks and the coming
-  storm are formulas on top of the same lumps.
+  storm are formulas on top of the same lumps. Where a cumulus is small, old or thin
+  the lumps turn inside out: the seams between them remain as a web of shreds.
 - **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
   strides by the distance that is known to be free, closes in on the surface from
   both sides, and then looks at the same depths behind it as every other ray.
+  A small pass before it finds how far the air is clear for each block of 8 × 8
+  pixels, and the rays of the block start there.
   Lumps smaller than a pixel fade to their average. Edges are therefore smooth
   without dither, and no frame holds anything of the frames before it.
 - **Tornado** (`engine/funnel.js`, `engine/column_pass.js`): the funnel is a part of
@@ -149,7 +154,8 @@ node qa/weather-look-run.mjs views.json out-folder
 `--soft` draws on the processor instead of a graphics card, for a quick look at small
 pictures (add `"query": "&lean=1"` to a view). In the page's console,
 `look.shadowCheck()` compares the shadows on the ground with the clouds above them, and
-`look.historyCheck()` proves that a frame holds nothing of the frames before it.
+`look.historyCheck()` proves that a frame holds nothing of the frames before it, and
+`look.clearWayCheck()` that the pass which looks ahead changes nothing in the picture.
 
 Compare a weather with photographs of the real one, taken from the same kind of
 place at the same time of day, and look at it from three sides: toward the sun,
