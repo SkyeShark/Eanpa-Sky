@@ -1,4 +1,5 @@
-// The destroyed moon: a body whose crust has burst, plates and boulders that drift off, and a thin stream
+// The destroyed moon: our own, far in the future, torn apart by the tides of the red giant. Its near side still
+// looks at us, seas and all: a body whose crust has burst, plates and boulders that drift off, and a thin stream
 // of rubble and dust along its old path. The star of the world lights it from wherever it stands: craters
 // and the rim of the break throw their shadows, the body throws its own through the dust, and in the depth
 // of the break the core still glows.
@@ -8,7 +9,8 @@
 //   moon.uniforms.sunDir.value.copy(towardsTheStar);
 //   moon.update(seconds, camera);                   // turns it to the viewer, lets everything drift
 //
-// All of it was worked out beforehand (qa/bake-moon.py, from the relief of the real moon, NASA LOLA). Two maps
+// All of it was worked out beforehand (qa/bake-moon.py, from the relief of the real moon, NASA LOLA, and
+// the same picture of it that the sky of the Earth uses; every plate wears the piece it broke out of). Two maps
 // make the body: the old surface seen from its middle, and the broken face seen straight on; where they cut
 // each other the picture is clipped. For shadows every place knows how high its horizon stands in eight
 // directions. It is so far away that only its direction counts, never the viewer's place.

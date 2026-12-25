@@ -1,6 +1,7 @@
 """The destroyed moon of Shieldworld, worked out beforehand; engine/shattered_moon.js draws it.
 
-Real lunar relief outside, layers and a dying core inside. Two maps make the body: the old surface, seen from the
+Our own moon, its near side towards us: real relief and the colours of assets/moon_color_4k.jpg outside, layers and a dying
+core inside; every plate wears the piece of the map it broke out of. Two maps make the body: the old surface, seen from the
 middle (r(direction)), and the broken face, seen straight on (height(u, v) along B). What lies below both is rock.
 Meshes, normal pictures and horizons (for shadows from any side) are simple sums then.
 Lengths in radii of the moon. +Z is towards the viewer, +X right, +Y up.
@@ -18,6 +19,7 @@ import os, sys, time, math
 os.environ.setdefault('NUMBA_NUM_THREADS', '3'); os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import numpy as np, numba as nb
 W = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.artifacts', 'moon').replace('\\', '/'); os.makedirs(W, exist_ok=True)
+MOON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets', 'moon_color_4k.jpg')
 jit = nb.njit(fastmath=True, cache=True); fast = nb.njit(fastmath=True, cache=True, inline='always'); wide = nb.njit(fastmath=True, cache=True, parallel=True)
 
 # ---------------------------------------------------------------- noise
@@ -64,13 +66,24 @@ V = unit(*np.cross([0, 0, 1.0], B)); U = np.cross(B, V)           # across it
 SPAN = 1.12                                                       # the broken face's map reaches from -SPAN to SPAN
 # (one broad break, a pit down to the core, and three pieces out of its rim, so that its outline is no circle)
 BITES = np.array([[*(B * 2.62), 2.27], [*(B * 0.53 - V * 0.03), 0.37], [*(B * 0.93 + V * 0.86 + U * 0.16), 0.55], [*(B * 0.98 - V * 0.78 + U * 0.42), 0.50], [*(B * 1.06 - U * 0.80 - V * 0.10), 0.53]])
-A0, A1 = math.radians(198), math.radians(-8)                      # which side of the real moon looks at us: its far side
+A0, A1, A2 = math.radians(14), math.radians(-5), math.radians(14)      # it is our own moon: its near side looks at us, turned a little
+@jit
+def on_map(x, y, z):
+    """place on the real moon's maps (longitude 0 in the middle, north on top) of what we see in this direction"""
+    c, s = math.cos(A2), math.sin(A2); x, y = x * c + y * s, -x * s + y * c; c, s = math.cos(A1), math.sin(A1); y, z = y * c - z * s, y * s + z * c
+    return ((math.atan2(x, z) + A0) / (2 * math.pi) + 0.5) % 1.0, 0.5 - math.asin(max(-1.0, min(1.0, y))) / math.pi
+@jit
+def face_of(skin, x, y, z):
+    """colour of the real moon there (linear)"""
+    u, v = on_map(x, y, z); h, w = skin.shape[0], skin.shape[1]; u = u * w - 0.5; v = v * h - 0.5; i, j = math.floor(u), math.floor(v); a, b = u - i, v - j; i, j = int(i), int(j)
+    j0, j1 = min(h - 1, max(0, j)), min(h - 1, max(0, j + 1)); i0, i1 = i % w, (i + 1) % w; r = [0.0, 0.0, 0.0]
+    for q in range(3): r[q] = (skin[j0, i0, q] * (1 - a) + skin[j0, i1, q] * a) * (1 - b) + (skin[j1, i0, q] * (1 - a) + skin[j1, i1, q] * a) * b
+    return r[0], r[1], r[2]
 @jit
 def relief(km, x, y, z):
     """height of the real moon in this direction (km)"""
-    ca, sa, cb, sb = math.cos(A0), math.sin(A0), math.cos(A1), math.sin(A1); y, z = y * cb - z * sb, y * sb + z * cb
-    lon = math.atan2(x, z) + A0; lat = math.asin(max(-1.0, min(1.0, y))); h, w = km.shape
-    u = (lon / (2 * math.pi) + 0.5) % 1.0 * w - 0.5; v = (0.5 - lat / math.pi) * h - 0.5; i, j = math.floor(u), math.floor(v); a, b = u - i, v - j; i, j = int(i), int(j)
+    u, v = on_map(x, y, z); h, w = km.shape
+    u = u * w - 0.5; v = v * h - 0.5; i, j = math.floor(u), math.floor(v); a, b = u - i, v - j; i, j = int(i), int(j)
     j0, j1 = min(h - 1, max(0, j)), min(h - 1, max(0, j + 1)); i0, i1 = i % w, (i + 1) % w
     return (km[j0, i0] * (1 - a) + km[j0, i1] * a) * (1 - b) + (km[j1, i0] * (1 - a) + km[j1, i1] * a) * b
 @jit
@@ -220,7 +233,7 @@ def sees(r, h, x, y, z, sun, soft, side, b, bu, bv, span):
             best = max(best, math.atan2(min(w, math.sqrt(rr)) - t, q)); q += 0.004 + q * 0.06
     return smooth(-soft, soft, math.asin(max(-1.0, min(1.0, up))) - best)
 @jit
-def line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span):
+def line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin):
     for i in range(cover.shape[1]):
         px, py = x0 + (i + 0.5) / scale, y0 - (j + 0.5) / scale
         if px * px + py * py > 1.35: continue
@@ -233,26 +246,26 @@ def line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, b
             nx, ny, nz = b[0] - gu * bu[0] - gv * bv[0], b[1] - gu * bu[1] - gv * bv[1], b[2] - gu * bu[2] - gv * bv[2]; l = math.sqrt(nx * nx + ny * ny + nz * nz); nx, ny, nz = nx / l, ny / l, nz / l
         mu0, mu = max(nx * sun[0] + ny * sun[1] + nz * sun[2], 0.0), max(nz, 0.0); vis = sees(r, h, px, py, z, sun, soft, side, b, bu, bv, span) if mu0 > 0 else 0.0
         lit = (mu0 / max(mu0 + mu, 0.05) * 0.75 + mu0 * 0.25) * vis
-        a = colour(px, py, z, rho, nx, ny, nz, side, km, bites); g = a[3]; heat = (g, g * math.sqrt(g), g * g)
+        a = colour(px, py, z, rho, nx, ny, nz, side, km, bites, skin); g = a[3]; heat = (g, g * math.sqrt(g), g * g)
         cool = 0.25 + 0.75 * max(0.30 * nx + 0.42 * ny + 0.86 * nz, 0.0)
         for q in range(3): out[j, i, q] = a[q] * (lit * look[q] + look[3 + q] * cool) + glow[q] * heat[q]
         cover[j, i] = 1; depth[j, i] = z
 @wide
-def picture(r, h, look, glow, sun, size, x0, y0, scale, soft, km, bites, b, bu, bv, span):
+def picture(r, h, look, glow, sun, size, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin):
     H, w = size; out = np.zeros((H, w, 3), np.float32); cover = np.zeros((H, w), np.float32); depth = np.full((H, w), -99.0, np.float32)
-    for j in nb.prange(H): line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span)
+    for j in nb.prange(H): line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin)
     return out, cover, depth
 @jit
-def colour(x, y, z, rho, nx, ny, nz, side, km, bites):
+def colour(x, y, z, rho, nx, ny, nz, side, km, bites, skin):
     """what the place is made of: r g b and how much it still glows"""
     dx, dy, dz = x / rho, y / rho, z / rho; face = 1.0 if side == 0 else 0.0          # 1 on the old surface, 0 on broken rock
-    t = fbm(x * 6, y * 6, z * 6, 5, 101); old = 0.30 + 0.05 * t + 0.012 * relief(km, dx, dy, dz) / 4
+    t = fbm(x * 6, y * 6, z * 6, 5, 101); m0, m1, m2 = face_of(skin, dx, dy, dz); worn = 0.97 + 0.10 * t
     layer = rho * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51) + 0.3 * noise(x * 9, y * 9, z * 9, 52); q = layer - math.floor(layer); band = hsh(int(math.floor(layer)), 5, 7, 111)
     flat = max(nx * dx + ny * dy + nz * dz, 0.0)                                                # dust lies where it is level
     base = 0.065 + 0.10 * band + 0.035 * t + 0.045 * flat
     warm = 0.5 + 0.5 * noise(x * 3.3 + 7, y * 3.3, z * 3.3, 121)
     r0, g0, b0 = base * (1.10 + 0.16 * warm), base * (0.98 + 0.02 * warm), base * (0.92 - 0.12 * warm)
-    r1, g1, b1 = old * (0.97 + 0.05 * warm), old * 0.985, old * (0.985 - 0.05 * warm)
+    r1, g1, b1 = m0 * worn, m1 * worn, m2 * worn
     # its core has not gone cold: in the deepest cracks it still glows
     wx, wy, wz = x + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 131), y + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 135), z + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 139)
     f1, f2, own = cells(wx / 0.13, wy / 0.13, wz / 0.13, 141); e1, e2, one = cells(wx / 0.045, wy / 0.045, wz / 0.045, 151)
@@ -353,7 +366,7 @@ def scatter(c, inner, far):
             out.append(tuple(e))
     return out
 @jit
-def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, scale, k):
+def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, scale, k, skin):
     """draws one piece into the picture; R turns its own directions into the moon's"""
     H, w = depth.shape; reach_ = far * size; i0, i1 = max(0, int((p[0] - reach_ - x0) * scale)), min(w - 1, int((p[0] + reach_ - x0) * scale) + 1); j0, j1 = max(0, int((y0 - p[1] - reach_) * scale)), min(H - 1, int((y0 - p[1] + reach_) * scale) + 1)
     for j in range(j0, j1 + 1):
@@ -382,7 +395,7 @@ def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, s
             # the moon's own shadow lies on what floats behind it
             gx, gy, gz = p[0] + X * size, p[1] + Y * size, deep; along = gx * sun[0] + gy * sun[1] + gz * sun[2]; off = math.sqrt(max(gx * gx + gy * gy + gz * gz - along * along, 0.0)); free = 1.0 if along > 0 else smooth(0.90, 1.02, off)
             lit = (mu0 / max(mu0 + mu, 0.05) * 0.75 + mu0 * 0.25) * free; crust_ = tap(old, ox, oy, oz); t = fbm(ox * 4 + k, oy * 4, oz * 4, 4, 201)
-            base = (0.115 + 0.05 * t) * (1 - crust_) + (0.30 + 0.05 * t) * crust_; col = (base * (1.10 - 0.10 * crust_), base * 0.985, base * (0.86 + 0.10 * crust_)); cave = 1.0
+            base = 0.115 + 0.05 * t; X_, Y_, Z_ = middle[0] + ox * l, middle[1] + oy * l, middle[2] + oz * l; l_ = math.sqrt(X_ * X_ + Y_ * Y_ + Z_ * Z_) + 1e-9; m = face_of(skin, X_ / l_, Y_ / l_, Z_ / l_); col = (base * 1.10 * (1 - crust_) + m[0] * crust_, base * 0.985 * (1 - crust_) + m[1] * crust_, base * 0.86 * (1 - crust_) + m[2] * crust_); cave = 1.0
             cool = 0.25 + 0.75 * max(0.30 * nx + 0.42 * ny + 0.86 * nz, 0.0)
             for q_ in range(3): out[j, i, q_] = col[q_] * (lit * look[q_] + look[3 + q_] * cool)
             depth[j, i] = deep
@@ -462,7 +475,7 @@ def rises(side, x, y, z, ax, ay, az, r, h, b, bu, bv, span):
         best = max(best, math.atan2(min(tapped(h, U_, V_, span), math.sqrt(rr)) - t, q)); q += 0.004 + q * 0.05
     return best
 @wide
-def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge):
+def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin):
     col, nor, sky = np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 8), np.float32)
     for j in nb.prange(n):
         for i in range(2 * n):
@@ -471,7 +484,7 @@ def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge):
             ax, ay, az, cx, cy, cz = p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]; nx, ny, nz = ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx; l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12; nx, ny, nz = nx / l, ny / l, nz / l
             rho = math.sqrt(x * x + y * y + z * z); ux, uy, uz = (x / rho, y / rho, z / rho) if side == 0 else (b[0], b[1], b[2])
             if nx * ux + ny * uy + nz * uz < 0: nx, ny, nz = -nx, -ny, -nz
-            a = colour(x, y, z, rho, nx, ny, nz, side, km, bites); u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]
+            a = colour(x, y, z, rho, nx, ny, nz, side, km, bites, skin); u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]
             free = tapped(h, u, v, span) - (x * b[0] + y * b[1] + z * b[2]) if side == 0 else tap(r, x / rho, y / rho, z / rho) - rho
             col[j, i, 0], col[j, i, 1], col[j, i, 2], col[j, i, 3] = a[0], a[1], a[2], min(max(0.5 + free / (2 * edge), 0.0), 1.0); nor[j, i, 0], nor[j, i, 1], nor[j, i, 2], nor[j, i, 3] = nx, ny, nz, a[3]
             fr = frame(ux, uy, uz) if side == 0 else (bu[0], bu[1], bu[2], uy * bu[2] - uz * bu[1], uz * bu[0] - ux * bu[2], ux * bu[1] - uy * bu[0])
@@ -479,7 +492,7 @@ def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge):
                 w = k * math.pi / 4; cs, sn = math.cos(w), math.sin(w); sky[j, i, k] = rises(side, x, y, z, fr[0] * cs + fr[3] * sn, fr[1] * cs + fr[4] * sn, fr[2] * cs + fr[5] * sn, r, h, b, bu, bv, span)
     return col, nor, sky
 @wide
-def bake_chunks(n, gutter, r, old):
+def bake_chunks(n, gutter, r, old, middle, skin):
     m = r.shape[0]; col, nor = np.zeros((4 * n, 4 * n, 4), np.float32), np.zeros((4 * n, 4 * n, 4), np.float32)
     for k in nb.prange(m):
         for j in range(n):
@@ -489,12 +502,12 @@ def bake_chunks(n, gutter, r, old):
                 elif u > 1: u, v = 2 - u, 1 - v
                 if v < 0: u, v = 1 - u, -v
                 elif v > 1: u, v = 1 - u, 2 - v
-                x, y, z = to_dir(u, v); a = normal(r[k], x, y, z, 0.014); c = tap(old[k], x, y, z); t = fbm(x * 4 + k, y * 4, z * 4, 5, 201); w = 0.5 + 0.5 * noise(x * 2 + k, y * 2, z * 2, 211); base = (0.115 + 0.06 * t) * (1 - c) + (0.30 + 0.06 * t) * c
+                x, y, z = to_dir(u, v); a = normal(r[k], x, y, z, 0.014); c = tap(old[k], x, y, z); t = fbm(x * 4 + k, y * 4, z * 4, 5, 201); w = 0.5 + 0.5 * noise(x * 2 + k, y * 2, z * 2, 211); base = 0.115 + 0.06 * t; k_ = tap(r[k], x, y, z); X, Y, Z = middle[k, 0] + x * k_, middle[k, 1] + y * k_, middle[k, 2] + z * k_; l = math.sqrt(X * X + Y * Y + Z * Z) + 1e-9; m0, m1, m2 = face_of(skin, X / l, Y / l, Z / l)
                 # what lies deeper than its surroundings is darker
                 e = 0.09; f = frame(x, y, z); mean = 0.0
                 for q in range(8): g = q * math.pi / 4; cs, sn = math.cos(g) * e, math.sin(g) * e; X, Y, Z = x + f[0] * cs + f[3] * sn, y + f[1] * cs + f[4] * sn, z + f[2] * cs + f[5] * sn; l = math.sqrt(X * X + Y * Y + Z * Z); mean += tap(r[k], X / l, Y / l, Z / l) / 8
                 cave = min(max(1 - (mean / tap(r[k], x, y, z) - 1) * 7, 0.35), 1.12); J, I = (k // 4) * n + j, (k % 4) * n + i
-                col[J, I, 0], col[J, I, 1], col[J, I, 2], col[J, I, 3] = base * (1.10 - 0.10 * c + 0.05 * w) * cave, base * 0.985 * cave, base * (0.86 + 0.12 * c - 0.05 * w) * cave, c; nor[J, I, 0], nor[J, I, 1], nor[J, I, 2], nor[J, I, 3] = a[0], a[1], a[2], 1.0
+                col[J, I, 0], col[J, I, 1], col[J, I, 2], col[J, I, 3] = (base * (1.10 + 0.05 * w) * (1 - c) + m0 * c) * cave, (base * 0.985 * (1 - c) + m1 * c) * cave, (base * (0.86 - 0.05 * w) * (1 - c) + m2 * c) * cave, c; nor[J, I, 0], nor[J, I, 1], nor[J, I, 2], nor[J, I, 3] = a[0], a[1], a[2], 1.0
     return col, nor
 def quaternion(R):
     w = math.sqrt(max(0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2; x = math.copysign(math.sqrt(max(0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2]); y = math.copysign(math.sqrt(max(0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0]); z = math.copysign(math.sqrt(max(0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
@@ -513,6 +526,12 @@ if __name__ == '__main__':
         Image.MAX_IMAGE_PIXELS = None; km = np.asarray(Image.open(sys.argv[2])).astype(np.float32) / 2000 - 10; np.save(W + '/heights.npy', km); sys.exit(print(f'{km.shape}, {km.min():.1f} to {km.max():.1f} km'))          # (half metres above -10 km)
     km = np.load(W + '/heights.npy')
     vec = lambda a: np.ascontiguousarray(a, np.float64)
+    # the very texture of the Earth's moon, made linear. Its mosaic is too bright towards the poles; highlands come out at
+    # about 0.3, the seas at a third of that or less, and the brightest rays stay below 0.48 (the pictures hold up to 0.5)
+    from PIL import Image as Image_
+    skin = np.asarray(Image_.open(MOON).convert('RGB').resize((2048, 1024), Image_.LANCZOS)).astype(np.float32) / 255; skin = np.where(skin <= 0.04045, skin / 12.92, ((skin + 0.055) / 1.055) ** 2.4)
+    pole = np.clip((np.abs(np.linspace(90, -90, 1024)) - 42) / 30, 0, 1)[:, None, None]; skin = skin / (1 + 0.32 * pole * pole * (3 - 2 * pole)); grey = np.maximum(skin.mean(axis=2, keepdims=True), 1e-4)
+    want = 0.31 * (grey / 0.36) ** 1.30; want = np.where(want > 0.32, 0.32 + 0.15 * (1 - np.exp(-(want - 0.32) / 0.15)), want); skin = (skin / grey * want).astype(np.float32)
     if what == 'body':
         n = int(sys.argv[2]); r = radii(n, km, BITES); h = heights(n, SPAN, vec(B), vec(U), vec(V), BITES); np.savez(f'{W}/body_{n}.npz', r=r, h=h); print(f'body {n}: {time.time() - t:.1f} s, surface {r.min():.3f} to {r.max():.3f}, break {h.min():.3f} to {h.max():.3f}')
     if what == 'chunks':
@@ -523,8 +542,8 @@ if __name__ == '__main__':
         lights = {'early': (-0.41, -0.90, 0.12), 'middle': (-0.01, -0.88, 0.47), 'late': (0.58, -0.47, 0.66)}; x0, x1, y0, y1 = -3.4, 5.0, 1.75, -2.35
         for name in (sys.argv[5].split(',') if len(sys.argv) > 5 else lights):
             sun = unit(*lights[name]); size = (int((y0 - y1) * scale), int((x1 - x0) * scale))
-            col, cover, depth = picture(q['r'], q['h'], look, np.array([4.2, 1.7, 0.62]), sun, size, x0, y0, scale, math.radians(4), km, BITES, vec(B), vec(U), vec(V), SPAN); body = depth > -50
-            for i, (k, p, big, R) in enumerate(where): draw_chunk(col, depth, e['r'][k], e['old'][k], vec(p), big, vec(R), vec(e['c'][k]), float(e['r'][k].max()) * 1.02, look, sun, x0, y0, scale, i)
+            col, cover, depth = picture(q['r'], q['h'], look, np.array([4.2, 1.7, 0.62]), sun, size, x0, y0, scale, math.radians(4), km, BITES, vec(B), vec(U), vec(V), SPAN, skin); body = depth > -50
+            for i, (k, p, big, R) in enumerate(where): draw_chunk(col, depth, e['r'][k], e['old'][k], vec(p), big, vec(R), vec(e['c'][k]), float(e['r'][k].max()) * 1.02, look, sun, x0, y0, scale, i, skin)
             col = col + np.array([0.006, 0.007, 0.011]) * (depth < -50)[..., None]
             if os.path.exists(f'{W}/dust.npz') and 'plain' not in sys.argv:
                 from scipy.ndimage import zoom
@@ -542,12 +561,12 @@ if __name__ == '__main__':
         for a, (axis, flip) in enumerate([(2, True), (2, False), (1, False), (1, True), (0, True), (0, False)]):          # light from +x -x +y -y +z -z (y runs down in the picture)
             h = np.flip(g, axis) if flip else g; c = np.cumsum(h, axis=axis, dtype=np.float32) - h * 0.5; c = np.flip(c, axis) if flip else c; o = c * sigma * step[2 - axis]
             light[a] = 0.80 * np.exp(-o) + 0.20 * np.exp(-o * 0.22)          # (light goes round in thick dust and comes out again)
-        _, _, solid = picture(q['r'], q['h'], np.zeros(6), np.zeros(3), unit(0, 0, 1), (size[1], size[0]), DX0, DY1, float(per), 0.07, km, BITES, vec(B), vec(U), vec(V), SPAN)
+        _, _, solid = picture(q['r'], q['h'], np.zeros(6), np.zeros(3), unit(0, 0, 1), (size[1], size[0]), DX0, DY1, float(per), 0.07, km, BITES, vec(B), vec(U), vec(V), SPAN, skin)
         core = np.empty((1, *g.shape), np.float32); z, y, x = np.meshgrid(*[np.linspace(a, b, c, dtype=np.float32) for a, b, c in ((DZ0, DZ1, size[2]), (DY1, DY0, size[1]), (DX0, DX1, size[0]))], indexing='ij'); at = B * 0.24; r2 = (x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2; core[0] = 0.05 / (0.05 + r2) * np.clip(((x - at[0]) * B[0] + (y - at[1]) * B[1] + (z - at[2]) * B[2]) / np.sqrt(r2 + 1e-4) * 1.6, 0, 1); del x, y, z, r2
         maps, through = along_view(g, np.concatenate([light, core]), solid, vec(box), sigma); np.savez(f'{W}/dust.npz', maps=maps, through=through); print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
     if what == 'bake':                                                      # bake <body> <pieces> <pixels of a piece>: the slow part, kept in work/baked.npz
         n, m, tile = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); r, h = q['r'], q['h']; e = np.load(f'{W}/chunks_{m}.npz')
-        col, nor, sky = bake_body(1024, r, h, km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE); cc, cn = bake_chunks(tile, 6, e['r'], e['old']); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, cc=cc, cn=cn, n=n, m=m); print(f'baked in {time.time() - t:.0f} s')
+        col, nor, sky = bake_body(1024, r, h, km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin); cc, cn = bake_chunks(tile, 6, e['r'], e['old'], e['c'], skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, cc=cc, cn=cn, n=n, m=m); print(f'baked in {time.time() - t:.0f} s')
     if what == 'write':                                                     # write <folder>: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
         import json, base64
         from PIL import Image

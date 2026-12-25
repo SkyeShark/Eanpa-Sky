@@ -45,10 +45,11 @@ shadow no longer falls on the shield as dark patches beside them.
 **The other worlds.** Ringworld is a land now, not a pattern: coasts with shallow water, rivers, mountains,
 climates that change around the ring, and towns that light up on its night side while it is noon overhead. Its
 planet has a soft terminator and air at its rim. Over Shieldworld stands a living star, with spots, lanes and arcs
-of fire above its edge, and the shield shimmers where it is struck. Its moon has been destroyed in earnest: two thirds
-of the body still stand, plates of its crust drift off in a stream of rubble and dust, it throws its shadow through
-that dust, and in the depth of the break the core still glows (`engine/shattered_moon.js`; the relief is the real
-moon's). It costs less than the old one, which marched forty steps through a cloud for every pixel.
+of fire above its edge, and the shield shimmers where it is struck. This is the Earth in a far future, and its moon has been torn apart in
+earnest: two thirds of the near side we know still stand, seas and all, plates of its crust drift off in a stream of
+rubble and dust, each with its piece of the map, it throws its shadow through that dust, and in the depth of the break
+the core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
+one, which marched forty steps through a cloud for every pixel.
 
 **Work saved.** A ray crosses clear air in as many metres as are known to be free.
 A small pass finds that distance first for blocks of pixels, so rays start close to
@@ -57,7 +58,8 @@ several frames. Performance still shows a panorama, and draws the clouds live on
 while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
-out the colour of wet ground.
+out the colour of wet ground. Groups of rocks and plants that share a material share its shader now, too: each
+group used to compile its own, and again when it was first drawn.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
