@@ -100,7 +100,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const way = P.sub(cameraPosition).toVar(), far = length(way).toVar(), view = way.div(far).toVar(), rise = max(view.y, 0.00001).toVar();
             const climb = rise.mul(far).div(THICK), through = mix(far, exp(climb.negate()).oneMinus().mul(THICK).div(rise), smoothstep(0.001, 0.005, climb)).toVar();
             // Rain falls below the clouds only: the foot of the band drowns in it, the high arc does not.
-            const wet = min(far, clamp(float(730).sub(cameraPosition.y), 0, 1e5).div(max(view.y, 0.02))).mul(smoothstep(2200, 730, P.y).clamp(0, 1)).mul(uRain).mul(0.0016).toVar();
+            const wet = min(far, clamp(float(730).sub(cameraPosition.y), 0, 1e5).div(max(view.y, 0.02))).mul(smoothstep(730, 2200, P.y).oneMinus()).mul(uRain).mul(0.0016).toVar();
             const clear = exp(AIR.mul(through).negate()).toVar(), whole = exp(AIR.mul(min(float(THICK).div(rise), 3e5)).negate()), dry = exp(wet.negate()).toVar();
             const behind = skyBehind(view).toVar();
             const veil = opts.inscatterEnabled === false ? vec3(0)
@@ -118,7 +118,6 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const cloudField = makeRingCloudField(T3, cu, uClock, opts.cloudAtlas);
         const uSheet = uniform(V(0, 4940, 0));                  // the axis of the sheet, in the world
         const cloudShadowStrength = uniform(1);
-        const sheetUV = (at) => vec2(fract(T3.atan(at.y, at.z).div(Math.PI * 2)), at.x.div(940).add(0.5));
         const tile = textures.tile ?? null, billow = (at, turns, wide) => tile ? texture(tile, at.sub(cu.displacement).mul(vec2(turns, wide))).a : float(0.58);
         /** The billows of the far clouds, 0..1: the tile at two sizes that never meet again, or the larger alone. */
         const billowsAt = (at, both = true) => both ? billow(at, 41, 1.31).mul(0.62).add(billow(at.add(vec2(0.0031, 0.37)), 97, 3.17).mul(0.38)) : billow(at, 41, 1.31);
@@ -128,11 +127,12 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const inside = min(at.y, at.y.oneMinus()).add(billows.sub(0.55).mul(0.12)), thick = smoothstep(0, 0.40, deep).toVar();
             return vec3(smoothstep(0, 0.13, deep).mul(thick.mul(0.42).add(0.53)).mul(min(cu.dens, 1)).mul(smoothstep(0.005, 0.09, inside)), thick, billows);
         };
-        /** How much sunlight the clouds let through to a place. */
-        const belowClouds = (P, far) => {
+        /** How much sunlight the clouds let through to a place. `turn`: where the sheet's picture has that place, without a jump anywhere. */
+        const belowClouds = (P, far, turn) => {
             const p = P.sub(uSheet).toVar(), a = max(dot(uSunDir.yz, uSunDir.yz), 0.000001), q = dot(p.yz, uSunDir.yz).toVar();
             const depth = q.mul(q).sub(a.mul(dot(p.yz, p.yz).sub(SHEET * SHEET))).toVar();
-            const way = q.negate().sub(sqrt(max(depth, 0))).div(a).toVar(), hit = p.add(uSunDir.mul(way)).toVar(), at = sheetUV(hit).toVar();
+            const way = q.negate().sub(sqrt(max(depth, 0))).div(a).toVar(), hit = p.add(uSunDir.mul(way)).toVar();
+            const ahead = T3.atan(p.z.mul(hit.y).sub(p.y.mul(hit.z)), dot(p.yz, hit.yz)), at = vec2(turn.add(ahead.div(Math.PI * 2)), hit.x.div(940).add(0.5)).toVar();
             const slant = max(abs(dot(normalize(hit.yz), uSunDir.yz)), 0.12);
             const over = depth.greaterThan(0).and(way.greaterThan(0)).and(at.y.greaterThan(0)).and(at.y.lessThan(1));
             const open = pow(max(cloudsAt(at, false).x.mul(0.9).oneMinus(), 0.001), float(1).div(slant));
@@ -203,7 +203,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
 
             // ---- its light
             const weather = weatherAt(far).toVar(), eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter });
-            const shadow = belowClouds(P, far).mul(eclipse).toVar(), sunlight = sun.light.mul(shadow).mul(weather.x).toVar();
+            const shadow = belowClouds(P, far, place.x.sub(0.25)).mul(eclipse).toVar(), sunlight = sun.light.mul(shadow).mul(weather.x).toVar();
             const skylight = skyOver(sun).mul(shadow.mul(0.4).add(0.6)).mul(weather.y).toVar();
             // A low sun does not reach into the valleys.
             const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55))).mul(smoothstep(0.35, 1, open).mul(0.45).add(0.55));
@@ -233,8 +233,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             light.assign(mix(light, water, cover));
 
             // ---- settlements light up at dusk
-            const lamps = shape.a.mul(uLamps).mul(smoothstep(-0.10, 0.05, high).oneMinus());
-            light.addAssign(mix(vec3(1.0, 0.50, 0.17), vec3(1.0, 0.72, 0.42), shape.a).mul(lamps).mul(1.7));
+            const towns = shape.a.mul(uLamps).mul(smoothstep(-0.10, 0.05, high).oneMinus());
+            light.addAssign(mix(vec3(1.0, 0.50, 0.17), vec3(1.0, 0.72, 0.42), shape.a).mul(towns).mul(1.7));
             // Along the rims one looks through more of the band's own air, which the sun lights up.
             const side = smoothstep(0, 0.085, min(place.y, place.y.oneMinus())).oneMinus();
             light.addAssign(vec3(0.036, 0.075, 0.150).mul(side.mul(side)).mul(day).mul(shadow.mul(0.5).add(0.5)).mul(weather.y));
@@ -270,6 +270,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         })();
 
         // ---- the rims: a wall with a walk on top that keeps the air in ----
+        const PANELS = opts.panelTile ?? 60;                    // metres that one picture of panels covers
         const wallMat = new T3.MeshBasicNodeMaterial({ fog: false });
         wallMat.name = 'ring rims';
         wallMat.colorNode = Fn(() => {
@@ -281,7 +282,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const plate = fract(T3.sin(T3.floor(place.x.mul(0.978)).mul(12.9898)).mul(43758.5453)), worn = tile ? texture(tile, vec2(place.x.mul(0.31), place.y.mul(0.9))).b : float(0.5);
             const colour = mix(vec3(0.47, 0.475, 0.48).mul(plate.mul(0.16).add(worn.mul(0.30)).add(0.74)), cells, glass);
             const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }), weather = weatherAt(far).toVar();
-            const sunlight = sun.light.mul(belowClouds(P, far)).mul(eclipse).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
+            const sunlight = sun.light.mul(belowClouds(P, far, place.x.mul(-PANELS / (Math.PI * 2 * RADIUS)).add(0.25))).mul(eclipse).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
             const half = normalize(uSunDir.sub(view)), faces = dot(normal, uSunDir).toVar();
             const shine = pow(max(dot(normal, half), 0), mix(float(26), float(90), glass)).mul(mix(float(1.5), float(2.4), glass)).mul(smoothstep(0, 0.1, faces));
             const above = smoothstep(-0.25, 0.45, dot(reflect(view, normal), up));
@@ -290,7 +291,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 .add(sunlight.mul(shine)).add(mirrored);
             return air.before(light);
         })();
-        const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: opts.panelTile ?? 60 }), wallMat);
+        const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: PANELS }), wallMat);
         walls.name = 'ring_rims';
 
         // By night the sunlit arc is far brighter than the sky beside it, so a soft light stands along its edges.
@@ -318,7 +319,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
 
         // ---- the far clouds ----
         const cloudGeo = new T3.CylinderGeometry(SHEET, SHEET, 940, 256, 1, true);
-        cloudGeo.rotateZ(Math.PI / 2);                          // its axis along x, as the ring's
+        cloudGeo.rotateZ(Math.PI / 2);                          // its axis along x, as the ring's, and its picture too: clouds drift with the wind
+        for (let i = 0, at = cloudGeo.getAttribute('uv'); i < at.count; i++) at.setY(i, 1 - at.getY(i));
         const cloudMat = new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T3.FrontSide, fog: false });
         cloudMat.name = 'ring clouds';
         {
@@ -364,9 +366,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         };
         const veilRadius = opts.fogWallRadius ?? 1250;
         const fogWall = opts.fogWall === false ? null
-            : veilWall('ring_fog_boundary', veilRadius, 90, -4915, smoothstep(float(0.62), float(0.16), uv().y).mul(0.78), 1);
+            : veilWall('ring_fog_boundary', veilRadius, 90, -4915, smoothstep(0.16, 0.62, uv().y).oneMinus().mul(0.78), 1);
         const rainWall = opts.fogWall === false || opts.rainWall === false ? null
-            : veilWall('ring_rain_wall', veilRadius + 130, 730, -4620, smoothstep(float(0.9), float(0.12), uv().y).mul(0.7).mul(uRain), 1.28);
+            : veilWall('ring_rain_wall', veilRadius + 130, 730, -4620, smoothstep(0.12, 0.9, uv().y).oneMinus().mul(0.7).mul(uRain), 1.28);
 
         // ---- together ----
         const group = new T3.Group();

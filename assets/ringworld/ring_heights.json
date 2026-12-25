@@ -8,13 +8,13 @@
   "widthMeters": 966.0,
   "repeat": 3,
   "heightFormat": "r16float",
-  "sha256": "c23db76786f90f10c09944dbbcf2ef09b0bcead9cff074735c85d6b76a427181",
+  "sha256": "c900e6e1cfb026f64ce212a2127615e5222a51bbdb5d3a8d33c9acfe4abee9b1",
   "picture": [
     8192,
     768
   ],
   "shore": 0.35,
   "topMeters": 72.0,
-  "peakMeters": 59.60700225830078,
-  "landShare": 0.40177615483601886
+  "peakMeters": 59.607696533203125,
+  "landShare": 0.4017847379048665
 }
