@@ -186,3 +186,14 @@ test('a smooth, rounded thing wears a cap of snow far out, is no higher for it w
     assert.equal(moved.userData.rainCapturePositionNode, own); assert.equal(other.positionNode, null);
     w.weather.dispose(); assert.equal(moved.positionNode, own); assert.equal(plain.positionNode, null); assert.deepEqual(plain.userData, {snowCaps:true}); w.sky.dispose();
 });
+
+test('a staircase can say how high its steps are, for the snow that lies beyond the picture from above', async () => {
+    const w = await makeWorld('earth'), asked = [], stone = new T.MeshStandardNodeMaterial(), plain = new T.MeshStandardNodeMaterial();
+    stone.userData.snowFloor = at => { asked.push(at); return at.y.sub(T.fract(at.y.div(0.2)).mul(0.2)); };
+    const meshes = [stone, plain].map(m => new T.Mesh(new T.BoxGeometry(), m)); w.scene.add(...meshes);
+    for (const m of meshes) w.weather.wrapMaterial(m.material, m);
+    const [a, b] = meshes.map(m => shaderOf(w, m, {lit:true}));
+    assert.ok(asked.length > 0, 'nobody asked'); assert.deepEqual(faults({stone:a, plain:b}), []);
+    assert.match(a.fragment, /900/); assert.ok(a.fragment.length - b.fragment.length < 400, 'a few sums, no more');
+    w.weather.dispose(); w.sky.dispose();
+});

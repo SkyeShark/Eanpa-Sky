@@ -158,7 +158,9 @@ light. Tracks and prints go on in the paint for another 40 m, and what is lower 
 deep lies in it there too: steps turn into a slope, small stones vanish, a wall stands in the snow
 and not on it (as far as the rain's picture from above reaches, some 70 m). A material with
 `userData.snowCaps = true` wears caps out there as well: for smooth, rounded things (a cactus, a
-statue), whose faces agree about their normals at every seam. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
+statue), whose faces agree about their normals at every seam. Beyond the picture from above
+`userData.snowFloor = (positionWorld) => height` says what lies below a place, for a great staircase
+that is to turn into a slope from afar as well. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Leaves whose own shape says little about where snow rests (a head of single

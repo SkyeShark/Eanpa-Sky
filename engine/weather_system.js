@@ -1421,6 +1421,9 @@ import { makeSnowPaint } from './snow_paint.js';
                 const wet = vec3(0, 1, 1000).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
                     wet.yz.assign(surfaceField.snowAt(positionWorld, n));
+                    // (Farther out than that picture reaches, whoever built the thing may know what lies below a place: a stair its steps.)
+                    const floor = mat.userData?.snowFloor?.(positionWorld);
+                    if (floor) wet.z.assign(T3.select(wet.z.greaterThan(900), positionWorld.y.sub(floor), wet.z));
                     wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;

@@ -166,6 +166,11 @@ export async function makeTempleScene(THREE, {
     );
     userRailSandstone.side = T3.DoubleSide;
     const sandstonePlinth = makeStoneMaterial('PolyHaven_sandstone_blocks_05_plinth', [0.72, 0.68, 0.62]);
+    // From afar too, deep snow makes a slope of the great staircase: its steps are 20 cm high, all the way up.
+    if (T3.positionWorld && T3.fract && T3.step) sandstone.userData.snowFloor = (world) => {
+        const x = world.x.sub(centerX), y = world.y.sub(datumY), z = world.z.sub(centerZ), stairs = T3.step(T3.abs(x), 6.8).mul(T3.step(5.4, z)).mul(T3.step(z, 43.4));
+        return T3.mix(T3.float(-1e4), world.y.sub(T3.fract(y.sub(0.004).div(0.2)).mul(0.2)), stairs);
+    };
 
     const prepareMineralMaps = (source = {}) => {
         const prepared = {
