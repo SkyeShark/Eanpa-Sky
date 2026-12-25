@@ -62787,27 +62787,28 @@ class Renderer {
 
 		// Build TSL graphs sequentially: their renderer/node state is shared.
 		// GPU pipeline creation can overlap without sharing that mutable state.
-		// Keep at most four objects in flight, including on lower-memory devices.
-		const pendingPipelines = [];
+		// EANPA: a queue that slides. As soon as one object is ready the next takes its place, or a single
+		// slow shader would leave the driver's other workers idle. Half of the processor's threads, four at
+		// least (also on lower-memory devices), eight at most.
+		const pendingPipelines = new Set();
+		const mostPipelines = Math.max( 4, Math.min( 8, ( globalThis.navigator?.hardwareConcurrency ?? 8 ) >> 1 ) );
 		const total = compilationPromises.length;
-		let loaded = 0;
+		let loaded = 0, failure = null;
 		let nextYield = performance.now() + 8;
-		const finishPipelines = async () => {
+		const finishPipelines = async ( left ) => {
 
-			const batch = pendingPipelines.splice( 0 );
-			const results = await Promise.all( batch.map( item => item.ready ) );
-			let failure;
-			for ( let i = 0; i < batch.length; i ++ ) {
+			while ( pendingPipelines.size > left ) {
 
-				if ( results[ i ] ) { failure ??= results[ i ]; continue; }
+				const { item, problem } = await Promise.race( Array.from( pendingPipelines, pending => pending.ready ) );
+				pendingPipelines.delete( item );
+				if ( problem ) { failure ??= problem; continue; }
 				this._isPreCompiling = true;
-				try { this._nodes.updateAfter( batch[ i ].renderObject ); }
+				try { this._nodes.updateAfter( item.renderObject ); }
 				finally { this._isPreCompiling = false; }
 				loaded ++;
 				if ( onProgress !== null ) onProgress( new ProgressEvent( 'progress', { lengthComputable: true, loaded, total } ) );
 
 			}
-			if ( failure ) throw failure;
 
 		};
 
@@ -62845,9 +62846,11 @@ class Renderer {
 				// here per object serialized hundreds of slow driver compilations.
 				const pipelinePromises = [];
 				this._pipelines.getForRender( renderObject, pipelinePromises );
-				pendingPipelines.push( { renderObject,
-					ready: Promise.all( pipelinePromises ).then( () => null, error => error ) } );
-				if ( pendingPipelines.length >= 4 ) await finishPipelines();
+				const pending = { renderObject };
+				pending.ready = Promise.all( pipelinePromises ).then( () => ( { item: pending, problem: null } ), problem => ( { item: pending, problem } ) );
+				pendingPipelines.add( pending );
+				if ( pendingPipelines.size >= mostPipelines ) await finishPipelines( mostPipelines - 1 );
+				if ( failure ) break;
 
 				// New node graphs already yield during their build. Cached draws
 				// need only a bounded CPU slice, not one task per material/face.
@@ -62863,9 +62866,11 @@ class Renderer {
 		} finally {
 
 			// Do not return (or dispose a failed scene) with unfinished pipelines.
-			await finishPipelines();
+			await finishPipelines( 0 );
 
 		}
+
+		if ( failure ) throw failure;
 
 	}
 

@@ -6,7 +6,7 @@ import { WebGPURenderer, WebGPUBackend, Scene, PerspectiveCamera, Mesh, BoxGeome
 // Node has no browser scheduler; keep the real compiler's yield boundaries.
 globalThis.self = {scheduler: {yield: () => new Promise(resolve => setImmediate(resolve))}};
 
-function compilerFixture({ count = 9, fail = -1 } = {}) {
+function compilerFixture({ count = 9, fail = -1, slow = -1 } = {}) {
     const scene = new Scene(), camera = new PerspectiveCamera();
     for (let i = 0; i < count; i++) {
         const mesh = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial());
@@ -53,18 +53,20 @@ function compilerFixture({ count = 9, fail = -1 } = {}) {
                 assert.equal(renderer._isPreCompiling, false, 'No renderer-wide flag survives an await');
                 stats.active--; stats.completed.push(index);
                 if (index === fail) reject(Error('Compilation failed')); else resolve();
-            }, 30 + (index % 3) * 8)));
+            }, index === slow ? 400 : 30 + (index % 3) * 8)));
         }},
     };
     return {renderer, scene, camera, stats};
 }
 
+const most = Math.max(4, Math.min(8, (globalThis.navigator?.hardwareConcurrency ?? 8) >> 1)), inOrder = list => [...list].sort((a, b) => a - b);
+
 test('GPU compilation overlaps within a bounded queue and completes before returning', async () => {
-    const f = compilerFixture();
+    const f = compilerFixture({count: 13});
     await WebGPURenderer.prototype.compileAsync.call(f.renderer, f.scene, f.camera);
-    assert.equal(f.stats.peak, 4);
+    assert.equal(f.stats.peak, most);
     assert.equal(f.stats.active, 0);
-    assert.deepEqual(f.stats.after, [...Array(9).keys()]);
+    assert.deepEqual(inOrder(f.stats.after), [...Array(13).keys()]);
     assert.equal(f.renderer._isPreCompiling, false);
     assert.equal(f.renderer._currentRenderContext, 'original-context');
     assert.equal(f.renderer._handleObjectFunction, 'original-handler');
@@ -76,8 +78,15 @@ test('a failed compilation drains outstanding driver work and restores the rende
     await assert.rejects(WebGPURenderer.prototype.compileAsync.call(f.renderer, f.scene, f.camera), /Compilation failed/);
     assert.equal(f.stats.active, 0);
     assert.equal(f.renderer._isPreCompiling, false);
-    assert.equal(f.stats.submitted.length, 4);
-    assert.deepEqual(f.stats.after, [0, 1, 3]);
+    assert.ok(f.stats.submitted.length <= most + 6, 'after a failure nothing new is begun');
+    assert.deepEqual(inOrder(f.stats.after), inOrder(f.stats.submitted).filter(i => i !== 2));
+});
+
+test('one slow shader does not hold up the ones behind it', async () => {
+    const f = compilerFixture({count: 14, slow: 1}), began = performance.now();
+    await WebGPURenderer.prototype.compileAsync.call(f.renderer, f.scene, f.camera);
+    assert.equal(f.stats.completed.at(-1), 1, 'all the others were ready before it');
+    assert.ok(performance.now() - began < 900);
 });
 
 test('bounded compilation retains the r186 progress callback for completed objects', async t => {

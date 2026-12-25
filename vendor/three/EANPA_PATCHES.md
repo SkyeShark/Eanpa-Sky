@@ -34,8 +34,9 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   receivers sampling a destroyed depth view on the next frame. The unchanged
   size retains the normal update cadence. Covered by the shadow-filter unit
   test and `qa/shadow-uniform-validation.mjs` GPU readbacks.
-- `Renderer.compileAsync()` builds node graphs sequentially and prepares up to
-  four driver pipelines concurrently. It drains outstanding work on success or
+- `Renderer.compileAsync()` builds node graphs sequentially and prepares four to
+  eight driver pipelines concurrently (half of the processor's threads), in a queue
+  that slides: one slow shader does not hold up the others. It drains outstanding work on success or
   failure, restores precompile flags across exceptions, yields cached work on an
   8 ms CPU budget, and visits visible objects outside the current frustum.
   Offscreen depth/stencil settings match the actual target. The r186 progress
