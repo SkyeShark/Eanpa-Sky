@@ -21,7 +21,9 @@ export function syncSkyCaptureCamera(source,target,near){
     return target;
 }
 
-export function makeSkyGeometryLayer(T,renderer,scene,camera,{objects,renderOrder=-99,opacity=null,near=null}){
+// air: the light of the sky along a direction. It shines in front of these things as well: without it the
+// night side of a moon would be a hole in the sky.
+export function makeSkyGeometryLayer(T,renderer,scene,camera,{objects,renderOrder=-99,opacity=null,near=null,air=null}){
     // A private depth buffer also needs a depth range suited to its geometry.
     // The first-person near plane quantizes ten-kilometre land/water depths
     // into metre-wide steps. A host can raise this layer's near plane without
@@ -37,7 +39,9 @@ export function makeSkyGeometryLayer(T,renderer,scene,camera,{objects,renderOrde
         blending:T.CustomBlending,blendSrc:T.OneFactor,blendDst:T.OneMinusSrcAlphaFactor,
         blendSrcAlpha:T.OneFactor,blendDstAlpha:T.OneMinusSrcAlphaFactor});
     material.vertexNode=T.vec4(T.positionGeometry.xy,1,1);
-    material.colorNode=source.rgb.mul(fade);material.opacityNode=source.a.mul(fade);
+    const between=()=>air(T.cameraWorldMatrix.mul(T.vec4(T.getViewPosition(T.screenUV,T.float(.5),T.cameraProjectionMatrixInverse),0)).xyz.normalize());
+    material.colorNode=(air?T.Fn(()=>{const seen=source.toVar(),sum=seen.rgb.toVar();T.If(seen.a.greaterThan(.001),()=>{sum.addAssign(between().mul(seen.a))});return sum})():source.rgb).mul(fade);
+    material.opacityNode=source.a.mul(fade);
     material.mrtNode=T.mrt({normal:T.vec4(0),metalrough:T.vec4(0),emissive:T.vec4(0)});
     const geometry=new T.BufferGeometry();
     geometry.setAttribute('position',new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));

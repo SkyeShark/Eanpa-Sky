@@ -4,7 +4,7 @@
 // minus the offline camera/weather machinery.
 import { makeLazyWeatherAttachment } from './weathersky.js';
 
-const MOON_RADIUS = 3500;          // metres: some 13 degrees across, high in the sky
+const MOON_RADIUS = 3000;          // metres: some 11 degrees across. Its orbit has decayed, or the tides could not have torn it
 
 function disposeObject(root) {
     const geometries = new Set(), materials = new Set();
@@ -109,7 +109,7 @@ export async function makeShieldworld({
     placeStar();
     rg.direction = starDir;
     // (nothing of the moon is nearer than that: from the player's near plane its depths would be too coarse)
-    sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade,near:9000}];
+    sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade,near:9000,air:sky.tslSkyGradient}];
     rgSys?.shield?.traverse?.((o) => {
         if (!o.isMesh) return;
         o.userData.noWet = true;
