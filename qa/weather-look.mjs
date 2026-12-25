@@ -246,7 +246,8 @@ await active.preloadWeather();
 const sky = active.sky, weather = globalThis.__eanpaWeatherByScene.get(scene);
 weather.wrapScene({ budget: Infinity });
 sky.wrapCloudShadows(scene);
-const spatial = makeSpatialCloudPass(T, renderer, camera, { div: quality.cloudDiv });
+// (&div=3: clouds drawn in a third of the size)
+const spatial = makeSpatialCloudPass(T, renderer, camera, { div: Number(search.get('div') ?? quality.cloudDiv) });
 spatial.attach(scene, sky);
 
 // Skylight on the ground comes from the sky itself, as in the demo.

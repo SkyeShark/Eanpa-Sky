@@ -62,6 +62,11 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     // tone-mapped once with the rest of the scene. A reduced target is enlarged
     // along a Catmull-Rom curve (five bilinear reads): plain bilinear filtering
     // makes half-resolution cloud edges soft and stepped.
+    // It is enlarged as the eye will see it, not as light: a rim lit by the sun can be fifty times brighter than the
+    // cloud beside it. Blended as light its texel would outshine all of the way to the next one, and the rim
+    // stand there as a row of squares. So bright light is squeezed while it lies in the small picture.
+    const LUMA = T3.vec3(0.2126, 0.7152, 0.0722);
+    const squeeze = (rgb) => T3.vec3(rgb).div(T3.dot(rgb, LUMA).max(0).add(1)), release = (rgb) => rgb.div(T3.dot(rgb, LUMA).min(0.996).oneMinus());
     proxyMaterial.toneMapped = true;
     const source = T3.texture(cloudTarget.texture);
     const targetSize = T3.uniform(new T3.Vector2(width(), height()));
@@ -85,7 +90,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             // the curve may dip below zero beside a bright rim
             value.assign(T3.vec4(value.rgb.max(0), value.a.clamp(0, 1)));
         });
-        return value;
+        return T3.vec4(release(value.rgb), value.a);
     });
     const current = livePicture().toVar();
     proxyMaterial.colorNode = current.rgb;
@@ -132,6 +137,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     let attachedScene = null;
     let originalBackgroundToneMapped = null;
     let originalCloudToneMapped = null;
+    let originalCloudColor = null;
     let disposed = false;
     let cachedClouds = null;
     // Performance only: share of the live picture, and how far its pipeline is.
@@ -216,6 +222,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 backgroundDome.material.needsUpdate = true;
             }
             if (cloudDome.material) {
+                originalCloudColor = cloudDome.material.colorNode ?? null;
+                if (originalCloudColor) cloudDome.material.colorNode = squeeze(T3.vec3(originalCloudColor).toVar());
                 cloudDome.material.toneMapped = false;
                 cloudDome.material.needsUpdate = true;
             }
@@ -307,6 +315,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 backgroundDome.material.needsUpdate = true;
             }
             if (cloudDome?.material && originalCloudToneMapped !== null) {
+                cloudDome.material.colorNode = originalCloudColor;
                 cloudDome.material.toneMapped = originalCloudToneMapped;
                 cloudDome.material.needsUpdate = true;
             }
