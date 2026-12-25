@@ -7,7 +7,7 @@
 //
 // The star. Its light is one number per point, the heat, turned into colour the way
 // a glowing gas does it: red first, then gold, blue last (`glow`). The heat comes
-// from two looks into the noise volumes that also shape the clouds: a few huge
+// from two or three looks into the noise volumes that also shape the clouds: a few huge
 // cells with bright middles and dark lanes, smaller ones inside them, granules
 // inside those, every lane frayed by the next smaller size. All of it is a point on
 // a slowly turning ball, so what drifts toward the limb is foreshortened there.
@@ -163,6 +163,12 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             .mul(lane(0.58, 0.92, L0, 0.50)).mul(lane(0.60, 0.95, L1, 0.38)).mul(lane(0.60, 0.95, L2, 0.28))
             .mul(low.x.mul(0.34).add(1)).mul(low.y.mul(0.34).add(1)).mul(low.z.mul(0.28).add(1))
             .mul(smoothstep(0.12, 0.42, L0).oneMinus().mul(0.30).add(1)).toVar();
+        // Where there are pixels for it, one size of granules more. It lives in the bright cells and dies out in the lanes.
+        const grain = seen(0.018 / SMALL, pixel).toVar();
+        If(grain.greaterThan(0), () => {
+            const F = small.sample(p.mul(SMALL * 2.9).add(C.rgb.sub(0.5).mul(0.1)).add(vec3(0.7, 0.2, uBoil.y.mul(3)))).level(0).toVar();
+            heat.mulAssign(float(0.5).sub(F.g).mul(0.40).add(float(0.5).sub(F.b).mul(0.34)).sub(smoothstep(0.6, 0.9, F.g).mul(0.10)).mul(grain).mul(smoothstep(0.25, 0.8, heat)).add(1));
+        });
         // spots: the streaks grow darker toward a frayed, dark middle; beyond them stand bright threads
         If(depth.greaterThan(-0.9), () => {
             const streak = low.z.mul(0.50).add(low.y.mul(0.60)).add(low.x.mul(0.35)).toVar();
@@ -198,7 +204,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                     threads.addAssign(main.mul(thread.mul(0.75).add(0.45)).add(inner.mul(fine.mul(fine).mul(flow).mul(0.95).add(0.07))).mul(way.mul(way).mul(1.15).add(0.36)).mul(share));
                 }
                 const foot = (side) => bell(u.sub(W.mul(side)).div(W.mul(0.30))).mul(bell(v.div(0.035)));
-                sum.addAssign(vec3(threads.mul(smoothstep(-0.02, 0.015, v)), smoothstep(0.3, 1.35, length(vec2(x.div(W), y.div(H)))).oneMinus().mul(smoothstep(-0.02, 0.05, v)), foot(-0.8).add(foot(0.8))).mul(c.x));
+                sum.addAssign(vec3(threads.mul(smoothstep(-0.02, 0.015, v)), smoothstep(0.3, 1.35, length(vec2(x.div(W), y.div(H)))).oneMinus().mul(smoothstep(-0.02, 0.05, v)), foot(-0.8).add(foot(0.8)).mul(c.y.mul(0.8).add(0.2))).mul(c.x));      // (over spots they stand in the dark)
             });
         });
         return sum;
@@ -365,7 +371,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
      */
     const strike = (t) => {
         const s = uStarDir.value, day = ramp(-0.10, 0.20, s.y), high = Math.max(s.y, 0.15), sx = s.x / high * HEXSCALE, sz = s.z / high * HEXSCALE, near = Math.min(1, 1.5 * HEXSCALE / Math.max(1e-3, Math.hypot(sx, sz)));
-        uPress.value.set(sx * near, sz * near, ramp(-0.45, 0.05, s.y), 1 - 0.65 * ramp(-0.10, 0.45, s.y));
+        uPress.value.set(sx * near, sz * near, ramp(-0.45, 0.05, s.y), 1 - 0.76 * ramp(-0.10, 0.45, s.y));      // (by day a hint, by night a wonder)
         let hits = 0, flash = 0;
         for (let i = 0; i < HITS; i++) {
             const life = 5.2 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), age = (at - cycle) * life;

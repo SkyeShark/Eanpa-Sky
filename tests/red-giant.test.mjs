@@ -123,8 +123,8 @@ test('one function draws the star for the eye, for the light on the land and for
         assert.deepEqual(faults({[name]:with_}), []);
         assert.ok(new Set(with_.textures).size <= 16, `${name} reads ${with_.textures.length} textures`);
         assert.ok(with_.textures.includes('eanpa_cloud_billows') && with_.textures.includes('eanpa_cloud_detail'));
-        // two for the surface, two for the edge, one for an arc that is near; in mirrors one more for the glow of the shield
-        assert.equal(looks(with_) - looks(without), name === 'background' ? 5 : 6, `${name}: looks into pictures for the star`);
+        // three for the surface, two for the edge, one for an arc that is near; in mirrors one more for the glow of the shield
+        assert.equal(looks(with_) - looks(without), name === 'background' ? 6 : 7, `${name}: looks into pictures for the star`);
         assert.ok(!/pow\(\s*-/.test(with_.fragment));
     }
     // away from the star nothing of it is computed: all of its looks lie behind one question
