@@ -20,6 +20,14 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   normal maps and instancing. `qa/instanced-tangent-contract.js` compares native
   normal-mapped lighting against ordinary meshes across 15 rotation/scale and
   uniform-buffer/static-attribute/dynamic-attribute cases.
+- Instance matrices go to the shader as vertex data as long as the geometry
+  leaves room for them (eight buffers, sixteen attributes), they are brought up
+  to date before every object instead of once a frame (a host may pack them anew
+  for each view), and uniform arrays are named by their order in the shader
+  instead of a running id. Before, the text of every instanced mesh
+  was its own: a scene compiled the same large programs once for each group of
+  rocks or plants, and once more when they were drawn after a warm-up. Covered by
+  `tests/instanced-programs.test.mjs`.
 - `TextureNode.clone()` preserves the explicit `updateMatrix` policy. Screen
   buffers and PMREM samples must not regain per-object UV matrices through
   sample/LOD chains. Covered by `tests/texture-node-policy.test.mjs`.

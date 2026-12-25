@@ -18849,6 +18849,31 @@ const _colorBuffers = /*@__PURE__*/ new WeakMap();
 const _previousInstanceMatrices = /*@__PURE__*/ new WeakMap();
 
 /**
+ * EANPA: whether the matrices of these instances go to the shader as vertex data.
+ *
+ * As a uniform array their number, and until now the array's own id, stood in the shader's text. So every
+ * instanced mesh compiled programs of its own, and compiled them again when it was drawn after a warm-up,
+ * because the array had been given a new id by then. As vertex data all instanced meshes of one material
+ * share one text, and their matrices are uploaded when they change instead of in every frame.
+ * A vertex stage takes eight buffers and sixteen attributes: where the geometry leaves no room, the array stays.
+ *
+ * @param {NodeBuilder} builder - The current node builder.
+ * @param {InstancedBufferAttribute} instanceMatrix - The matrix buffer attribute.
+ * @returns {boolean} Whether they do.
+ */
+function instancesAsVertexData( builder, instanceMatrix ) {
+
+	if ( Math.max( instanceMatrix.count, 1 ) * 16 * 4 > builder.getUniformBufferLimit() ) return true;
+
+	const attributes = Object.values( builder.geometry?.attributes ?? {} );
+	const buffers = new Set( attributes.map( ( attribute ) => attribute.isInterleavedBufferAttribute === true ? attribute.data : attribute ) );
+	const matrices = builder.needsPreviousData() ? 2 : 1, colors = builder.object?.instanceColor ? 1 : 0;
+
+	return buffers.size + matrices + colors <= 8 && attributes.length + matrices * 4 + colors <= 16;
+
+}
+
+/**
  * Creates the appropriate node for instanced matrix transformations.
  * Depending on buffer limits and storage capability, returns either a storage, buffer, or instanced interleaved attribute node.
  *
@@ -18869,9 +18894,7 @@ function createInstanceMatrixNode( builder, instanceMatrix ) {
 
 	} else {
 
-		const uniformBufferSize = matrixCount * 16 * 4;
-
-		if ( uniformBufferSize <= builder.getUniformBufferLimit() ) {
+		if ( instancesAsVertexData( builder, instanceMatrix ) === false ) {
 
 			instanceMatrixNode = buffer( instanceMatrix.array, 'mat4', matrixCount ).element( instanceIndex );
 
@@ -18963,13 +18986,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 
 	if ( ! isStorageMatrix ) {
 
-		const uniformBufferSize = Math.max( matrices.count, 1 ) * 16 * 4;
-
-		if ( uniformBufferSize > builder.getUniformBufferLimit() ) {
-
-			interleavedMatrix = _matrixBuffers.get( matrices );
-
-		}
+		if ( instancesAsVertexData( builder, matrices ) ) interleavedMatrix = _matrixBuffers.get( matrices );
 
 	}
 
@@ -19003,10 +19020,12 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 
 	}
 
-	// Synchronization of dynamic buffer updates per frame.
+	// Synchronization of dynamic buffer updates.
+	// EANPA: before every object instead of once a frame. A host may pack its instances anew for each view of a
+	// frame (camera, reflection, shadow); once a frame, all views after the first would draw the first one's.
 	if ( interleavedMatrix !== null || interleavedColor !== null ) {
 
-		OnBeforeFrameUpdate( () => {
+		OnBeforeObjectUpdate( () => {
 
 			if ( interleavedMatrix !== null && interleavedMatrix.version !== matrices.version ) {
 
@@ -82862,7 +82881,11 @@ class WGSLNodeBuilder extends NodeBuilder {
 
 				uniformGPU = buffer;
 
-				uniformNode.name = name ? name : 'NodeBuffer_' + uniformNode.id;
+				// EANPA: counted within this shader, not by the node's own id, so that equal shaders have equal
+				// texts and share their programs, also after a node has been made anew.
+				this.bufferNames ??= new Map();
+				if ( this.bufferNames.has( node ) === false ) this.bufferNames.set( node, 'NodeBuffer_' + this.bufferNames.size );
+				uniformNode.name = name ? name : this.bufferNames.get( node );
 
 			} else {
 
