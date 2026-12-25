@@ -20,13 +20,13 @@ const skyOf = (weatherName, prepare = () => {}) => quietly(async () => {
         copy(sky.uniforms, real.uniforms); copy(sky.cloudVolume.funnel.uniforms, real.cloudVolume.funnel.uniforms); return sky;
     } finally { globalThis.THREE = kept; w.dispose(); }
 });
-/** steps of every ray in a small picture of the sky; yaw and pitch in degrees */
-const walk = (sky, yaw, pitch, fov = 56, across = 26, down = 15) => {
+/** what every ray of a small picture of the sky says, by default its steps; yaw and pitch in degrees. `part`: only these pixels, [x, y, height of the whole picture] */
+const walk = (sky, yaw, pitch, fov = 56, across = 26, down = 15, part = null, say = ray => ray.taken.v) => {
     const u = sky.uniforms, tan = Math.tan(fov * Math.PI / 360), a = yaw * Math.PI / 180, b = pitch * Math.PI / 180, out = [];
     for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) {
-        const x = (2 * (i + 0.5) / across - 1) * tan * 16 / 9, y = (1 - 2 * (j + 0.5) / down) * tan, l = Math.hypot(x, y, 1), up = (y * Math.cos(b) + Math.sin(b)) / l, ahead = (Math.cos(b) - y * Math.sin(b)) / l; if (up < 0.01) continue;
+        const x = part ? (2 * (part[0] + i + 0.5) / part[2] - 16 / 9) * tan : (2 * (i + 0.5) / across - 1) * tan * 16 / 9, y = (1 - 2 * ((part?.[1] ?? 0) + j + 0.5) / (part?.[2] ?? down)) * tan, l = Math.hypot(x, y, 1), up = (y * Math.cos(b) + Math.sin(b)) / l, ahead = (Math.cos(b) - y * Math.sin(b)) / l; if (up < 0.01) continue;
         const dir = new Vec([Math.cos(a) * ahead - Math.sin(a) * x / l, up, Math.sin(a) * ahead + Math.cos(a) * x / l]), start = Math.max(0, (u.cloudStart.value - 700) / up), end = Math.min(u.fadeDist.value, 7000 / up);
-        out.push(sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(start), t1:new Num(end), pixel:new Num(2 * tan / 540), steps:STEPS, mu:u.cloudLightDir.dot(dir)}).taken.v);
+        out.push(say(sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(start), t1:new Num(end), pixel:new Num(2 * tan / (part?.[2] ?? 540)), steps:STEPS, mu:u.cloudLightDir.dot(dir)})));
     }
     return out;
 };
@@ -40,4 +40,15 @@ test('no ray stands still under the torn rim of a tornado\'s storm', async () =>
 test('in a fair sky every ray comes through with steps to spare', async () => {
     const sky = await skyOf('fair'), steps = [...walk(sky, 57, 36), ...walk(sky, 200, 14)], mean = steps.reduce((a, b) => a + b, 0) / steps.length;
     assert.ok(Math.max(...steps) < STEPS - 10, `${Math.max(...steps)} steps`); assert.ok(mean < 42, `${mean.toFixed(1)} steps on the mean`);
+});
+
+test('rays side by side agree about a torn cloud: no lines run through it like the heights on a map', async () => {
+    // (a stride that just leaves the cloud, or a light that is looked up a step later, would show as a line from ray to ray)
+    const W = 44, H = 40, sky = await skyOf('fair'), rays = walk(sky, 57.3, 36, 50, W, H, [1640, 128, 1080], ray => { const cover = 1 - ray.transmittance.v; return [cover, ray.radiance.d[1] / Math.max(cover, 1e-3)]; });
+    let sum = 0, n = 0;
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const at = y * W + x, light = k => rays[k][1]; if (rays[at][0] < 0.6) continue;
+        sum += Math.abs(4 * light(at) - light(at - 1) - light(at + 1) - light(at - W) - light(at + W)) / light(at); n++;
+    }
+    assert.ok(n > 600, `${n} pixels of cloud`); assert.ok(sum / n < 0.012, `the light changes by ${(sum / n * 1000).toFixed(1)} thousandths where it should be smooth`);
 });
