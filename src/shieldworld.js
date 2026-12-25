@@ -173,7 +173,8 @@ export async function makeShieldworld({
             const nightK = Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
-            nightAmbient.intensity = 0.16 * nightK;
+            // (a hit on the shield lights the land for a blink)
+            nightAmbient.intensity = 0.16 * nightK * (1 + 0.9 * rg.flash);
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base

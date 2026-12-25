@@ -65,6 +65,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const act = ((Math.sin(cyc * 12.9898 + f.th * 78.233) * 43758.5453) % 1 + 1) % 1 > 0.45 ? 1 : 0;
         return Math.pow(Math.sin(Math.PI * Math.min(ph * 1.3, 1)), 2) * act;
     };
+    const ramp = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
     const chance = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 
     // ---- what moves on the star, once a frame for all pixels ----
@@ -74,7 +75,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     const uTanHalfFov = uniform(0.6);
     const vectors = (n) => Array.from({ length: n }, () => new T3.Vector4());
     // an arc: (foot of its axis x, y, half width, height), (across, up as rows of a matrix), (strength, 1 on the limb, lean, seed)
-    const arcData = vectors(FLARES.length * 3), uArcs = T3.uniformArray(arcData, 'vec4'), uArcCount = uniform(0, 'int');
+    const arcData = vectors(Math.max(1, FLARES.length) * 3), uArcs = T3.uniformArray(arcData, 'vec4'), uArcCount = uniform(0, 'int');
     // a spot: (x, y on the face, radius, strength)
     const GROUP = [[-1.2, 0, 1], [1.2, 0.35, 0.55]];             // a large one and a smaller one that follows it
     const spotData = vectors(Math.max(1, FLARES.length * GROUP.length)), uSpots = T3.uniformArray(spotData, 'vec4'), uSpotCount = uniform(0, 'int');
@@ -93,18 +94,18 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     const moveStar = (t) => {
         turning.makeRotationAxis(axis, t * TURN); uTurn.value.setFromMatrix4(turning);
         const part = (v) => v - Math.floor(v);
-        uBoil.value.set(part(t * 0.0011 * SPEED), part(t * 0.004 * SPEED), part(t * 0.006 * SPEED), part(t * 0.02 * SPEED));
+        uBoil.value.set(part(t * 0.0016 * SPEED), part(t * 0.008 * SPEED), part(t * 0.006 * SPEED), part(t * 0.03 * SPEED));
         uSway.value.set(t * 0.031 * SPEED % (Math.PI * 2), t * 0.027 * SPEED % (Math.PI * 2));
         let arcs = 0, spots = 0;
         const boost = Number(opts.flareBoost ?? 0);              // lookdev: hold the first arc at its peak
         FLARES.forEach((f, i) => {
-            const env = i === 0 ? Math.max(flareEnv(f, t), boost) : flareEnv(f, t), cycle = Math.floor(t * f.rate + f.ph0), own = (k) => chance(cycle + i * 17, k);
-            const group = f.center ? groupAt(f, t) : null;
+            const group = f.center ? groupAt(f, t) : null, cycle = Math.floor(t * f.rate + f.ph0), own = (k) => chance(cycle + i * 17, k);
+            const env = Math.max(flareEnv(f, t), i === 0 ? boost : 0) * (group ? group.strength * ramp(0.1, 0.3, group.place.z) : 1);
             if (group && group.place.z > 0.05 && group.strength > 0.01) for (const [along, off, size] of GROUP) {
                 const turn = f.th + 0.4, r = 0.085 * (0.8 + 0.4 * chance(i, 5)), x = group.place.x + (Math.cos(turn) * along - Math.sin(turn) * off) * r, y = group.place.y + (Math.sin(turn) * along + Math.cos(turn) * off) * r;
                 if (x * x + y * y < 0.98) spotData[spots++].set(x, y, r * size, group.strength);
             }
-            if (env < 0.01 || (group && group.place.z < 0.1)) return;
+            if (env < 5e-4) return;
             // no two eruptions of one place are alike
             const wide = (f.wide ?? 0.14) * (0.8 + 0.4 * own(2)) * (0.75 + 0.25 * env), high = (f.high ?? 0.20) * (0.75 + 0.5 * own(3)) * (0.25 + 0.75 * env);
             const [a, b, c] = [0, 1, 2].map((k) => arcData[arcs * 3 + k]);
@@ -113,10 +114,10 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 across.set(0, 1, 0).cross(group.place).normalize(); beside.copy(group.place).cross(across);
                 const turn = f.th + 0.4, w = across.clone().multiplyScalar(Math.cos(turn)).addScaledVector(beside, Math.sin(turn)), up = group.place.clone().addScaledVector(group.place.clone().cross(w), own(4) < 0.5 ? -0.8 : 0.8);
                 const det = w.x * up.y - w.y * up.x || 1e-3;
-                a.set(group.place.x, group.place.y, wide, high); b.set(up.y / det, -up.x / det, -w.y / det, w.x / det); c.set(env, 0, 0, own(5));
+                a.set(group.place.x, group.place.y, wide, high); b.set(up.y / det, -up.x / det, -w.y / det, w.x / det); c.set(Math.sqrt(env), 0, 0, own(5));
             } else {
                 const th = f.th + (own(1) - 0.5) * 0.5, x = Math.cos(th), y = Math.sin(th);
-                a.set(x * 0.985, y * 0.985, wide, high); b.set(-y, x, x, y); c.set(env, 1, (own(4) - 0.5) * 0.6, own(5));
+                a.set(x * 0.985, y * 0.985, wide, high); b.set(-y, x, x, y); c.set(Math.sqrt(env), 1, (own(4) - 0.5) * 0.6, own(5));
             }
             arcs++;
         });
@@ -140,10 +141,10 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         Loop({ start: 0, end: uSpotCount, type: 'int' }, ({ i }) => {
             const s = uSpots.element(i).toVar(), r = s.z, k = s.w, middle = vec3(s.xy, sqrt(tmax(dot(s.xy, s.xy).oneMinus(), 0))).toVar(), way = at.sub(middle).toVar(), d = length(way).toVar();
             If(d.lessThan(r.mul(5)), () => {
-                const ring = r.mul(1.45), out = pow(d.mul(d).mul(d).add(ring.mul(ring).mul(ring)), 1 / 3).div(tmax(d, r.mul(0.02))).sub(1);
-                q.addAssign(way.mul(out).add(cross(way, middle).mul(0.55).mul(bell(d.div(r.mul(1.8))))).mul(k));
+                const ring = r.mul(1.6), out = pow(d.mul(d).mul(d).add(ring.mul(ring).mul(ring)), 1 / 3).div(tmax(d, r.mul(0.02))).sub(1);
+                q.addAssign(way.mul(out).add(cross(way, middle).mul(0.6).mul(bell(d.div(r.mul(1.9))))).mul(k));
                 depth.assign(tmax(depth, d.div(r).oneMinus().sub(k.oneMinus().mul(0.5))));
-                plage.assign(tmax(plage, bell(d.sub(r.mul(1.9)).div(r)).mul(k)));
+                plage.assign(tmax(plage, bell(d.sub(r.mul(2.1)).div(r.mul(1.1))).mul(k)));
             });
         });
         const p = uTurn.mul(q).toVar();
@@ -161,15 +162,15 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const heat = float(1.06).mul(L0.mul(-0.46).add(1.12)).mul(L1.mul(-0.18).add(1.08)).mul(L2.mul(-0.14).add(1.06))
             .mul(lane(0.58, 0.92, L0, 0.50)).mul(lane(0.60, 0.95, L1, 0.38)).mul(lane(0.60, 0.95, L2, 0.28))
             .mul(low.x.mul(0.34).add(1)).mul(low.y.mul(0.34).add(1)).mul(low.z.mul(0.28).add(1))
-            .mul(smoothstep(0.12, 0.42, L0).oneMinus().mul(0.22).add(1)).toVar();
-        // spots: streaks around a dark, frayed middle; bright threads beyond them
-        If(depth.greaterThan(-0.7), () => {
-            const streak = low.z.mul(0.50).add(low.y.mul(0.55)).add(low.x.mul(0.35)).toVar();
-            const half = smoothstep(-0.10, 0.12, depth.sub(streak.mul(0.45))), core = smoothstep(0.36, 0.62, depth.sub(streak.mul(0.55)).add(b.mul(0.35)));
-            heat.assign(mix(heat, streak.mul(1.25).add(1).mul(smoothstep(0.05, 0.5, depth).oneMinus().mul(0.12).add(0.60)), half.mul(0.92)));
-            heat.assign(mix(heat, streak.mul(0.12).add(0.25), core));
+            .mul(smoothstep(0.12, 0.42, L0).oneMinus().mul(0.30).add(1)).toVar();
+        // spots: the streaks grow darker toward a frayed, dark middle; beyond them stand bright threads
+        If(depth.greaterThan(-0.9), () => {
+            const streak = low.z.mul(0.50).add(low.y.mul(0.60)).add(low.x.mul(0.35)).toVar();
+            const half = smoothstep(-0.30, 0.42, depth.sub(streak.mul(0.5))), core = smoothstep(0.34, 0.60, depth.sub(streak.mul(0.75)).add(b.mul(0.4)));
+            heat.mulAssign(mix(float(1), streak.mul(0.75).add(0.62), half));
+            heat.assign(mix(heat, streak.mul(0.16).add(0.24), core));
         });
-        heat.mulAssign(smoothstep(0.25, 0.62, C.g.mul(0.6).add(C.b.mul(0.4))).oneMinus().mul(smoothstep(-0.25, 0.05, depth).oneMinus()).mul(plage).mul(0.40).add(1));
+        heat.mulAssign(smoothstep(0.25, 0.62, C.g.mul(0.6).add(C.b.mul(0.4))).oneMinus().mul(smoothstep(-0.25, 0.05, depth).oneMinus()).mul(plage).mul(0.45).add(1));
         // Toward the limb one looks into higher, cooler, evener layers: darker, redder, without lanes.
         return mix(float(0.80), heat, smoothstep(0, 0.55, mu)).mul(pow(mu, 0.7).mul(0.58).add(0.42));
     };
@@ -177,30 +178,36 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     /** a row of random heights along a line, smoothly joined */
     const h11 = (n) => { const v = fract(n.mul(0.1031)).toVar(); v.mulAssign(v.add(33.33)); v.mulAssign(v.add(v)); return fract(v); };
     const row = (x) => { const i = floor(x).toVar(), f = fract(x).toVar(); return mix(h11(i), h11(i.add(1)), f.mul(f).mul(f.mul(-2).add(3))); };
-    // three fans of threads share their feet and lean apart: [width, height, lean, shift, share, threads]
-    const FANS = [[1.0, 1.0, -0.10, 0, 1.0, 13], [0.72, 0.70, 0.38, 0.12, 0.9, 10], [0.62, 0.86, -0.42, -0.10, 0.8, 11]];
+    // Three fans of threads share their feet and lean apart: [width, height, lean, shift, share, threads].
+    // One strong arc carries each fan, finer threads lie inside it.
+    const FANS = [[1.0, 1.0, -0.10, 0, 1.0, 9], [0.74, 0.72, 0.36, 0.10, 0.9, 7], [0.60, 0.88, -0.42, -0.10, 0.85, 7]];
     /** Arcs of fire near a place: x their threads, y the glow around them, z the heat of their feet. Far from all of them this costs a few lines. */
     const arcsAt = (face, rho, pixel) => {
         const sum = vec3(0).toVar();
         Loop({ start: 0, end: uArcCount, type: 'int' }, ({ i }) => {
             const a = uArcs.element(i.mul(3)).toVar(), b = uArcs.element(i.mul(3).add(1)).toVar(), c = uArcs.element(i.mul(3).add(2)).toVar();
             const p = face.sub(a.xy).toVar(), v = mix(dot(p, b.zw), rho.sub(0.985), c.y).toVar(), rise = tmax(v, 0).toVar(), u = dot(p, b.xy).sub(c.z.mul(rise)).toVar(), W = a.z, H = a.w;
-            If(abs(u).lessThan(W.mul(1.7)).and(v.greaterThan(-0.1)).and(v.lessThan(H.mul(1.35))).and(dot(p, p).lessThan(1)), () => {
+            If(abs(u).lessThan(W.mul(1.7)).and(v.greaterThan(-0.1)).and(v.lessThan(H.mul(1.4))).and(dot(p, p).lessThan(1)), () => {
                 const n = small.sample(vec3(u.mul(1.1).add(c.w), v.mul(1.1).add(0.3), c.w.add(uBoil.y))).level(0).toVar(), bend = smoothstep(0, 0.15, rise).mul(0.05).toVar();
                 const x = u.add(n.r.sub(0.5).mul(bend)).toVar(), y = rise.add(n.a.sub(0.5).mul(bend)).toVar(), threads = float(0).toVar();
                 for (const [wide, high, lean, shift, share, many] of FANS) {
-                    const U = x.sub(y.mul(lean)).sub(W.mul(shift)).div(W.mul(wide)), V = y.div(H.mul(high)).toVar(), e = length(vec2(U, V)).toVar(), way = V.div(tmax(e, 1e-3)).oneMinus().toVar();      // 0 at the top, 1 at the feet
-                    const band = smoothstep(0.50, 0.86, e).mul(smoothstep(1.0, 1.20, e).oneMinus()), s = e.mul(many).add(c.w.mul(50)).add(shift * 9).toVar();
-                    const thick = W.mul(wide).toVar(), fineK = seen(thick.div(many * 2.7), pixel), thread = mix(float(0.5), row(s), seen(thick.div(many), pixel)).mul(0.55).add(mix(float(0.5), row(s.mul(2.7).add(11)), fineK).mul(0.45));
-                    const fine = smoothstep(0.30, 0.85, thread).toVar(), flow = row(way.mul(5).sub(uStarT.mul(0.35)).add(floor(s).mul(3.7))).mul(0.7).add(0.65);      // (matter runs down both legs)
-                    threads.addAssign(band.mul(fine.mul(fine).mul(flow).mul(1.05).add(0.12)).mul(way.mul(way).mul(1.35).add(0.22)).mul(share));
+                    const span = W.mul(wide).toVar(), U = x.sub(y.mul(lean)).sub(W.mul(shift)).div(span), V = y.div(H.mul(high)).toVar(), e = length(vec2(U, V)).toVar(), way = V.div(tmax(e, 1e-3)).oneMinus().toVar();      // 0 at the top, 1 at the feet
+                    const s = e.mul(many).add(c.w.mul(50)).add(shift * 9).toVar(), thread = mix(float(0.5), row(s), seen(span.div(many), pixel)).mul(0.55).add(mix(float(0.5), row(s.mul(2.7).add(11)), seen(span.div(many * 2.7), pixel)).mul(0.45)).toVar();
+                    const fine = smoothstep(0.22, 0.85, thread).toVar(), flow = row(way.mul(4).sub(uStarT.mul(0.35)).add(floor(s).mul(3.7))).mul(0.9).add(0.55);      // (matter runs down both legs)
+                    const thick = tmax(pixel.div(span).mul(0.9), 0.085).toVar(), main = bell(e.sub(0.97).div(thick)).mul(0.085).div(thick), inner = smoothstep(0.35, 0.85, e).mul(smoothstep(0.95, 1.12, e).oneMinus());
+                    threads.addAssign(main.mul(thread.mul(0.75).add(0.45)).add(inner.mul(fine.mul(fine).mul(flow).mul(0.95).add(0.07))).mul(way.mul(way).mul(1.15).add(0.36)).mul(share));
                 }
                 const foot = (side) => bell(u.sub(W.mul(side)).div(W.mul(0.30))).mul(bell(v.div(0.035)));
-                sum.addAssign(vec3(threads.mul(smoothstep(-0.02, 0.015, v)), smoothstep(0.4, 1.4, length(vec2(x.div(W), y.div(H)))).oneMinus().mul(smoothstep(-0.02, 0.05, v)), foot(-0.8).add(foot(0.8))).mul(c.x));
+                sum.addAssign(vec3(threads.mul(smoothstep(-0.02, 0.015, v)), smoothstep(0.3, 1.35, length(vec2(x.div(W), y.div(H)))).oneMinus().mul(smoothstep(-0.02, 0.05, v)), foot(-0.8).add(foot(0.8))).mul(c.x));
             });
         });
         return sum;
     };
+
+    /** light of thin, hot gas: orange where there is little of it, gold where there is much */
+    const fire = (x) => { const v = tmax(x, 1e-3).toVar(); return vec3(2.5, 0.75, 0.10).mul(vec3(pow(v, 1.2), pow(v, 1.7), pow(v, 2.6))); };
+    /** what the air leaves of light from low down: less of all, least of the blue */
+    const throughAir = (dir) => exp(vec3(0.035, 0.085, 0.17).mul(float(1).div(tmax(dir.y, 0).add(0.09)).sub(1).max(0)).negate());
 
     /**
      * The sky with the star in it. dir: any direction, col: the light of the sky there without
@@ -209,30 +216,28 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
      */
     const shadeStar = (dir, col) => {
         const face = vec2(dot(dir, uStarRight), dot(dir, uStarUp)).div(SIN_R).toVar(), rho = length(face).toVar(), round = face.div(tmax(rho, 1e-3)).toVar(), pixel = pixelOf().toVar();
-        const arcs = arcsAt(face, rho, pixel).toVar(), light = vec3(0).toVar(), edge = float(0).toVar();
-        // the fringe: small flames all around the limb
-        const beam = broad.sample(vec3(round.mul(1.45).add(vec2(0.2, 0.6)), rho.mul(0.16).sub(uBoil.z))).level(0).toVar(), fringe = float(0.5).sub(beam.b).mul(0.012).add(float(0.5).sub(beam.g).mul(0.008)).toVar();
-        If(abs(rho.sub(1)).lessThan(0.06), () => {
-            const flames = small.sample(vec3(round.mul(3.6).add(vec2(0.4, 0.7)), rho.mul(1.1).sub(uBoil.w))).level(0).toVar();
-            fringe.addAssign(float(0.5).sub(flames.g).mul(0.014).mul(seen(0.025, pixel)).add(float(0.5).sub(flames.b).mul(0.016).mul(seen(0.012, pixel))));
-        });
-        const beyond = rho.sub(fringe).toVar();
-        edge.assign(smoothstep(0.975, 1.012, beyond).oneMinus());
+        const arcs = arcsAt(face, rho, pixel).toVar(), light = vec3(0).toVar(), edge = smoothstep(0.984, 1.004, rho).oneMinus().toVar();
+        const beam = broad.sample(vec3(round.mul(1.45).add(vec2(0.2, 0.6)), rho.mul(0.16).sub(uBoil.z))).level(0).toVar(), base = beam.r.mul(-0.45).add(1).toVar();
         If(edge.greaterThan(0), () => {
-            const mu = sqrt(tmax(dot(face, face).oneMinus(), 1e-5)).toVar();
-            const heat = surface(face, mu, pixel).add(arcs.z.mul(0.5));
-            const rim = exp(tmax(beyond.oneMinus(), 0).div(-0.022)).mul(beam.r.mul(-0.5).add(0.9));
-            light.addAssign(glow(heat).add(vec3(1.1, 0.16, 0.008).mul(rim)).add(glow(arcs.x.min(1.3)).mul(0.5)).mul(edge));
+            const mu = sqrt(tmax(dot(face, face).oneMinus(), 1e-5)).toVar(), heat = surface(face, mu, pixel).add(arcs.z.mul(0.5));
+            const rim = exp(tmax(rho.oneMinus(), 0).div(-0.020)).mul(base);
+            light.addAssign(glow(heat).add(vec3(1.0, 0.20, 0.012).mul(rim)).add(fire(arcs.x.min(1.4)).mul(0.6)).mul(edge));
         });
         If(edge.lessThan(1), () => {
-            // corona: a hot rim, rays, and a wide glow that lights the air
-            const far = tmax(beyond.sub(1), 0).toVar(), ray = vec3(0.5).sub(beam.rgb), rays = dot(ray, vec3(0.9, 0.8, 0.6)).add(1).toVar();
-            const rim = exp(far.div(-0.018)).mul(beam.r.mul(-0.5).add(0.9)), near = exp(far.div(-0.085)).mul(tmax(rays, 0.1)), wide = exp(far.div(-0.30)).mul(tmax(rays.mul(0.4).add(0.6), 0.1)), all = pow(far.mul(2).add(1), -3);
-            const fire = arcs.x.min(1.6).toVar();
-            light.addAssign(vec3(1.5, 0.22, 0.012).mul(rim).add(vec3(0.70, 0.11, 0.009).mul(near)).add(vec3(0.28, 0.055, 0.009).mul(wide)).add(vec3(0.14, 0.04, 0.012).mul(all)).add(vec3(0.20, 0.024, 0.002).mul(arcs.y))
-                .add(vec3(2.4, 0.40, 0.03).mul(vec3(pow(tmax(fire, 1e-3), 1.1), fire.mul(fire), fire.mul(fire).mul(fire)))).mul(edge.oneMinus()));
+            // Small flames stand all around the limb; beyond them the corona: rays, and a wide glow that lights the air.
+            const far = tmax(rho.sub(1), 0).toVar(), spike = float(0.5).toVar();
+            If(far.lessThan(0.10), () => {
+                const flames = small.sample(vec3(round.mul(3.6).add(vec2(far.mul(0.5).add(0.4), 0.7)), rho.mul(0.7).sub(uBoil.w))).level(0).toVar();
+                spike.addAssign(float(0.5).sub(flames.g).mul(0.6).mul(seen(0.025, pixel)).add(float(0.5).sub(flames.b).mul(0.4).mul(seen(0.012, pixel))));
+            });
+            const rays = dot(vec3(0.5).sub(beam.rgb), vec3(0.9, 0.8, 0.6)).add(1).toVar(), tall = mix(float(0.007), float(0.030), smoothstep(0.35, 0.72, spike)).mul(beam.r.mul(-0.7).add(1.3));
+            const flame = exp(far.div(tall).negate()).mul(base), near = exp(far.div(-0.085)).mul(tmax(rays, 0.1)), wide = exp(far.div(-0.30)).mul(tmax(rays.mul(0.4).add(0.6), 0.1)), all = pow(far.mul(2).add(1), -3);
+            light.addAssign(vec3(1.55, 0.36, 0.030).mul(flame).add(vec3(0.60, 0.165, 0.020).mul(near)).add(vec3(0.25, 0.072, 0.012).mul(wide)).add(vec3(0.14, 0.045, 0.012).mul(all)).add(vec3(0.13, 0.026, 0.002).mul(arcs.y))
+                .add(fire(arcs.x.min(1.6))).mul(edge.oneMinus()));
         });
-        return col.mul(mix(vec3(1), vec3(0.45, 0.30, 0.16), edge)).add(light.mul(uStarTint));
+        // (under the horizon lies the planet: by night no light map may hold a star below the ground)
+        const above = smoothstep(-0.12, -0.01, dir.y).toVar();
+        return col.mul(mix(vec3(1), vec3(0.45, 0.30, 0.16), edge.mul(above))).add(light.mul(uStarTint).mul(throughAir(dir)).mul(above));
     };
 
     const REACH = Math.cos(Math.min(1.45, STAR_R * 3.5));
@@ -255,31 +260,118 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         ?? { zen: [0.72, 0.32, 0.20], hor: [1.00, 0.42, 0.22], sun: [1.00, 0.62, 0.35] };
 
     // ---- shield (built in attach — needs the scene) ----
-    // sin-free Hoskins hash
-    const h21 = (p) => {
-        const a = fract(vec3(p.x, p.y, p.x).mul(0.1031));
-        const d = dot(a, vec3(a.y, a.z, a.x).add(33.33));
-        const b = a.add(d);
-        return fract(b.x.add(b.y).mul(b.z));
-    };
-    // gnomonic-plane scale: cells this size read as HEXAGONS (~25 px at 720p
-    // mid-sky); much finer and the grid collapses into noise/moiré
+    // gnomonic-plane scale: this many cells to the unit, so a cell is 2.6 degrees wide
+    // overhead; much finer and the grid collapses into noise
     const HEXSCALE = opts.hexScale ?? 22;
-    const uImpP = [0, 1, 2, 3, 4].map(() => uniform(new T3.Vector3(0, 0, -99)));  // x,y = plane pos, z = birth time
-    const uImpA = [0, 1, 2, 3, 4].map(() => uniform(0));
+    const HITS = 6, hitData = vectors(HITS * 2), uHits = T3.uniformArray(hitData, 'vec4'), uHitCount = uniform(0, 'int');   // (x, z on the plane, age in seconds, strength), (how far its ring runs, how much of its afterglow is left)
+    const uPress = uniform(new T3.Vector4(0, 0, 1, 1));          // where the star presses on the shield (x, z), how much of it does, strength of the whole lattice
+    const SHELL = 1.05;                                          // radius of the shield in radii of the planet: how long it still sees the star after nightfall
     let shield = null;
     // Live tint over the star's authored ember ramp. [1,1,1] = the dialed-in
-    // red giant; this multiplies the final surface colour so granulation,
-    // convection cells, the hot patch and limb darkening all keep their
+    // red giant; this multiplies all of the star's light so granulation,
+    // convection cells, arcs and limb darkening all keep their
     // relative structure and only the hue/level shifts.
     const uStarTint = uniform(new T3.Vector3(
         ...(opts.starColor ?? [1, 1, 1])));
 
+    /**
+     * The light of the shield along a direction, to be added to the sky behind it.
+     *
+     * Hexagons on a VIRTUAL FLAT CEILING (gnomonic map): a planetary shield is a dome so vast
+     * that it must read FLAT from the ground, as the atmosphere does. Constant-size cells
+     * overhead, honest perspective toward the horizon. Every line is as wide as a pixel at the
+     * least and as much dimmer as it is wider than it should be; where a pixel covers a good
+     * part of a cell, only the mean of the pattern is left: an even film.
+     */
+    const shieldLight = (dir, colour) => {
+        const up = tmax(dir.y, 0.05).toVar(), p = dir.xz.div(up).mul(HEXSCALE).toVar();
+        const r = vec2(1, 1.7320508), hh = r.mul(0.5), a = T3.mod(p, r).sub(hh).toVar(), b = T3.mod(p.sub(hh), r).sub(hh).toVar();
+        const cell = mix(b, a, step(dot(a, a), dot(b, b))).toVar(), id = floor(p.sub(cell).mul(vec2(2, 2 / 1.7320508)).add(0.5)).toVar(), middle = id.mul(vec2(0.5, 1.7320508 / 2)).toVar();
+        const half = abs(cell).toVar(), slant = dot(half, vec2(0.5, 0.8660254)).toVar(), x = float(0.5).sub(tmax(slant, half.x)).toVar();      // x: 0 on a line, 0.5 in the middle of a cell
+
+        // How much of the pattern one pixel covers, across the nearest line and at the most.
+        const pixel = uTanHalfFov.mul(2 * HEXSCALE).div(T3.screenSize.y).div(up).toVar(), most = pixel.div(up).toVar();
+        const out = dir.xz.div(tmax(length(dir.xz), 1e-4)).toVar(), across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar();
+        const foot = pixel.mul(length(vec2(across.x.mul(out.y).sub(across.y.mul(out.x)), dot(across, out).div(up)))).toVar(), even = smoothstep(0.2, 0.7, most).toVar();
+        const LINE = 0.014, SOFT = 0.06, wide = sqrt(foot.mul(foot).mul(0.36).add(LINE * LINE)).toVar(), softer = foot.mul(0.5).add(SOFT).toVar();
+        const core = bell(x.div(wide)).mul(LINE).div(wide).toVar(), soft = exp(x.div(softer).negate()).mul(SOFT).div(softer).toVar();
+        const NODE = 0.045, corner = tmax(length(half.sub(vec2(0, 0.57735))).min(length(half.sub(vec2(0.5, 0.288675)))), 0), knot = sqrt(most.mul(most).mul(0.3).add(NODE * NODE)).toVar();
+        const node = bell(corner.div(knot)).mul(NODE * NODE).div(knot.mul(knot)).toVar();       // where three lines meet
+
+        // Weather of the field: broad patches, and waves that run outward from where the star presses.
+        const n = broad.sample(vec3(p.mul(0.0105).add(vec2(0.3, 0.7)), uBoil.z)).level(0).toVar(), dist = length(p.sub(uPress.xy)).toVar();
+        const crest = sin(dist.mul(0.28).sub(uStarT.mul(0.9)).add(n.a.sub(0.5).mul(10))).mul(0.5).add(0.5).toVar(), wave = crest.mul(crest).mul(crest).toVar(), patch = smoothstep(0.30, 0.85, n.a).toVar();
+        const press = exp(dist.mul(-0.05)).mul(uPress.z).toVar(), fine = even.mul(-0.9).add(1).toVar();
+        const calm = fine.mul(patch.mul(0.95).add(wave.mul(wave).mul(1.9).mul(press.add(0.45))).sub(0.40)).add(press.mul(0.75)).add(0.55).toVar();
+        // Every line has a strength of its own, and now and then a pulse runs through it.
+        const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
+        const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar(), pulse = hard.mul(hard).mul(hard).mul(hard).mul(hard);
+        const alive = force.mul(force).mul(0.75).add(0.55).add(pulse.mul(1.5).mul(patch.add(0.25)));
+        const lines = mix(core.add(soft.mul(0.20)).mul(alive).add(node.mul(0.55).mul(patch.add(0.4))), float(0.105), even).mul(calm);
+
+        // High as it hangs, the shield still sees the star long after it has set down here.
+        const mu = dot(dir, uStarDir).toVar(), way = sqrt(dir.y.mul(dir.y).add(SHELL * SHELL - 1)).sub(dir.y), lit = smoothstep(-0.55, -0.03, uStarDir.y.add(way.mul(mu)).div(SHELL)).toVar();
+        const apart = sqrt(tmax(mu.oneMinus().mul(2), 0)).toVar(), toward = exp(apart.mul(-1.6)).mul(lit).toVar();
+        // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
+        const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar(), turn = own.mul(Math.PI * 2);
+        const slantOf = own.mul(own).mul(1.1).add(sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06)).add(0.15);
+        const pane = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
+        const glint = bell(apart.sub(slantOf).div(0.09)).mul(lit).mul(other.mul(0.75).add(0.25)).mul(pane).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09));
+
+        // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
+        const front = float(0).toVar(), after = float(0).toVar();
+        Loop({ start: 0, end: uHitCount, type: 'int' }, ({ i }) => {
+            const h = uHits.element(i.mul(2)).toVar(), k = uHits.element(i.mul(2).add(1)).toVar(), far = length(middle.sub(h.xy)).div(k.x).toVar();
+            If(far.lessThan(0.985), () => {
+                const since = T3.log(far.oneMinus()).mul(1.7).add(h.z).sub(own.mul(0.12)).toVar();
+                If(since.greaterThan(0), () => {
+                    const less = pow(far.oneMinus(), 0.7).mul(h.w).toVar();
+                    front.addAssign(less.mul(exp(since.mul(-4.5))).mul(own.mul(0.9).add(0.55)));
+                    after.addAssign(less.mul(k.y).mul(exp(since.mul(-0.67))).mul(smoothstep(0.2, 0.9, sin(uStarT.mul(other.mul(4).add(2)).add(own.mul(60))).mul(0.5).add(0.5)).mul(0.75).add(0.25)));
+                });
+            });
+        });
+
+        const air = smoothstep(0.01, 0.42, dir.y), film = n.r.sub(0.5).mul(0.002).mul(fine).add(0.0028).div(tmax(dir.y, 0.12)).mul(toward.mul(2.2).add(1));
+        const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.45).add(1);
+        const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.15, 0.58, 0.26).mul(uStarTint);
+        const struck = front.mul(soft.mul(0.77).add(core.mul(1.3)).add(0.16)).add(after.mul(soft.mul(0.30).add(core.mul(0.75)).add(node.mul(0.4)).add(0.03)));
+        return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lines.mul(0.55).mul(open).add(film)).mul(uPress.w)
+            .add(gold.mul(mix(glint, lit.mul(exp(apart.negate())).mul(0.014), even)).mul(uPress.w).mul(1.3))
+            .add(mix(colour, vec3(1.15), front.mul(0.7).min(0.7)).mul(struck).mul(uPress.w.mul(0.55).add(0.45)).mul(1.5)).mul(air);
+    };
+
+    /**
+     * Radiation hits, from slots of their own length each: the same moment always holds the same hits. By day they
+     * cluster toward the star's place on the shield, and a live eruption raises the strength of those born
+     * during it (the storm ARRIVES). The planet is the best shield: once the star has set only
+     * a cosmic patter is left, spread over the whole sky.
+     */
+    const strike = (t) => {
+        const s = uStarDir.value, day = ramp(-0.10, 0.20, s.y), high = Math.max(s.y, 0.15), sx = s.x / high * HEXSCALE, sz = s.z / high * HEXSCALE, near = Math.min(1, 1.5 * HEXSCALE / Math.max(1e-3, Math.hypot(sx, sz)));
+        uPress.value.set(sx * near, sz * near, ramp(-0.45, 0.05, s.y), 1 - 0.65 * ramp(-0.10, 0.45, s.y));
+        let hits = 0, flash = 0;
+        for (let i = 0; i < HITS; i++) {
+            const life = 5.2 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), age = (at - cycle) * life;
+            let burst = 0;
+            for (const f of FLARES) burst = Math.max(burst, flareEnv(f, t - age));
+            if (chance(cycle, i * 7 + 3) < 0.62 - 0.35 * burst * day - 0.12 * day) continue;
+            const turn = chance(cycle, i * 7 + 1) * Math.PI * 2, share = Math.sqrt(chance(cycle, i * 7 + 2)), away = share * HEXSCALE * (1.25 - 0.55 * day);
+            const strength = (0.45 + 0.55 * chance(cycle, i * 7 + 4)) * (0.70 + 0.9 * burst * day) * (1 - 0.35 * share * day);
+            hitData[hits * 2].set(sx * near * day + Math.cos(turn) * away, sz * near * day + Math.sin(turn) * away, age, strength);
+            hitData[hits * 2 + 1].set(HEXSCALE * (0.22 + 0.42 * Math.min(1.2, strength)), 1 - ramp(0.55, 1, age / life), 0, 0);
+            flash += strength * Math.exp(-age / 0.35);
+            hits++;
+        }
+        uHitCount.value = hits; sys.flash = flash;
+    };
+
     const sys = {
         celestial, paletteTint, flares: FLARES, flareEnv,
         angularRadius: STAR_R,         // half its width in the sky, in radians: how soft its shadows are
-        uniforms: { starDir: uStarDir, starT: uStarT, burstK: uBurstK, impP: uImpP, impA: uImpA },
+        uniforms: { starDir: uStarDir, starT: uStarT, burstK: uBurstK, hits: uHits, hitCount: uHitCount, arcs: uArcs, arcCount: uArcCount, spots: uSpots, spotCount: uSpotCount, press: uPress },
         shield: null,
+        flash: 0,                      // how bright the hits of this moment flash: 0, or about 1 while one lands
         // Recolour the hex shield live. [r,g,b] in linear HDR — values above 1
         // are intentional (the lattice is emissive). Default [0.38, 0.95, 1.3]
         // is the authored cyan. No-op if the scene built with shield:false.
@@ -306,61 +398,23 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             const sc = opts.shieldColor ?? [0.38, 0.95, 1.3];
             const uShieldColor = uniform(new T3.Vector3(sc[0], sc[1], sc[2]));
             sys._uShieldColor = uShieldColor;
+            // Light, not paint: it is added to the sky and takes nothing away.
             const shieldMat = new T3.MeshBasicNodeMaterial({
-                transparent: true, depthWrite: false, side: T3.BackSide, fog: false,
+                transparent: true, depthWrite: false, side: T3.BackSide, fog: false, premultipliedAlpha: false,
+                blending: T3.CustomBlending, blendEquation: T3.AddEquation, blendSrc: T3.OneFactor, blendDst: T3.OneFactor,
+                blendEquationAlpha: T3.AddEquation, blendSrcAlpha: T3.ZeroFactor, blendDstAlpha: T3.OneFactor,
             });
             if (T3.mrt && !globalThis.EANPA_NO_MRT) shieldMat.mrtNode = T3.mrt({ normal: vec4(0), metalrough: vec4(0) });   // EANPA: forward path — mrt stamps compile to empty structs in Chrome
-            {
-                const dir = normalize(T3.positionWorld);
-                // hex tiling on a VIRTUAL FLAT CEILING (gnomonic map): a
-                // planetary shield is a dome so vast it must read FLAT from
-                // the ground — like the atmosphere, curvature only exists at
-                // ships-out-to-sea scale. Constant-size cells overhead,
-                // honest perspective convergence toward the horizon; the
-                // dome GEOMETRY stays (the star never dips under the shield
-                // at sunrise), only the pattern lives on the plane.
-                const p = dir.xz.div(tmax(dir.y, float(0.05))).mul(HEXSCALE);
-                const r = vec2(1, 1.7320508), hh = r.mul(0.5);
-                const a2 = T3.mod(p, r).sub(hh);
-                const b2 = T3.mod(p.sub(hh), r).sub(hh);
-                const useA = step(length(a2), length(b2));
-                const gv = mix(b2, a2, useA);
-                const id = p.sub(gv);
-                const ha = abs(gv);
-                const hexD = tmax(dot(ha, vec2(0.5, 0.8660254)), ha.x);   // 0 center → 0.5 edge
-                const edge = smoothstep(float(0.40), float(0.485), hexD);
-                // faint per-cell shimmer (idle flux) — activity comes from hits
-                const ch = h21(id.mul(0.37).add(7.7));
-                const shim = sin(uStarT.mul(ch.mul(0.6).add(0.4)).add(ch.mul(31))).mul(0.5).add(0.5).mul(0.1);
-                // impact ripples: BINARY rings of whole hexagons — distance
-                // is measured to the CELL CENTER (id) and the band test is a
-                // hard step, so each hex fully lights or stays dark; the
-                // ring of lit cells expands from the hit (no gradients).
-                let hits = float(0);
-                for (let i = 0; i < 5; i++) {
-                    const age = uStarT.sub(uImpP[i].z);
-                    const d = length(id.sub(uImpP[i].xy));
-                    const lit = step(abs(d.sub(age.mul(30))), float(1.4));
-                    const ring = lit.mul(h21(id.add(i * 3.7)).mul(0.5).add(0.75))
-                        .mul(exp(age.mul(-1.5))).mul(step(0, age)).mul(uImpA[i]);
-                    hits = hits.add(ring);
-                }
-                const faceK = smoothstep(float(-0.2), float(0.7), dot(dir, uStarDir)).mul(0.7).add(0.3);
-                // aerial perspective: the rim toward the horizon dissolves
-                const horizon = smoothstep(float(0.03), float(0.38), dir.y);
-                const cellGlow = hits.add(shim.mul(faceK));
-                // Clouds read in front of the lattice: they are drawn after it and
-                // hide it by their own opacity, exactly where they stand. (Their
-                // shadow map must not be used here. It follows the sun and not the
-                // eye, so it would leave dark patches beside the clouds.)
-                // Base hex-lattice emissive, times a live tint uniform so the
-                // shield can be recoloured without rebuilding the material.
-                // The authored cyan stays the default; setShieldColor swaps it.
-                shieldMat.colorNode = uShieldColor.mul(edge.add(cellGlow.mul(1.5)).add(0.15));
-                shieldMat.opacityNode = edge.mul(faceK).mul(0.05)
-                    .add(cellGlow.mul(edge.mul(0.5).add(0.5)).mul(0.45))
-                    .mul(horizon);
-            }
+            // Clouds read in front of the lattice: they are drawn after it and
+            // hide it by their own opacity, exactly where they stand. (Their
+            // shadow map must not be used here. It follows the sun and not the
+            // eye, so it would leave dark patches beside the clouds.)
+            shieldMat.colorNode = T3.Fn(() => {
+                const dir = normalize(T3.positionWorld).toVar(), light = vec3(0).toVar();
+                If(dir.y.greaterThan(0.015), () => { light.assign(shieldLight(dir, uShieldColor)); });
+                return light;
+            })();
+            shieldMat.opacityNode = float(1);
             shield = new T3.Mesh(new T3.SphereGeometry(opts.shieldRadius ?? 21000, 64, 32), shieldMat);
             shield.name = 'planet_shield';
             shield.renderOrder = -99;   // Order: the shield is
@@ -375,7 +429,6 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         },
         update(t) {
             uStarT.value = t;
-            moveStar(t);
             const sky = sys._sky;
             if (sky) {
                 // the giant IS the sun: ride the sky's TOD sun (day cycle,
@@ -391,36 +444,9 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 if (sky.uniforms.sunGlowI) sky.uniforms.sunGlowI.value = 0;
                 if (sky.uniforms.tanHalfFov) uTanHalfFov.value = sky.uniforms.tanHalfFov.value;
             }
-            let env = 0;
-            for (const f of FLARES) env = Math.max(env, flareEnv(f, t));
-            uBurstK.value = env;
-            // radiation hits: 5 deterministic slots clustered toward the
-            // star's gnomonic projection on the shield plane; a live flare
-            // raises the amplitude of hits born during it (the storm ARRIVES)
-            const sdd = uStarDir.value;
-            const gy = Math.max(sdd.y, 0.15);
-            const sx = sdd.x / gy * HEXSCALE, sz = sdd.z / gy * HEXSCALE;
-            // the planet is the best shield: flux collapses to a residual
-            // cosmic patter once the star sets (hits track the star's
-            // projection all day, then nearly stop overnight)
-            const dayK = 0.1 + 0.9 * Math.min(1, Math.max(0, (sdd.y + 0.05) / 0.25));
-            const h1 = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
-            for (let i = 0; i < 5; i++) {
-                const per = 2.8 + i * 1.2;                       // unhurried cadence — a hit lands every couple of seconds, not rapid fire
-                const tin = t / per + i * 0.37;
-                const cyc = Math.floor(tin);
-                const birth = (cyc - i * 0.37) * per;
-                let envB = 0;
-                for (const f of FLARES) envB = Math.max(envB, flareEnv(f, birth));
-                const ang = h1(cyc, i * 7 + 1) * Math.PI * 2;
-                const rad = (0.12 + h1(cyc, i * 7 + 2) * 0.55) * HEXSCALE;
-                uImpP[i].value.set(sx + Math.cos(ang) * rad, sz + Math.sin(ang) * rad, birth);
-                const on = h1(cyc, i * 7 + 3) > (0.45 - envB * 0.35) ? 1 : 0;
-                // intensity: nearer the star = hotter hit, flares slam it,
-                // night collapses it
-                const nearK = 1 - 0.45 * (rad / (0.67 * HEXSCALE));
-                uImpA[i].value = on * (0.35 + 0.65 * h1(cyc, i * 7 + 4)) * (0.55 + 1.6 * envB) * nearK * dayK;
-            }
+            uBurstK.value = FLARES.reduce((most, f) => Math.max(most, flareEnv(f, t)), 0);
+            moveStar(t);
+            if (shield) strike(t);
         },
     };
     return sys;
