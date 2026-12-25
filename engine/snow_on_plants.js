@@ -69,6 +69,13 @@ function pictureAlpha(material) {
 
 /** Points on the leaves of a mesh in the plant's own space, and for instances the middle of each. */
 function* leafPoints(T, mesh, toPlant, wanted) {
+    // A plant may know itself where snow rests on it: x y z after x y z in the mesh's space.
+    const seats = typeof mesh.userData.snowSeats === 'function' ? mesh.userData.snowSeats() : mesh.userData.snowSeats;
+    if (seats) {
+        const points = new Float32Array(seats.length), v = new T.Vector3();
+        for (let i = 0; i + 2 < seats.length; i += 3) v.fromArray(seats, i).applyMatrix4(toPlant).toArray(points, i);
+        return { points, middles: null };
+    }
     const g = mesh.geometry, p = g.attributes.position, uv = g.attributes.uv, index = g.index?.array ?? null;
     const triangles = (index ? index.length : p.count) / 3, instances = mesh.isInstancedMesh ? mesh.count : 1;
     const alpha = uv ? pictureAlpha(materialOf(mesh)) : null, each = Math.max(1, Math.min(48, Math.round(wanted / (instances * triangles) * (alpha ? 2.2 : 1))));
@@ -578,9 +585,11 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const before = m.colorNode, base = vec4(before ?? T.materialColor), stays = T.uniform(1);
         // The picture of the leaf cuts it out: its alpha must get through.
         const alpha = before ? base.a : m.map ? T.texture(m.map).a : float(1);
-        const uv = T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
+        // (Leaves that are geometry share one picture among many: neither a leaf's middle nor its grain can be read off that.)
+        const solid = !mesh.isInstancedMesh && mesh.userData.snowSoft === true, at = T.positionGeometry;
+        const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))).div(0.42) : T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
         // (one number for the whole picture would draw its outline in white)
-        const inside = smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
+        const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
         const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(0.50)).mul(inside).mul(thrown.oneMinus()).mul(stays);
         const flecks = smoothstep(grain.sub(0.1), grain.add(0.1), share), mine = vec4(mix(base.rgb, white(float(0.03)), flecks.mul(0.85)), alpha);
         m.colorNode = mine; m.needsUpdate = true;

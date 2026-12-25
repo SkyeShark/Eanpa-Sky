@@ -161,7 +161,9 @@ and not on it (as far as the rain's picture from above reaches, some 70 m). A ma
 statue), whose faces agree about their normals at every seam. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
-mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
+mesh get the paint only. Leaves whose own shape says little about where snow rests (a head of single
+spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
+function that gives them. Without snow it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.

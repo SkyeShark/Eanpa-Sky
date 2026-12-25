@@ -60,6 +60,20 @@ test('the upper bough takes the snow from the one below it', () => {
     assert.ok(bed.openAt(-0.3, 1, 0) < 0.6 * bed.openAt(0.3, 1, 0), 'under the roof of the other bough');
 });
 
+test('a plant that knows where snow rests on it gets its cushions there', () => {
+    const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 3, 0], 3)).setAttribute('uv', new T.Float32BufferAttribute(6, 2));
+    g.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    const leaves = new T.Mesh(g, new T.MeshStandardNodeMaterial()), root = new T.Group(), seats = [];
+    for (let x = -0.5; x <= 0.5; x += 0.04) for (let z = -0.5; z <= 0.5; z += 0.04) seats.push(x, 2, z);
+    leaves.userData.snowSoft = true; leaves.position.set(3, 0.5, 0); root.add(leaves);
+    for (const given of [Float32Array.from(seats), () => Float32Array.from(seats)]) {
+        leaves.userData.snowSeats = given;
+        const handle = dressPlant(T, root, {snow:snowOf(0.25), cell:0.08}), {position} = handle.meshes.find(m => m.name === 'snow pillows').geometry.attributes;
+        for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 2.5) < 0.2 && position.getX(i) > 2.3 && position.getX(i) < 3.7, 'on the places named, in the plant\'s own space');
+        handle.dispose();
+    }
+});
+
 test('without snow nothing is built or drawn, and it comes with the first flakes', () => {
     const root = plant(), snow = snowOf(0), handle = dressPlant(T, root, {snow});
     assert.equal(handle.meshes.length, 0); assert.equal(root.children.length, 2);
