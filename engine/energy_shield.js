@@ -27,17 +27,17 @@ const chance = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.545
  * Each hit: { x, z (cells), age (seconds; below 0 it is still on its way), strength, reach (cells), left (1..0), rock, from }.
  */
 export function shieldHits(t, { star, burst = () => 0, rock = null, cells = 22 }) {
-    const day = ramp(-0.10, 0.20, star.y), high = Math.max(star.y, 0.15), hits = [];
+    const day = ramp(-0.10, 0.20, star.y), high = Math.max(star.y, 0.15), hits = [], source = typeof rock === 'function' ? rock : () => rock;
     const near = Math.min(1, 1.5 * high / Math.max(1e-3, Math.hypot(star.x, star.z))), sx = star.x / high * cells * near, sz = star.z / high * cells * near;
     for (let i = 0; i < HITS; i++) {
         const life = 6.4 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), own = (k) => chance(cycle, i * 7 + k), born = (cycle - i * 0.37) * life, eruption = burst(born);
-        const falls = !!rock && own(5) < 0.55 * (1 - day);
+        const from = source(i, cycle), falls = !!from && own(5) < 0.55 * (1 - day);
         if (own(3) < (falls ? 0.40 : 0.62 - 0.35 * eruption * day - 0.12 * day)) continue;
         const share = Math.sqrt(own(2)), turn = own(1) * Math.PI * 2, away = share * cells * (1.25 - 0.55 * day), age = (at - cycle) * life - (falls ? 1 : 0), force = 0.45 + 0.55 * own(4);
         const strength = falls ? 0.35 + 0.75 * own(4) ** 2 : force * (0.70 + 0.9 * eruption * day) * (1 - 0.35 * share * day) * 0.8;
         hits.push({ x: sx * day + Math.cos(turn) * away, z: sz * day + Math.sin(turn) * away, age, strength, left: 1 - ramp(0.55, 1, (at - cycle)), rock: falls, seed: own(6),
             reach: cells * (falls ? 0.30 + 0.32 * strength : 0.22 + 0.42 * Math.min(1.2, strength)),
-            from: falls ? [rock.x + (own(7) - 0.5) * 0.16, rock.y + (own(8) - 0.5) * 0.10, rock.z + (own(9) - 0.5) * 0.16] : null });
+            from: falls ? [from.x + (own(7) - 0.5) * 0.16, from.y + (own(8) - 0.5) * 0.10, from.z + (own(9) - 0.5) * 0.16] : null });
     }
     return hits;
 }
@@ -48,7 +48,7 @@ export function makeEnergyShield(T, { noise, cells = 22, depth = 0.55, shell = 1
     const u = {
         star: uniform(new T.Vector3(0, 1, 0)), press: uniform(new T.Vector4(0, 0, 1, 1)),      // where the star presses on the shield (x, z), how much of it does, strength of the whole lattice
         time: uniform(0), clock: uniform(new T.Vector4()), tanHalfFov: uniform(0.6), count: uniform(0, 'int'),
-        starTint: uniform(new T.Vector3(1, 1, 1)), clear: uniform(-2),                           // cosine of the star's rim: before the star itself the lattice steps back
+        hits: uHits, starTint: uniform(new T.Vector3(1, 1, 1)), clear: uniform(-2),               // clear: cosine of the star's rim: before the star itself the lattice steps back
     };
     const hash = (n) => { const v = fract(n.mul(0.1031)).toVar(); v.mulAssign(v.add(33.33)); v.mulAssign(v.add(v)); return fract(v); };
     const bell = (x) => exp(x.mul(x).negate());
@@ -189,7 +189,7 @@ export function makeEnergyShield(T, { noise, cells = 22, depth = 0.55, shell = 1
         return sum.mul(smoothstep(0.02, 0.12, dir.y));
     };
 
-    const wrap = (x) => x - Math.floor(x);
+    const wrap = (x) => x - Math.floor(x), slots = [];
     const shield = {
         light, fall, uniforms: u, hits: [], flash: 0,
         /** star: unit vector to it; burst: strength of an eruption at a time; rock: unit vector to where rock falls from, or null */
@@ -198,7 +198,9 @@ export function makeEnergyShield(T, { noise, cells = 22, depth = 0.55, shell = 1
             u.star.value.copy(star); u.time.value = t % 7200; if (tanHalfFov) u.tanHalfFov.value = tanHalfFov; if (clear !== undefined) u.clear.value = clear;
             u.press.value.set(star.x / high * cells * near, star.z / high * cells * near, ramp(-0.45, 0.05, star.y), 1 - 0.76 * ramp(-0.10, 0.45, star.y));      // (by day a hint, by night a wonder)
             u.clock.value.set(wrap(t * 0.0008), wrap(t * 0.0005), wrap(t / 14), wrap(t * 0.03));
-            const hits = shield.hits = shieldHits(t, { star, burst, rock, cells }); let flash = 0;
+            // (whether rock falls is settled as a hit is born: a moon that sets takes none back that is on its way)
+            const born = (i, cycle) => (slots[i]?.cycle === cycle ? slots[i] : (slots[i] = { cycle, rock: rock && { x: rock.x, y: rock.y, z: rock.z } })).rock;
+            const hits = shield.hits = shieldHits(t, { star, burst, rock: born, cells }); let flash = 0;
             hits.forEach((h, i) => {
                 data[i * 3].set(h.x, h.z, h.age, h.strength); data[i * 3 + 1].set(h.reach, h.left, h.rock ? 1 : 0, h.seed);
                 if (h.from) { const l = Math.hypot(...h.from); data[i * 3 + 2].set(h.from[0] / l, h.from[1] / l, h.from[2] / l, 0); }

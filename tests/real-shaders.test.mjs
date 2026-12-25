@@ -37,7 +37,7 @@ test('the shield is not shaded by the map that belongs to the ground', async () 
     const w = await makeWorld('shieldworld');
     const {shield} = (await globalThis.makeRedGiant({opts:{shield:true}})).attach({scene:w.scene, sky:w.sky});
     const shader = shaderOf(w, shield);
-    assert.deepEqual(shader.textures, []);
+    assert.deepEqual(shader.textures, ['eanpa_cloud_billows'], 'only the noise its waves are made of');
     assert.deepEqual(faults({shader}), []);
     w.dispose();
 });

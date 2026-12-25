@@ -86,6 +86,7 @@ export async function makeShieldworld({
             hours, clouds: cloudPreset,
             celestial: rg.celestial,
             paletteTint: rg.paletteTint,
+            cloudPhaseSoften: 0.35,        // a star this wide does not burn out the rims of clouds
             moonLightColor: [1.0, 0.62, 0.35],
             lensUnderGrey: 2,          // the red giant leaves a storm about half the light it has on Earth
             skySamples: quality.skySamples,
@@ -94,9 +95,21 @@ export async function makeShieldworld({
         },
     });
     globalThis._sky = sky;
+    // The sky's sun is where the light comes from: the middle of what is still to be seen of the
+    // star. So its evening lasts until the last of it has set. The star itself stands at `starDir`.
+    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), night = () => Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
+    const placeStar = () => {
+        starDir.copy(sky.sunDir);
+        sky.setSun(Math.atan2(starDir.z, starDir.x), rg.lightHeight(Math.asin(Math.max(-1, Math.min(1, starDir.y)))));
+        lightDir.copy(sky.sunDir);
+        // By night the brightest thing above the clouds is the shield: its light lies on their tops.
+        sky.uniforms.cloudAmbSky.value.addScaledVector(rg._uShieldColor.value, 0.030 * night());
+    };
+    rgSys = rg.attach({ scene, sky });
+    placeStar();
+    rg.direction = starDir;
     // (nothing of the moon is nearer than that: from the player's near plane its depths would be too coarse)
     sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade,near:9000}];
-    rgSys = rg.attach({ scene, sky });
     rgSys?.shield?.traverse?.((o) => {
         if (!o.isMesh) return;
         o.userData.noWet = true;
@@ -112,6 +125,7 @@ export async function makeShieldworld({
     moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
     const hemiCyan = new THREE.Color(0.29, 0.73, 1.0);
     let curHours = hours;
+    const debris = new THREE.Vector3();
 
     weatherAttachment = await makeLazyWeatherAttachment({
         scene,
@@ -130,7 +144,7 @@ export async function makeShieldworld({
         sky,
         supportsWeather: true,
         weatherTransitionSeconds: weatherAttachment.weatherTransitionSeconds,
-        setTime(h) { curHours = h; sky.setTime(h); },
+        setTime(h) { curHours = h; sky.setTime(h); placeStar(); },
         setCloudPreset(name, onTransitionStart) {
             return weatherAttachment.setCloudPreset(name, onTransitionStart);
         },
@@ -144,18 +158,22 @@ export async function makeShieldworld({
             // point; rises 22.3h, transits in 6.2h
             const th = (((curHours - 22.3) + 24) % 24) / 6.2 * Math.PI;
             moon.position.set(Math.cos(th) * 34000, Math.sin(th) * 22000 + 2000, -12000);
+            if (!lightDir.equals(sky.sunDir)) placeStar();      // (somebody set the sky's clock)
             sky.setMoonDirection(moon.position);
 
             sky.update(t, camera);
             weatherAttachment.update(t);
+            // (while it is up, pieces of the moon burn up on the shield)
+            rg.debris = moon.visible ? debris.copy(moon.position).normalize() : null;
             rg.update(t);
 
             // per-frame engine light model + shieldworld night specifics
             sky.applyToLights({ sun, hemi, fog: scene.fog });
-            const nightK = Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
+            const nightK = night();
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
-            nightAmbient.intensity = 0.16 * nightK;
+            // (a hit on the shield lights the land for a blink)
+            nightAmbient.intensity = 0.16 * nightK * (1 + 0.9 * rg.flash);
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base
@@ -170,7 +188,7 @@ export async function makeShieldworld({
             // Moon lighting: star direction/spectrum and atmospheric extinction
             // pins visibility above the lattice's horizon-fade band
             const mu = moonSys.uniforms;
-            mu.sunDir.value.copy(sky.sunDir).normalize();
+            mu.sunDir.value.copy(starDir).normalize();
             // The moon receives the star's spectrum even while the observer
             // is on the planet's night side. The local twilight palette is
             // atmospheric attenuation at the observer, not at the moon.
