@@ -454,6 +454,8 @@ export function makeCloudVolume(T, {
         const [a, b, wide] = way(from, to, edge), end = upTo(b).toVar(), mean = end.sub(upTo(a)).div(wide).toVar();
         return vec2(mean, mean.greaterThan(1e-4).select(clamp(end.sub(upToTwice(b).sub(upToTwice(a)).div(wide)).div(wide.mul(mean.max(1e-4))), 0, 1), float(0.5)));
     };
+    /** Looks toward the sun that are far apart meet only the plain bodies, and those hold less than the lumps that stand on them. */
+    const BARE = 1.8;
     /** Extinction per metre where a cloud is full. */
     const richness = (pIn, body, torn) => water(body, torn).mul(max(u.finalMul, u.front.w.mul(0.20))).mul(body.thin.mul(-0.90).add(1)).mul(density()).mul(containment(pIn));
 
@@ -490,7 +492,7 @@ export function makeCloudVolume(T, {
                 stride.mulAssign(1.55);
             });
             // the same number whichever stride went past it, or contour lines would show
-            depth.assign(mix(float(ENOUGH), min(depth, ENOUGH), lit));
+            depth.assign(mix(float(ENOUGH), min(depth.mul(BARE), ENOUGH), lit));
         }).Else(() => {
             // Under a deep closed deck its thickness alone decides: the shades that lumps
             // throw on one another are lost in so little light.
@@ -523,8 +525,7 @@ export function makeCloudVolume(T, {
                         along.addAssign(stride);
                         stride.mulAssign(1.6);
                     });
-                    // (further on only the bodies count, and those hold less than the lumps that stand on them)
-                    depth.assign(depth.mul(u.cellK.mul(-0.15).add(1)).add(far.mul(u.cellK).mul(1.8)));
+                    depth.assign(depth.mul(u.cellK.mul(-0.15).add(1)).add(far.mul(u.cellK).mul(BARE)));
                 });
                 If(u.cellK.lessThan(0.999), () => {
                     // the folds that hang here also make the deck thicker or thinner above

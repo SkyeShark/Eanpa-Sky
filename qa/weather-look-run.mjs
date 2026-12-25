@@ -16,6 +16,8 @@
 // A view with "page": "demo" is taken in the full demo instead. There yaw is
 // the player's own, in degrees, and "wait" the seconds to let it run first, or
 // "frames" the whole frames: the right measure where one frame takes seconds.
+// "script": a module on this machine that takes over once the view stands, for films and measurements:
+// export default async ({ evaluate, shot, view, out }) => { ... }
 //
 // BROWSER_PATH and BROWSER_FLAGS: another browser, or switches that a machine needs (a rented one without a screen).
 // --pipelines: also writes pipelines.txt, every drawing program the page asked the card for: when, at once
@@ -27,7 +29,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
@@ -216,6 +218,7 @@ try {
             // (messages are reported below; in the picture they would hide a third of the scene)
             await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'; for (const e of document.body.children) if (e.style?.zIndex === '99') e.style.visibility = 'hidden'");
             await writeFile(resolve(out, `${view.name}.png`), await shot());
+            if (view.script) await (await import(pathToFileURL(resolve(view.script)))).default({ evaluate, shot, view, out: resolve(out) });
             const entry = { name: view.name, ...info, fps: await evaluate("document.getElementById('fps').textContent + ' ' + document.getElementById('ms').textContent"),
                 errors: await evaluate("[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim().slice(0, 1500)).filter(Boolean)") };
             if (entry.errors.length) { failed = true; console.log(`${view.name}: ERRORS ${entry.errors.join(' | ')}`); }
