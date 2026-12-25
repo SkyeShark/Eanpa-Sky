@@ -130,7 +130,7 @@ export async function makeShieldworld({
     // This moon reflects the red giant, not an Earth-like cool key. Its
     // bounced scene light stays amber-brown even after the giant sets.
     moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
-    const hemiCyan = new THREE.Color(0.29, 0.73, 1.0);
+    const hemiCyan = new THREE.Color(0.27, 0.56, 1.0);
     let curHours = hours;
     const debris = new THREE.Vector3();
 
@@ -179,9 +179,9 @@ export async function makeShieldworld({
             sky.applyToLights({ sun, hemi, fog: scene.fog });
             const nightK = night();
             hemi.color.lerp(hemiCyan, nightK * 0.8);
-            hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
+            hemi.intensity = Math.max(hemi.intensity, 0.75 * nightK);      // (the shield hangs above: most of its light comes from there)
             // (a hit on the shield lights the land for a blink)
-            nightAmbient.intensity = 0.38 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
+            nightAmbient.intensity = 0.32 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base
