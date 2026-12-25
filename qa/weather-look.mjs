@@ -41,7 +41,7 @@ if (!quality) throw new Error('Unknown quality tier');
 
 // (A browser gives a page 16 pictures a shader unless it asks for more. Rich bark with rain, snow, mist and shadow on it needs 17.)
 const most = (await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }))?.limits.maxSampledTexturesPerShaderStage ?? 16;
-const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true, requiredLimits: { maxSampledTexturesPerShaderStage: Math.min(32, most) } });
+const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true, requiredLimits: { maxSampledTexturesPerShaderStage: Math.min(Number(search.get('pictures') ?? 32), most) } });          // (&pictures=16: as a page that does not ask)
 await renderer.init();
 renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
