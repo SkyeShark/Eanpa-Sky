@@ -584,6 +584,8 @@ export async function makeVegetationScene(THREE, {
                         material.userData.preserveSceneMrtOverride = true;
                     }
                 }
+                // No pool stands on a stem either, and rain runs down it on every side.
+                else Object.assign(material.userData, { noPuddles: true, wetAllRound: true });
                 const materialNames = {
                     joshua_green: 'Joshua_Foliage_LivingGreen',
                     joshua_dry: 'Joshua_Foliage_DryOchre',

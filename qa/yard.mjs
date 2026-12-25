@@ -75,7 +75,7 @@ export async function makeTrees(T, { base = '/trees', heightAt, list, told = () 
             else { object = (await generator.createTree({ species, seed, controls: { height, ...controls }, level, loadTexture, loadModel, assetsDir: base + '/assets' })).object; kinds.set(kind, object); told(`tree ${name}`); }
             object.position.set(x, heightAt(x, z) - 0.04, z); object.rotation.y = turn; object.name = 'tree ' + name; object.visible = true;
             // (leaves hold no pools: their shader can do without them)
-            object.traverse((o) => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true; for (const m of [o.material].flat()) m.userData.noPuddles = true; });
+            object.traverse((o) => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true; for (const m of [o.material].flat()) Object.assign(m.userData, { noPuddles: true, wetAllRound: !(m.alphaTest > 0) }); });
             trees.push(object);
         } catch (error) { console.warn(`tree ${name}: ${error.stack}`); }
     }
