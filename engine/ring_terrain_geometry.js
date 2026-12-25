@@ -67,10 +67,11 @@ export function makeRingTerrainGeometry(T, source, heightTexture, {
     const triangle=(a,b,c)=>{indices[k++]=a;indices[k++]=b;indices[k++]=c;};
     // The sea comes first: what lies behind it is then never shaded.
     for(let i=0;i<around;i++){const sea=seaOffset+i*2;triangle(sea,sea+2,sea+1);triangle(sea+1,sea+2,sea+3);}
-    // Land that lies wholly under water can be left out.
+    // Land that lies wholly under water can be left out. The rest is drawn from the top of the arc down
+    // to the viewer on both sides: near ranges cover far ones also in a host that keeps no depth for the sky.
     const land=(a,b,c)=>{if(elevation[a]>-.25||elevation[b]>-.25||elevation[c]>-.25)triangle(a,b,c);};
-    for(let i=0;i<around;i++){
-        const a=rows[i],b=rows[i+1];let j=0,l=0;
+    for(let n=0;n<around;n++){
+        const i=n*2<around?n:around*3/2-1-n,a=rows[i],b=rows[i+1];let j=0,l=0;
         while(j<a.segments||l<b.segments){
             const nextA=(j+1)/a.segments,nextB=(l+1)/b.segments;
             if(nextA<=nextB&&j<a.segments){land(a.offset+j,b.offset+l,a.offset+j+1);j++;}
@@ -121,13 +122,13 @@ export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,butt
         }
         for(let i=0;i<buttresses;i++){
             const mid=(i+.5)/buttresses*Math.PI*2,half=1.7/radius,a=mid-half,b=mid+half,cos=Math.cos(mid),sin=Math.sin(mid),flat=[[0,0],[.1,0],[.1,.4],[0,.4]];
-            const foot=[-6,-4],head=[-.5,22],back0=[1,-4],back1=[5,26];
+            const foot=[-3.6,-4],head=[.2,22.5],back0=[1,-4],back1=[5,26];
             const p=(t,[out,high])=>ring(t,out,high,side);
             const long=Math.hypot(head[0]-foot[0],head[1]-foot[1]),nOut=-(head[1]-foot[1])/long,nUp=(head[0]-foot[0])/long;
-            quad([p(a,foot),p(b,foot),p(b,head),p(a,head)],[side*nOut,-nUp*cos,-nUp*sin],flat,0,[.6,.6,1,1]);
-            quad([p(a,head),p(b,head),p(b,back1),p(a,back1)],[-side*.45,-.89*cos,-.89*sin],flat,0,[1,1,1,1]);
-            quad([p(a,foot),p(a,back0),p(a,back1),p(a,head)],[0,sin,-cos],flat,0,[.45,.35,.6,.8]);
-            quad([p(b,foot),p(b,back0),p(b,back1),p(b,head)],[0,-sin,cos],flat,0,[.45,.35,.6,.8]);
+            quad([p(a,foot),p(b,foot),p(b,head),p(a,head)],[side*nOut,-nUp*cos,-nUp*sin],flat,.55,[.6,.6,1,1]);
+            quad([p(a,head),p(b,head),p(b,back1),p(a,back1)],[-side*.45,-.89*cos,-.89*sin],flat,.3,[1,1,1,1]);
+            quad([p(a,foot),p(a,back0),p(a,back1),p(a,head)],[0,sin,-cos],flat,.55,[.45,.35,.6,.8]);
+            quad([p(b,foot),p(b,back0),p(b,back1),p(b,head)],[0,-sin,cos],flat,.55,[.45,.35,.6,.8]);
         }
     }
     const geometry=new T.BufferGeometry();

@@ -20,18 +20,18 @@ export function decodeRingHeights(buffer) {
 export function makeRingTile(size = 256) {
     const random = (() => { let s = 20231; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
     const waves = [], gusts = [];
-    while (waves.length < 34) {
+    while (waves.length < 18) {
         const long = 3 + 34 * random() ** 1.6, turn = 0.5 + (random() - 0.5) * 2.1, kx = Math.round(long * Math.cos(turn)), ky = Math.round(long * Math.sin(turn));
         if (kx || ky) waves.push([kx, ky, random(), 0.5 / Math.sqrt(waves.length + 2)]);
     }
-    while (gusts.length < 16) {
+    while (gusts.length < 10) {
         const kx = Math.round((random() * 2 - 1) * 5), ky = Math.round((random() * 2 - 1) * 5), long = Math.hypot(kx, ky);
         if (long > 0.9 && long < 5.2) gusts.push([kx, ky, random(), 1 / long ** 0.8]);
     }
     const sine = Float32Array.from({ length: 4096 }, (_, i) => Math.sin(i / 4096 * Math.PI * 2));
     const wave = (kx, ky, phase, x, y) => sine[(((kx * x + ky * y) / size + phase) * 4096 | 0) & 4095];
-    // Billows are heaps of balls, each on the shoulders of a larger one: distances to scattered points, at five sizes.
-    const grids = [4, 7, 13, 25, 49].map((n) => ({ n, points: Float32Array.from({ length: n * n * 2 }, random) }));
+    // Billows are heaps of balls, each on the shoulders of a larger one: distances to scattered points, at four sizes.
+    const grids = [4, 7, 14, 29].map((n) => ({ n, points: Float32Array.from({ length: n * n * 2 }, random) }));
     const ball = ({ n, points }, x, y) => {
         const gx = x / size * n, gy = y / size * n, ix = Math.floor(gx), iy = Math.floor(gy); let near = 9;
         for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) {

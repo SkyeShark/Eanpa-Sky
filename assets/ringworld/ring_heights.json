@@ -8,29 +8,13 @@
   "widthMeters": 966.0,
   "repeat": 3,
   "heightFormat": "r16float",
-  "sha256": "f23b385ab8c6885e6faa0cfe00d5c98e22616de171e687060973ec1a3df04690",
-  "pictures": {
-    "size": [
-      8192,
-      768
-    ],
-    "ring_ground": [
-      "plants",
-      "tone of the ground",
-      "height or depth"
-    ],
-    "ring_relief": [
-      "slope around",
-      "slope across",
-      "openness"
-    ],
-    "ring_waters": [
-      "cover of water",
-      "settlements"
-    ]
-  },
-  "shoreCode": 0.35,
+  "sha256": "c23db76786f90f10c09944dbbcf2ef09b0bcead9cff074735c85d6b76a427181",
+  "picture": [
+    8192,
+    768
+  ],
+  "shore": 0.35,
   "topMeters": 72.0,
   "peakMeters": 59.60700225830078,
-  "landShare": 0.40270201365152997
+  "landShare": 0.40177615483601886
 }

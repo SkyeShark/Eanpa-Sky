@@ -1018,19 +1018,21 @@ function weatherMapValues() {
         const moonDeg = opts.moonAngularDeg ?? 1.6, moonShine = Math.min(9, Math.max(1, 3.2 * (1.6 / moonDeg) ** 2)), dusty = moonDeg < 5;
         // A world of its own, close by: `x`, `y` across its disc (1 = its rim), `z` toward the viewer. Its light, with a thin
         // layer of air around it, to be added to the sky. The picture serves as its relief too: what is pale stands high,
-        // cracks are dark. So the ground has light and shade near the line between day and night, and is flat at its noon.
+        // cracks are dark. So its ranges and craters have light and shade near the line between day and night.
         const worldLight = (x, y, z, uv, disc) => {
-            const s = vec3(dot(u.sunDir, u.moonRight), dot(u.sunDir, u.moonUp), dot(u.sunDir, u.moonDir).negate()).toVar(), n = vec3(x, y, z), facing = dot(n, s).toVar();
-            // one step on the ground toward the sun, in the picture
-            const way = normalize(s.sub(n.mul(facing)).add(vec3(1e-4, 0, 0))), across = max(y.mul(y).oneMinus(), 0.03), ahead = vec2(x.mul(way.z).sub(z.mul(way.x)).div(across).div(2 * Math.PI), way.y.div(sqrt(across)).div(Math.PI)).mul(0.0065);
-            const ground = moonNode.sample(uv).level(0).rgb.toVar(), next = moonNode.sample(uv.add(ahead)).level(0).rgb, height = vec3(0.30, 0.40, 0.30);
-            const slope = dot(ground.sub(next), height).mul(1.9), leans = facing.add(slope.mul(sqrt(max(facing.mul(facing).oneMinus(), 0))));
-            const day = smoothstep(-0.05, 0.30, leans).mul(leans.mul(0.75).add(0.25)).max(0), rich = pow(ground, vec3(1.32)).mul(3.1);
-            const colour = mix(vec3(1.0, 0.46, 0.20), vec3(1.0, 0.97, 0.93), smoothstep(0.0, 0.42, facing));
+            const s = vec3(dot(u.sunDir, u.moonRight), dot(u.sunDir, u.moonUp), dot(u.sunDir, u.moonDir).negate()).toVar(), facing = dot(vec3(x, y, z), s).toVar();
+            // one step on the ground toward the sun, in the picture, and the size of a pixel there
+            const way = normalize(s.sub(vec3(x, y, z).mul(facing)).add(vec3(1e-4, 0, 0))).toVar(), wide = max(y.mul(y).oneMinus(), 0.03).toVar();
+            const ahead = vec2(x.mul(way.z).sub(z.mul(way.x)).div(wide.mul(2 * Math.PI)), way.y.div(sqrt(wide).mul(Math.PI))).mul(0.0045);
+            const fine = max(T3.log2(screenPixel().div(u.moonCos.mul(u.moonCos).oneMinus().sqrt()).mul((textures.moon.image?.width ?? 2048) / (2 * Math.PI))), 0);
+            const ground = moonNode.sample(uv).level(fine).rgb.toVar(), next = moonNode.sample(uv.add(ahead)).level(fine).rgb;
+            const leans = facing.add(dot(ground.sub(next), vec3(0.39, 0.52, 0.39)).mul(sqrt(max(facing.mul(facing).oneMinus(), 0))).mul(smoothstep(-0.16, 0.10, facing))).toVar();
+            const day = smoothstep(-0.05, 0.30, leans).mul(clamp(leans.mul(0.75).add(0.25), 0, 1)), colour = mix(vec3(1.0, 0.46, 0.20), vec3(1.0, 0.97, 0.93), smoothstep(0.0, 0.42, facing));
             // Its air: a veil that thickens toward the rim, and a line that glows just outside of it.
-            const r = length(vec2(x, y)).toVar(), rim = z.oneMinus(), noon = smoothstep(-0.22, 0.45, facing), low = mix(vec3(1.0, 0.42, 0.20), vec3(0.34, 0.60, 1.0), smoothstep(-0.05, 0.30, facing));
-            const veil = low.mul(rim.mul(rim).mul(rim).mul(0.62).add(rim.mul(0.05))).mul(noon), line = low.mul(exp(max(r.sub(1), 0).mul(-85))).mul(noon).mul(0.55);
-            return rich.mul(colour).mul(day).mul(rim.mul(-0.30).add(1)).add(ground.mul(vec3(0.012, 0.015, 0.024))).add(veil).mul(disc).add(line.mul(disc.oneMinus()));
+            const rim = z.oneMinus(), noon = smoothstep(-0.22, 0.45, facing), air = mix(vec3(1.0, 0.42, 0.20), vec3(0.34, 0.60, 1.0), smoothstep(-0.05, 0.30, facing)).mul(noon).toVar();
+            const line = exp(max(length(vec2(x, y)).sub(1), 0).mul(-95)).mul(0.45);
+            return pow(ground, vec3(1.32)).mul(colour).mul(day.mul(rim.mul(-0.30).add(1)).mul(3.0)).add(ground.mul(vec3(0.010, 0.013, 0.022)))
+                .add(air.mul(rim.mul(rim).mul(rim).mul(0.50).add(rim.mul(0.04)))).mul(disc).add(air.mul(line).mul(disc.oneMinus()));
         };
         const bgBody = (dirIn) => {
             const dir = dirIn;

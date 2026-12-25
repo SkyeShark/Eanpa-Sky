@@ -36,7 +36,7 @@ export async function makeRingworld({
 
     const load = globalThis.loadImageTexture;
     const stars = await load('./assets/starmap_tycho_4k.jpg', { srgb: true });
-    const moon = await load('./assets/ringworld/alien_planet_or_moon.png', { srgb: true });
+    const moon = await load('./assets/ringworld/ring_planet.jpg', { srgb: true, mipmaps: true });
 
     const sky = await globalThis.makeSkySystem({
         scene,

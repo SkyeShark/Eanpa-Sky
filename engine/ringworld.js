@@ -13,6 +13,13 @@
 //   heights  the same land for the triangles, as half floats
 //   panels   the solar panels on the inner side of the rims
 //
+// opts, all optional: settlementLights (1; 0 turns the lights of the towns off, also later by ring.settlementLights),
+//   climates (a list like CLIMATES below), bandSunIntensity, bandShineIntensity and planetShineColor (light of the planet
+//   on the night side), nightLevel (light of the ring's own day side there), terrainHeightMeters, geometryRelief, bandNormalScale
+//   (relief of the land), localReliefBlend ([from, to] metres along the ring over which it rises beside the viewer), waves,
+//   ringClouds, cloudHeight, cloudAtlas, panelTile, inscatterEnabled and footVeil (false for a camera outside of the air),
+//   fogWall, fogWallRadius, rainWall and hazeNightLevel (the veils around the scene)
+//
 // Every place of the ring has its own hour. While it is noon here, the arc overhead has night,
 // and at midnight the far arc shines in full daylight. So the band is not lit by the lights of the
 // scene, which belong to the viewer's place and hour: its materials work out sun, skylight, the
@@ -51,6 +58,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const uRain = uniform(0);                               // 1 in heavy rain
         const uUnder = uniform(new T3.Vector2(1, 1));           // what the weather leaves of sun and skylight around the viewer
         const uLamps = uniform(1);                              // lights of the settlements
+        const uNight = uniform(0);                              // 1 while the viewer has night
         const uClock = uniform(0);
         const planetColor = Array.isArray(opts.planetShineColor) && opts.planetShineColor.length === 3 ? opts.planetShineColor : [1.00, 0.92, 0.82];
         const HAZE_NIGHT = Number(opts.hazeNightLevel ?? 0.055), brightest = Math.max(...planetColor, 1e-4);
@@ -63,14 +71,14 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const sunOver = (up) => {
             const high = dot(up, uSunDir).toVar();
             // How many times more air than overhead lies before a low sun: it loses its blue first, then its green.
-            const more = float(1).div(max(high, 0).add(0.052)).sub(0.95);
-            return { high,
-                light: exp(vec3(0.021, 0.055, 0.128).mul(more).negate()).mul(smoothstep(-0.014, 0.05, high)).mul(uSunLight).toVar(),
+            const more = float(1).div(max(high, 0).add(0.052)).sub(0.95), gold = exp(square(high.sub(0.10).div(0.12)).negate()).mul(0.7).add(1);
+            return { high,         // (a camera set for the golden hour is a little more open)
+                light: exp(vec3(0.024, 0.072, 0.170).mul(more).negate()).mul(smoothstep(-0.014, 0.05, high)).mul(gold).mul(uSunLight).toVar(),
                 day: smoothstep(-0.12, 0.27, high).toVar() };
         };
-        /** Light of the open sky over a place, over pi: blue by day, violet for a while after sunset. */
+        /** Light of the open sky over a place, over pi: blue by day, rose for a while around sunset. */
         const skyOver = ({ high, day }) => vec3(0.088, 0.135, 0.215).mul(day)
-            .add(vec3(0.034, 0.020, 0.030).mul(exp(square(high.sub(0.02).div(0.10)).negate())));
+            .add(vec3(0.060, 0.030, 0.032).mul(exp(square(high.sub(0.03).div(0.10)).negate())));
         /** The night has two lamps: the planet, a third of the sky wide, and the arc on which it is day. */
         const nightLight = (p, up, normal, day) => {
             const planet = clamp(dot(normal, uPlanetDir).add(0.28).div(1.28), 0, 1).mul(smoothstep(-0.28, 0.30, dot(up, uPlanetDir)));
@@ -105,20 +113,20 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         // ---- far clouds: one atlas for the visible sheet and its shadows
         const cloudH = opts.cloudHeight ?? 280, SHEET = RADIUS - cloudH;
         const cu = {
-            cover: uniform(0.45), grey: uniform(0), dens: uniform(1), rad: uniform(1),
-            tintSun: uniform(V(1, 0.97, 0.9)), tintAmb: uniform(V(0.72, 0.78, 0.9)),
-            displacement: uniform(new T3.Vector2()),
+            cover: uniform(0.45), grey: uniform(0), dens: uniform(1), displacement: uniform(new T3.Vector2()),
         };
         const cloudField = makeRingCloudField(T3, cu, uClock, opts.cloudAtlas);
         const uSheet = uniform(V(0, 4940, 0));                  // the axis of the sheet, in the world
         const cloudShadowStrength = uniform(1);
         const sheetUV = (at) => vec2(fract(T3.atan(at.y, at.z).div(Math.PI * 2)), at.x.div(940).add(0.5));
-        const tile = textures.tile ?? null, billowsAt = (at) => tile ? texture(tile, at.sub(cu.displacement).mul(vec2(63, 2))).a : float(0.55);
-        /** The far clouds at a place of their sheet: the atlas has their broad shapes, the tile their billows. x: cover, y: how thick they are, z: billows */
-        const cloudsAt = (at) => {
-            const billows = billowsAt(at).toVar(), deep = cloudField.sample(at).y.sub(cu.cover.mul(-0.55).add(0.93)).add(billows.sub(0.52).mul(0.42)).toVar();
-            const inside = min(at.y, at.y.oneMinus()).add(billows.sub(0.5).mul(0.10)), thick = smoothstep(0, 0.42, deep).toVar();
-            return vec3(smoothstep(0, 0.12, deep).mul(thick.mul(0.45).add(0.50)).mul(min(cu.dens, 1)).mul(smoothstep(0.005, 0.09, inside)), thick, billows);
+        const tile = textures.tile ?? null, billow = (at, turns, wide) => tile ? texture(tile, at.sub(cu.displacement).mul(vec2(turns, wide))).a : float(0.58);
+        /** The billows of the far clouds, 0..1: the tile at two sizes that never meet again, or the larger alone. */
+        const billowsAt = (at, both = true) => both ? billow(at, 41, 1.31).mul(0.62).add(billow(at.add(vec2(0.0031, 0.37)), 97, 3.17).mul(0.38)) : billow(at, 41, 1.31);
+        /** The far clouds at a place of their sheet: the atlas has their broad shapes. x: cover, y: how thick they are, z: billows */
+        const cloudsAt = (at, both = true) => {
+            const billows = billowsAt(at, both).toVar(), deep = cloudField.sample(at).y.add(cu.cover.mul(0.62)).sub(1.16).add(billows.sub(0.59).mul(0.55)).toVar();
+            const inside = min(at.y, at.y.oneMinus()).add(billows.sub(0.55).mul(0.12)), thick = smoothstep(0, 0.40, deep).toVar();
+            return vec3(smoothstep(0, 0.13, deep).mul(thick.mul(0.42).add(0.53)).mul(min(cu.dens, 1)).mul(smoothstep(0.005, 0.09, inside)), thick, billows);
         };
         /** How much sunlight the clouds let through to a place. */
         const belowClouds = (P, far) => {
@@ -127,7 +135,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const way = q.negate().sub(sqrt(max(depth, 0))).div(a).toVar(), hit = p.add(uSunDir.mul(way)).toVar(), at = sheetUV(hit).toVar();
             const slant = max(abs(dot(normalize(hit.yz), uSunDir.yz)), 0.12);
             const over = depth.greaterThan(0).and(way.greaterThan(0)).and(at.y.greaterThan(0)).and(at.y.lessThan(1));
-            const open = pow(max(cloudsAt(at).x.mul(0.9).oneMinus(), 0.001), float(1).div(slant));
+            const open = pow(max(cloudsAt(at, false).x.mul(0.9).oneMinus(), 0.001), float(1).div(slant));
             const sheet = mix(float(1), open, over.select(smoothstep(3500, 7000, far), float(0)).mul(cloudShadowStrength));
             // Close by the band lies below the same clouds as the scene.
             const local = sys._sky?.tslCloudShadow?.(P) ?? float(1);
@@ -171,8 +179,10 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const height = pow(clamp(ground.b.sub(SHORE).div(1 - SHORE), 0, 1), 1 / 0.7).toVar(), cover = ground.a, open = shape.b;
             const settled = blend[1] > blend[0] ? smoothstep(blend[0], blend[1], abs(place.x).mul(Math.PI * 2 * RADIUS)) : float(1);
             const slope = shape.rg.mul(2).sub(1).mul(relief).mul(settled).toVar(), level = sqrt(max(dot(slope, slope).oneMinus(), 0.05)).toVar();
-            const normal = normalize(up.mul(level).sub(around.mul(slope.x)).sub(vec3(slope.y, 0, 0))).toVar();
             const steep = length(slope).div(level).toVar();
+            // (Under a high sun relief is hard to see from afar: it is drawn steeper then.)
+            const drawn = slope.mul(smoothstep(0.25, 0.95, high).mul(0.8).add(1.1)).toVar();
+            const normal = normalize(up.mul(level).sub(around.mul(drawn.x)).sub(vec3(drawn.y, 0, 0))).toVar();
 
             // ---- what grows on it, by climate
             const climate = climateAt(place.x), tone = ground.g, dry = clamp(climate.dry.add(tone.sub(0.5).mul(0.25)), 0, 1).toVar();
@@ -196,7 +206,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const shadow = belowClouds(P, far).mul(eclipse).toVar(), sunlight = sun.light.mul(shadow).mul(weather.x).toVar();
             const skylight = skyOver(sun).mul(shadow.mul(0.4).add(0.6)).mul(weather.y).toVar();
             // A low sun does not reach into the valleys.
-            const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55)));
+            const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55))).mul(smoothstep(0.35, 1, open).mul(0.45).add(0.55));
             const light = land.mul(sunlight.mul(lit).add(skylight.add(nightLight(p, up, normal, day)).mul(open))).toVar();
 
             // ---- water
@@ -208,9 +218,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             let surface = up, wind = float(0.5);
             if (waves) {
                 const small = texture(waves, at.mul(vec2(116, 10.7)).add(vec2(uClock.mul(0.009), uClock.mul(0.004))));
-                const lean = small.rg.sub(0.5).mul(smoothstep(500, 2200, far).oneMinus().mul(0.34));      // (from afar no wave is seen, only what they do to the light)
+                const lean = small.rg.sub(0.5).mul(smoothstep(300, 1500, far).oneMinus().mul(0.30));      // (from afar no wave is seen, only what they do to the light)
                 surface = normalize(up.sub(around.mul(lean.x)).sub(vec3(lean.y, 0, 0))).toVar();
-                wind = texture(waves, at.mul(vec2(13, 1.2)).sub(vec2(uClock.mul(0.0011), uClock.mul(0.0006)))).b;
+                wind = texture(waves, at.mul(vec2(7, 0.65)).sub(vec2(uClock.mul(0.0008), uClock.mul(0.0004)))).b;
             }
             const rough = clamp(tone.sub(0.5).mul(0.10).add(wind.mul(0.09)).add(0.075), 0.05, 0.3).toVar();
             const facing = dot(surface, view).add(1).clamp(0, 1), mirror = pow(facing, 5).mul(0.98).add(0.02);
@@ -225,6 +235,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // ---- settlements light up at dusk
             const lamps = shape.a.mul(uLamps).mul(smoothstep(-0.10, 0.05, high).oneMinus());
             light.addAssign(mix(vec3(1.0, 0.50, 0.17), vec3(1.0, 0.72, 0.42), shape.a).mul(lamps).mul(1.7));
+            // Along the rims one looks through more of the band's own air, which the sun lights up.
+            const side = smoothstep(0, 0.085, min(place.y, place.y.oneMinus())).oneMinus();
+            light.addAssign(vec3(0.036, 0.075, 0.150).mul(side.mul(side)).mul(day).mul(shadow.mul(0.5).add(0.5)).mul(weather.y));
             return air.before(light);
         })();
         const band = new T3.Mesh(geometry, bandMat);
@@ -263,7 +276,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const air = airBefore(P), { view, far } = air, sun = sunOver(up), normal = normalize(normalWorld).toVar(), place = uv();
             const part = T3.attribute('ringPart', 'vec2'), glass = part.x, open = part.y;
             const cells = textures.panels ? texture(textures.panels, place).rgb : vec3(0.03, 0.10, 0.16);
-            const colour = mix(vec3(0.46, 0.47, 0.48), cells, glass);
+            // Plates of slightly different age, and weather on them.
+            const plate = fract(T3.sin(T3.floor(place.x.mul(0.978)).mul(12.9898)).mul(43758.5453)), worn = tile ? texture(tile, vec2(place.x.mul(0.31), place.y.mul(0.9))).b : float(0.5);
+            const colour = mix(vec3(0.47, 0.475, 0.48).mul(plate.mul(0.16).add(worn.mul(0.30)).add(0.74)), cells, glass);
             const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }), weather = weatherAt(far).toVar();
             const sunlight = sun.light.mul(belowClouds(P, far)).mul(eclipse).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
             const half = normalize(uSunDir.sub(view)), faces = dot(normal, uSunDir).toVar();
@@ -276,6 +291,29 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         })();
         const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: opts.panelTile ?? 60 }), wallMat);
         walls.name = 'ring_rims';
+
+        // By night the sunlit arc is far brighter than the sky beside it, so a soft light stands along its edges.
+        const haloMat = new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide,
+            blending: T3.CustomBlending, blendSrc: T3.OneFactor, blendDst: T3.OneFactor, blendSrcAlpha: T3.ZeroFactor, blendDstAlpha: T3.OneFactor });
+        haloMat.name = 'ring halo';
+        haloMat.colorNode = Fn(() => {
+            const P = positionWorld.toVar(), p = P.sub(uCenter), sun = sunOver(normalize(vec3(0, p.y.negate(), p.z.negate()))), out = uv().y.oneMinus();
+            return vec3(0.030, 0.052, 0.088).mul(square(out).mul(out)).mul(smoothstep(-0.05, 0.45, sun.high)).mul(uNight).mul(ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }));
+        })();
+        const halo = new T3.Mesh(new T3.BufferGeometry(), haloMat);
+        halo.name = 'ring_halo';
+        {
+            const n = 256, position = [], place = [], index = [];
+            for (const side of [-1, 1]) for (let i = 0; i <= n; i++) for (const out of [0, 1]) {
+                const a = i / n * Math.PI * 2, r = RADIUS - 30;
+                position.push(side * (HALF + 21 + out * 95), r * Math.cos(a), r * Math.sin(a)); place.push(i / n, out);
+                if (i < n && !out) { const k = position.length / 3 - 1; index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+            }
+            halo.geometry.setAttribute('position', new T3.Float32BufferAttribute(position, 3)); halo.geometry.setAttribute('uv', new T3.Float32BufferAttribute(place, 2));
+            halo.geometry.setIndex(index);
+        }
+        halo.userData.noSupportCheck = true; halo.userData.noWet = true;
+        walls.add(halo);
 
         // ---- the far clouds ----
         const cloudGeo = new T3.CylinderGeometry(SHEET, SHEET, 940, 256, 1, true);
@@ -362,6 +400,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 if (sk?.sunDir) uSunDir.value.copy(sk.sunDir).normalize();
                 if (sk?.moonDir) uPlanetDir.value.copy(sk.moonDir).normalize();
                 const s = uSunDir.value, flat = Math.hypot(s.y, s.z);
+                uNight.value = Math.max(0, Math.min(1, (0.04 - s.y) / 0.16)); halo.visible = uNight.value > 0;
                 uNoon.value.set(0, -s.y, -s.z).multiplyScalar(RADIUS / Math.max(flat, 1e-4));
                 const star = sk?.getColors?.().sun ?? [1, 1, 1], strength = Number(opts.bandSunIntensity ?? 3.2) / Math.PI;
                 // (a camera closed for a clear day would show the arc duller than the same arc at night)
@@ -386,12 +425,11 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     uRain.value = wet * wet * (3 - 2 * wet);
                     uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under));
                 }
-                // The far clouds take cover, density and colour from the numbers of the volumetric ones.
+                // The far clouds take cover and density from the numbers of the volumetric ones.
                 const U = sk?.uniforms;
                 if (U) {
                     if (U.largeT) cu.cover.value = Math.max(0, Math.min(1, 1 - U.largeT.value));
                     if (U.finalMul) cu.dens.value = Math.max(0, Math.min(1.5, U.finalMul.value / 0.24));
-                    if (U.cloudRadiance) cu.rad.value = U.cloudRadiance.value;
                     // (along the near arc +z runs around the ring and +x across its 940 m)
                     if (U.cloudDisplacement) cu.displacement.value.set(U.cloudDisplacement.value.z / (Math.PI * 2 * RADIUS), U.cloudDisplacement.value.x / 940);
                 }
