@@ -19,8 +19,8 @@
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
-// most (what `open` reads), no more than six looks at the noise, and a text that adds less than thirteen
-// thousand signs to a shader (tests/snow-paint.test.mjs holds it to that).
+// most (what `open` reads), no more than six looks at the noise, and a text that adds less than 13 500
+// signs to a shader (tests/snow-paint.test.mjs holds it to that).
 import { snowShading, oncePerPage } from './snow_shading.js';
 
 export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null, pixelWorldScale, echo = 1, wind = null } = {}) {
@@ -52,7 +52,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
                 if (seen) { const s = seen(rest, foot).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
             });
             if (rises) {
-                const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-2, -1, rises)).mul(smoothstep(0.55, 0.80, abs(n.y)).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).toVar();
+                const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-2, -1, rises)).mul(smoothstep(0.55, 0.80, n.y).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).toVar();
                 out.assign(vec4(out.xy, mix(out.z, -1, lost), max(out.w, lost)));
             }
             out.w.mulAssign(gate);

@@ -59,16 +59,32 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         return mix(float(1), exposed, inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0));
     });
     /** For snow. It is judged more kindly than rain: what lies less than half a metre below its surroundings is open (on uneven
-     *  land the finer rule left streaks of bare ground in deep snow), and it finds its way past leaves.
-     *  x: 1 where the sky sees the place, y: metres above what the sky sees there; a thousand where nobody knows. */
-    const snowAt = Fn(([world]) => {
-        const p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
+     *  land the finer rule left streaks of bare ground in deep snow), and it finds its way past leaves and past whatever is
+     *  narrower than some sixty centimetres: a bough, a wire, a rail.
+     *  A steep face is asked a step before it: that is the ground it rises from.
+     *  x: 1 where the sky sees the place, y: metres above the ground there; a thousand where nobody knows, or where it is no
+     *  ground but an eave or a narrow ledge, with the land far below just beyond it. */
+    const snowAt = Fn(([place, normal]) => {
+        const steep = T3.smoothstep(0.45, 0.75, normal.y).oneMinus().toVar(), out = vec3(normal.x, 0, normal.z).div(T3.max(T3.length(normal.xz), 0.1)).mul(steep).toVar();
+        const world = place.add(out.mul(0.16)).toVar(), p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
+        const heightAt = (uv) => u.inverseViewProjection.mul(vec4(uv.x.mul(2).sub(1), float(1).sub(uv.y.mul(2)), depth.sample(uv).level(0).r, 1)).y;
         const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
         const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
-        const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus());
+        const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus()).toVar();
+        T3.If(open.lessThan(0.99), () => {
+            for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const beside = clamp(at.add(vec2(x, y).mul(0.32 / (radius * 2))), 0, 1).toVar();
+                open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, heightAt(beside).sub(world.y)).oneMinus()));
+            }
+        });
+        const above = away.y.toVar();
+        T3.If(steep.greaterThan(0.5), () => {
+            const farther = clamp(project(place.add(out.mul(0.5))).xy, 0, 1).toVar();
+            above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
+        });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();
-        return vec2(mix(float(1), open, known), mix(float(1000), away.y, T3.step(0.5, known)));
+        return vec2(mix(float(1), open, known), mix(float(1000), above, T3.step(0.5, known)));
     });
     const impactAt = Fn(([world]) => {
         const p = project(world).toVar();

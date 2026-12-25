@@ -136,10 +136,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
      *  trodden the snow there down to the ground. What stands as high as everything within a texel is open; what lies lower is open
      *  if the outline runs past it on the outside. `beyond` says it for the rest of the world.
      *  x y: how tracks and prints slope the snow, z: how deep in one the place lies (0..1). Both from where the sheet ends: up to
-     *  there it has them itself. foot: metres that a pixel covers; what is much smaller would only flicker. */
-    const seen = Fn(([world, slack, beyond, foot]) => {
-        const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.01, close).toVar();
-        const q = mix(world.xz.sub(u.farCenter).div(farRadius * 2), world.xz.sub(u.center).div(u.span), here), p = clamp(q.mul(size).add(size / 2 - 0.5), 0, size - 1.001).toVar();
+     *  there it has them itself. foot: metres that a pixel covers; what is much smaller would only flicker. ahead: from this
+     *  place on the ground to where the eye's ray meets the snow above it, x and z in metres. */
+    const seen = Fn(([world, slack, beyond, foot, ahead]) => {
+        const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.12, close).toVar();
+        const q = mix(world.xz.add(ahead).sub(u.farCenter).div(farRadius * 2), world.xz.sub(u.center).div(u.span), here), p = clamp(q.mul(size).add(size / 2 - 0.5), 0, size - 1.001).toVar();
         const i = ivec2(floor(p).add(vec2(0, here.oneMinus().mul(size)))).toVar(), f = fract(p).toVar(), at = (x, z) => T.textureLoad(paintMap, i.add(ivec2(x, z))).level(0).rg.toVar();
         const a = at(0, 0), b = at(1, 0), c = at(0, 1), d = at(1, 1), low = mix(a, b, f.x).toVar(), high = mix(c, d, f.x).toVar(), all = mix(low, high, f.y).toVar();
         If(here.greaterThan(0.5), () => {

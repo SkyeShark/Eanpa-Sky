@@ -19,7 +19,7 @@ test('every shader of the snow field builds and reads nothing before it is writt
     for (const material of field.materials) shaders[material.name] = shaderOf(world, [field.markMesh, field.stripMesh].find(m => m.material === material) ?? quad(material), {target:field.pictures.cover});
     const reader = new T.MeshBasicNodeMaterial();
     reader.positionNode = T.positionLocal.add(T.vec3(0, field.height(T.positionWorld.xz), 0));
-    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.seen(T.positionWorld, T.float(0.05), T.float(1), T.float(0.01)).w);
+    reader.fragmentNode = field.lying(T.positionWorld.xz).add(field.support(T.positionWorld.xz)).add(field.seen(T.positionWorld, T.float(0.05), T.float(1), T.float(0.01), T.vec2(0)).w);
     shaders.reader = shaderOf(world, quad(reader));
     assert.deepEqual(faults(shaders), []);
     assert.ok(shaders.reader.fragment.match(/textureSampleLevel/g)?.length >= 2, 'the cover is read with a filter from the first shader on');

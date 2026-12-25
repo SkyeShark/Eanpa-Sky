@@ -1423,12 +1423,12 @@ import { makeSnowPaint } from './snow_paint.js';
             })();
             // Between patches of snow the ground is wet from what melts.
             // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures,
-            // z: metres above the ground there. (For a steep face it is asked a step before it: that is the ground it rises from.)
+            // z: metres above the ground that a steep face rises from
             const thawed = Fn(() => {
                 const n = normalWorldGeometry.toVar();
                 const wet = vec3(0, 1, 1000).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    wet.yz.assign(surfaceField.snowAt(positionWorld.add(vec3(n.x, 0, n.z).mul(smoothstep(0.45, 0.75, abs(n.y)).oneMinus().mul(0.16)))));
+                    wet.yz.assign(surfaceField.snowAt(positionWorld, n));
                     wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
                 });
                 return wet;
@@ -1464,7 +1464,9 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y, above: thawed.z }) : null;
+            const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y,
+                // (up to where the sheet ends it buries by itself whatever is lower than it is deep)
+                above: thawed.z.add(snowDepth.near(positionWorld.xz).mul(1000)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
             // Caps on smooth, rounded things far out. (Seen from above they are as high as they are without snow.)
             const caps = snows && !!mat.userData?.snowCaps, seenBare = caps && !mat.userData.rainCapturePositionNode;
@@ -2032,14 +2034,15 @@ import { makeSnowPaint } from './snow_paint.js';
                 u.pixelWorldScale.value = camera.isPerspectiveCamera
                     ? 2 * Math.tan(camera.getEffectiveFOV() * Math.PI / 360) / Math.max(1, drawingBufferSize.y)
                     : (camera.top - camera.bottom) / Math.max(1, drawingBufferSize.y);
+                // Snow comes to lie behind a wall as well, there most of all: for snow, falling or lying, the land is seen from straight above.
+                const white = u.snowCover.value > 0.002 && !(u.rainK.value > 0.001 && u.snowK.value < 0.5);
                 const updated=await surfaceField.prepareFrame(renderer, camera, {
                     time: u.time.value,
                     active: u.rainK.value > 0.001 || u.wetness.value > 0.001 || u.surfaceWater.value > 0.06 || u.snowCover.value > 0.002,
-                    wind: u.windVec.value,
-                    // Flakes and sand drift almost level. Shelter is judged from at
-                    // most 40 degrees off the vertical, or flat ground would hide itself, and for
-                    // snow from 15: it comes to lie behind a wall too, there most of all.
-                    fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * (1.2 + 2.6 * u.snowK.value)),
+                    wind: white ? null : u.windVec.value,
+                    // Sand drifts almost level. Shelter is judged from at most 40 degrees off the vertical, or flat ground would
+                    // hide itself.
+                    fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * 1.2),
                     still: !(u.rainK.value > 0.001),          // (nothing falls: the ground only lies there wet or white)
                     ...captureOptions,
                 });

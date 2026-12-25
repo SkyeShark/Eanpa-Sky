@@ -96,7 +96,10 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             if (!field?.seen) return T.vec4(0, 0, 0, beyond);
             // a steep face lies lower than the texel that saw its upper end
             const steep = T.sqrt(T.max(normal.y.mul(normal.y).oneMinus(), 0)).div(T.max(normal.y, 0.25)), slack = steep.mul(field.texel * 2.5).add(0.05);
-            return field.seen(world, slack, beyond, foot);
+            // Paint lies on the ground, but the snow it stands for reaches higher. So a track is drawn where the eye's ray meets
+            // that surface: it goes on without a step where the sheet ends.
+            const eye = T.cameraPosition.sub(world).toVar(), ahead = eye.xz.mul(uniforms.depth.mul(normal.y).div(T.max(T.dot(eye, normal), 1)));
+            return field.seen(world, slack, beyond, foot, ahead);
         },
         /** 1 where the sheet with thickness lies around the viewer, 0 beyond. */
         near(xz) { return field?.share ? field.share(xz) : T.float(0); },

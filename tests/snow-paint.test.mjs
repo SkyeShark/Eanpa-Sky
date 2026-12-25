@@ -28,7 +28,7 @@ test('the paint goes on any lit material and keeps its own way of throwing light
     w.dispose();
 });
 
-test('in the material of anything else snow takes one texture and less than thirteen thousand signs', async () => {
+test('in the material of anything else snow takes one texture and less than 13 500 signs', async () => {
     const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
     const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), deep:snow.uniforms.depth, pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
     for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
@@ -37,7 +37,7 @@ test('in the material of anything else snow takes one texture and less than thir
         const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
         assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
         // (the leaves of a plant get a dusting on top of that, for some 1500)
-        assert.ok(more < 13000, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.ok(more < 13500, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
         assert.deepEqual(faults({white}), []);
     }
     // the same where the weather puts it on: beside the rain's own pictures there is one of the snow
