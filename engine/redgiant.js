@@ -319,7 +319,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const apart = sqrt(mu.mul(-2).add(2).max(0)).toVar(), toward = exp(apart.mul(-1.6)).mul(lit).toVar();
 
         // what the cells add to the film: the light of the lattice, of panes in the star's light, of hits, and how white these are
-        const lattice = float(0.086).toVar(), pane = toward.mul(0.012).toVar(), struck = float(0).toVar(), white = float(0).toVar();
+        const lattice = float(0.086).toVar(), pane = toward.mul(0.012).mul(uPress.w).toVar(), struck = float(0).toVar(), white = float(0).toVar();
         if (cells) If(even.lessThan(1), () => {
             const r = vec2(1, 1.7320508), hh = r.mul(0.5), a = T3.mod(p, r).sub(hh).toVar(), b = T3.mod(p.sub(hh), r).sub(hh).toVar();
             const cell = mix(b, a, step(dot(a, a), dot(b, b))).toVar(), id = floor(p.sub(cell).mul(vec2(2, 2 / 1.7320508)).add(0.5)).toVar(), middle = id.mul(vec2(0.5, 1.7320508 / 2)).toVar();
@@ -329,8 +329,8 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             // Lines that run toward the viewer stay sharp longest, and one is stronger than the next: far out
             // that alone would be left, rows of bright dashes. So there all become alike before they are lost.
             const alike = smoothstep(0.05, 0.22, most).toVar();
-            const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = mix(steep.mul(steep).add(1).mul(pixel.mul(pixel)), most.mul(most), alike).toVar();      // square of what the pixel covers across the line
-            const wide2 = foot2.mul(0.6).add(LINE * LINE).toVar(), softer = float(1).div(sqrt(foot2).mul(0.8).add(SOFT)).toVar(), knot = float(NODE).div(most.mul(0.6).add(NODE)).toVar();
+            const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = mix(steep.mul(steep).add(1).mul(pixel.mul(pixel)), most.mul(most), alike).toVar(), foot = sqrt(foot2).toVar();      // what the pixel covers across the line, and its square
+            const wide2 = foot2.mul(0.6).add(LINE * LINE).toVar(), softer = float(1).div(foot.mul(0.8).add(SOFT)).toVar(), knot = float(NODE).div(most.mul(0.6).add(NODE)).toVar();
             const core = exp(x.mul(x).div(wide2).negate()).mul(LINE).div(sqrt(wide2)).toVar(), soft = exp(x.mul(softer).negate()).mul(softer).mul(SOFT).toVar(), node = bell(x.add(y).mul(knot).div(NODE)).mul(knot).mul(knot).toVar();
             // Every line has a strength of its own, and now and then a pulse runs through it. Toward its ends
             // that fades into what all lines have in common, so three of them meet without a seam.
@@ -342,13 +342,14 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             });
             lattice.assign(mix(soft.mul(0.20).add(core).mul(alive).add(patch.add(0.4).mul(0.55).mul(node)), lattice, even));
 
-            // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
-            const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar();
+            // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few,
+            // in the evening many, by day the best of them alone. What belongs to one cell ends softly at its line.
+            const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar(), within = x.div(foot).min(1).toVar();
             const off = apart.sub(own.mul(own).mul(1.1)).sub(0.15).toVar();
             If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28).and(alike.lessThan(1)), () => {
                 const turn = own.mul(Math.PI * 2).toVar(), sways = sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06);
                 const face = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
-                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(1.15).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, alike));
+                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(pow(other, uPress.w.oneMinus().mul(11).add(2))).mul(1.75).mul(face).mul(soft.mul(0.16).add(core.mul(0.60)).add(0.09)).mul(within), pane, alike));
             });
 
             // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
@@ -365,7 +366,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 });
             });
             If(front.add(after).greaterThan(0), () => {
-                struck.assign(front.mul(soft.mul(1.05).add(core.mul(1.5)).add(0.085)).add(after.mul(soft.mul(0.30).add(core.mul(0.75)).add(node.mul(0.4)).add(0.03))));
+                struck.assign(front.mul(soft.mul(1.05).add(0.085).mul(within).add(core.mul(1.5))).add(after.mul(soft.mul(0.30).add(0.03).mul(within).add(core.mul(0.75)).add(node.mul(0.4)))));
                 white.assign(front.mul(0.5).min(0.5));
             });
         });
@@ -373,7 +374,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const air = smoothstep(0.01, 0.42, dir.y), film = n.r.sub(0.5).mul(0.002).mul(fine).add(0.0028).div(tmax(dir.y, 0.12)).mul(toward.mul(2.2).add(1));
         const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.25).add(0.55);          // (before the star itself the lattice steps back)
         const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.25, 0.57, 0.20).mul(uStarTint).toVar();
-        return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lattice.mul(calm).mul(open).add(film)).add(gold.mul(pane).mul(1.3)).mul(uPress.w)
+        return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lattice.mul(calm).mul(open).add(film)).mul(uPress.w).add(gold.mul(pane).mul(1.3))
             .add(mix(colour, vec3(1.15), white).mul(struck).mul(uPress.w.add(0.47))).mul(air);
     };
 
