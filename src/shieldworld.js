@@ -139,9 +139,10 @@ export async function makeShieldworld({
     });
     sky.wrapCloudShadows?.(scene);
 
-    // faint diffuse night fills: cyan shield light pollution + orange
-    // moonlight when the cluster is up (pure diffuse — no fake speculars)
-    nightAmbient = new THREE.AmbientLight(0x4abaff, 0); scene.add(nightAmbient);
+    // faint diffuse night fills: the light of the shield + orange
+    // moonlight when the cluster is up (pure diffuse — no fake speculars).
+    // Bluer than the shield looks: its full cyan would turn all sand and wood green.
+    nightAmbient = new THREE.AmbientLight(new THREE.Color(0.24, 0.43, 1.0), 0); scene.add(nightAmbient);
     // This moon reflects the red giant, not an Earth-like cool key. Its
     // bounced scene light stays amber-brown even after the giant sets.
     moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
@@ -194,7 +195,7 @@ export async function makeShieldworld({
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
             // (a hit on the shield lights the land for a blink)
-            nightAmbient.intensity = 0.16 * nightK * (1 + 0.9 * rg.flash);
+            nightAmbient.intensity = 0.38 * nightK * (1 + 0.5 * rg.flash);
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base
