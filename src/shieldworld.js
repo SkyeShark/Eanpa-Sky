@@ -97,13 +97,18 @@ export async function makeShieldworld({
     globalThis._sky = sky;
     // The sky's sun is where the light comes from: the middle of what is still to be seen of the
     // star. So its evening lasts until the last of it has set. The star itself stands at `starDir`.
-    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), night = () => Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
+    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), skylight = new THREE.Vector3(), lit = new THREE.Vector3(), night = () => Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
     const placeStar = () => {
         starDir.copy(sky.sunDir);
         sky.setSun(Math.atan2(starDir.z, starDir.x), rg.lightHeight(Math.asin(Math.max(-1, Math.min(1, starDir.y)))));
         lightDir.copy(sky.sunDir);
-        // By night the brightest thing above the clouds is the shield: its light lies on their tops.
-        sky.uniforms.cloudAmbSky.value.addScaledVector(rg._uShieldColor.value, 0.030 * night());
+    };
+    // By night the brightest thing above the clouds is the shield. Its light lies on their tops; under a
+    // closed deck it is all there is, and more of it is let through, or a storm at night would be black.
+    const lightClouds = () => {
+        const light = sky.uniforms.cloudAmbSky.value, closed = 1 - Math.max(0, Math.min(1, sky.uniforms.celestialVisibility.value));
+        if (!light.equals(lit)) skylight.copy(light);          // (the sky has set it anew)
+        lit.copy(light.copy(skylight).addScaledVector(rg._uShieldColor.value, night() * (0.030 + 0.10 * closed)));
     };
     rgSys = rg.attach({ scene, sky });
     placeStar();
@@ -117,9 +122,10 @@ export async function makeShieldworld({
     });
     sky.wrapCloudShadows?.(scene);
 
-    // faint diffuse night fills: cyan shield light pollution + orange
-    // moonlight when the cluster is up (pure diffuse — no fake speculars)
-    nightAmbient = new THREE.AmbientLight(0x4abaff, 0); scene.add(nightAmbient);
+    // faint diffuse night fills: the light of the shield + orange
+    // moonlight when the cluster is up (pure diffuse — no fake speculars).
+    // Bluer than the shield looks: its full cyan would turn all sand and wood green.
+    nightAmbient = new THREE.AmbientLight(new THREE.Color(0.24, 0.43, 1.0), 0); scene.add(nightAmbient);
     // This moon reflects the red giant, not an Earth-like cool key. Its
     // bounced scene light stays amber-brown even after the giant sets.
     moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
@@ -163,6 +169,7 @@ export async function makeShieldworld({
 
             sky.update(t, camera);
             weatherAttachment.update(t);
+            lightClouds();
             // (while it is up, pieces of the moon burn up on the shield)
             rg.debris = moon.visible ? debris.copy(moon.position).normalize() : null;
             rg.update(t);
@@ -173,7 +180,7 @@ export async function makeShieldworld({
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
             // (a hit on the shield lights the land for a blink)
-            nightAmbient.intensity = 0.16 * nightK * (1 + 0.9 * rg.flash);
+            nightAmbient.intensity = 0.38 * nightK * (1 + 0.5 * rg.flash);
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base

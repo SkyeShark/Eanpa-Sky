@@ -124,6 +124,13 @@ test('Shieldworld is lit by what is left of its star, which itself stands where 
         // somebody else sets the sky's clock, as a change of colours does
         at(17.6); sky.setColors({cloud:[1, 0.9, 0.8]}); world.update(11);
         assert.ok(deg(star()) < deg(sky.sunDir) - 1 && Math.abs(deg(sky.sunDir) - at(17.6).light) < 1e-6);
+        // by night the shield lights the clouds, a closed deck most of all, and never more from frame to frame
+        const clouds = (hour, open) => { sky.uniforms.celestialVisibility.value = open; at(hour); world.update(12); return sky.uniforms.cloudAmbSky.value.clone(); };
+        const night = clouds(22, 1), storm = clouds(22, 0);
+        world.update(13); assert.ok(sky.uniforms.cloudAmbSky.value.equals(storm) && storm.z > night.z * 1.5, 'the light of the shield does not add up');
+        sky.setTime(22); assert.ok(night.y > sky.uniforms.cloudAmbSky.value.y * 1.2); world.update(14); assert.ok(sky.uniforms.cloudAmbSky.value.distanceTo(storm) < 1e-9, 'and is there again when the sky was set anew');
+        assert.ok(clouds(13, 0).equals(clouds(13, 1)), 'by day it is nothing beside the star');
+        sky.uniforms.celestialVisibility.value = 1;
         for (let hour = 0; hour < 24; hour += 0.25) day.push(at(hour));
         assert.ok(day.flatMap(Object.values).every(Number.isFinite));
     } finally {
