@@ -115,16 +115,18 @@ export async function makeShieldworld({
     globalThis._sky = sky;
     // The sky's sun is where the light comes from: the middle of what is still to be seen of the
     // star. So its evening lasts until the last of it has set. The star itself stands at `starDir`.
-    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3();
+    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3(), night = () => Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
     const placeStar = () => {
         starDir.copy(sky.sunDir);
         sky.setSun(Math.atan2(starDir.z, starDir.x), rg.lightHeight(Math.asin(Math.max(-1, Math.min(1, starDir.y)))));
         lightDir.copy(sky.sunDir);
+        // By night the brightest thing above the clouds is the shield: its light lies on their tops.
+        sky.uniforms.cloudAmbSky.value.addScaledVector(rg._uShieldColor.value, 0.030 * night());
     };
+    rgSys = rg.attach({ scene, sky });
     placeStar();
     rg.direction = starDir;
     sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade}];
-    rgSys = rg.attach({ scene, sky });
     rgSys?.shield?.traverse?.((o) => {
         if (!o.isMesh) return;
         o.userData.noWet = true;
@@ -182,7 +184,7 @@ export async function makeShieldworld({
 
             // per-frame engine light model + shieldworld night specifics
             sky.applyToLights({ sun, hemi, fog: scene.fog });
-            const nightK = Math.max(0, Math.min(1, (0.06 - sky.sunDir.y) / 0.24));
+            const nightK = night();
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
             // (a hit on the shield lights the land for a blink)
