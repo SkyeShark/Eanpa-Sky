@@ -2536,7 +2536,7 @@ import { makeSnowPaint } from './snow_paint.js';
                         visibility: seen > 1e6 ? Infinity : seen, top: air.mistTop ?? 400,
                         color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((air.mistTint?.[i] ?? 1) - 1) * k) * day * under),
                         lift: air.mistLift ?? 0.25, banks: air.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
-                        glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value,
+                        glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value, disc: sky._celestialModule?.angularRadius ?? 0,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
                     // Rain is water, not paint: it carries that same light, plus
