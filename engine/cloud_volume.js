@@ -136,7 +136,9 @@ export function makeCloudVolume(T, {
             const k = mix(float(1), float(0.16), smoothstep(0.1, 0.7, lean)).toVar();
             crest.assign(mix(bulge, float(-1500), smoothstep(1300, 3200, abs(front))));
             const pouches = smoothstep(0.02, 0.22, big.a.sub(0.5).add(wide.mul(0.5))).mul(smoothstep(0.12, 0.45, lean)).mul(smoothstep(0.75, 0.98, lean).oneMinus());
-            front.addAssign(bulge.mul(k).add(float(0.62).sub(big.g).max(0).mul(620).mul(pouches)));
+            // (A lump far out in front would float there by itself, with nothing between it and the wall.)
+            const held = smoothstep(-900, -150, front).toVar();
+            front.addAssign(bulge.mul(k).mul(mix(float(1), held, smoothstep(0, 80, bulge))).add(float(0.62).sub(big.g).max(0).mul(620).mul(pouches)));
             hollow.assign(float(260).sub(bulge).max(0).mul(k));
         });
         const face = front.div(sqrt(slope.mul(slope).add(1))).sub(gone).toVar();
@@ -237,11 +239,11 @@ export function makeCloudVolume(T, {
             veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).max(0).mul(here).mul(unit));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
-            open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15))).mul(own));
+            open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15)).mul(unit < 1 ? 0.5 : 1)).mul(own));
             gloom.assign(own.mul(0.85));
             // (its rim too lies in the shade of a storm that stands far higher than what is drawn of it)
             bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(smoothstep(-300 * unit, 900 * unit, slot).mul(0.55).add(0.45)).mul(here).mul(unit));
-            soft.mulAssign(wall.mul(-0.6).add(1));      // torn, not folded
+            soft.mulAssign(wall.mul(unit < 1 ? -0.25 : -0.6).add(1));      // torn, not folded (on a ring, whose clouds are small, the lumps would hang there like dough)
         });
         const up = max(h.sub(sag).mul(level), lowest).toVar();
         // ---- one broad deck
@@ -385,7 +387,10 @@ export function makeCloudVolume(T, {
         const level = slant ? low.mul(smoothstep(0, 70, s.sub(high.mul(1.5)))).toVar() : null;
         // Below: nearly flat under fair clouds, hanging in shreds under storms.
         const shreds = texel.a.sub(0.5).mul(230).add(float(0.5).sub(a).mul(120)).add(float(0.5).sub(b).mul(78)).add(float(0.5).sub(c).mul(44));
-        s.assign(min(s, high.mul(mix(float(1.5), float(1.15), body.hang)).add(mix(float(0.5).sub(c).mul(20), shreds, body.hang))));
+        // (Softly: cut with an edge every round lump would leave a ring on the base, and moonlight shining through draws it.)
+        const bottom = high.mul(mix(float(1.5), float(1.15), body.hang)).add(mix(float(0.5).sub(c).mul(20), shreds, body.hang)).toVar();
+        const joint = max(float(28).sub(abs(s.sub(bottom))), 0).div(28).toVar();
+        s.assign(min(s, bottom).sub(joint.mul(joint).mul(7).mul(heaped(body))));
         const lace = eaten.negate().toVar();
         if (fine) If(abs(s).lessThan(u.cellK.mul(40).add(70)).and(pixel.lessThan(FINE[0] / 1.8)), () => {
             // (the larger lumps stir the small ones, so their pattern never shows)

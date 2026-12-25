@@ -208,30 +208,19 @@ import { makeSnowPaint } from './snow_paint.js';
             durationSeconds: offsets.at(-1) + 0.85,
         };
     };
-    const lightningFlashAt = (elapsedSeconds, plan) => {
+    // Every return stroke flares up and dies away, so much of it a second. The light on the scene is gone within a tenth of
+    // a second; the glowing channel stays some half a second, as the eye keeps it. The cloud and the air around the channel
+    // are lit by it as long as it glows, or it would hang there like a wire.
+    const strokesAt = (rate) => (elapsedSeconds, plan) => {
         if (!plan || !Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) return 0;
-        let flash = 0;
+        let light = 0;
         for (let stroke = 0; stroke < plan.count; stroke++) {
             const age = elapsedSeconds - plan.offsets[stroke];
-            if (age < 0) continue;
-            flash += Math.exp(-age * 25) * plan.amplitudes[stroke];
+            if (age >= 0) light += Math.exp(-age * rate) * plan.amplitudes[stroke];
         }
-        return Math.max(0, Math.min(1, Number.isFinite(flash) ? flash : 0));
+        return Math.max(0, Math.min(1, Number.isFinite(light) ? light : 0));
     };
-    // The visible bolt channel decays ~4x slower than the scene flash. At
-    // exp(-25t) the ribbon lived ~0.12 s — under ten frames, subliminal. The
-    // scene/sky illumination keeps the snappy envelope; only the incandescent
-    // channel ribbon lingers (~0.5 s) like a real return-stroke afterimage.
-    const lightningChannelAt = (elapsedSeconds, plan) => {
-        if (!plan || !Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) return 0;
-        let glow = 0;
-        for (let stroke = 0; stroke < plan.count; stroke++) {
-            const age = elapsedSeconds - plan.offsets[stroke];
-            if (age < 0) continue;
-            glow += Math.exp(-age * 6.5) * plan.amplitudes[stroke];
-        }
-        return Math.max(0, Math.min(1, Number.isFinite(glow) ? glow : 0));
-    };
+    const lightningFlashAt = strokesAt(25), lightningChannelAt = strokesAt(6.5), lightningCloudAt = strokesAt(10);
     const lightningLocalCandidateAt = (
         eventIndex,
         chance,
@@ -301,7 +290,7 @@ import { makeSnowPaint } from './snow_paint.js';
         // clear holes open between the volume clouds).
         // A supercell: one dark, turning base with the funnel under it. It ends
         // beyond the tornado, so open, bright sky stands behind the funnel.
-        tornado:   { clouds: 'cumulus', far: 0.42, lens: 1, over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00 }, sunDim: 0.30, cloudRadiance: 0.70, grey: 0.48, dark: 1.00, greyTint: [0.98, 1.00, 1.03], visibility: 26000, mistTop: 160, mistShade: 5000, mistShadeLight: 0.35, hazeDist: 34000, rain: 0.05, wet: 0.40, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.25, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
+        tornado:   { clouds: 'cumulus', far: 0.42, lens: 1.25, over: { largeT: 0.27, largeA: 4.0, weatherT: 0.10, finalMul: 0.26, start: 820, height: 3800, cellK: 0, relief: 260, edge: 36, foldK: 0.70, scudK: 1.00 }, sunDim: 0.30, cloudRadiance: 0.70, grey: 0.48, dark: 1.00, greyTint: [0.98, 1.00, 1.03], visibility: 26000, mistTop: 160, mistShade: 5000, mistShadeLight: 0.35, hazeDist: 34000, rain: 0.05, wet: 0.40, windK: 3.2, len: 0.5, fall: 1.2, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0.02, horMul: 1.25, cellLo: 1.05, cellHi: 1.5, distant: 0.6, celestialVisibility: 0.35, tornado: 1, cloudSun: 0.35 },
         // A storm on the horizon, coming closer: fair weather in front of its line. It
         // brings the storm's own weather with it and becomes `storm` (storm_front.js).
         stormfront: { clouds: 'cumulus', over: { largeT: 0.48, largeA: 3.2, finalMul: 0.24, start: 1200, height: 700 }, sunDim: 0.90, grey: 0.18, dark: 1.00, greyTint: [1, 1, 1], visibility: 60000, mistTop: 300, hazeDist: 34000, rain: 0.00, wet: 0.00, windK: 0.8, len: 0.5, fall: 1.1, dash: 0.0, lightning: 0.45, lightningPalette: 'standard', localStrikeChance: 0, distant: 0.7, front: 1 },
@@ -315,7 +304,7 @@ import { makeSnowPaint } from './snow_paint.js';
         blizzard:  { clouds: 'stratus', lens: 1.15, far: 0.92, over: { largeT: 0.00, largeA: 3.0, weatherT: 0.05, finalMul: 0.18, start: 380, height: 1100, wScale: 0.7, relief: 180, foldK: 0.80, scudK: 0.70 }, sunDim: 0.30, hemiDim: 0.80, cloudRadiance: 1.00, grey: 0.90, dark: 0.86, greyTint: [0.97, 1.00, 1.05], visibility: 190, mistTop: 140, mistBanks: 0.7, hazeDist: 3000, rain: 1.00, snow: 1, snowLimit: 0.45, wet: 0.10, windK: 5.5, len: 0.3, fall: 0.20, dash: 0.0, lightning: 0.00, horMul: 0.95, cellLo: -0.2, cellHi: 0.1, dense: 1.3, celestialVisibility: 0.08 },
         // Blown sand. No water anywhere: the streaks are grains near the ground.
         sandstorm: { clouds: 'cumulus', lens: 0.9, far: 0.79, over: { largeT: 0.46, largeA: 3.0, finalMul: 0.20, start: 1500, height: 500 }, sunDim: 0.40, cloudRadiance: 1.00, grey: 0.30, dark: 0.80, greyTint: [1.10, 0.96, 0.80], visibility: 190, mistTop: 620, mistBanks: 0.6, mistLift: 0.9, mistTint: [1.20, 0.80, 0.47], hazeDist: 9000, rain: 0.75, sand: 1, wet: 0.00, windK: 4.6, len: 0.34, fall: 0.10, dash: 0.0, lightning: 0.00, horMul: 0.9, cellLo: -0.2, cellHi: 0.1, celestialVisibility: 0.42 },
-        darkstorm: { clouds: 'cumulus', lens: 1.35, far: 0.44, over: { largeT: -0.15, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.85, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.42, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
+        darkstorm: { clouds: 'cumulus', lens: 1.7, far: 0.44, over: { largeT: -0.15, largeA: 3.5, weatherT: 0.00, finalMul: 0.32, start: 560, height: 4200, cellK: 0, relief: 280, edge: 38, foldK: 0.70, scudK: 1.00, rollK: 1.0, stormCanopy: 1.00 }, stormTopMeters: 19300, sunDim: 0.00, hemiDim: 0.12, celestialVisibility: 0.00, cloudRadiance: 0.80, grey: 0.80, dark: 0.85, greyTint: [0.90, 0.95, 1.00], visibility: 2400, mistTop: 100, hazeDist: 10000, rain: 1.00, wet: 1.00, windK: 1.6, len: 0.62, fall: 1.25, dash: 0.0, lightning: 0.85, lightningPalette: 'darkstorm', localStrikeChance: 0.16, horMul: 0.60, under: 0.42, cellLo: 0.9, cellHi: 1.4, dense: 1.75, distant: 0.8, cloudSun: 0.50 },
     };
 
     globalThis.makeWeatherSystem = async function makeWeatherSystem({ scene, sky, opts = {} } = {}) {
@@ -811,10 +800,12 @@ import { makeSnowPaint } from './snow_paint.js';
                 for (let n = from; n <= to; n++) for (let c = 0; c < 3; c++) sum[c] += spine[n][c] / (to - from + 1);
                 return i === 0 ? spine[0] : i === count ? spine.at(-1) : sum;
             });
-            addRibbon(course(64, spine.length / 90), 1.2, 46, () => -0.0055, true);
-            addRibbon(course(32, spine.length / 26), 16, 460, () => -0.0024, true);
+            // (it comes out of the cloud: its upper end fades into it)
+            const comes = (t) => { const s = Math.min(1, t / 0.15); return s * s * (3 - 2 * s); };
+            addRibbon(course(64, spine.length / 90), 1.2, 46, (t) => -0.0055 * comes(t), true);
+            addRibbon(course(32, spine.length / 26), 16, 460, (t) => -0.0024 * comes(t), true);
             // brighter knots where it turns toward the viewer or splits
-            addRibbon(spine, 0.30, 6.5, (t) => 0.75 + 0.5 * jsHash(I * 3.7 + Math.floor(t * 23)));
+            addRibbon(spine, 0.30, 6.5, (t) => (0.75 + 0.5 * jsHash(I * 3.7 + Math.floor(t * 23))) * comes(t));
             // Branches leave the way the channel grew, downward and outward, and end in the
             // air: a few long ones with twigs of their own, and many short ones.
             const branch = (parent, seed, from, reach, power, depth) => {
@@ -1385,7 +1376,8 @@ import { makeSnowPaint } from './snow_paint.js';
                     // soaked its hollows are dark and the grains between them are pale.
                     const grain = mix(float(0.5), vnoise2(at.mul(0.83)), seen(1.2, foot)).mul(0.55)
                         .add(mix(float(0.5), vnoise2(at.mul(6.1)), seen(0.16, foot)).mul(0.45)).mul(0.5).toVar();
-                    const damp = smoothstep(grain, grain.add(0.5), moisture.x).mul(incidence().pow(0.75)).toVar();
+                    // (water runs down a trunk: it is wet on every side)
+                    const damp = smoothstep(grain, grain.add(0.5), moisture.x).mul(max(incidence().pow(0.75), mat.userData?.wetAllRound ? 0.8 : 0)).toVar();
                     if (!pools) { masks.assign(vec4(damp.mul(open), 0, clamp(moisture.y.mul(0.45), 0, 1), 0)); return; }
                     // puddle mask: threshold value noise near its MIDDLE, never its
                     // max — near-max iso-contours of value noise are blobs centered
@@ -1439,7 +1431,9 @@ import { makeSnowPaint } from './snow_paint.js';
             // (Angstrom's rule for an index of 1.33). Dark colours lose more than
             // pale ones, so wet ground is also richer in colour. Metal keeps its
             // authored conductor response; it does not turn black.
-            const porosity = Math.max(0, Math.min(1, mat.userData?.wetPorosity ?? 0.65));
+            // (A leaf takes no water up: it shines and stays as light as it is.)
+            const leaf = !pools && (mat.alphaTest > 0 || !!mat.alphaTestNode || !!mat.alphaMap);
+            const porosity = Math.max(0, Math.min(1, mat.userData?.wetPorosity ?? (leaf ? 0.15 : 0.65)));
             const soaked = baseRgb.div(max(baseRgb.mul(-0.77).add(1.77), 0.5)).mul(0.90);
             const wetCol = mix(baseRgb, soaked, upMask.mul(Math.min(1, porosity * 1.45)).mul(float(1).sub(baseMetal)))
                 .mul(mix(vec3(1, 1, 1), u.wetTint, upMask.mul(0.6)));
@@ -1786,7 +1780,8 @@ import { makeSnowPaint } from './snow_paint.js';
             const storm = WEATHER.storm, def = state.def, k = state.k, s = coming.share * hold;
             below = { numbers: laid.map((x) => x.value), wind: u.windVec.value.clone(), def };
             const over = (node, value, share = s) => { node.value += (value - node.value) * share; };
-            state.def = { ..._lerpDef(def, storm, s), front: def.front ?? 0, tornado: def.tornado ?? 0, lightning: Math.max(def.lightning ?? 0, storm.lightning * s),
+            // (the lens opens as its deck covers the view, long before it stands overhead)
+            state.def = { ..._lerpDef(def, storm, s), lens: (def.lens ?? 0.7) + (storm.lens - (def.lens ?? 0.7)) * Math.max(s, coming.covers * hold), front: def.front ?? 0, tornado: def.tornado ?? 0, lightning: Math.max(def.lightning ?? 0, storm.lightning * s),
                 lightningPalette: def.lightningPalette, clouds: def.clouds, over: def.over };
             over(u.rainK, storm.rain * k, coming.rain * hold);
             over(u.wetTarget, storm.wet * k, coming.rain * hold);
@@ -2020,11 +2015,13 @@ import { makeSnowPaint } from './snow_paint.js';
              */
             snowLight({ sun, hemi } = {}) {
                 const cover = u.snowCover.value;
-                if (!(cover > 0.002) || !hemi?.groundColor) return;
+                if (!hemi?.groundColor) return;
+                if (!(cover > 0.002)) { sky?.landLit?.(hemi); return; }
                 snowGlow.copy(hemi.color).multiplyScalar(0.8);
                 const high = Math.max(0, sky?.sunDir?.y ?? 0);
                 if (sun && hemi.intensity > 1e-4) snowGlow.addScaledColor(sun.color, 0.4 * high * sun.intensity / hemi.intensity);
                 hemi.groundColor.lerp(snowGlow, cover * 0.85);
+                sky?.landLit?.(hemi);
             },
             wrapMaterial, wrapScene,
             surfaceField,listener,accumulation,
@@ -2181,7 +2178,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 // grey/darken the LIVE sky palette (tracks TOD changes) + flash
                 if (sky) {
                     const w = state.def, k = state.k, pal = sky.state.palette;
-                    let flash = 0;
+                    let flash = 0, cloudGlow = 0;
                     const lightningLevel = Math.max(
                         0,
                         Math.min(1, (Number(w.lightning) || 0) * Math.max(0, Number(k) || 0)),
@@ -2252,11 +2249,12 @@ import { makeSnowPaint } from './snow_paint.js';
                         }
 
                         const eventElapsed = finiteT - lightningEventStart;
-                        let channelGlow = 0;
+                        let channelGlow = 0; cloudGlow = 0;
                         if (lightningEventPlan
                             && eventElapsed <= lightningEventPlan.durationSeconds) {
                             flash = lightningFlashAt(eventElapsed, lightningEventPlan);
                             channelGlow = lightningChannelAt(eventElapsed, lightningEventPlan);
+                            cloudGlow = lightningCloudAt(eventElapsed, lightningEventPlan);
                         } else {
                             lightningEventPlan = null;
                             lightningSheetScale = 0;
@@ -2459,7 +2457,7 @@ import { makeSnowPaint } from './snow_paint.js';
                             strike?.x ?? 0,
                             Number(sky.uniforms.cloudStart.value),
                             strike?.z ?? 0,
-                            flash,
+                            Math.max(flash, cloudGlow),
                         );
                     }
                     diagnostics.lightning.palette = w.lightningPalette ?? 'standard';

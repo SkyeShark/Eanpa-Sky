@@ -91,6 +91,8 @@ export function makeStormFront(T, { sky, along = null }) {
                 rain: ease(-150, -1100, d) * u.front.value.w,
                 /** the cold air that runs ahead of the rain */
                 gust: (ease(2600, 500, d) * (1 - 0.45 * ease(-300, -2500, d))) * u.front.value.w,
+                /** how much of the view its dark deck takes in */
+                covers: ease(3000, 700, d) * u.front.value.w,
                 /** how dark the air below it is, seen from here */
                 gloom: ease(30000, 6000, d) * u.front.value.w,
                 over: !leaving && d < -6200,

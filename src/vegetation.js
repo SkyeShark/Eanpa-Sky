@@ -527,7 +527,7 @@ export async function makeVegetationScene(THREE, {
                         : source.clone();
                 material.metalness = 0;
                 material.roughness = cutout ? 1 : Math.max(0.82, material.roughness ?? 1);
-                material.envMapIntensity = cutout ? 0.16 : 0.34;
+                material.envMapIntensity = cutout && !billboard ? 0.16 : 0.34;
                 material.emissive?.set?.(0x000000);
                 material.emissiveIntensity = 0;
                 material.toneMapped = true;
@@ -542,7 +542,13 @@ export async function makeVegetationScene(THREE, {
                     // tan multiplier recolored dry Joshua skirts and baked
                     // billboards, even when their textures were already correct.
                     material.color?.set?.(0xffffff);
-                    material.alphaTest = Math.max(0.35, material.alphaTest ?? 0);
+                    material.alphaTest = Math.max(billboard && name === 'saguaro' ? 0.5 : 0.35, material.alphaTest ?? 0);
+                    if (billboard && name === 'joshua' && material.map?.image?.width) {
+                        // A few pixels high, its thin trunk is averaged away in the small levels of the picture and the
+                        // crown would hover. So the smaller the level, the more a trace of the plant counts.
+                        const texels = T3.fwidth(T3.uv()).mul(T3.vec2(material.map.image.width, material.map.image.height));
+                        material.opacityNode = T3.log2(T3.max(texels.x, texels.y).max(1)).mul(0.25).add(1);
+                    }
                     material.alphaToCoverage = true;
                     material.transparent = false;
                     material.depthWrite = true;
@@ -636,6 +642,12 @@ export async function makeVegetationScene(THREE, {
                 geometry = compactIndexedGeometry(geometry);
                 compactedVertexRecords += geometry.getAttribute('position')?.count ?? 0;
                 geometry.applyMatrix4(localMatrix);
+                if (/billboard/i.test(source.name || '')) {
+                    // The card faces the viewer; what it shows is round and catches the sky from above. (Snow goes by this as
+                    // well: it whitens the crown of a Joshua tree, and leaves a cactus green but for a dusting.)
+                    const normal = geometry.getAttribute('normal'), up = name === 'joshua' ? 0.58 : 0.38;
+                    for (let i = 0; i < (normal?.count ?? 0); i++) normal.setXYZ(i, 0, up, Math.sqrt(1 - up * up));
+                }
                 const sourceMaterials = Array.isArray(source.material) ? source.material : [source.material];
                 const isCutout = sourceMaterials.some((material) => (
                     (material.alphaTest ?? 0) > 0 || material.transparent
@@ -905,6 +917,24 @@ export async function makeVegetationScene(THREE, {
     applyDiagnosticState();
     globalThis._vegetationDiagnostics = diagnosticApi;
 
+    // Far out a plant is one picture, turned about its trunk toward the viewer: of the two it has, its front and its side, the
+    // one taken from nearer that way. (Both lie in one plane in the model. Drawn together they showed two outlines on top of
+    // each other, and a plant that stood edge on was gone.) Its shadow is that of the picture turned toward the sun.
+    const cardsOf = (batches) => {
+        const find = (what) => batches.find(({ mesh }) => mesh.name.includes(what))?.mesh, front = find('billboard_front'), side = find('billboard_side');
+        return front && side ? [front, side] : null;
+    };
+    const cardPlace = new T3.Vector3(), cardTurn = new T3.Quaternion(), cardSize = new T3.Vector3(), upright = new T3.Vector3(0, 1, 0);
+    const layCards = (cards, list, wayOf) => {
+        const counts = [0, 0];
+        for (const placement of list) {
+            const way = wayOf(placement), which = Math.abs(Math.cos(way - placement.yaw)) >= Math.SQRT1_2 ? 0 : 1;
+            scratchWorld.compose(cardPlace.setFromMatrixPosition(placement.matrix), cardTurn.setFromAxisAngle(upright, way), cardSize.setScalar(placement.scale));
+            cards[which].setMatrixAt(counts[which]++, scratchWorld);
+        }
+        cards.forEach((mesh, i) => { mesh.count = counts[i]; mesh.instanceMatrix.needsUpdate = true; });
+    };
+
     const update = (camera, t = 0, force = false) => {
         if (disposed || !camera) return;
         collisionStreamer.refresh(camera.position, t, force);
@@ -933,12 +963,16 @@ export async function makeVegetationScene(THREE, {
             }
             // Counts alone miss a same-count swap between adjacent LODs.
             // Plant IDs make membership changes invalidate the matrices too.
-            const signature = lists.map((list) => list.map((placement) => placement.id).join(',')).join('/');
+            // (and far pictures are turned again when the viewer has gone a dozen metres, or the sun some degrees)
+            const { x: eyeX, z: eyeZ } = camera.position, sunWay = sunLight ? Math.atan2(sunLight.position.x - (sunLight.target?.position.x ?? 0), sunLight.position.z - (sunLight.target?.position.z ?? 0)) : 0;
+            const signature = `${lists.map((list) => list.map((placement) => placement.id).join(',')).join('/')}@${Math.round(eyeX / 12)},${Math.round(eyeZ / 12)},${Math.round(sunWay * 14)}`;
             if (force || dirty || signature !== item.signature) {
                 item.signature = signature;
                 for (let levelIndex = 0; levelIndex < item.levels.length; levelIndex++) {
                     const placementMatrices = lists[levelIndex];
                     item.counts[levelIndex] = placementMatrices.length;
+                    const cards = cardsOf(item.levels[levelIndex].batches);
+                    if (cards) { layCards(cards, placementMatrices, (placement) => Math.atan2(eyeX - placement.x, eyeZ - placement.z)); continue; }
                     for (const batch of item.levels[levelIndex].batches) {
                         for (let index = 0; index < placementMatrices.length; index++) {
                             scratchWorld.copy(placementMatrices[index].matrix);
@@ -950,7 +984,9 @@ export async function makeVegetationScene(THREE, {
                 }
                 const shadowPlacements = lists[SHADOW_PROXY_TARGET_LOD] ?? [];
                 item.shadowProxyCount = shadowPlacements.length;
-                for (const proxy of item.shadowProxies) {
+                const shades = item.shadowProxies.length === 2 && cardsOf(item.levels[SHADOW_PROXY_SOURCE_LOD].batches) ? item.shadowProxies : null;
+                if (shades) layCards(shades, shadowPlacements, () => sunWay);
+                else for (const proxy of item.shadowProxies) {
                     for (let index = 0; index < shadowPlacements.length; index++) {
                         scratchWorld.copy(shadowPlacements[index].matrix);
                         proxy.setMatrixAt(index, scratchWorld);

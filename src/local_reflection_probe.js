@@ -97,7 +97,9 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         tex.value=filtered.texture;oldTex.value=back.texture;
         oldCenter.value.copy(center.value);oldMin.value.copy(boxMin.value);oldMax.value.copy(boxMax.value);
         center.value.copy(pending);
-        boxMin.value.copy(pending).addScalar(-32); boxMax.value.copy(pending).addScalar(32);
+        // The land is open: what the probe has seen stands far away, but for the ground. (As the walls of a room of 32 m they
+        // bent every ray downward, and a puddle showed the bank behind it instead of the sky.)
+        boxMin.value.copy(pending).addScalar(-300); boxMax.value.copy(pending).addScalar(300);
         const ground = Number(sampleGroundHeight?.(pending.x,pending.z));
         if (Number.isFinite(ground) && ground < pending.y-.1 && ground > pending.y-32) boxMin.value.y=ground;
         blend.value=ready.value?0:1;stats.blend=blend.value;blendStart=ready.value?now():-Infinity;

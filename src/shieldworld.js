@@ -106,6 +106,7 @@ export async function makeShieldworld({
             celestial: rg.celestial,
             paletteTint: rg.paletteTint,
             moonLightColor: [1.0, 0.62, 0.35],
+            lensUnderGrey: 2,          // the red giant leaves a storm about half the light it has on Earth
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             cloudShadowResolution: quality.cloudShadowResolution,

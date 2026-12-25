@@ -1249,13 +1249,19 @@ export async function createFloraField(opts = {}) {
     if (spec.leafRecolor) albRGB = luminance(albRGB).mul(vec3(...spec.leafRecolor));
     mat.colorNode = albRGB.mul(shade);
     mat.opacityNode = texNode(maps.albedo).a;
-    mat.roughnessNode = texNode(maps.rough).r.mul(spec.rough);
+    // (never smooth: blades have their normals straight up and shrubs are round as a whole, so a low sun
+    // would mirror in every leaf at once and burn a white spot into them)
+    mat.roughnessNode = texNode(maps.rough).r.mul(spec.rough).max(isBlades ? 0.7 : 0.6);
+    // Straw stands out of the snow. (Lit like level ground, a blade would be taken for it and painted white.)
+    if (isBlades) mat.userData.noSnow = true;
 
     // backlit translucency: light coming from behind glows through the sheet —
     // real per-light translucency (Barre-Brisebois via MeshSSSNodeMaterial),
     // SeedThree's tuned foliage values verbatim
     const sssAmt = (opts.sss ?? 1) * spec.sss;
-    mat.thicknessColorNode = texNode(maps.transl).r.mul(float(sssAmt * 2.2));
+    // (light that comes through a blade has the blade's colour, brighter)
+    const through = texNode(maps.transl).r.mul(float(sssAmt * 2.2));
+    mat.thicknessColorNode = isBlades ? through.mul(albRGB.div(tmax(luminance(albRGB), 0.02))) : through;
     mat.thicknessDistortionNode = float(0.3);
     mat.thicknessAmbientNode = float(0.0);
     mat.thicknessAttenuationNode = float(1.0);
