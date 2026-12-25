@@ -43,7 +43,7 @@ export function shieldHits(t, { star, burst = () => 0, rock = null, cells = 22 }
 }
 
 export function makeEnergyShield(T, { noise, cells = 22, depth = 0.55, shell = 1.05, rainbow = 0.024 }) {
-    const { vec2, vec3, vec4, float, uniform, mix, smoothstep, dot, exp, sin, cos, abs, floor, fract, length, sqrt, min, max, step, sign, mod, If, Loop, log, atan, acos, cross, normalize } = T;
+    const { vec2, vec3, vec4, float, uniform, mix, smoothstep, dot, exp, sin, cos, abs, floor, fract, length, sqrt, min, max, step, sign, mod, If, Loop, log, atan, acos, cross, normalize, pow } = T;
     const data = Array.from({ length: HITS * 3 }, () => new T.Vector4()), uHits = T.uniformArray(data, 'vec4');      // (x, z, age, strength), (reach, left, 1 for rock, seed), (where it falls from, -)
     const u = {
         star: uniform(new T.Vector3(0, 1, 0)), press: uniform(new T.Vector4(0, 0, 1, 1)),      // where the star presses on the shield (x, z), how much of it does, strength of the whole lattice
@@ -144,11 +144,12 @@ export function makeEnergyShield(T, { noise, cells = 22, depth = 0.55, shell = 1
             body.assign(mix(field.mul(keep), body, even)); sheen.assign(keep);
             extra.addAssign(vec3(1, 0.9, 0.7).mul(packet.mul(core).mul(0.7).mul(keep)));
 
-            // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
+            // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few;
+            // in the evening many, by day the best of them alone. A pane ends softly at its line.
             const off = apart.sub(own.mul(own).mul(1.1)).sub(0.15).toVar();
-            If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28).and(close.greaterThan(0)), () => {
+            If(abs(off).lessThan(0.28).and(lit.greaterThan(0.004)).and(close.greaterThan(0)), () => {
                 const turn = own.mul(Math.PI * 2).toVar(), sways = sin(u.time.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06), face = smoothstep(-0.5, 0.5, c.x.mul(cos(turn)).add(c.y.mul(sin(turn)))).mul(1.1).add(0.35);
-                extra.addAssign(gold.mul(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(deep.mul(0.5)).add(0.08)).mul(close).mul(keep).mul(1.5)));
+                extra.addAssign(gold.mul(bell(off.sub(sways).div(0.09)).mul(lit).mul(pow(other, u.press.w.oneMinus().mul(11).add(2))).mul(face).mul(soft.mul(0.16).add(core.mul(0.60)).add(deep.mul(0.5)).add(0.09)).mul(near.x.div(foot).min(1)).mul(close).mul(keep).mul(2.3)).div(u.press.w));
             });
 
             // Light of the hits. It is their own: the day does not dim it as much as the lattice.
