@@ -52,7 +52,8 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         try{
             resize();scene.background=null;scene.overrideMaterial=null;renderer.shadowMap.enabled=false;
             scene.traverseVisible(object=>{
-                if(object.userData?.noSSRSource){hidden.push(object);object.visible=false;return;}
+                // (a far picture of a plant turns to the viewer: its card is no surface to find)
+                if(object.userData?.noSSRSource||object.userData?.farPicture){hidden.push(object);object.visible=false;return;}
                 if(!object.isMesh)return;
                 const source=object.material;
                 swapped.push([object,source]);object.material=Array.isArray(source)?source.map(captureMaterial):captureMaterial(source);

@@ -175,8 +175,9 @@ statue), whose faces agree about their normals at every seam. Beyond the picture
 `userData.snowFloor = (positionWorld) => height` says what lies below a place, for a great staircase
 that is to turn into a slope from afar as well. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
-those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
-mesh get the paint only. Leaves whose own shape says little about where snow rests (a head of single
+those of [SeedThree](https://github.com/SkyeShark/SeedThree). A planting of instanced copies has bodies
+of snow too: `const wood = snow.dressPlant(model, { copies: 500, into: group })` for a model that nobody
+draws, then `wood.lay(level, matrices)` whenever other copies show that level. Far ones get the paint. Leaves whose own shape says little about where snow rests (a head of single
 spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
 function that gives them. On a trunk an empty list means that nothing rests on it (a ribbed cactus, whose snow
 lies on its spines). It takes a fence, a railing or a bench as well: every level top narrower than

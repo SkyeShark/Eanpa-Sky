@@ -74,6 +74,22 @@ test('a plant that knows where snow rests on it gets its cushions there', () => 
     }
 });
 
+test('the snow of one plant lies on all its copies, turned and sized with each of them', async () => {
+    const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 3, 0], 3)).setAttribute('uv', new T.Float32BufferAttribute(6, 2)), seats = [];
+    g.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); for (let x = 0.4; x <= 1.4; x += 0.04) for (let z = -0.5; z <= 0.5; z += 0.04) seats.push(x, 2, z);
+    const w = await makeWorld('earth'), model = new T.Group(), leaves = new T.Mesh(g, new T.MeshStandardNodeMaterial()), planting = new T.Group(); Object.assign(leaves.userData, {snowSoft:true, snowSeats:Float32Array.from(seats)}); model.add(leaves); w.scene.add(planting);
+    const stands = (x, turn, size) => new T.Matrix4().compose(new T.Vector3(x, 0, 0), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), turn), new T.Vector3(size, size, size)), places = [stands(10, 0, 1), stands(20, 0.7, 1.5)];
+    const handle = dressPlant(T, model, {snow:snowOf(0.25), cell:0.08, copies:40, into:planting}); handle.lay(0, places);
+    assert.deepEqual(model.children, [leaves], 'the model itself gets nothing'); const [body] = planting.children; assert.ok(body.isInstancedMesh && body.visible); assert.equal(body.count, 2);
+    const m = new T.Matrix4(), {snowWay:way, snowTurn:turn} = body.geometry.attributes, v = new T.Vector3(); body.getMatrixAt(1, m); m.elements.forEach((e, i) => assert.ok(Math.abs(e - places[1].elements[i]) < 1e-6)); m.setPosition(0, 0, 0);
+    const [c, up, s] = [turn.getX(1), turn.getY(1), turn.getZ(1)];
+    for (let i = 0; i < way.count; i++) {        // (what the shader does with the three numbers is what the matrix does)
+        v.fromBufferAttribute(way, i).add({x:0.02, y:0, z:-0.01}); const [x, y, z] = [v.x * c + v.z * s, v.y * up, v.z * c - v.x * s]; v.applyMatrix4(m); assert.ok(Math.hypot(v.x - x, v.y - y, v.z - z) < 1e-6);
+    }
+    const shader = shaderOf(w, body, {lit:true}); assert.deepEqual(faults({shader}), []); assert.match(shader.vertex, /snowTurn/);
+    handle.lay(0, []); assert.equal(body.count, 0); handle.dispose(); assert.equal(planting.children.length, 0); w.dispose();
+});
+
 test('nothing lies on a trunk that names its places and has none', () => {
     const root = plant({centres:true}), trunk = root.children[0], of = () => { const handle = dressPlant(T, root, {snow:snowOf(0.25)}), n = handle.meshes.filter(m => m.name === 'snow ridges').length; handle.dispose(); return n; };
     assert.ok(of() > 0);
