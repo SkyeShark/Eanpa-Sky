@@ -44,12 +44,17 @@ shadow no longer falls on the shield as dark patches beside them.
 
 **The other worlds.** Ringworld is a land now, not a pattern: coasts with shallow water, rivers, mountains,
 climates that change around the ring, and towns that light up on its night side while it is noon overhead. Its
-planet has a soft terminator and air at its rim. Over Shieldworld stands a living star, with spots, lanes and arcs
-of fire above its edge, and the shield shimmers where it is struck. This is the Earth in a far future, and its moon has been torn apart in
-earnest: two thirds of the near side we know still stand, seas and all, plates of its crust drift off in a stream of
-rubble and dust, each with its piece of the map, it throws its shadow through that dust, and in the depth of the break
-the core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
-one, which marched forty steps through a cloud for every pixel.
+planet has a soft terminator and air at its rim.
+
+Over Shieldworld stands a living star, with spots, lanes and arcs of fire above its edge. The shield above the
+clouds is a honeycomb one looks up into: its walls catch the light, packets of it run along the main lines, a thin
+film shimmers in the cells, and far out it turns into curtains like an aurora (`engine/energy_shield.js`; any sky
+can have one: `makeEnergyShield()`). This is the Earth in a far future, and its moon has been torn apart in earnest:
+two thirds of the near side we know still stand, seas and all, plates of its crust drift off in a stream of rubble
+and dust, each with its piece of the map, it throws its shadow through that dust, and in the depth of the break the
+core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
+one, which marched forty steps through a cloud for every pixel. While it is up, pieces of it burn up on the shield:
+a trail, a flash, a front of cells that runs outward, and a wound that closes cell by cell.
 
 **Work saved.** A ray crosses clear air in as many metres as are known to be free.
 A small pass finds that distance first for blocks of pixels, so rays start close to

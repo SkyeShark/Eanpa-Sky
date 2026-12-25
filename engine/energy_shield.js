@@ -32,7 +32,7 @@ export function shieldHits(t, { star, burst = () => 0, rock = null, cells = 22 }
     for (let i = 0; i < HITS; i++) {
         const life = 6.4 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), own = (k) => chance(cycle, i * 7 + k), born = (cycle - i * 0.37) * life, eruption = burst(born);
         const from = source(i, cycle), falls = !!from && own(5) < 0.55 * (1 - day);
-        if (own(3) < (falls ? 0.40 : 0.62 - 0.35 * eruption * day - 0.12 * day)) continue;
+        if (own(3) < (falls ? 0.60 : 0.66 - 0.35 * eruption * day - 0.16 * day)) continue;      // (by night some hit every five seconds, somewhere)
         const share = Math.sqrt(own(2)), turn = own(1) * Math.PI * 2, away = share * cells * (1.25 - 0.55 * day), age = (at - cycle) * life - (falls ? 1 : 0), force = 0.45 + 0.55 * own(4);
         const strength = falls ? 0.35 + 0.75 * own(4) ** 2 : force * (0.70 + 0.9 * eruption * day) * (1 - 0.35 * share * day) * 0.8;
         hits.push({ x: sx * day + Math.cos(turn) * away, z: sz * day + Math.sin(turn) * away, age, strength, left: 1 - ramp(0.55, 1, (at - cycle)), rock: falls, seed: own(6),

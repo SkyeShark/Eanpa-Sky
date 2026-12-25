@@ -1,7 +1,7 @@
 // RED GIANT + PLANETARY SHIELD — a sky-element SYSTEM (no scene geometry).
 // A living red giant that rides the sky's sun through the day cycle (celestial
 // hook → visible sky, metal/puddle reflections, and the light map from ONE
-// function), plus a hex-cell radiation shield above the clouds: a calendar of
+// function), plus a radiation shield above the clouds (energy_shield.js): a calendar of
 // eruptions on the star, and radiation hits arriving on the shield as expanding
 // rings of whole-hexagon activations — more and harder hits while an arc peaks.
 //

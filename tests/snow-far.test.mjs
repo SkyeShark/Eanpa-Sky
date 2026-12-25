@@ -6,6 +6,7 @@ import {makeRainSurfaceField} from '../engine/rain_surface_field.js';
 // Where snow lies beyond the sheet with thickness. The picture from above is made here of a land of numbers;
 // the engine's own shader code asks it.
 const GROUND = -0.2, DEEP = 0.25, HALF = 72, TEXELS = 768;
+const LEAN = 3.4;
 /** 90 steps of 20 by 30 cm that climb away from z = 40 */
 const stairs = z => z > 40 ? GROUND : Math.min(17.8, GROUND + (Math.floor((40 - z) / 0.3 + 1e-6) + 1) * 0.2);
 const land = (x, z) => {
@@ -15,6 +16,7 @@ const land = (x, z) => {
     if (x > -50 && x < -44 && z > 60 && z < 64) return 2.4;                           // the same over a wall that stands 0.8 m back
     if (x > -30 && x < -25 && z > 60 && z < 61.8) return z < 61.6 ? 1.4 : 0.75;       // a car: the window stands on a shoulder 0.2 m wide
     if (x > 12 && x < 18 && Math.abs(z - 62) < 0.09) return 4;                        // a bough
+    if (x > 44 && x < 50 && z > 60 && z < 62.2) return GROUND + Math.min(0.75, (62.2 - z) * LEAN);      // a plinth whose front leans back
     return GROUND;
 };
 const above = () => {
@@ -28,7 +30,10 @@ const above = () => {
         p.set(texel(s) * 2 - 1, 1 - texel(t) * 2, 0.5).applyMatrix4(u.inverseViewProjection.value);
         return [p.setY(land(p.x, p.z)).applyMatrix4(u.viewProjection.value).z, 0, 0, 1];
     });
-    pictures.set(target.texture, () => [0.5, 1, 0.5, 1]);
+    pictures.set(target.texture, (s, t) => {
+        p.set(texel(s) * 2 - 1, 1 - texel(t) * 2, 0.5).applyMatrix4(u.inverseViewProjection.value);
+        const leans = land(p.x, p.z) > GROUND && land(p.x, p.z) < GROUND + 0.75 && p.x > 44 && p.x < 50, l = Math.hypot(1, LEAN); return leans ? [0.5, 0.5 + 0.5 / l, 0.5 + 0.5 * LEAN / l, 1] : [0.5, 1, 0.5, 1];
+    });
     /** open: does the sky see the place; buried: does the snow on the ground before it reach up to it (as snow_paint.js asks) */
     return (x, y, z, normal) => { const [open, high] = field.snowAt(new Vec([x, y, z]), new Vec(normal)).d; return {open:open > 0.5, buried:open > 0.5 && high < DEEP && high > -0.3 * DEEP}; };
 };
@@ -54,4 +59,10 @@ test('nothing turns white below eaves, or at a window over a narrow ledge', () =
 test('a roof keeps the ground bare, a bough does not', () => {
     const at = above(), under = (x0, x1, z0, z1) => range(x0, x1, 0.17).flatMap(x => range(z0, z1, 0.11).map(z => [x, GROUND, z]));
     assert.equal(share(under(-19, -15, 60.8, 63.3), p => at(...p, UP).open), 0); assert.equal(share(under(12.5, 17.5, 61.7, 62.3), p => at(...p, UP).open), 1);
+});
+
+test('a plinth that leans back stands in the snow up to its depth, and no scrap of white hangs higher on it', () => {
+    const at = above(), l = Math.hypot(1, LEAN), face = (h, n) => range(44.4, 49.6, 0.07).map(x => [x, GROUND + h, 62.2 - h / LEAN + 0.0005, n]), out = [0, 1 / l, LEAN / l];
+    for (const h of [0.33, 0.45, 0.6, 0.7]) assert.equal(share(face(h, out), p => at(...p).buried), 0, `${h} m up`);
+    for (const h of [0.03, 0.12, 0.2]) assert.equal(share(face(h, out), p => at(...p).buried), 1, `${h} m up`);
 });
