@@ -259,8 +259,13 @@ const environment = makeReflectionEnvironment(T, renderer);
 const lit = new Set();
 scene.traverse((o) => { for (const m of [o.material].flat()) if (m?.isMeshStandardNodeMaterial && !m.transparent) lit.add(m); });
 // (The two balls mirror the land and the things around them, as in the demo.)
+const bodies = new T.RenderTarget(256, 256, { type: T.HalfFloatType }); bodies.texture.name = 'output';
 const mirrors = makeMirrorProbes && search.has('things') && !lightless ? makeMirrorProbes(T, renderer, scene, camera, makeSceneCapture(T, renderer, scene),
-    { paintSky: sky.bakeView ? (target, view) => sky.bakeView(renderer, target, view) : null }) : null;
+    { paintSky: sky.bakeView ? (target, view) => {
+        const far = layers[0]?.renderThrough ? layers[0] : null;       // (a ring, a broken moon)
+        far?.renderThrough(view, bodies);
+        return sky.bakeView(renderer, target, view, far ? { behindClouds: bodies.texture, ...far.mixing } : {});
+    } : null }) : null;
 const bakeLight = async () => {
     if (lightless) return;
     const map = environment.update(await sky.bakeEnv(renderer, { ...quality.reflectionBake, assign: false }));

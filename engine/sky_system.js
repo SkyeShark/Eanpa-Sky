@@ -2199,6 +2199,9 @@ function weatherMapValues() {
                     const bakeMat = new T3.NodeMaterial();
                     // (the size of a pixel, and the axes of a square picture; ahead.w: 1 for such a picture, 0 for the panorama)
                     const pixel = uniform(Math.PI / H), right = uniform(new T3.Vector3(1, 0, 0)), up = uniform(new T3.Vector3(0, 1, 0)), ahead = uniform(new T3.Vector4(0, 0, -1, 0));
+                    // (bodies between sky and clouds that a host has drawn through the same camera: a ring, a moon; x how much of them, y: air in front of them)
+                    const none = new T3.DataTexture(new Uint8Array(4), 1, 1), bodies = T3.texture(none, T3.screenUV), share = uniform(new T3.Vector2(0, 0));
+                    none.needsUpdate = true; bodies.updateMatrix = false;
                     bakeMat.fragmentNode = Fn(() => {
                         const suv = T3.uv();
                         const lon = suv.x.sub(0.5).mul(Math.PI * 2);
@@ -2217,8 +2220,10 @@ function weatherMapValues() {
                         let bg = bgBody(dir).rgb;
                         if (rw && rw.map) {
                             const rt = ringEnvTrace(dir, rw);
-                            bg = mix(bg, rt.col, rt.k);
+                            bg = mix(bg, rt.col, rt.k.mul(share.x.greaterThan(0).select(0, 1)));
                         }
+                        const body = bodies.toVar(), air = body.a.mul(share.x).toVar();
+                        bg = bg.mul(air.oneMinus()).add(body.rgb.mul(share.x)).add(skyGradient(dir).mul(air).mul(share.y));
                         // a panorama holds no ice once the host draws it apart: lay it behind, or reflections would miss it
                         const withIce = (front) => { const f = vec4(front).toVar(); return f.add(iceAlone(dir, org).mul(u.iceInDome.oneMinus()).mul(f.a.oneMinus())); };
                         const cloud = !cloudsOn
@@ -2254,8 +2259,9 @@ function weatherMapValues() {
                         scene: bakeScene,
                         camera: bakeCam,
                         /** The panorama, `height` pixels high; or the square picture that `view` sees, `side` pixels wide. */
-                        aim({ height = 1, view = null, side = 1 }) {
+                        aim({ height = 1, view = null, side = 1, behindClouds = null, shown = 1, air = false }) {
                             ahead.value.w = view ? 1 : 0;
+                            bodies.value = behindClouds ?? none; share.value.set(behindClouds ? shown : 0, air ? 1 : 0);
                             pixel.value = view ? 2 * Math.tan(view.fov * Math.PI / 360) / side : Math.PI / height;
                             if (!view) return;
                             const m = view.matrixWorld.elements, wide = Math.tan(view.fov * Math.PI / 360);
@@ -2266,6 +2272,7 @@ function weatherMapValues() {
                         dispose() {
                             bakeMat.dispose();
                             bakeGeo.dispose();
+                            none.dispose();
                         },
                     };
                     sys._envBake = bake;
@@ -2309,12 +2316,14 @@ function weatherMapValues() {
              * The light of bakeEnv through a camera with a square picture, one side of a cube for example: the crisp sky
              * behind a mirror's own surroundings. target: square, half floats, without depth; so it draws with the
              * pipeline that bakeEnv has built. Returns false while there has been no bakeEnv yet.
+             * bodies: { behindClouds, shown, air }: a picture of what sky.depthLayers holds, through the same camera, with
+             * premultiplied alpha; how much of it is shown; whether the light of the air stands in front of it.
              */
-            bakeView(renderer, target, camera) {
+            bakeView(renderer, target, camera, bodies = {}) {
                 const bake = sys._envBake;
                 if (!bake) return false;
                 const before = renderer.getRenderTarget?.() ?? null, face = renderer.getActiveCubeFace?.() ?? 0, mrt = renderer.getMRT?.() ?? null;
-                bake.aim({ view: camera, side: target.width });
+                bake.aim({ view: camera, side: target.width, ...bodies });
                 try {
                     renderer.setMRT?.(null);
                     renderer.setRenderTarget(target);

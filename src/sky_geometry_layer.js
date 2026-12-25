@@ -60,25 +60,37 @@ export function makeSkyGeometryLayer(T,renderer,scene,camera,{objects,renderOrde
     const resize=()=>{renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y)};
     const restoreVisibility=()=>{for(const [object,visible]of hidden)object.visible=visible;hidden.length=0;};
     const hide=()=>{for(const o of objects){hidden.push([o,o.visible]);o.visible=false}};
-    const inCapture=async callback=>{
+    // (from: the viewer's camera, or another for a picture of its own, into)
+    const drawn=(callback,from=camera,into=target)=>{
         const state=T.RendererUtils.saveRendererState(renderer),savedContext=renderer.contextNode;
         const parents=objects.map(o=>[o,o.parent]);
-        try{
-            if(captureCamera!==camera)syncSkyCaptureCamera(camera,captureCamera,near);
-            resize();for(const [o]of parents)captureScene.attach(o);
-            renderer.contextNode=context;renderer.setMRT(mrt);renderer.setRenderTarget(target);
-            renderer.setClearColor(0,0);renderer.toneMapping=T.NoToneMapping;
-            renderer.outputColorSpace=T.LinearSRGBColorSpace;
-            return await callback();
-        }finally{
+        const done=()=>{
             for(const [o,parent]of parents)if(parent)parent.attach(o);else captureScene.remove(o);
             renderer.contextNode=savedContext;T.RendererUtils.restoreRendererState(renderer,state);
-        }
+        };
+        try{
+            if(captureCamera!==camera)syncSkyCaptureCamera(from,captureCamera,near);
+            if(into===target)resize();for(const [o]of parents)captureScene.attach(o);
+            renderer.contextNode=context;renderer.setMRT(mrt);renderer.setRenderTarget(into);
+            renderer.setClearColor(0,0);renderer.toneMapping=T.NoToneMapping;
+            renderer.outputColorSpace=T.LinearSRGBColorSpace;
+            const result=callback(captureCamera===camera?from:captureCamera);
+            if(result?.then)return result.finally(done);
+            done();return result;
+        }catch(error){done();throw error;}
     };
     let disposed=false;
     return {target,proxy,restoreVisibility,
-        async compileAsync(){await inCapture(()=>renderer.compileAsync(captureScene,captureCamera));hide();},
-        async render(){if(disposed)return;restoreVisibility();await inCapture(()=>renderer.render(captureScene,captureCamera));hide();},
+        async compileAsync(){await drawn(eye=>renderer.compileAsync(captureScene,eye));hide();},
+        async render(){if(disposed)return;restoreVisibility();await drawn(eye=>renderer.render(captureScene,eye));hide();},
+        /** The same things as another camera sees them, one side of a mirror's surroundings for example; `mixing` says how they stand in the sky. */
+        renderThrough(from,into){
+            if(disposed)return;
+            const seen=objects.map(o=>o.visible);
+            for(const [object,visible]of hidden)object.visible=visible;
+            try{drawn(eye=>{renderer.render(captureScene,eye);},from,into);}finally{objects.forEach((o,i)=>{o.visible=seen[i];});}
+        },
+        get mixing(){return {shown:Number(fade.value??1),air:!!air};},
         dispose(){if(disposed)return;disposed=true;restoreVisibility();scene.remove(proxy);geometry.dispose();material.dispose();target.dispose();
             for(const [m,write]of materialDepth)m.depthWrite=write;
             for(const [o,previous]of exclusions){if(previous===undefined)delete o.userData.noSSRSource;else o.userData.noSSRSource=previous;}

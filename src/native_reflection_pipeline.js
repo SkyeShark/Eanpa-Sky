@@ -17,7 +17,14 @@ import { ditherToScreen } from './screen_dither.js';
 export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, quality, fxaaFactory) {
     const skyLayers = (sky.depthLayers ?? []).map(options => makeSkyGeometryLayer(T,renderer,scene,camera,options));
     const capture = makeSceneCapture(T,renderer,scene);
-    const mirrors = makeMirrorProbes(T,renderer,scene,camera,capture,{paintSky:sky.bakeView?(target,view)=>sky.bakeView(renderer,target,view):null});
+    // What a mirror sees of the sky: a ring or a moon through its own camera, then sky and clouds, the clouds in front.
+    const bodies = skyLayers[0] && sky.bakeView ? new T.RenderTarget(256,256,{type:T.HalfFloatType,depthBuffer:true}) : null;
+    if (bodies) bodies.texture.name = 'output';
+    const paintSky = (target,view) => {
+        if (bodies) skyLayers[0].renderThrough(view,bodies);
+        return sky.bakeView(renderer,target,view,bodies ? {behindClouds:bodies.texture,...skyLayers[0].mixing} : {});
+    };
+    const mirrors = makeMirrorProbes(T,renderer,scene,camera,capture,{paintSky:sky.bakeView ? paintSky : null});
     const localProbe = makeLocalReflectionProbe(T,renderer,scene,camera,{capture,hasMirror:mirrors.has});
     const receiverIds = createConvexReceiverIds();
     const geometry = makeReflectionGeometry(T,renderer,scene,camera,receiverIds);
@@ -231,7 +238,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
             bloomWeight.value=bloomEnabled && emissionPresent ? 1 : 0;
             pipeline.render();if(!auditing)captureHistory();
         }finally{for(const layer of skyLayers)layer.restoreVisibility();}}},
-        dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();mirrors.dispose();capture.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
+        dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();mirrors.dispose();bodies?.dispose();capture.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
             display._quadMesh?.material?.dispose();display.renderTarget?.dispose();display.dispose();
             for(const [material,state]of installed){state.release();material.needsUpdate=true;}
             installed.clear();},

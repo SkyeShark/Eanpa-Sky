@@ -1291,6 +1291,7 @@ async function rebakeReflections(force = false, fade = 90) {
         const count = sliced
             ? (globalThis._reflectionStats?.materials ?? 0)
             : assignReflectionEnvironment(filteredEnvironment.update(env));
+        if (force) reflectionPipeline?.mirrors?.captureAll();       // (another sky, all at once: mirrors too)
         reflectionBakedHours = Number(document.getElementById('tod').value);
         reflectionBakedSolarVisibility=sky.uniforms.solarVisibility?.value??1;
         reflectionBakedWeatherSig = weatherBakeSignature();
