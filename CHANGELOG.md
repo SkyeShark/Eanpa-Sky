@@ -33,10 +33,22 @@ footprints and tyre tracks, lies on boughs, fills up while it snows and melts af
 or stays under a clear sky if you want it so (`snow.thaw = 0`; in the sample scene the menu
 "Snow on the ground" also lays it at once). Farther out tracks go on as paint, and whatever is lower than the snow is deep
 lies in it: from a distance, too, steps become a slope and a wall stands in the snow.
+`snow.dressPlant()` lays cushions along the twigs of a fir, caps on a yucca's heads, loaves on bare boughs, and
+ridges on what is built narrow: a fence, a railing, a bench. A plant can say itself where snow rests on it
+(`userData.snowSeats`), a smooth cactus wears caps from afar (`userData.snowCaps`), and a staircase that knows its
+steps becomes a slope from any distance (`userData.snowFloor`).
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
 scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun
 shadow no longer falls on the shield as dark patches beside them.
+
+**The other worlds.** Ringworld is a land now, not a pattern: coasts with shallow water, rivers, mountains,
+climates that change around the ring, and towns that light up on its night side while it is noon overhead. Its
+planet has a soft terminator and air at its rim. Over Shieldworld stands a living star, with spots, lanes and arcs
+of fire above its edge, and the shield shimmers where it is struck. Its moon has been destroyed in earnest: two thirds
+of the body still stand, plates of its crust drift off in a stream of rubble and dust, it throws its shadow through
+that dust, and in the depth of the break the core still glows (`engine/shattered_moon.js`; the relief is the real
+moon's). It costs less than the old one, which marched forty steps through a cloud for every pixel.
 
 **Work saved.** A ray crosses clear air in as many metres as are known to be free.
 A small pass finds that distance first for blocks of pixels, so rays start close to
@@ -51,7 +63,7 @@ out the colour of wet ground.
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
 rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land
 fades into the sky behind it, in every weather. `sky.exposure` is what a camera would be set
-to: closed on a bright day, open in rain and over snow. The brightest stars of the map are
+to: closed on a bright day, open in rain and over snow, wider still under the darkest storms (`opts.lensUnderGrey` for a world with a dimmer star). The brightest stars of the map are
 points instead of discs. The maps of stars and moon stand upright (they were turned over in every
 host), the stars wheel about the pole with the hour and fade in the thick air above the horizon,
 and the moon has a sharp rim and outshines the clouds it lights. `sky.setStars({ pole, south, sidereal })`

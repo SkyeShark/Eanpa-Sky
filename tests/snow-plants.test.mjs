@@ -74,6 +74,23 @@ test('a plant that knows where snow rests on it gets its cushions there', () => 
     }
 });
 
+test('a fence wears a ridge on every rail and a cap on every post, and a wide table none', () => {
+    const fence = new T.Group(), wood = new T.MeshStandardNodeMaterial(), put = (g, x, y, z, turn = 0) => { const m = new T.Mesh(g, wood); m.position.set(x, y, z); m.rotation.set(0.05, turn, 0, 'YXZ'); fence.add(m); };
+    for (const x of [0, 2]) put(new T.CylinderGeometry(0.055, 0.065, 1.4, 10), x, 0.7, 0);
+    put(new T.BoxGeometry(0.045, 0.1, 2.1), 1, 0.9, 0, Math.PI / 2);
+    const wide = new T.Mesh(new T.BoxGeometry(1.2, 0.05, 1.2), wood); wide.position.set(6, 0.7, 0); fence.add(wide);
+    const handle = dressPlant(T, fence, {snow:snowOf(0.25)}), ridges = handle.meshes.filter(m => m.name === 'snow ridges'), {position, snowWay, snowLie} = ridges[0].geometry.attributes;
+    assert.equal(ridges.length, 1, 'one body for all'); let rail = 0, post = 0;
+    for (let i = 0; i < position.count; i++) {
+        const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)], h = snowWay.getY(i); assert.ok([x, y, z, h].every(Number.isFinite) && h >= 0);
+        assert.ok(x < 2.2, 'the table is the business of the snow on the ground');
+        if (y < 1.1) { rail = Math.max(rail, h); assert.ok(Math.abs(z) < 0.045, 'on the rail'); } else post = Math.max(post, h);
+        if (snowLie.getY(i) === 0) assert.equal(h, 0);
+    }
+    assert.ok(rail > 0.02 && rail < 0.07, `the rail's ridge is ${rail} high`); assert.ok(post > 0.05 && post < 0.15, `a post's cap is ${post} high`);
+    handle.dispose(); assert.equal(fence.children.length, 4);
+});
+
 test('without snow nothing is built or drawn, and it comes with the first flakes', () => {
     const root = plant(), snow = snowOf(0), handle = dressPlant(T, root, {snow});
     assert.equal(handle.meshes.length, 0); assert.equal(root.children.length, 2);

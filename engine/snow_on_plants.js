@@ -16,6 +16,8 @@
 // which become thick in the middle and round off at their rims. The sheet stores where it
 // rests and how thick it may become; the depth of the snow moves it up in the vertex stage.
 // Long sprays carry cushions along their upper side instead, and every branch a loaf that rides on it.
+// What is no plant works too: a fence, a railing, a bench. Every level top narrower than a hand's length
+// carries a ridge about as high as it is wide. (The snow on the ground knows no such narrow things.)
 //
 // The wood of a dressed plant counts as crown for the snow on the ground (userData.snowSoft):
 // a twig overhead shelters the ground a little, it is no floor of its own.
@@ -338,6 +340,60 @@ function* layCushions(T, mesh, toPlant, bed, { most = 1500, stations = 4 } = {})
     return { rest, way, normal: normalsOf(rest, way, index), lie, index, each };
 }
 
+/** The level tops of a mesh that are narrower than `widest`, as strips: middle, direction, length and width (m), in the plant's space. */
+function ledgesOf(T, mesh, toPlant, widest = 0.22) {
+    const p = mesh.geometry.attributes.position, index = mesh.geometry.index?.array, count = (index ? index.length : p.count) / 3, found = [];
+    if (mesh.isInstancedMesh || mesh.isSkinnedMesh) return found;
+    const v = [0, 1, 2].map(() => new T.Vector3()), a = new T.Vector3(), b = new T.Vector3(), of = new Map(), parent = [], faces = [];
+    const root = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    for (let t = 0; t < count; t++) {
+        for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, index ? index[t * 3 + k] : t * 3 + k).applyMatrix4(toPlant);
+        const n = a.subVectors(v[1], v[0]).cross(b.subVectors(v[2], v[0])), area = n.length() / 2;
+        if (area < 1e-7 || n.y / (area * 2) < 0.8) continue;
+        // (corners that lie in one place belong together)
+        const ids = v.map((q) => { const key = [q.x, q.y, q.z].map((x) => Math.round(x * 500)).join(); if (!of.has(key)) { of.set(key, parent.length); parent.push(parent.length); } return of.get(key); });
+        parent[root(ids[1])] = root(ids[0]); parent[root(ids[2])] = root(ids[0]); faces.push([ids[0], area, v.map((q) => q.clone())]);
+    }
+    const tops = new Map();
+    for (const [id, area, corners] of faces) { const r = root(id); if (!tops.has(r)) tops.set(r, { area: 0, at: [] }); const top = tops.get(r); top.area += area; top.at.push(...corners); }
+    for (const { area, at } of tops.values()) {
+        // along the longest line in it
+        let long = 0; const way = new T.Vector3(); for (let i = 0; i < at.length; i += 3) for (let k = 0; k < 3; k++) { a.subVectors(at[i + (k + 1) % 3], at[i + k]); const flat = Math.hypot(a.x, a.z); if (flat > long) { long = flat; way.copy(a); } }
+        // (a rectangle's longest line is its diagonal: turn it until the strip is narrowest)
+        let best = null; const start = Math.atan2(way.z, way.x);
+        for (let turn = -90; turn < 90; turn += 1.5) {
+            const c = Math.cos(start + turn * Math.PI / 180), s = Math.sin(start + turn * Math.PI / 180); let u0 = 1e9, u1 = -1e9, w0 = 1e9, w1 = -1e9;
+            for (const q of at) { const u = q.x * c + q.z * s, w = q.z * c - q.x * s; if (u < u0) u0 = u; if (u > u1) u1 = u; if (w < w0) w0 = w; if (w > w1) w1 = w; }
+            if (!best || w1 - w0 < best.wide - 1e-5) best = { c, s, u0, u1, w0, wide: w1 - w0 };
+        }
+        const { c, s, u0, u1, w0, wide } = best, length = u1 - u0;
+        if (wide < 0.012 || wide > widest || area < 0.62 * length * wide || length < 0.02) continue;
+        // how high its ends lie
+        const high = (u) => { let y = 0, k = 0; for (const q of at) { const d = Math.exp(-(((q.x * c + q.z * s - u) / Math.max(length * 0.1, 0.01)) ** 2)); y += q.y * d; k += d; } return y / Math.max(k, 1e-9); }, y0 = high(u0), y1 = high(u1), w = w0 + wide / 2, u = (u0 + u1) / 2;
+        found.push({ at: new T.Vector3(u * c - w * s, (y0 + y1) / 2, u * s + w * c), way: new T.Vector3(c * length, y1 - y0, s * length).normalize(), length: Math.hypot(length, y1 - y0), wide });
+    }
+    return found;
+}
+/** Ridges of snow on such strips, in one body. Same arrays as layPillows. */
+function layLedges(T, ledges) {
+    const rest = [], way = [], lie = [], index = [], side = new T.Vector3(), up = new T.Vector3(0, 1, 0), p = new T.Vector3();
+    for (const [e, { at, way: d, length, wide }] of ledges.entries()) {
+        const stations = Math.max(2, Math.min(48, Math.round(length / Math.max(wide * 0.9, 0.10)) + 1)), base = rest.length / 3; side.crossVectors(d, up).normalize();
+        for (let k = 0; k < stations * 5 + 2; k++) {
+            const end = k >= stations * 5 ? k - stations * 5 : -1, s = Math.floor(k / 5), [z, top, edge] = end < 0 ? ACROSS[k % 5] : [0, 0.12, 0.2], u = end === 0 ? 0.5 : end === 1 ? -0.5 : (s / (stations - 1) - 0.5) * Math.max(0, 1 - wide * 0.55 / length);
+            p.copy(at).addScaledVector(d, u * (length + wide * 0.10)); const q = lumps(p.x / 0.17 + e, p.y / 0.3, p.z / 0.17), r = scatter(e, k, 23);
+            // It hangs a little over both edges, here more, there less; now and then a piece has fallen off.
+            const gone = smooth(0.13, 0.22, lumps(p.x / 0.31 + 7, e, p.z / 0.31)), h = Math.min(0.20, wide * 0.95) * top * (0.66 + 0.62 * q) * (0.25 + 0.75 * gone);
+            p.addScaledVector(side, z * wide * 0.5 * (1.04 + 0.16 * r) * (0.75 + 0.25 * gone)); p.y += 0.002 - (edge ? 0 : Math.min(0.012, wide * 0.12));
+            rest.push(p.x, p.y, p.z); way.push(0, h, 0); lie.push(h, edge, 1, scatter(Math.floor(p.x / 0.4), e, Math.floor(p.z / 0.4)));
+        }
+        for (const i of cushion(stations)) index.push(base + i);
+    }
+    const out = { rest: Float32Array.from(rest), way: Float32Array.from(way), lie: Float32Array.from(lie), index: Uint32Array.from(index), each: 1 };
+    out.normal = normalsOf(out.rest, out.way, out.index);
+    return out;
+}
+
 /**
  * Snow on wood whose vertices know the middle of their branch (aStemCenter): a loaf rides on every branch.
  * On a twig it is several times as thick as the twig and wider, the twig shows as a dark line below it;
@@ -546,7 +602,14 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                 }
             }
         }
-        if (ridges) for (const mesh of wood) {
+        // Something built, of a few plain parts: ridges on its narrow tops, all in one body. (Its wide ones belong to
+        // the snow on the ground, and lifted off a box a face would leave the box open.)
+        const sides = (mesh) => (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3;
+        const built = !leaves.length && wood.length > 0 && wood.every((mesh) => !mesh.geometry.attributes.aStemCenter && sides(mesh) <= 600);
+        if (ridges && built) {
+            const body = layLedges(T, wood.flatMap((mesh) => ledgesOf(T, mesh, toPlant(mesh))));
+            if (body.index.length) { add(level, geometryOf(body, {}), bodyMaterial(T.positionLocal), 'snow ridges'); report.ridges += body.index.length / 3; yield; }
+        } else if (ridges) for (const mesh of wood) {
             const g = mesh.geometry, p = g.attributes.position, normal = g.attributes.normal, least = (leaves.length ? 0.012 : 0.0012) * coarse;
             if (!normal || mesh.isInstancedMesh || mesh.isSkinnedMesh) continue;
             const beside = (body) => { body.position.copy(mesh.position); body.quaternion.copy(mesh.quaternion); body.scale.copy(mesh.scale); };

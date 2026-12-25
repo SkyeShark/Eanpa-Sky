@@ -18,6 +18,8 @@
 // "frames" the whole frames: the right measure where one frame takes seconds.
 //
 // BROWSER_PATH and BROWSER_FLAGS: another browser, or switches that a machine needs (a rented one without a screen).
+// --pipelines: also writes pipelines.txt, every drawing program the page asked the card for: when, at once
+// ("now": the page waits for it) or ahead of time ("ahead", and how long that took), how long its text is, its name.
 // --soft: on the processor, without a graphics card. The look page starts there in
 // half a minute, the full demo in some seven minutes; both draw every material.
 import { spawn } from 'node:child_process';
@@ -34,6 +36,7 @@ const ownProfile = option('--profile', '');
 const lookPage = option('--page', '') || 'qa/weather-look.html';
 const size = option('--size', '1920x1080').split('x').map(Number);
 const serveOnly = args.includes('--serve');
+const tracing = args.includes('--pipelines') && args.splice(args.indexOf('--pipelines'), 1);
 const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
 const [viewsFile, out] = args;
 if (!serveOnly && (!viewsFile || !out)) throw new Error('Use: weather-look-run.mjs views.json out-folder, or --serve');
@@ -120,6 +123,22 @@ try {
         if (m.error) call.reject(new Error(JSON.stringify(m.error))); else call.done(m.result);
     });
     await send('Runtime.enable');
+    if (tracing) {
+        await send('Page.enable');
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
+            const device = globalThis.GPUDevice?.prototype, log = globalThis.__pipelines = [], began = performance.now(), size = new WeakMap(), now = () => Math.round(performance.now() - began);
+            if (!device) return;
+            const module = device.createShaderModule;
+            device.createShaderModule = function (d) { const m = module.call(this, d); size.set(m, d.code.length); return m; };
+            const row = (kind, d, more) => { const s = [d.vertex, d.fragment, d.compute].map((x) => size.get(x?.module) ?? 0); return [now(), kind, s[0] + s[1] + s[2], d.label ?? '', more ?? '']; };
+            for (const k of ['createRenderPipeline', 'createComputePipeline']) {
+                const f = device[k], later = device[k + 'Async'];
+                device[k] = function (d) { log.push(row('now', d, k === 'createComputePipeline' ? 'compute' : '')); return f.call(this, d); };
+                device[k + 'Async'] = function (d) { const t = now(), r = row('ahead', d), p = later.call(this, d); log.push(r); p.then(() => { r[4] = `ready after ${now() - t} ms`; }, () => { r[4] = 'failed'; }); return p; };
+            }
+            let last = ''; setInterval(() => { const e = document.getElementById('boot'), text = !e || e.style.display === 'none' ? 'running' : e.textContent; if (text !== last) log.push([now(), 'STAGE', 0, last = text, '']); }, 50);
+        }})()` });
+    }
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
     let loaded = null;
     const openDemo = async (view) => {
@@ -144,6 +163,7 @@ try {
             await ready(patience);
         }
     };
+    const traced = async () => { if (tracing) await writeFile(resolve(out, 'pipelines.txt'), (await evaluate('__pipelines')).map((r) => r.join('\t')).join('\n') + '\n'); };
     // So many whole frames from now, then a halt, so that the picture is not taken from the middle of one.
     const drawFrames = async (count) => {
         const goal = await evaluate('_eanpaTest.paused = false, _eanpaTest.completedFrames') + count;
@@ -178,7 +198,7 @@ try {
     for (const view of views) {
         if (view.page === 'demo') {
             const key = `demo|${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`, begun = Date.now();
-            if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); }
+            if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); await traced(); }
             const info = await applyDemo(view);
             // (messages are reported below; in the picture they would hide a third of the scene)
             await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'; for (const e of document.body.children) if (e.style?.zIndex === '99') e.style.visibility = 'hidden'");

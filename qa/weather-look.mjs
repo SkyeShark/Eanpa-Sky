@@ -182,9 +182,11 @@ if (search.has('things')) {
 // trees beside it, from SeedThree in a folder that the runner mounts there (a view's "mount"); &bare=1: no
 // leaves; &wood=1 to 3: so many rows of a wood behind them, eleven trees each, which take minutes to load;
 // &tree=joshuaTree: that species in place of the oak, nearer.
-const trees = [];
+const trees = [], rails = new T.Group();
 if (search.has('yard')) {
-    scene.add(makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group);
+    const yard = makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group;
+    for (const part of [...yard.children]) if (/fence|bench|plank/.test(part.name)) rails.add(part);
+    yard.add(rails); scene.add(yard);
     if (search.get('yard').startsWith('/')) {
         const bare = search.has('bare') ? { leavesPerBranch: 0 } : {}, list = [
             search.has('tree') ? { species: search.get('tree'), x: -3, z: -9, height: Number(search.get('tall') ?? 5.5) } : { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
@@ -392,6 +394,7 @@ const look = globalThis.look = {
         if (snow && view.snowDepth) {
             snow.set(view.snowDepth); weather.uniforms.snowCover.value = Math.max(weather.uniforms.snowCover.value, snow.cover);
             for (const tree of trees.slice(0, 3)) snow.dressPlant(tree);        // (those close by; on the wood behind lies the paint)
+            if (rails.children.length) snow.dressPlant(rails);
             if (view.steps) {
                 const turn = (view.stepsYaw ?? yaw) * Math.PI / 180 + Math.atan2(light.z, light.x), ax = Math.cos(turn), az = Math.sin(turn);
                 for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, d = 1.4 + i * 0.7; snow.step({ x: x + ax * d - az * (0.5 + s * 0.1), z: z + az * d + ax * (0.5 + s * 0.1), heading: Math.atan2(-ax, -az), side: s > 0 ? 'right' : 'left' }); }
