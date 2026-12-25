@@ -38,6 +38,19 @@ renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
 and the dust wall stand on it. Without it they use y = 0.
 
+Wetness, snow, mist and cloud shadow add six pictures to a material (`material.userData.noPuddles` and
+`noSnow` save one each). A browser gives a page 16 a shader unless it asks for more, and rich bark or
+skin goes past that. So ask when you make the renderer:
+
+```js
+const adapter = await navigator.gpu.requestAdapter();
+const renderer = new THREE.WebGPURenderer({ requiredLimits: {
+    maxSampledTexturesPerShaderStage: Math.min(32, adapter.limits.maxSampledTexturesPerShaderStage) } });
+```
+
+On a card that has no more than 16, set `mesh.userData.noWet = true` before `wrapScene()`: that mesh keeps
+its material as it is.
+
 `stars` is a map of the whole sky with right ascension 0 in its middle, growing to the left, north
 above; `moon` a map of its face. Load them like any other picture. The stars turn with
 `sky.setTime(hours)` as on a night in late December. A host that knows its place and date says so:
@@ -158,10 +171,16 @@ light. Tracks and prints go on in the paint for another 40 m, and what is lower 
 deep lies in it there too: steps turn into a slope, small stones vanish, a wall stands in the snow
 and not on it (as far as the rain's picture from above reaches, some 70 m). A material with
 `userData.snowCaps = true` wears caps out there as well: for smooth, rounded things (a cactus, a
-statue), whose faces agree about their normals at every seam. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
+statue), whose faces agree about their normals at every seam. Beyond the picture from above
+`userData.snowFloor = (positionWorld) => height` says what lies below a place, for a great staircase
+that is to turn into a slope from afar as well. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
-mesh get the paint only. Without snow it draws nothing. (SeedThree asks three for a class that
+mesh get the paint only. Leaves whose own shape says little about where snow rests (a head of single
+spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
+function that gives them. It takes a fence, a railing or a bench as well: every level top narrower than
+22 cm gets a ridge about as high as it is wide, which the snow on the ground would leave out. Without snow
+it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.

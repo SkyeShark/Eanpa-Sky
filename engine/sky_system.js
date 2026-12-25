@@ -290,6 +290,8 @@ function weatherMapValues() {
             cloudDim: uniform(1),      // weather-system hook for rain, shafts, and Ringworld reflection response
             cloudRadiance: uniform(1), // cloud-form readability; severe weather may lift this without brightening rain/shafts/ring
             cloudWeatherGrey: uniform(0),
+            // The light that the land sends up (radiance), for the light map; w: 1 once somebody has said it.
+            landGlow: uniform(new T3.Vector4(0, 0, 0, 0)),
             // WORLD-level cloud exposure, multiplied on top of cloudRadiance.
             // The weather system owns cloudRadiance (it rewrites it per state),
             // so a scene that needs a permanent exposure offset — an alien
@@ -1299,8 +1301,13 @@ function weatherMapValues() {
             farShare: 1,
             /** the exposure a photographer would choose for this weather under a high sun: 0.7 on a fair day, more in rain and over snow */
             lens: 0.7,
+            /** how much farther it is opened under a closed sky in this world, whose star may be dimmer than ours */
+            lensUnderGrey: opts.lensUnderGrey ?? 1,
             // (a low sun and a night want 1, whatever the weather)
-            get exposure() { return 1 + (this.lens - 1) * (this.lens < 1 ? ramp(6, 20, state.el) : ramp(-8, 2, state.el)) * u.solarSkyVisibility.value; },
+            get exposure() {
+                const lens = this.lens * (1 + (this.lensUnderGrey - 1) * ramp(0.25, 0.7, u.cloudWeatherGrey.value));
+                return 1 + (lens - 1) * (lens < 1 ? ramp(6, 20, state.el) : ramp(-8, 2, state.el)) * u.solarSkyVisibility.value;
+            },
             /** size of the clouds against those of the Earth */
             cloudUnit: UNIT,
             /** half the width and half the length of the land that has clouds over it, on a ring (m); null: it has no end */
@@ -1611,6 +1618,12 @@ function weatherMapValues() {
                 });
                 return true;
             },
+            /** The light that the land sends up, as the scene's hemisphere light has it: the light map takes it for everything
+             *  below the horizon. Weather and snow change that light after applyToLights; weather.snowLight() says it again. */
+            landLit(hemi) {
+                const { r, g, b } = hemi.groundColor, k = hemi.intensity / Math.PI;
+                u.landGlow.value.set(r * k, g * k, b * k, 1);
+            },
             applyToLights({ sun, hemi, fog } = {}) {
                 if (sun) cloudShadowSun = sun;
                 const pal = state.palette;
@@ -1656,6 +1669,7 @@ function weatherMapValues() {
                     hemi.color.setRGB(...sky.map((v) => v / full));
                     hemi.groundColor.setRGB(...land.map((v) => v / full));
                     hemi.intensity = full * u.solarSkyVisibility.value;
+                    sys.landLit(hemi);
                 }
                 // FOG FOLLOWS THE WEATHERED SKY, not the clean TOD palette.
                 // pal.hor is the authored time-of-day horizon; the weather
@@ -2189,8 +2203,11 @@ function weatherMapValues() {
                         const belowHorizon = float(1).sub(
                             smoothstep(-0.35, 0.0, dir.y),
                         );
-                        return vec4(bg.mul(float(1).sub(cld.a)).add(cld.rgb)
-                            .mul(mix(float(1), float(0.45), belowHorizon)), 1);
+                        const round = bg.mul(float(1).sub(cld.a)).add(cld.rgb)
+                            .mul(mix(float(1), float(0.45), belowHorizon));
+                        // What stands upright is lit by the land for half its light: hardly any under a storm, most of it over
+                        // snow. (The sky's own foot shone from below in every weather, and walls glowed in the darkest storm.)
+                        return vec4(mix(round, u.landGlow.xyz, smoothstep(-0.04, 0.02, dir.y).oneMinus().mul(u.landGlow.w)), 1);
                     })();
                     const bakeScene = new T3.Scene();
                     const bakeCam = new T3.OrthographicCamera(-1, 1, 1, -1, 0, 1);

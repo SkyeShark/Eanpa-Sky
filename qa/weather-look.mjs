@@ -15,6 +15,7 @@ import { sharedGroundMist } from '../engine/ground_mist.js';
 import { ditherToScreen } from '../src/screen_dither.js';
 import { makeReflectionEnvironment } from '../src/reflection_environment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeSkyGeometryLayer } from '../src/sky_geometry_layer.js';
 import { readsBeforeWrites } from './shader-assignments.mjs';
 import { makeTrees, makeYard } from './yard.mjs';
 
@@ -38,7 +39,9 @@ if (lean) quality.cloudDiv = 1;
 if (lean && quality.cloudDisplayCapture) Object.assign(quality.cloudDisplayCapture, { width: 1024, height: 160, bands: 10 });
 if (!quality) throw new Error('Unknown quality tier');
 
-const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true });
+// (A browser gives a page 16 pictures a shader unless it asks for more. Rich bark with rain, snow, mist and shadow on it needs 17.)
+const most = (await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }))?.limits.maxSampledTexturesPerShaderStage ?? 16;
+const renderer = new T.WebGPURenderer({ antialias: !lean, powerPreference: 'high-performance', trackTimestamp: true, requiredLimits: { maxSampledTexturesPerShaderStage: Math.min(Number(search.get('pictures') ?? 32), most) } });          // (&pictures=16: as a page that does not ask)
 await renderer.init();
 renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
@@ -180,13 +183,16 @@ if (search.has('things')) {
 }
 // With &yard=1 a yard to the left ahead: shed, car, wall, steps, fence, stones. With &yard=/trees also three
 // trees beside it, from SeedThree in a folder that the runner mounts there (a view's "mount"); &bare=1: no
-// leaves; &wood=1 to 3: so many rows of a wood behind them, eleven trees each, which take minutes to load.
-const trees = [];
+// leaves; &wood=1 to 3: so many rows of a wood behind them, eleven trees each, which take minutes to load;
+// &tree=joshuaTree: that species in place of the oak, nearer.
+const trees = [], rails = new T.Group();
 if (search.has('yard')) {
-    scene.add(makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group);
+    const yard = makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group;
+    for (const part of [...yard.children]) if (/fence|bench|plank/.test(part.name)) rails.add(part);
+    yard.add(rails); scene.add(yard);
     if (search.get('yard').startsWith('/')) {
         const bare = search.has('bare') ? { leavesPerBranch: 0 } : {}, list = [
-            { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
+            search.has('tree') ? { species: search.get('tree'), x: -3, z: -9, height: Number(search.get('tall') ?? 5.5) } : { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
         for (let row = 0; row < Math.min(3, Number(search.get('wood') ?? 0)); row++) for (let i = 0; i < 11; i++) {
             const pick = hash(i * 3.1 + 5, row * 7.7), a = hash(i + 0.5, row + 11), b = hash(i + 9.5, row + 3), level = row ? 'LOD2' : 'LOD1';
             list.push({ x: -66 + i * 9.4 + a * 5, z: -36 - row * 10 - b * 6, turn: a * 6.28, level, ...(pick < 0.55 ? { species: 'douglasFir', height: b < 0.5 ? 15 : 19 }
@@ -256,7 +262,11 @@ const bakeLight = async () => {
 // the 256 steps of a screen as rings.
 const pipeline = new T.RenderPipeline(renderer);
 pipeline.outputColorTransform = false;
-pipeline.outputNode = ditherToScreen(T, T.renderOutput(T.pass(scene, camera, { samples: lean ? 0 : 4 })));
+const scenePass = T.pass(scene, camera, { samples: lean ? 0 : 4 });
+// A ring's band, a broken moon: solid things far out have a layer and depths of their own, behind shield and clouds, as in the demo.
+const layers = (sky.depthLayers ?? []).map((options) => makeSkyGeometryLayer(T, renderer, scene, camera, options));
+if (layers.length) scenePass.setMRT(T.mrt({ output: T.output, normal: T.vec4(0), metalrough: T.vec4(0), emissive: T.vec4(0) }));
+pipeline.outputNode = ditherToScreen(T, T.renderOutput(scenePass));
 
 let time = 0;
 const frame = async (t) => {
@@ -274,7 +284,9 @@ const frame = async (t) => {
     await weather.prepareFrame(renderer, camera);
     if (!lightless) await sky.prepareCloudShadows(renderer, camera);
     await spatial.render();
+    for (const layer of layers) await layer.render();
     pipeline.render();
+    for (const layer of layers) layer.restoreVisibility();
 };
 
 const timePasses = async (frames, dt) => {
@@ -391,6 +403,7 @@ const look = globalThis.look = {
         if (snow && view.snowDepth) {
             snow.set(view.snowDepth); weather.uniforms.snowCover.value = Math.max(weather.uniforms.snowCover.value, snow.cover);
             for (const tree of trees.slice(0, 3)) snow.dressPlant(tree);        // (those close by; on the wood behind lies the paint)
+            if (rails.children.length) snow.dressPlant(rails);
             if (view.steps) {
                 const turn = (view.stepsYaw ?? yaw) * Math.PI / 180 + Math.atan2(light.z, light.x), ax = Math.cos(turn), az = Math.sin(turn);
                 for (let i = 0; i < 26; i++) { const s = i % 2 ? 1 : -1, d = 1.4 + i * 0.7; snow.step({ x: x + ax * d - az * (0.5 + s * 0.1), z: z + az * d + ax * (0.5 + s * 0.1), heading: Math.atan2(-ax, -az), side: s > 0 ? 'right' : 'left' }); }

@@ -65,6 +65,7 @@ Receiver controls apply to each draw, including meshes sharing one material:
 | `object.userData.noPuddles = true` | Permit wet sheen but exclude accumulated puddles, useful for foliage. On the material it also leaves the puddles out of its shader, which is then built much faster. |
 | `object.userData.noSnow = true` | No snow lies on this object or on anything that belongs to it, and it is no ground for snow: hands, things that move. On the material it leaves the snow out of its shader. |
 | `object.userData.wetnessFactor = 0.5` | Scale wetting for this receiver, from 0 to 1. |
+| `material.userData.wetAllRound = true` | For bark and other things that rain runs down on every side: they darken and shine all round, not only where drops hit them. |
 | `material.userData.noWet / noPuddles / noSnow` | Apply an exclusion to all users of the material. |
 | `material.userData.wetPorosity` | Darkening strength for porous dielectrics, from 0 to 1; default 0.65. |
 | `material.userData.puddleMaskNode` | Optional TSL cavity mask; 1 fills first. Set before wrapping. |

@@ -15,7 +15,9 @@
 // next one. Places that lie side by side at about the same height grow together into sheets,
 // which become thick in the middle and round off at their rims. The sheet stores where it
 // rests and how thick it may become; the depth of the snow moves it up in the vertex stage.
-// Long sprays carry separate lumps instead, and every branch a loaf that rides on its upper side.
+// Long sprays carry cushions along their upper side instead, and every branch a loaf that rides on it.
+// What is no plant works too: a fence, a railing, a bench. Every level top narrower than a hand's length
+// carries a ridge about as high as it is wide. (The snow on the ground knows no such narrow things.)
 //
 // The wood of a dressed plant counts as crown for the snow on the ground (userData.snowSoft):
 // a twig overhead shelters the ground a little, it is no floor of its own.
@@ -69,6 +71,13 @@ function pictureAlpha(material) {
 
 /** Points on the leaves of a mesh in the plant's own space, and for instances the middle of each. */
 function* leafPoints(T, mesh, toPlant, wanted) {
+    // A plant may know itself where snow rests on it: x y z after x y z in the mesh's space.
+    const seats = typeof mesh.userData.snowSeats === 'function' ? mesh.userData.snowSeats() : mesh.userData.snowSeats;
+    if (seats) {
+        const points = new Float32Array(seats.length), v = new T.Vector3();
+        for (let i = 0; i + 2 < seats.length; i += 3) v.fromArray(seats, i).applyMatrix4(toPlant).toArray(points, i);
+        return { points, middles: null };
+    }
     const g = mesh.geometry, p = g.attributes.position, uv = g.attributes.uv, index = g.index?.array ?? null;
     const triangles = (index ? index.length : p.count) / 3, instances = mesh.isInstancedMesh ? mesh.count : 1;
     const alpha = uv ? pictureAlpha(materialOf(mesh)) : null, each = Math.max(1, Math.min(48, Math.round(wanted / (instances * triangles) * (alpha ? 2.2 : 1))));
@@ -200,6 +209,8 @@ function* pillowsOf(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 2
         const i = C[a] % nx, j = (C[a] / nx) | 0;
         px[a] = x0 + (i + 0.5 + (scatter(i, j, 3) - 0.5) * 0.5) * cell; pz[a] = z0 + (j + 0.5 + (scatter(i, j, 5) - 0.5) * 0.5) * cell;
         lump[a] = lumps(px[a] / 0.46, y[a] / 0.5, pz[a] / 0.46) * 0.62 + lumps(px[a] / 0.19 + 9, y[a] / 0.25, pz[a] / 0.19) * 0.38;
+        // (Fine sheets lie lumpy and lopsided, or a head of spikes would wear a bathing cap.)
+        if (cell < 0.06) lump[a] = Math.max(0, Math.min(1.15, 0.5 + (lump[a] - 0.5) * 2.1 + (lumps(px[a] / 0.10 + 4, y[a] / 0.11, pz[a] / 0.10) - 0.5) * 1.1));
         kept[a] = Math.min(1.1, w[a] / usual) * 0.7 + (lump[a] - 0.5) * 1.1 + holds[a] * 0.35 > 0.6 && holds[a] > 0.06 && sky[a] > 0.13 ? 1 : 0;
     }
     const inner = new Float32Array(count).fill(9);
@@ -266,20 +277,23 @@ const isSprays = (T, mesh) => {
     return long > 0.2;
 };
 
-// One lump: a rim of ten that rolls over the edge, five on the shoulder, one on top.
-const RIM = 10, SHOULDER = 5, LUMP = [];
-for (let a = 0, b = 0; a < RIM || b < SHOULDER;) {
-    const outer = a % RIM, inner = RIM + b % SHOULDER;
-    if (b >= SHOULDER || (a < RIM && (a + 1) / RIM <= (b + 1) / SHOULDER)) { LUMP.push(outer, inner, (a + 1) % RIM); a++; }
-    else { LUMP.push(outer, inner, RIM + (b + 1) % SHOULDER); b++; }
-}
-for (let b = 0; b < SHOULDER; b++) LUMP.push(RIM + b, RIM + SHOULDER, RIM + (b + 1) % SHOULDER);
+// A cushion across: rim, shoulder, top, shoulder, rim. It is `stations` such lines long and closed at both ends.
+const ACROSS = [[-1, 0, 0], [-0.64, 0.78, 0.75], [0, 1, 1], [0.64, 0.78, 0.75], [1, 0, 0]];
+const cushion = (stations) => {
+    const f = [], tip = stations * 5, foot = tip + 1;                // (the foot comes last: takeAlong asks the wood beside it)
+    for (let k = 0; k < 4; k++) {
+        f.push(foot, k + 1, k, tip, tip - 5 + k, tip - 4 + k);
+        for (let s = 0; s < stations - 1; s++) { const a = s * 5 + k; f.push(a, a + 1, a + 6, a, a + 6, a + 5); }
+    }
+    return f;
+};
 
 /**
- * Snow on sprays: one or two lumps on the upper side of every spray that sees the sky, the larger one near
- * its tip, dark gaps between them. Same arrays as layPillows; `way` is where a vertex moves.
+ * Snow on sprays: on those that see the sky a cushion that runs from the bough towards the tip, round across,
+ * wavy in breadth and height, closed and drooping at its end. Where sprays lie side by side their cushions melt
+ * into one. Same arrays as layPillows; `way` is where a vertex moves.
  */
-function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
+function* layCushions(T, mesh, toPlant, bed, { most = 1500, stations = 4 } = {}) {
     const box = mesh.geometry.boundingBox, middle = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3());
     const m = new T.Matrix4(), own = new T.Matrix4(), foot = new T.Vector3(), d = new T.Vector3(), found = [];
     let tall = 0.1; for (let i = 0; i < mesh.count; i += 7) { mesh.getMatrixAt(i, own); tall = Math.max(tall, foot.setFromMatrixPosition(own).applyMatrix4(toPlant).y); }
@@ -288,42 +302,96 @@ function* layLumps(T, mesh, toPlant, bed, { most = 2600 } = {}) {
         foot.setFromMatrixPosition(m); d.copy(middle).multiplyScalar(2).applyMatrix4(m).sub(foot);
         const long = d.length(); if (long < 0.12) continue;
         d.divideScalar(long);
-        const wide = long * Math.min(size.x, size.y) / Math.max(size.x, size.y), pieces = long > 0.36 ? 2 : 1;
-        // Fresh snow clings to a hanging spray too, most of it near the foot.
-        const hold = 1 - 0.75 * smooth(0.7, 0.99, Math.abs(d.y));
-        for (let q = 0; q < pieces; q++) {
-            const r = (k) => scatter(i, q * 7 + k, 17), t = (pieces === 1 ? 0.55 : q ? 0.72 : 0.3) + (r(1) - 0.5) * 0.16, at = foot.clone().addScaledVector(d, long * t);
-            const open = bed.openAt(at.x, at.y + 0.05, at.z), lump = lumps(at.x / 0.5, at.y / 0.5, at.z / 0.5), stays = q ? hold : Math.max(hold, 0.6);
-            if (open < 0.12 || lump < 0.14) continue;
-            // Neighbours are alike in size: the big ones melt into bunches, small ones lie alone. The lower boughs carry most.
-            const grown = 0.62 + 1.15 * smooth(0.3, 0.72, lumps(at.x / 0.8 + 7, at.y / 0.7, at.z / 0.8)) * (1.15 - 0.55 * at.y / tall);
-            const l = grown * Math.max(0.13, Math.min(0.34, long * (pieces === 1 ? 0.72 : 0.55))) * (0.8 + 0.45 * r(2)) * (0.6 + 0.4 * stays), w = Math.min(l * 0.72, grown * Math.max(0.08, Math.min(0.2, wide * 0.5)) * (0.8 + 0.45 * r(3)));
-            found.push({ at, d: d.clone(), l, w, open, seed: i * 2 + q, high: (0.055 + 0.055 * lump) * Math.min(1, 0.45 + open) * (0.5 + 0.5 * stays) * Math.min(1.25, w / 0.1), rank: Math.min(open, 0.7) * 0.7 + lump * 0.4 + r(4) * 0.5 + l * w * 7 + stays * 0.2 });
-        }
+        const e = m.elements, wide = Math.max(Math.hypot(e[0], e[1], e[2]) * size.x, Math.hypot(e[8], e[9], e[10]) * size.z), r = (k) => scatter(i, k, 17);
+        // Fresh snow clings to a hanging spray too, but only near its foot, where the bough holds it.
+        const hold = 1 - 0.75 * smooth(0.66, 0.98, Math.abs(d.y)), from = 0.02 + 0.10 * r(1), to = from + (0.62 + 0.26 * r(2)) * (0.45 + 0.55 * hold);
+        const at = foot.clone().addScaledVector(d, long * (from + to) / 2), open = bed.openAt(at.x, at.y + 0.05, at.z), lump = lumps(at.x / 0.5, at.y / 0.5, at.z / 0.5);
+        if (open < 0.12 || lump < 0.14) continue;
+        // Neighbours are alike in size: the big ones melt into bunches, small ones lie alone. The lower boughs carry most.
+        const grown = 0.66 + 0.95 * smooth(0.3, 0.72, lumps(at.x / 0.8 + 7, at.y / 0.7, at.z / 0.8)) * (1.15 - 0.55 * at.y / tall);
+        const l = long * (to - from), w = Math.min(l * 0.36, grown * Math.max(0.03, Math.min(0.105, wide * 0.175)) * (0.8 + 0.45 * r(3)));
+        found.push({ foot: foot.clone().addScaledVector(d, long * from), at, d: d.clone(), l, w, open, seed: i, high: (0.066 + 0.062 * lump) * Math.min(1, 0.45 + open) * (0.45 + 0.55 * hold) * Math.min(1.3, w / 0.06), rank: Math.min(open, 0.7) * 0.7 + lump * 0.4 + r(4) * 0.5 + l * w * 7 + hold * 0.3 });
         if (i % 300 === 299) yield;
     }
     found.sort((a, b) => b.rank - a.rank); found.length = Math.min(found.length, most);
-    const each = RIM + SHOULDER + 1, count = found.length * each, rest = new Float32Array(count * 3), way = new Float32Array(count * 3), normal = new Float32Array(count * 3), lie = new Float32Array(count * 4), index = new Uint32Array(found.length * LUMP.length);
-    const n = new T.Vector3(), side = new T.Vector3(), out = new T.Vector3(), p = new T.Vector3(), N = new T.Vector3(), core = new T.Vector3(), up = new T.Vector3(0, 1, 0);
+    const FACES = cushion(stations), each = stations * 5 + 2, count = found.length * each, rest = new Float32Array(count * 3), way = new Float32Array(count * 3), lie = new Float32Array(count * 4), index = new Uint32Array(found.length * FACES.length);
+    const n = new T.Vector3(), side = new T.Vector3(), p = new T.Vector3(), rise = new T.Vector3(), core = new T.Vector3(), up = new T.Vector3(0, 1, 0);
     found.forEach((f, e) => {
         // the upper side of the spray; on one that hangs, its outer side
         n.set(f.at.x, 0, f.at.z).normalize().multiplyScalar(0.3); n.y = 1; n.addScaledVector(f.d, -n.dot(f.d)).normalize(); side.crossVectors(f.d, n);
-        const base = e * each, chance = scatter(Math.floor(f.at.x / 0.6), Math.floor(f.at.y / 0.4), Math.floor(f.at.z / 0.6)), rise = N.copy(n).multiplyScalar(0.6).addScaledVector(up, 0.4).normalize().clone();
+        rise.copy(n).multiplyScalar(0.6).addScaledVector(up, 0.4).normalize();
+        const base = e * each, chance = scatter(Math.floor(f.at.x / 0.6), Math.floor(f.at.y / 0.4), Math.floor(f.at.z / 0.6));
         for (let k = 0; k < each; k++) {
-            const ring = k < RIM ? 0 : k < RIM + SHOULDER ? 1 : 2, r = scatter(f.seed, k, 5), angle = ring === 0 ? (k + (r - 0.5) * 0.4) / RIM * Math.PI * 2 : (k - RIM + 0.1 + (r - 0.5) * 0.4) / SHOULDER * Math.PI * 2;
-            const far = ring === 0 ? 0.88 + 0.24 * scatter(f.seed, k, 6) : ring === 1 ? 0.62 + 0.14 * r : 0, x = Math.cos(angle) * far, z = Math.sin(angle) * far;
-            const h = ring === 0 ? 0 : f.high * (ring === 1 ? 0.74 + 0.22 * r : 1);
+            const end = k >= stations * 5 ? k - stations * 5 : -1, s = Math.floor(k / 5), [z, top, edge] = end < 0 ? ACROSS[k % 5] : [0, 0.34, 0.4];
+            const u = end === 0 ? 1 : end === 1 ? 0 : 0.10 + 0.80 * (s + 0.36 * (scatter(f.seed, s, 7) - 0.5)) / (stations - 1), r = scatter(f.seed, k, 6);
+            // broad in the middle, round at the tip; each side has a line of its own
+            const across = z * f.w * (0.80 + 0.28 * Math.sin(Math.PI * u)) * (z && Math.abs(z) === 1 ? 0.55 + 0.85 * r : 0.9 + 0.2 * r), along = u * f.l;
+            const q = lumps((f.at.x + f.d.x * along) / 0.13 + 3, f.at.y / 0.13 + u * 4, (f.at.z + f.d.z * along) / 0.13), h = f.high * top * (0.62 + 0.76 * q) * (0.74 + 0.26 * Math.sin(Math.PI * u));
             // its sides bend down over the needles, and the end that points outward bends most
-            p.copy(f.at).addScaledVector(f.d, x * f.l / 2).addScaledVector(side, z * f.w / 2).addScaledVector(n, 0.012 - (ring === 0 ? f.high * 0.42 : 0) - z * z * f.w * 0.16 - Math.max(0, x) * f.l * 0.07);
-            out.set(0, 0, 0).addScaledVector(f.d, Math.cos(angle) / f.l).addScaledVector(side, Math.sin(angle) / f.w).normalize();
-            N.copy(n); if (ring === 0) N.multiplyScalar(0.3).add(out); else if (ring === 1) N.addScaledVector(out, 0.55); N.normalize();
-            // Light snow makes small cushions: they grow in breadth as well as in height.
-            const o = base + k, c = core.copy(f.at).addScaledVector(f.d, x * f.l * 0.3).addScaledVector(side, z * f.w * 0.3).addScaledVector(n, 0.014);
-            c.toArray(rest, o * 3); way.set([p.x + rise.x * h - c.x, p.y + rise.y * h - c.y, p.z + rise.z * h - c.z], o * 3); N.toArray(normal, o * 3); lie.set([h, ring === 0 ? 0 : ring === 1 ? 0.75 : 1, f.open, chance], o * 4);
+            const sinks = 0.012 - (edge ? 0 : f.high * 0.42) - z * z * f.w * 0.3 - u * u * f.l * 0.06;
+            p.copy(f.foot).addScaledVector(f.d, along).addScaledVector(side, across).addScaledVector(n, sinks);
+            // Light snow makes slim cushions: they grow in breadth as well as in height.
+            const o = base + k, c = core.copy(f.foot).addScaledVector(f.d, f.l * (0.12 + 0.76 * u)).addScaledVector(side, across * 0.4).addScaledVector(n, 0.014);
+            c.toArray(rest, o * 3); way.set([p.x + rise.x * h - c.x, p.y + rise.y * h - c.y, p.z + rise.z * h - c.z], o * 3); lie.set([h, edge, f.open, chance], o * 4);
         }
-        for (let k = 0; k < LUMP.length; k++) index[e * LUMP.length + k] = base + LUMP[k];
+        for (let k = 0; k < FACES.length; k++) index[e * FACES.length + k] = base + FACES[k];
     });
-    return { rest, way, normal, lie, index, each };
+    yield;
+    return { rest, way, normal: normalsOf(rest, way, index), lie, index, each };
+}
+
+/** The level tops of a mesh that are narrower than `widest`, as strips: middle, direction, length and width (m), in the plant's space. */
+function ledgesOf(T, mesh, toPlant, widest = 0.22) {
+    const p = mesh.geometry.attributes.position, index = mesh.geometry.index?.array, count = (index ? index.length : p.count) / 3, found = [];
+    if (mesh.isInstancedMesh || mesh.isSkinnedMesh) return found;
+    const v = [0, 1, 2].map(() => new T.Vector3()), a = new T.Vector3(), b = new T.Vector3(), of = new Map(), parent = [], faces = [];
+    const root = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    for (let t = 0; t < count; t++) {
+        for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, index ? index[t * 3 + k] : t * 3 + k).applyMatrix4(toPlant);
+        const n = a.subVectors(v[1], v[0]).cross(b.subVectors(v[2], v[0])), area = n.length() / 2;
+        if (area < 1e-7 || n.y / (area * 2) < 0.8) continue;
+        // (corners that lie in one place belong together)
+        const ids = v.map((q) => { const key = [q.x, q.y, q.z].map((x) => Math.round(x * 500)).join(); if (!of.has(key)) { of.set(key, parent.length); parent.push(parent.length); } return of.get(key); });
+        parent[root(ids[1])] = root(ids[0]); parent[root(ids[2])] = root(ids[0]); faces.push([ids[0], area, v.map((q) => q.clone())]);
+    }
+    const tops = new Map();
+    for (const [id, area, corners] of faces) { const r = root(id); if (!tops.has(r)) tops.set(r, { area: 0, at: [] }); const top = tops.get(r); top.area += area; top.at.push(...corners); }
+    for (const { area, at } of tops.values()) {
+        // along the longest line in it
+        let long = 0; const way = new T.Vector3(); for (let i = 0; i < at.length; i += 3) for (let k = 0; k < 3; k++) { a.subVectors(at[i + (k + 1) % 3], at[i + k]); const flat = Math.hypot(a.x, a.z); if (flat > long) { long = flat; way.copy(a); } }
+        // (a rectangle's longest line is its diagonal: turn it until the strip is narrowest)
+        let best = null; const start = Math.atan2(way.z, way.x);
+        for (let turn = -90; turn < 90; turn += 1.5) {
+            const c = Math.cos(start + turn * Math.PI / 180), s = Math.sin(start + turn * Math.PI / 180); let u0 = 1e9, u1 = -1e9, w0 = 1e9, w1 = -1e9;
+            for (const q of at) { const u = q.x * c + q.z * s, w = q.z * c - q.x * s; if (u < u0) u0 = u; if (u > u1) u1 = u; if (w < w0) w0 = w; if (w > w1) w1 = w; }
+            if (!best || w1 - w0 < best.wide - 1e-5) best = { c, s, u0, u1, w0, wide: w1 - w0 };
+        }
+        const { c, s, u0, u1, w0, wide } = best, length = u1 - u0;
+        if (wide < 0.012 || wide > widest || area < 0.62 * length * wide || length < 0.02) continue;
+        // how high its ends lie
+        const high = (u) => { let y = 0, k = 0; for (const q of at) { const d = Math.exp(-(((q.x * c + q.z * s - u) / Math.max(length * 0.1, 0.01)) ** 2)); y += q.y * d; k += d; } return y / Math.max(k, 1e-9); }, y0 = high(u0), y1 = high(u1), w = w0 + wide / 2, u = (u0 + u1) / 2;
+        found.push({ at: new T.Vector3(u * c - w * s, (y0 + y1) / 2, u * s + w * c), way: new T.Vector3(c * length, y1 - y0, s * length).normalize(), length: Math.hypot(length, y1 - y0), wide });
+    }
+    return found;
+}
+/** Ridges of snow on such strips, in one body. Same arrays as layPillows. */
+function layLedges(T, ledges) {
+    const rest = [], way = [], lie = [], index = [], side = new T.Vector3(), up = new T.Vector3(0, 1, 0), p = new T.Vector3();
+    for (const [e, { at, way: d, length, wide }] of ledges.entries()) {
+        const stations = Math.max(2, Math.min(48, Math.round(length / Math.max(wide * 0.9, 0.10)) + 1)), base = rest.length / 3; side.crossVectors(d, up).normalize();
+        for (let k = 0; k < stations * 5 + 2; k++) {
+            const end = k >= stations * 5 ? k - stations * 5 : -1, s = Math.floor(k / 5), [z, top, edge] = end < 0 ? ACROSS[k % 5] : [0, 0.12, 0.2], u = end === 0 ? 0.5 : end === 1 ? -0.5 : (s / (stations - 1) - 0.5) * Math.max(0, 1 - wide * 0.55 / length);
+            p.copy(at).addScaledVector(d, u * (length + wide * 0.10)); const q = lumps(p.x / 0.17 + e, p.y / 0.3, p.z / 0.17), r = scatter(e, k, 23);
+            // It hangs a little over both edges, here more, there less; now and then a piece has fallen off.
+            const gone = smooth(0.13, 0.22, lumps(p.x / 0.31 + 7, e, p.z / 0.31)), h = Math.min(0.20, wide * 0.95) * top * (0.66 + 0.62 * q) * (0.25 + 0.75 * gone);
+            p.addScaledVector(side, z * wide * 0.5 * (1.04 + 0.16 * r) * (0.75 + 0.25 * gone)); p.y += 0.002 - (edge ? 0 : Math.min(0.012, wide * 0.12));
+            rest.push(p.x, p.y, p.z); way.push(0, h, 0); lie.push(h, edge, 1, scatter(Math.floor(p.x / 0.4), e, Math.floor(p.z / 0.4)));
+        }
+        for (const i of cushion(stations)) index.push(base + i);
+    }
+    const out = { rest: Float32Array.from(rest), way: Float32Array.from(way), lie: Float32Array.from(lie), index: Uint32Array.from(index), each: 1 };
+    out.normal = normalsOf(out.rest, out.way, out.index);
+    return out;
 }
 
 /**
@@ -471,7 +539,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         material.normalNode = (shade ? shade.normal(slope, soft) : T.normalView).mul(T.faceDirection);
         // Less light below and at the rim, where it comes through snow or from under the bough.
         const low = smoothstep(0, 0.75, edge).mul(0.6).add(open.mul(0.4)).clamp();
-        const under = T.select(T.frontFacing, float(1), float(0.5));
+        const under = T.select(T.frontFacing, float(1), float(0.8));      // (light comes through)
         material.colorNode = vec4(white(float(0.05)).mul(mix(vec3(0.66, 0.77, 0.90), vec3(1), low)).mul(under), 1);
         material.positionNode = position;
         shade?.light(material, { glints: false });
@@ -521,10 +589,11 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const tall = Math.min(0.24, Math.max(step * 1.6, size.y * 0.06)), sprays = leaves.filter((mesh) => isSprays(T, mesh));
             bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length });
             yield;
-            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh)));
+            // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
+            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh), sprays.includes(mesh) ? 0.30 : 0.50));
             if (pillows && bed) {
                 const bodies = bed.index.length ? [bed] : [];
-                for (const mesh of sprays) { const more = yield* layLumps(T, mesh, toPlant(mesh), bed, { most: Math.round(2600 / (coarse * coarse) / sprays.length) }); if (more.index.length) bodies.push(more); yield; }
+                for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
                 for (const body of bodies) {
                     // The needles below cast nearly the same shadow already.
                     const moved = trunk?.material.positionNode ? takeAlong(T, trunk, toPlant(trunk), body.rest, body.each) : {};
@@ -533,7 +602,14 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                 }
             }
         }
-        if (ridges) for (const mesh of wood) {
+        // Something built, of a few plain parts: ridges on its narrow tops, all in one body. (Its wide ones belong to
+        // the snow on the ground, and lifted off a box a face would leave the box open.)
+        const sides = (mesh) => (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3;
+        const built = !leaves.length && wood.length > 0 && wood.every((mesh) => !mesh.geometry.attributes.aStemCenter && sides(mesh) <= 600);
+        if (ridges && built) {
+            const body = layLedges(T, wood.flatMap((mesh) => ledgesOf(T, mesh, toPlant(mesh))));
+            if (body.index.length) { add(level, geometryOf(body, {}), bodyMaterial(T.positionLocal), 'snow ridges'); report.ridges += body.index.length / 3; yield; }
+        } else if (ridges) for (const mesh of wood) {
             const g = mesh.geometry, p = g.attributes.position, normal = g.attributes.normal, least = (leaves.length ? 0.012 : 0.0012) * coarse;
             if (!normal || mesh.isInstancedMesh || mesh.isSkinnedMesh) continue;
             const beside = (body) => { body.position.copy(mesh.position); body.quaternion.copy(mesh.quaternion); body.scale.copy(mesh.scale); };
@@ -561,8 +637,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         stats.levels.push(report);
     }
 
-    /** White on the leaves themselves: flecks where they see the sky, never a coat. */
-    const powder = (mesh, middles, bed, toPlant) => {
+    /** White on the leaves themselves: flecks where they see the sky, most of them near the middle and the foot, never a coat. */
+    const powder = (mesh, middles, bed, toPlant, most) => {
         const g = mesh.geometry, m = materialOf(mesh), many = mesh.isInstancedMesh ? mesh.instanceMatrix.count : g.attributes.position.count;
         if (!m || g.attributes.snowOpen || (mesh.isInstancedMesh && !middles)) return;
         const open = new Float32Array(many), v = new T.Vector3();
@@ -575,8 +651,12 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const before = m.colorNode, base = vec4(before ?? T.materialColor), stays = T.uniform(1);
         // The picture of the leaf cuts it out: its alpha must get through.
         const alpha = before ? base.a : m.map ? T.texture(m.map).a : float(1);
-        const uv = T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
-        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(0.62)).mul(thrown.oneMinus()).mul(stays);
+        // (Leaves that are geometry share one picture among many: neither a leaf's middle nor its grain can be read off that.)
+        const solid = !mesh.isInstancedMesh && mesh.userData.snowSoft === true, at = T.positionGeometry;
+        const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))).div(0.42) : T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
+        // (one number for the whole picture would draw its outline in white)
+        const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
+        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(most)).mul(inside).mul(thrown.oneMinus()).mul(stays);
         const flecks = smoothstep(grain.sub(0.1), grain.add(0.1), share), mine = vec4(mix(base.rgb, white(float(0.03)), flecks.mul(0.85)), alpha);
         m.colorNode = mine; m.needsUpdate = true;
         // Somebody may have wrapped the leaf anew since then: then the snow on it is only switched off.

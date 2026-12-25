@@ -17,6 +17,10 @@
 // the player's own, in degrees, and "wait" the seconds to let it run first, or
 // "frames" the whole frames: the right measure where one frame takes seconds.
 //
+// BROWSER_PATH and BROWSER_FLAGS: another browser, or switches that a machine needs (a rented one without a screen).
+// --pipelines: also writes pipelines.txt, every drawing program the page asked the card for: when, at once
+// ("now": the page waits for it) or ahead of time ("ahead", and how long that took), how long its text is, its name,
+// and marks of its vertex and fragment text, its state and its layout; pipelines-differ.txt says where two of one name differ.
 // --soft: on the processor, without a graphics card. The look page starts there in
 // half a minute, the full demo in some seven minutes; both draw every material.
 import { spawn } from 'node:child_process';
@@ -33,6 +37,7 @@ const ownProfile = option('--profile', '');
 const lookPage = option('--page', '') || 'qa/weather-look.html';
 const size = option('--size', '1920x1080').split('x').map(Number);
 const serveOnly = args.includes('--serve');
+const tracing = args.includes('--pipelines') && args.splice(args.indexOf('--pipelines'), 1);
 const soft = args.includes('--soft') && args.splice(args.indexOf('--soft'), 1);     // on the processor, without a graphics card
 const [viewsFile, out] = args;
 if (!serveOnly && (!viewsFile || !out)) throw new Error('Use: weather-look-run.mjs views.json out-folder, or --serve');
@@ -72,7 +77,7 @@ const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     // (a page nobody sees gets the lowest priority from Chrome and starves on a busy machine)
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
-    '--enable-unsafe-webgpu', ...(soft ? onProcessor : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
+    '--enable-unsafe-webgpu', ...(soft ? onProcessor : []), ...(process.env.BROWSER_FLAGS?.split(' ').filter(Boolean) ?? []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
 { stdio: 'ignore', windowsHide: true });
 let browser = launch();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -119,6 +124,30 @@ try {
         if (m.error) call.reject(new Error(JSON.stringify(m.error))); else call.done(m.result);
     });
     await send('Runtime.enable');
+    if (tracing) {
+        await send('Page.enable');
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
+            const device = globalThis.GPUDevice?.prototype, log = globalThis.__pipelines = [], began = performance.now(), code = new WeakMap(), plan = new WeakMap(), now = () => Math.round(performance.now() - began);
+            if (!device) return;
+            const mark = (text) => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+            // (what a program is made of, kept so that two of one name can be compared)
+            const parts = globalThis.__parts = new Map(), keep = (label, part, text) => { const k = mark(text), at = `${label}|${part}`; if (!parts.has(at)) parts.set(at, new Map()); if (parts.get(at).size < 6) parts.get(at).set(k, text); return k; };
+            for (const [name, of] of [['createShaderModule', (d) => d.code], ['createBindGroupLayout', (d) => JSON.stringify(d.entries)], ['createPipelineLayout', (d) => JSON.stringify([...d.bindGroupLayouts].map((l) => plan.get(l) ?? ''))]]) {
+                const f = device[name]; device[name] = function (d) { const made = f.call(this, d); (name === 'createShaderModule' ? code : plan).set(made, of(d)); return made; };
+            }
+            const row = (kind, d, more) => {
+                const v = code.get(d.vertex?.module ?? d.compute?.module) ?? '', f = code.get(d.fragment?.module) ?? '', label = d.label ?? '';
+                const state = JSON.stringify([d.primitive, d.depthStencil, d.multisample, d.fragment?.targets, d.vertex?.buffers].map((x) => x ?? 0), (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(Object.assign({}, x)).sort()) : x));
+                return [now(), kind, v.length + f.length, label, more ?? '', keep(label, 'vertex', v), keep(label, 'fragment', f), keep(label, 'state', state), keep(label, 'layout', plan.get(d.layout) ?? String(d.layout))];
+            };
+            for (const k of ['createRenderPipeline', 'createComputePipeline']) {
+                const f = device[k], later = device[k + 'Async'];
+                device[k] = function (d) { log.push(row('now', d, k === 'createComputePipeline' ? 'compute' : '')); return f.call(this, d); };
+                device[k + 'Async'] = function (d) { const t = now(), r = row('ahead', d), p = later.call(this, d); log.push(r); p.then(() => { r[4] = `ready after ${now() - t} ms`; }, () => { r[4] = 'failed'; }); return p; };
+            }
+            let last = ''; setInterval(() => { const e = document.getElementById('boot'), text = !e || e.style.display === 'none' ? 'running' : e.textContent; if (text !== last) log.push([now(), 'STAGE', 0, last = text, '']); }, 50);
+        }})()` });
+    }
     await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
     let loaded = null;
     const openDemo = async (view) => {
@@ -143,6 +172,11 @@ try {
             await ready(patience);
         }
     };
+    const traced = async () => { if (tracing) await writeFile(resolve(out, 'pipelines.txt'), (await evaluate('__pipelines')).map((r) => r.join('\t')).join('\n') + '\n');
+        // where two programs of one name differ, the first place they do
+        if (tracing) await writeFile(resolve(out, 'pipelines-differ.txt'), (await evaluate(`[...__parts].filter(([, m]) => m.size > 1).map(([at, m]) => {
+            const [[ka, a], [kb, b]] = [...m]; let i = 0; while (i < a.length && a[i] === b[i]) i++; const from = Math.max(0, i - 160);
+            return at + '  ' + m.size + ' kinds, first difference at ' + i + ' of ' + a.length + ' / ' + b.length + '\\n    ' + ka + ': ' + a.slice(from, i + 160).replaceAll('\\n', ' ') + '\\n    ' + kb + ': ' + b.slice(from, i + 160).replaceAll('\\n', ' '); }).join('\\n\\n')`)) + '\n'); };
     // So many whole frames from now, then a halt, so that the picture is not taken from the middle of one.
     const drawFrames = async (count) => {
         const goal = await evaluate('_eanpaTest.paused = false, _eanpaTest.completedFrames') + count;
@@ -177,7 +211,7 @@ try {
     for (const view of views) {
         if (view.page === 'demo') {
             const key = `demo|${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`, begun = Date.now();
-            if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); }
+            if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); await traced(); }
             const info = await applyDemo(view);
             // (messages are reported below; in the picture they would hide a third of the scene)
             await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'; for (const e of document.body.children) if (e.style?.zIndex === '99') e.style.visibility = 'hidden'");

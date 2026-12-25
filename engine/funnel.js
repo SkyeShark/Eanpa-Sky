@@ -21,6 +21,7 @@ export function makeFunnelUniforms(T) {
         slot: shared(new T.Vector2(0.88, 0.48)),    // unit direction (x z) in which the clear slot runs out to the rim
         core: shared(new T.Vector2(0, 0)),          // where its rain falls (x z)
         glow: shared(new T.Vector2(1, 0)),          // unit direction (x z) the light below the cloud comes from
+        ragged: shared(0.55),                       // 0..1 how far the storm's rim and what is left in its clear slot are torn to shreds
         sunlit: shared(-1e4),                       // height above the foot (m) up to which the sun shines in below the cloud
         strength: shared(0),                        // 0 no funnel .. 1 full
         foot: shared(new T.Vector3(0, 0, -2000)),   // where the axis meets the ground

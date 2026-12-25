@@ -495,7 +495,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     markGeometry.setIndex([0, 1, 2, 0, 2, 3]);
     ['markPlace', 'markShape', 'markMore'].forEach((name, i) => { data[i].setUsage(T.DynamicDrawUsage); markGeometry.setAttribute(name, data[i]); });
     markGeometry.instanceCount = 0;
-    const MARGIN = 0.12;
+    const MARGIN = 0.30;          // metres beside a mark for what was pushed out of it
     const markMaterial = pass('Snow: marks', null);
     const into = { center: shared(new T.Vector2()), span: shared(1), texel: shared(texel), coarse: shared(1), far: shared(0) };
     {
@@ -552,17 +552,20 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 const across = abs(q.y).toVar(), a = across.div(hw).toVar(), tyre = step(s.w, 1.5).mul(fine).toVar();
                 // straight bars across each half, shifted against each other, and what the groove in the middle leaves
                 const bars = wave(m.z.add(q.x).add(across.mul(0.14)).add(select(q.y.greaterThan(0), RIB / 2, 0))).toVar(), worn = smoothstep(0.30, 0.55, noise(5, 3).mul(0.5).add(0.5)).mul(0.55).add(0.45);
-                d.assign(across.sub(hw).add(bars.sub(0.5).mul(0.003).mul(tyre)).add(noise(9, 5).mul(0.006))); ends.assign(step(abs(q.x), hl.add(0.02)));
+                // (the bars hardly touch the edge: more, and the whole wall would be fluted like a hose)
+                d.assign(across.sub(hw).add(bars.sub(0.5).mul(0.0006).mul(tyre)).add(noise(9, 5).mul(0.009))); ends.assign(step(abs(q.x), hl.add(0.02)));
                 stands.assign(max(bars.mul(smoothstep(0.90, 1, a).oneMinus()).mul(worn).mul(0.0095), smoothstep(0.05, 0.15, a).oneMinus().mul(0.013)).mul(tyre));
-                // They fell off the wall: thick at its edge, single ones farther out, in heaps with gaps between
-                // them, and none beside shallow tracks.
+                // They fell off the wall: thick at its edge, single ones farther out, a belt about as wide as the rut, in
+                // heaps with gaps between them, and none beside shallow tracks.
                 const heaps = smoothstep(0.38, 0.72, noise(1.9, 21).mul(0.5).add(0.5)).mul(1.7).add(0.12);
-                const often = clamp(exp(max(d, 0).div(-0.040)).mul(0.62).mul(heaps).add(0.012), 0, 1).toVar();
+                const often = clamp(exp(max(d, 0).div(-0.085)).mul(0.55).mul(heaps).add(0.012), 0, 1).toVar();
                 pushed.assign(max(max(lumps(0.121, 0.040, often.mul(0.75), 0, 0.41), lumps(0.083, 0.021, often, 40, 1.13)), lumps(0.047, 0.0105, often.mul(1.25), 80, 2.02))
-                    .mul(smoothstep(0.002, 0.014, d)).mul(smoothstep(0.09, 0.117, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)));
+                    .mul(smoothstep(0.002, 0.014, d)).mul(smoothstep(0.19, 0.29, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)));
             });
             // the wall stands crisp on some sides and has crumbled on others
-            const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(into.texel.mul(0.9), 0.006).add(loose.mul(0.026)).toVar();
+            // (Two texels wide where there is room: one alone would lie across the picture's grid in even steps, and the
+            // rut look like a ribbed hose.)
+            const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(max(into.texel.mul(0.9), min(into.texel.mul(2.1), hw.mul(0.55))), 0.006).add(loose.mul(0.026)).toVar();
             const inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(loose.mul(0.010).add(0.002)))).oneMinus().mul(ends).toVar();
             const press = max(s.z.mul(harder).mul(inside).sub(fell.mul(0.7)), 0);
             const rim = max(pushed.mul(ends), stands.mul(inside)).mul(exp(fell.mul(-30)));

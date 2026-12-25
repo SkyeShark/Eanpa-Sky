@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {THREE as T, makeWorld, shaderOf, parts, faults} from './fixtures/real-shaders.mjs';
 import {makeShieldworld} from '../src/shieldworld.js';
 
@@ -18,7 +19,7 @@ const giant = async (opts = {}, hour = 14) => {
 const moment = (rg, t) => {
     rg.update(t);
     const u = rg.uniforms, some = (array, n) => array.array.slice(0, n).flatMap(v => v.toArray());
-    return {arcs:some(u.arcs, u.arcCount.value * 3), spots:some(u.spots, u.spotCount.value), hits:some(u.hits, u.hitCount.value * 2), press:u.press.value.toArray(), flash:rg.flash};
+    return {arcs:some(u.arcs, u.arcCount.value * 3), spots:some(u.spots, u.spotCount.value), hits:some(u.hits, u.hitCount.value * 3), press:u.press.value.toArray(), flash:rg.flash};
 };
 const arcsOf = rg => Array.from({length:rg.uniforms.arcCount.value}, (_, i) => { const [a, , c] = [0, 1, 2].map(k => rg.uniforms.arcs.array[i * 3 + k]); return {x:a.x, y:a.y, wide:a.z, high:a.w, light:c.x, limb:c.y}; });
 
@@ -76,8 +77,8 @@ test('an eruption on the star raises the hits on the shield, and night leaves on
             rg.update(t);
             const u = rg.uniforms;
             for (let i = 0; i < u.hitCount.value; i++) {
-                const h = u.hits.array[i * 2];
-                assert.ok(h.z >= 0 && h.z < 12 && Math.hypot(h.x, h.y) < 90 && u.hits.array[i * 2 + 1].x > 0);
+                const h = u.hits.array[i * 3];
+                assert.ok(h.z >= 0 && h.z < 12 && Math.hypot(h.x, h.y) < 90 && u.hits.array[i * 3 + 1].x > 0);
                 if (h.z > 0.5) continue;                 // (count each hit as it is born)
                 const into = u.burstK.value > 0.8 ? storm : calm; into[0] += h.w; into[1]++;
             }
@@ -101,10 +102,9 @@ test('a wide star lights the land until the last of it has set, from the middle 
 });
 
 test('Shieldworld is lit by what is left of its star, which itself stands where the clock says', async () => {
-    const kept = {fetch:globalThis.fetch, moon:globalThis.makeShatteredMoon, load:globalThis.loadImageTexture, log:console.log}, uniforms = {sunDir:{value:new T.Vector3()}, sunCol:{value:new T.Color()}, gain:{value:0}};
+    const kept = {fetch:globalThis.fetch, load:globalThis.loadImageTexture, log:console.log}, pieces = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
     const picture = () => Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1), {needsUpdate:true});
-    globalThis.fetch = async () => ({arrayBuffer:async () => new ArrayBuffer(8)}); globalThis.loadImageTexture = async () => picture(); console.log = () => {};
-    globalThis.makeShatteredMoon = async () => ({group:new T.Group(), dust:null, uniforms, update() {}});
+    globalThis.fetch = async () => ({arrayBuffer:async () => new ArrayBuffer(8), json:async () => pieces}); globalThis.loadImageTexture = async () => picture(); console.log = () => {};
     const loader = T.TextureLoader.prototype.loadAsync; T.TextureLoader.prototype.loadAsync = async () => picture();
     let world = null;
     try {
@@ -117,7 +117,10 @@ test('Shieldworld is lit by what is left of its star, which itself stands where 
         const half = at(18);
         assert.ok(Math.abs(half.star) < 0.01 && Math.abs(half.light - 6.8) < 0.1, 'half set, its light comes from 7 degrees');
         assert.ok(half.sun > at(19).sun && at(18.9).light > 0 && at(19.2).light < 0, 'and lasts until the last of it is down');
-        assert.ok(uniforms.sunDir.value.distanceTo(star()) < 1e-9, 'the moon is lit by the star itself');
+        assert.ok(globalThis._moonSys.uniforms.sunDir.value.distanceTo(star()) < 1e-9, 'the moon is lit by the star itself');
+        // pieces of it burn up on the shield, but only while it is up
+        const falling = hour => { world.setTime(hour); world.update(10); world.update(10); return sky._celestialModule.debris; };
+        assert.equal(falling(13), null); assert.ok(falling(1.4).angleTo(globalThis._asteroidMoon.position) < 1e-6);
         // somebody else sets the sky's clock, as a change of colours does
         at(17.6); sky.setColors({cloud:[1, 0.9, 0.8]}); world.update(11);
         assert.ok(deg(star()) < deg(sky.sunDir) - 1 && Math.abs(deg(sky.sunDir) - at(17.6).light) < 1e-6);
@@ -132,7 +135,7 @@ test('Shieldworld is lit by what is left of its star, which itself stands where 
         assert.ok(day.flatMap(Object.values).every(Number.isFinite));
     } finally {
         console.log = kept.log; world?.dispose(); T.TextureLoader.prototype.loadAsync = loader;
-        globalThis.fetch = kept.fetch; globalThis.makeShatteredMoon = kept.moon; globalThis.loadImageTexture = kept.load;
+        globalThis.fetch = kept.fetch; globalThis.loadImageTexture = kept.load;
     }
 });
 
@@ -160,8 +163,8 @@ test('one function draws the star for the eye, for the light on the land and for
         assert.deepEqual(faults({[name]:with_}), []);
         assert.ok(new Set(with_.textures).size <= 16, `${name} reads ${with_.textures.length} textures`);
         assert.ok(with_.textures.includes('eanpa_cloud_billows') && with_.textures.includes('eanpa_cloud_detail'));
-        // three for the surface, two for the edge, one for an arc that is near; in mirrors one more for the glow of the shield
-        assert.equal(looks(with_) - looks(without), name === 'background' ? 6 : 7, `${name}: looks into pictures for the star`);
+        // three for the surface, two for the edge, one for an arc that is near; in mirrors two more for the glow of the shield
+        assert.equal(looks(with_) - looks(without), name === 'background' ? 6 : 8, `${name}: looks into pictures for the star`);
         assert.ok(!/pow\(\s*-/.test(with_.fragment));
     }
     // away from the star nothing of it is computed: all of its looks lie behind one question
@@ -169,6 +172,6 @@ test('one function draws the star for the eye, for the light on the land and for
     assert.ok(gate > 0 && looks({fragment:before}) === looks(await parts.background(plain)), 'the star is asked for once, and all of its looks come after');
     const shield = shaderOf(w, rg.shield);
     assert.deepEqual(faults({shield}), []);
-    assert.equal(looks(shield), 1);
+    assert.equal(looks(shield), 3, 'two for the weather of the field; one more while filaments run from a hit');
     w.dispose(); plain.dispose();
 });

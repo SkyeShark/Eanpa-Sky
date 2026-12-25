@@ -12,6 +12,7 @@ const land = (x, z) => {
     if (Math.abs(x) < 8) return stairs(z);
     if (x > 20 && x < 40 && z > 47.4 && z < 48) return 4.5;                           // a wall
     if (x > -20 && x < -14 && z > 60 && z < 64) return 2.4;                           // a roof, 0.3 m farther out than the wall below it
+    if (x > -50 && x < -44 && z > 60 && z < 64) return 2.4;                           // the same over a wall that stands 0.8 m back
     if (x > -30 && x < -25 && z > 60 && z < 61.8) return z < 61.6 ? 1.4 : 0.75;       // a car: the window stands on a shoulder 0.2 m wide
     if (x > 12 && x < 18 && Math.abs(z - 62) < 0.09) return 4;                        // a bough
     return GROUND;
@@ -28,8 +29,8 @@ const above = () => {
         return [p.setY(land(p.x, p.z)).applyMatrix4(u.viewProjection.value).z, 0, 0, 1];
     });
     pictures.set(target.texture, () => [0.5, 1, 0.5, 1]);
-    /** open: does the sky see the place; buried: does the snow on the ground before it reach up to it */
-    return (x, y, z, normal) => { const [open, high] = field.snowAt(new Vec([x, y, z]), new Vec(normal)).d; return {open:open > 0.5, buried:open > 0.5 && high < DEEP && high > -DEEP}; };
+    /** open: does the sky see the place; buried: does the snow on the ground before it reach up to it (as snow_paint.js asks) */
+    return (x, y, z, normal) => { const [open, high] = field.snowAt(new Vec([x, y, z]), new Vec(normal)).d; return {open:open > 0.5, buried:open > 0.5 && high < DEEP && high > -0.3 * DEEP}; };
 };
 const range = (from, to, step) => Array.from({length:Math.ceil((to - from) / step)}, (_, i) => from + i * step);
 const share = (list, of) => list.filter(of).length / list.length, OUT = [0, 0, 1], UP = [0, 1, 0];
@@ -46,6 +47,7 @@ test('a wall stands in the snow, and only as deep as the snow is', () => {
 
 test('nothing turns white below eaves, or at a window over a narrow ledge', () => {
     const at = above(), eaves = range(-19.5, -14.5, 0.13).flatMap(x => [2.3, 2.1, 1.9, 1.2, 0.5].map(y => [x, y, 63.7005])), window = range(-29.6, -25.2, 0.13).flatMap(x => [0.8, 0.9, 1.1].map(y => [x, y, 61.6005]));
+    const wide = eaves.map(([x, y]) => [x - 30, y, 63.2005]); assert.equal(share(wide, p => at(...p, OUT).buried), 0);
     assert.equal(share(eaves, p => at(...p, OUT).buried), 0); assert.equal(share(window, p => at(...p, OUT).buried), 0);
 });
 

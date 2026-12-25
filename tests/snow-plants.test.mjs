@@ -47,7 +47,7 @@ test('snow lies on the boughs in sheets: thick within, nothing at the rim, littl
         for (const a of [snowLie, normal, position]) for (let c = 0; c < a.itemSize; c++) assert.ok(Number.isFinite(a.getComponent(i, c)));
         most = Math.max(most, snowLie.getX(i)); up += normal.getY(i) > 0 ? 1 : 0; if (snowLie.getY(i) === 0) { rims++; assert.equal(snowLie.getX(i), 0, 'a rim has no thickness'); }
     }
-    assert.ok(most > 0.04 && most < 0.2, `thickest ${most}`); assert.ok(up / position.count > 0.97, 'faces look up'); assert.ok(rims > 20);
+    assert.ok(most > 0.04 && most < 0.2, `thickest ${most}`); assert.ok(up / position.count > 0.9, `only ${up / position.count} of the faces look up (their rims round under a little)`); assert.ok(rims > 20);
     assert.ok(handle.stats.triangles < 34000, `${handle.stats.triangles} triangles`);
     handle.dispose(); assert.equal(root.children.length, 2); assert.ok(!root.children[1].geometry.attributes.snowOpen);
 });
@@ -58,6 +58,37 @@ test('the upper bough takes the snow from the one below it', () => {
     const bed = layPillows(Float32Array.from(points), {cell:0.06});
     assert.ok(bed.openAt(-0.3, 2, 0) > 0.8); assert.ok(bed.openAt(0.3, 1, 0) > 0.8);
     assert.ok(bed.openAt(-0.3, 1, 0) < 0.6 * bed.openAt(0.3, 1, 0), 'under the roof of the other bough');
+});
+
+test('a plant that knows where snow rests on it gets its cushions there', () => {
+    const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 3, 0], 3)).setAttribute('uv', new T.Float32BufferAttribute(6, 2));
+    g.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    const leaves = new T.Mesh(g, new T.MeshStandardNodeMaterial()), root = new T.Group(), seats = [];
+    for (let x = -0.5; x <= 0.5; x += 0.04) for (let z = -0.5; z <= 0.5; z += 0.04) seats.push(x, 2, z);
+    leaves.userData.snowSoft = true; leaves.position.set(3, 0.5, 0); root.add(leaves);
+    for (const given of [Float32Array.from(seats), () => Float32Array.from(seats)]) {
+        leaves.userData.snowSeats = given;
+        const handle = dressPlant(T, root, {snow:snowOf(0.25), cell:0.08}), {position} = handle.meshes.find(m => m.name === 'snow pillows').geometry.attributes;
+        for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 2.5) < 0.2 && position.getX(i) > 2.3 && position.getX(i) < 3.7, 'on the places named, in the plant\'s own space');
+        handle.dispose();
+    }
+});
+
+test('a fence wears a ridge on every rail and a cap on every post, and a wide table none', () => {
+    const fence = new T.Group(), wood = new T.MeshStandardNodeMaterial(), put = (g, x, y, z, turn = 0) => { const m = new T.Mesh(g, wood); m.position.set(x, y, z); m.rotation.set(0.05, turn, 0, 'YXZ'); fence.add(m); };
+    for (const x of [0, 2]) put(new T.CylinderGeometry(0.055, 0.065, 1.4, 10), x, 0.7, 0);
+    put(new T.BoxGeometry(0.045, 0.1, 2.1), 1, 0.9, 0, Math.PI / 2);
+    const wide = new T.Mesh(new T.BoxGeometry(1.2, 0.05, 1.2), wood); wide.position.set(6, 0.7, 0); fence.add(wide);
+    const handle = dressPlant(T, fence, {snow:snowOf(0.25)}), ridges = handle.meshes.filter(m => m.name === 'snow ridges'), {position, snowWay, snowLie} = ridges[0].geometry.attributes;
+    assert.equal(ridges.length, 1, 'one body for all'); let rail = 0, post = 0;
+    for (let i = 0; i < position.count; i++) {
+        const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)], h = snowWay.getY(i); assert.ok([x, y, z, h].every(Number.isFinite) && h >= 0);
+        assert.ok(x < 2.2, 'the table is the business of the snow on the ground');
+        if (y < 1.1) { rail = Math.max(rail, h); assert.ok(Math.abs(z) < 0.045, 'on the rail'); } else post = Math.max(post, h);
+        if (snowLie.getY(i) === 0) assert.equal(h, 0);
+    }
+    assert.ok(rail > 0.02 && rail < 0.07, `the rail's ridge is ${rail} high`); assert.ok(post > 0.05 && post < 0.15, `a post's cap is ${post} high`);
+    handle.dispose(); assert.equal(fence.children.length, 4);
 });
 
 test('without snow nothing is built or drawn, and it comes with the first flakes', () => {

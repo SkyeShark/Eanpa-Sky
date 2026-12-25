@@ -1,8 +1,10 @@
 // Red Giant Shieldworld skybox: procedural red giant riding the sun, hex
-// radiation shield, shattered moon with granular debris river. Faithful
+// radiation shield, destroyed moon in a stream of its own rubble. Faithful
 // port of the vista's frame block (moon arc, extinction, night lighting),
 // minus the offline camera/weather machinery.
 import { makeLazyWeatherAttachment } from './weathersky.js';
+
+const MOON_RADIUS = 3500;          // metres: some 13 degrees across, high in the sky
 
 function disposeObject(root) {
     const geometries = new Set(), materials = new Set();
@@ -30,7 +32,7 @@ export async function makeShieldworld({
 }) {
     await loadEngine('sky_system.js');
     await loadEngine('redgiant.js');
-    await loadEngine('asteroid_moon.js');
+    const { makeShatteredMoon } = await import('../engine/shattered_moon.js');
 
     const rg = await globalThis.makeRedGiant({ opts: { shield: true } });
 
@@ -62,35 +64,14 @@ export async function makeShieldworld({
 
     try {
 
-    // shattered moon cluster (GLB carries the packed material)
-    const glbBytes = new Uint8Array(await (await fetch('./assets/asteroid_cluster_v3.glb')).arrayBuffer());
-    moonSys = await globalThis.makeShatteredMoon({ glbBytes, spread: 1.75 });
+    // The destroyed moon. Its layer has a depth buffer of its own and is faded as a whole, so night comes
+    // and goes without a jump.
+    moonSys = await makeShatteredMoon(THREE, { loadTexture: globalThis.loadImageTexture });
     moon = moonSys.group;
-    moon.scale.setScalar(1400);
-    // The shattered moon is a night-sky body. Fade the opaque fragments and
-    // debris river with one GPU uniform so day/night cycling never hard-pops.
-    // The volumetric dust is premultiplied, so both of its roots must fade;
-    // ordinary fragments use alpha blending and only need opacity.
+    moon.scale.setScalar(MOON_RADIUS);
     const moonFade = THREE.uniform(0);
-    const moonMaterials = new Set();
-    moon.traverse((o) => {
-        if (!o.isMesh || !o.material) return;
-        // Transparent fading moves fragments out of the opaque queue. Keep
-        // every part of this distant body behind the shield (-99) and clouds
-        // (-98), including the fragments imported with default renderOrder 0.
-        o.renderOrder = -99.5;
-        o.userData.noWet = true;
-        o.userData.noCloudShadow = true;
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const material of mats) {
-            if (!material || moonMaterials.has(material)) continue;
-            moonMaterials.add(material);
-            // Fade the completed celestial layer once. Individual solid
-            // fragments keep opaque coverage and their own depth buffer.
-            if (o !== moonSys.dust) { material.transparent=false;material.depthWrite=true; }
-            material.needsUpdate = true;
-        }
-    });
+    // (behind the shield, -99, and the clouds, -98)
+    moon.traverse((o) => { if (o.isMesh) { o.renderOrder = -99.5; o.userData.noCloudShadow = true; } });
     moon.userData.nightFade = moonFade;
     moon.visible = false;
     scene.add(moon);
@@ -107,6 +88,7 @@ export async function makeShieldworld({
             paletteTint: rg.paletteTint,
             cloudPhaseSoften: 0.35,        // a star this wide does not burn out the rims of clouds
             moonLightColor: [1.0, 0.62, 0.35],
+            lensUnderGrey: 2,          // the red giant leaves a storm about half the light it has on Earth
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
             cloudShadowResolution: quality.cloudShadowResolution,
@@ -131,7 +113,8 @@ export async function makeShieldworld({
     rgSys = rg.attach({ scene, sky });
     placeStar();
     rg.direction = starDir;
-    sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade}];
+    // (nothing of the moon is nearer than that: from the player's near plane its depths would be too coarse)
+    sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade,near:9000}];
     rgSys?.shield?.traverse?.((o) => {
         if (!o.isMesh) return;
         o.userData.noWet = true;
@@ -148,6 +131,7 @@ export async function makeShieldworld({
     moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
     const hemiCyan = new THREE.Color(0.29, 0.73, 1.0);
     let curHours = hours;
+    const debris = new THREE.Vector3();
 
     weatherAttachment = await makeLazyWeatherAttachment({
         scene,
@@ -180,13 +164,14 @@ export async function makeShieldworld({
             // point; rises 22.3h, transits in 6.2h
             const th = (((curHours - 22.3) + 24) % 24) / 6.2 * Math.PI;
             moon.position.set(Math.cos(th) * 34000, Math.sin(th) * 22000 + 2000, -12000);
-            moon.rotation.set(t * 0.01, t * 0.017, 0);
             if (!lightDir.equals(sky.sunDir)) placeStar();      // (somebody set the sky's clock)
             sky.setMoonDirection(moon.position);
 
             sky.update(t, camera);
             weatherAttachment.update(t);
             lightClouds();
+            // (while it is up, pieces of the moon burn up on the shield)
+            rg.debris = moon.visible ? debris.copy(moon.position).normalize() : null;
             rg.update(t);
 
             // per-frame engine light model + shieldworld night specifics
@@ -214,7 +199,7 @@ export async function makeShieldworld({
             // The moon receives the star's spectrum even while the observer
             // is on the planet's night side. The local twilight palette is
             // atmospheric attenuation at the observer, not at the moon.
-            mu.sunCol.value.setRGB(1.0, 0.62, 0.35);
+            mu.sunCol.value.setRGB(1.0, 0.58, 0.32);
             globalThis._shieldworldMoonStats = {
                 kind: 'rocky-shattered-moon',
                 visibility: 'night-only-elevation-gated',
@@ -231,9 +216,7 @@ export async function makeShieldworld({
             moonFade.value = visibility;
             moon.visible = visibility > 0.001;
             mu.gain.value = 2.0 * extEase;
-            // Absolute-time animation resumes in place when visible. Avoid
-            // rebuilding/uploading 7,000 debris matrices on daytime frames.
-            if (moon.visible && moonSys.update) moonSys.update(t);
+            if (moon.visible) moonSys.update(t, camera);
             // Apply the live weather attenuation after the wrapper restores
             // red-giant/shield-specific lighting, so neither update silently
             // overwrites the other.

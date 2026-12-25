@@ -40,7 +40,7 @@ export function makeGroundMist(T) {
         gloom: shared(new T.Vector3(1, 0, 0)),      // x, y: unit direction to a coming storm (x z), z: how dark the air below it is
         // The host's haze has the colour of the sky behind it, which differs all around:
         // share = even + turn * c + bend * c * c, c the cosine of the angle from the sun's side.
-        sunSide: shared(new T.Vector2(1, 0)), even: shared(new T.Vector3(1, 1, 1)), turn: shared(new T.Vector3(0, 0, 0)), bend: shared(new T.Vector3(0, 0, 0)),
+        sunSide: shared(new T.Vector2(1, 0)), side: shared(new T.Vector3(1, 1, 1)), toward: shared(new T.Vector3(1, 1, 1)), away: shared(new T.Vector3(1, 1, 1)),
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
@@ -110,7 +110,12 @@ export function makeGroundMist(T) {
     /** Colour of the mist itself in a direction. */
     /** the air under a coming storm lies in its shade: 1 in the open .. 0.4 below it */
     const shaded = (dir) => smoothstep(-0.25, 0.85, dot(dir.xz, u.gloom.xy).div(max(dir.xz.length(), 1e-3))).mul(u.gloom.z).mul(-0.6).add(1);
-    const around = (dir) => { const c = dot(dir.xz, u.sunSide).div(max(dir.xz.length(), 1e-3)); return u.even.add(u.turn.mul(c)).add(u.bend.mul(c).mul(c)).max(0); };
+    /** The haze before far land has the colour of the sky's foot behind it. The gold of a low sun is a narrow lobe there, as
+     *  haze scatters light forward; the slate opposite the sun is broad. */
+    const around = (dir) => {
+        const c = dot(dir.xz, u.sunSide).div(max(dir.xz.length(), 1e-3)), lobe = pow(float(0.0576).div(c.mul(-1.52).add(1.5776)), 1.5), back = max(c.negate(), 0);
+        return u.side.add(u.away.sub(u.side).mul(back).mul(back)).add(u.toward.sub(u.side).mul(lobe)).max(0);
+    };
     const light = (dir) => {
         const toward = max(dot(dir, u.glowDir), 0);
         // Rain and mist round a line of light: (pi - a) / sin a, with a the angle beside it.
@@ -175,8 +180,7 @@ export function makeGroundMist(T) {
             if (gloom) u.gloom.value.set(...gloom);
             if (around) {        // [toward, beside, away] the sun, each as a share of the haze's own colour
                 const [to, side, from] = around.shares;
-                u.sunSide.value.set(...around.way); u.even.value.set(...side);
-                u.turn.value.set(...to.map((v, i) => (v - from[i]) / 2)); u.bend.value.set(...to.map((v, i) => (v + from[i]) / 2 - side[i]));
+                u.sunSide.value.set(...around.way); u.side.value.set(...side); u.toward.value.set(...to); u.away.value.set(...from);
             }
         },
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
