@@ -1,4 +1,6 @@
 // Loads the ringworld's land (qa/bake-ring-land.py makes it) and makes the tile of its waves and clouds.
+import { makeRingSwell } from '../engine/ring_swell.js';
+
 const MAGIC = 0x48474e52; // "RNGH", little endian
 
 /** The land's heights for its triangles: half floats, rows from the rim at -x to the one at +x. */
@@ -84,12 +86,14 @@ export function loadRingRelief(THREE) {
             name, colorSpace: THREE.NoColorSpace, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter,
             // The band is seen from tens of times its width away and at flat angles.
             minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 8, needsUpdate: true }, options.set);
-        const tile = makeRingTile();
+        const tile = makeRingTile(), swell = makeRingSwell((x, y) => h[(y * width + x) * 4] / 255, ground), lag = new Uint16Array(swell.width * swell.height * 4);
+        for (let i = 0; i < swell.behind.length; i++) [swell.behind[i], swell.arrives[i], 0, 1].forEach((v, k) => { lag[i * 4 + k] = THREE.DataUtils.toHalfFloat(v); });
         return {
             repeat: 3,
             ground: texture('ring_ground', a, width, height, { set: { wrapT: THREE.ClampToEdgeWrapping } }),
             relief: texture('ring_relief', b, width, height, { set: { wrapT: THREE.ClampToEdgeWrapping } }),
             tile: texture('ring_tile', tile.data, tile.width, tile.height),
+            swell: texture('ring_swell', lag, swell.width, swell.height, { type: THREE.HalfFloatType, set: { wrapT: THREE.ClampToEdgeWrapping, generateMipmaps: false, minFilter: THREE.LinearFilter, anisotropy: 1 } }),
             heights: texture('ring_heights', decoded.data, decoded.width, decoded.height, { format: THREE.RedFormat, type: THREE.HalfFloatType }),
         };
     })().catch((error) => { pendingTextures = null; throw error; });

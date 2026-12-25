@@ -11,12 +11,13 @@
 //   relief   r, g slopes around and across the band, b openness to the sky, a settlements
 //   tile     a small tile that joins on all sides: r, g slopes of waves, b gusts on the water, a billows of clouds
 //   heights  the same land for the triangles, as half floats
+//   swell    how the swell of the sea runs between the islands (makeRingSwell in ring_swell.js); without it it runs straight on
 //   panels   the solar panels on the inner side of the rims
 //
 // opts, all optional: settlementLights (1; 0 turns the lights of the towns off, also later by ring.settlementLights),
 //   climates (a list like CLIMATES below), bandSunIntensity, bandShineIntensity and planetShineColor (light of the planet
 //   on the night side), nightLevel (light of the ring's own day side there), terrainHeightMeters, geometryRelief, bandNormalScale
-//   (relief of the land), localReliefBlend ([from, to] metres along the ring over which it rises beside the viewer), waves,
+//   (relief of the land), localReliefBlend ([from, to] metres along the ring over which it rises beside the viewer), waves (false: still water),
 //   ringClouds, cloudHeight, cloudAtlas, panelTile, inscatterEnabled and footVeil (false for a camera outside of the air),
 //   fogWall, fogWallRadius and hazeNightLevel (the veil at the edge of the scene)
 //
@@ -25,9 +26,14 @@
 // scene, which belong to the viewer's place and hour: its materials work out sun, skylight, the
 // light of the planet and that of the ring's own day side for each point, and lay the air of the
 // viewer over the result.
+//
+// The sea has a swell that bends around the coasts, breaks on the open ones and leaves the lee of an island calm, a sea of the
+// wind on top of it, and white horses where it blows. The far side has weather of its own (ring_cloud_field.js), which drifts
+// around the ring and throws its shadows on land and sea. Next to the viewer both follow the weather there.
 import { makeRingTerrainGeometry, makeRingRimGeometry } from './ring_terrain_geometry.js';
-import { makeRingCloudField } from './ring_cloud_field.js';
+import { makeRingCloudField, ringLightningAt, RING_DRIFT } from './ring_cloud_field.js';
 import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js';
+import { RING_SWELL } from './ring_swell.js';
 
 (function () {
     const T3 = globalThis.THREE;
@@ -42,7 +48,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
     const MILD = { dry: 0, cold: 0.16 };
 
     globalThis.makeRingworld = async function ({ textures = {}, opts = {} } = {}) {
-        const { Fn, texture, uv, uniform, vec2, vec3, vec4, float, mix, smoothstep, clamp, min, max, dot, normalize, length, exp, pow, sqrt, abs, fract, reflect,
+        const { Fn, If, texture, uv, uniform, vec2, vec3, vec4, float, mix, smoothstep, clamp, min, max, dot, normalize, length, exp, pow, sqrt, abs, fract, reflect,
             positionWorld, cameraPosition, normalWorld } = T3;
         const RADIUS = 5000, HALF = 483, V = (x, y, z) => new T3.Vector3(x, y, z);
 
@@ -107,33 +113,39 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             return { view, far, before: (light) => mix(light.mul(clear).add(veil), behind, foot) };
         };
 
-        // ---- far clouds: one atlas for the visible sheet and its shadows
-        const cloudH = opts.cloudHeight ?? 280, SHEET = RADIUS - cloudH;
+        // ---- far clouds: one picture of the ring's weather for the visible sheet and its shadows
+        const cloudH = opts.cloudHeight ?? 280, SHEET = RADIUS - cloudH, LONG = Math.PI * 2 * SHEET;       // (metres around the sheet)
         const cu = {
-            cover: uniform(0.45), grey: uniform(0), dens: uniform(1), displacement: uniform(new T3.Vector2()),
+            cover: uniform(0.45), dens: uniform(1), displacement: uniform(new T3.Vector2()),
         };
-        const cloudField = makeRingCloudField(T3, cu, uClock, opts.cloudAtlas);
+        const cloudField = makeRingCloudField(T3, cu, uClock, { ...opts.cloudAtlas, swell: textures.swell, repeat: Number(textures.repeat ?? 3), climates: opts.climates ?? CLIMATES, around: LONG });
         const uSheet = uniform(V(0, 4940, 0));                  // the axis of the sheet, in the world
+        const uFlash = uniform(new T3.Vector4(0, 0.5, 100, 0));     // lightning: its place on the sheet, metres wide, how bright
         const cloudShadowStrength = uniform(1);
         const tile = textures.tile ?? null, billow = (at, turns, wide) => tile ? texture(tile, at.sub(cu.displacement).mul(vec2(turns, wide))).a : float(0.58);
-        /** The billows of the far clouds, 0..1: the tile at two sizes that never meet again, or the larger alone. */
-        const billowsAt = (at, both = true) => both ? billow(at, 41, 1.31).mul(0.62).add(billow(at.add(vec2(0.0031, 0.37)), 97, 3.17).mul(0.38)) : billow(at, 41, 1.31);
-        /** The far clouds at a place of their sheet: the atlas has their broad shapes. x: cover, y: how thick they are, z: billows */
+        /** The billows of the far clouds, 0..1: the tile at two sizes that never meet again and slide past each other, or the larger alone. */
+        const billowsAt = (at, both = true) => both ? billow(at, 41, 1.31).mul(0.62).add(billow(at.add(vec2(0.0031, uClock.mul(0.0017).add(0.37))), 97, 3.17).mul(0.38)) : billow(at, 41, 1.31);
+        /** The far clouds at a place of their sheet. x: how much they cover, y: how thick they are, z: billows, w: how deep without them */
         const cloudsAt = (at, both = true) => {
-            const billows = billowsAt(at, both).toVar(), deep = cloudField.sample(at).y.add(cu.cover.mul(0.62)).sub(1.16).add(billows.sub(0.59).mul(0.55)).toVar();
+            const sky = cloudField.sample(at).toVar(), billows = billowsAt(at, both).toVar(), deep = sky.y.add(billows.sub(0.59).mul(0.55)).toVar();
             const inside = min(at.y, at.y.oneMinus()).add(billows.sub(0.55).mul(0.12)), thick = smoothstep(0, 0.40, deep).toVar();
-            return vec3(smoothstep(0, 0.13, deep).mul(thick.mul(0.42).add(0.53)).mul(min(cu.dens, 1)).mul(smoothstep(0.005, 0.09, inside)), thick, billows);
+            const heaps = smoothstep(0, 0.13, deep).mul(thick.mul(0.42).add(0.53)), veil = sky.x.mul(billows.mul(0.5).add(0.6)).mul(0.5);
+            return vec4(heaps.oneMinus().mul(veil.oneMinus()).oneMinus().mul(smoothstep(0.005, 0.09, inside)), thick, billows, sky.y);
         };
-        /** How much sunlight the clouds let through to a place. `turn`: where the sheet's picture has that place, without a jump anywhere. */
+        /**
+         * How much sunlight the clouds let through to a place. `turn`: where the sheet's picture has that place, without a jump anywhere. The shadows are
+         * thrown from lower down than the sheet hangs: this land is a small one, and from their true height they would lie far away from their clouds.
+         */
+        const CAST = Math.max(SHEET, RADIUS - 110);
         const belowClouds = (P, far, turn) => {
             const p = P.sub(uSheet).toVar(), a = max(dot(uSunDir.yz, uSunDir.yz), 0.000001), q = dot(p.yz, uSunDir.yz).toVar();
-            const depth = q.mul(q).sub(a.mul(dot(p.yz, p.yz).sub(SHEET * SHEET))).toVar();
+            const depth = q.mul(q).sub(a.mul(dot(p.yz, p.yz).sub(CAST * CAST))).toVar();
             const way = q.negate().sub(sqrt(max(depth, 0))).div(a).toVar(), hit = p.add(uSunDir.mul(way)).toVar();
             const ahead = T3.atan(p.z.mul(hit.y).sub(p.y.mul(hit.z)), dot(p.yz, hit.yz)), at = vec2(turn.add(ahead.div(Math.PI * 2)), hit.x.div(940).add(0.5)).toVar();
             const slant = max(abs(dot(normalize(hit.yz), uSunDir.yz)), 0.12);
             const over = depth.greaterThan(0).and(way.greaterThan(0)).and(at.y.greaterThan(0)).and(at.y.lessThan(1));
             const open = pow(max(cloudsAt(at, false).x.mul(0.9).oneMinus(), 0.001), float(1).div(slant));
-            const sheet = mix(float(1), open, over.select(smoothstep(3500, 7000, far), float(0)).mul(cloudShadowStrength));
+            const sheet = mix(float(1), open, over.select(smoothstep(2700, 4100, far), float(0)).mul(cloudShadowStrength));
             // Close by the band lies below the same clouds as the scene.
             const local = sys._sky?.tslCloudShadow?.(P) ?? float(1);
             return sheet.mul(mix(local, float(1), smoothstep(2500, 5000, far)));
@@ -165,9 +177,41 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const mirror = pow(max(dot(half, view).add(1), 0), 5).mul(0.98).add(0.02);
             return a2.div(square(d)).mul(mirror).mul(0.25).div(max(dot(normal, view).negate(), 0.12));
         };
+        // The swell of the sea: trains of waves that run nearly the same way, so that they come in sets and no crest is endless.
+        // Metres from crest to crest, course off that of the swell, steepness, and how much of it follows the coasts.
+        const AROUND = Math.PI * 2 * RADIUS, WIDE = HALF * 2, waves = opts.waves === false ? null : tile, OPEN = Math.PI * 2 / RING_SWELL.length;
+        const trains = [[64, 0, 0.044, 1], [72, 0.07, 0.034, 1], [55, -0.10, 0.034, 1], [47, 0.19, 0.022, 0.9]]
+            .map(([metres, off, steep, follows], i) => {
+                const k = Math.PI * 2 / metres, course = RING_SWELL.course + off, turns = Math.round(k * Math.cos(course) * AROUND / Math.PI / 2);      // (whole waves around the ring: it closes)
+                return { x: turns * Math.PI * 2 / AROUND, y: k * Math.sin(course), k, steep, bend: follows * k / OPEN, speed: Math.sqrt(9.81 * k), start: i * 2.4, phase: uniform(0) };
+            });
+        const uBlow = uniform(0.5);                             // wind on the sea around the viewer
+        /**
+         * The tile laid over the sea at `place`: so many metres wide, its waves on a course and as fast as told; `long`: how many times longer it is
+         * along that course; `level`: take it from this smaller copy, for what is smooth anyway. Returns its four numbers and `lean`, the slopes of its
+         * waves around and across the band.
+         */
+        const laid = (place, stepX, stepY, metres, course, speed, long = 1, level = null) => {
+            const axis = course - (long === 1 ? 0.5 : 0), cos = Math.cos(axis), sin = Math.sin(axis), whole = (v) => Math.round(v * AROUND);        // (whole tiles around the ring)
+            const u = vec2(whole(cos / metres / long), sin / metres / long * WIDE), v = vec2(whole(-sin / metres), cos / metres * WIDE), onto = (at) => vec2(dot(at, u), dot(at, v));
+            const run = vec2(Math.cos(course - axis) / long, Math.sin(course - axis)).mul(uClock.mul(speed / metres));
+            const shown = texture(waves, onto(place).sub(run)), value = (level === null ? shown.grad(onto(stepX), onto(stepY)) : shown.level(level)).toVar(), s = value.xy.sub(0.5);
+            return { value, get lean() { return vec2(s.x.mul(cos).sub(s.y.mul(sin)), s.x.mul(sin).add(s.y.mul(cos))); } };
+        };
+        const dice = (p) => { const a = fract(vec3(p.x, p.y, p.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar(); a.addAssign(dot(a, a.yzx.add(33.33))); return fract(a.xxy.add(a.yzz).mul(a.zyx)); };
+        /**
+         * White horses: crests that break for a few seconds, each a short bright stroke along its wave, in cells so wide. `often`: the share of cells that
+         * have one. One finer than a pixel is drawn as wide as that and as much fainter. `m`: metres around and across, `pixel`: metres from pixel to pixel.
+         */
+        const horsesAt = (m, often, pixel, cell = 24, lives = 3.4) => {
+            const cos = Math.cos(RING_SWELL.course), sin = Math.sin(RING_SWELL.course), q = vec2(dot(m, vec2(cos, sin)), dot(m, vec2(-sin, cos))).div(cell).toVar(), id = T3.floor(q).toVar();
+            const age = uClock.div(lives).add(dice(id).x).toVar(), own = dice(id.add(T3.floor(age).mod(512).mul(vec2(37, 17)))).toVar(), old = fract(age).toVar();
+            const off = fract(q).sub(own.xy.mul(0.5).add(0.25)).mul(cell).toVar(), size = own.y.mul(0.8).add(0.6).toVar(), wide = max(vec2(size.mul(1.3), size.mul(4.4)), vec2(pixel.mul(0.55))).toVar();
+            const shape = exp(square(off.x.div(wide.x)).add(square(off.y.div(wide.y))).negate()).mul(size.mul(size).mul(5.7).div(wide.x.mul(wide.y)));
+            return shape.mul(smoothstep(0, 0.1, old)).mul(square(old.oneMinus())).mul(smoothstep(0, 0.04, often.sub(own.z)));
+        };
         const bandMat = new T3.MeshBasicNodeMaterial({ fog: false });
         bandMat.name = 'ring land';
-        const waves = opts.waves === false ? null : tile;
         bandMat.colorNode = Fn(() => {
             const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar();
             const around = vec3(0, up.z.negate(), up.y).toVar(), place = uv(), at = vec2(place.x.mul(repeat), place.y).toVar();
@@ -208,28 +252,75 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55))).mul(smoothstep(0.35, 1, open).mul(0.45).add(0.55));
             const light = land.mul(sunlight.mul(lit).add(skylight.add(nightLight(p, up, normal, day)).mul(open))).toVar();
 
-            // ---- water
-            const depth = clamp(ground.b.div(SHORE), 0, 1).oneMinus(), inland = smoothstep(SHORE + 0.004, SHORE + 0.05, ground.b);
-            const murk = mix(vec3(0.0035, 0.018, 0.050), vec3(0.030, 0.070, 0.050), smoothstep(0.12, 0.8, ground.r));
-            const bottom = mix(vec3(0.045, 0.070, 0.050), vec3(0.56, 0.56, 0.43), smoothstep(0.15, 0.8, tone));
-            const seen = exp(vec3(0.60, 0.115, 0.085).mul(square(depth).mul(39).add(0.3)).negate());      // light that comes back from the bottom
-            const body = mix(mix(murk, bottom, seen), vec3(0.010, 0.032, 0.044), inland);
-            let surface = up, wind = float(0.5);
-            if (waves) {
-                const small = texture(waves, at.mul(vec2(116, 10.7)).add(vec2(uClock.mul(0.009), uClock.mul(0.004))));
-                const lean = small.rg.sub(0.5).mul(smoothstep(300, 1500, far).oneMinus().mul(0.30));      // (from afar no wave is seen, only what they do to the light)
-                surface = normalize(up.sub(around.mul(lean.x)).sub(vec3(lean.y, 0, 0))).toVar();
-                wind = texture(waves, at.mul(vec2(7, 0.65)).sub(vec2(uClock.mul(0.0008), uClock.mul(0.0004)))).b;
-            }
-            const rough = clamp(tone.sub(0.5).mul(0.035).add(wind.mul(0.08)).add(0.078), 0.05, 0.3).toVar();
-            const facing = dot(surface, view).add(1).clamp(0, 1), mirror = pow(facing, 5).mul(0.98).add(0.02);
-            // (what it mirrors is its own sky: by day blue with a pale foot, by night nearly dark)
-            const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
-            const water = body.mul(sunlight.mul(max(high, 0)).add(skylight).add(nightLight(p, up, up, day)))
-                .add(weathered(mirrored, weather).mul(mirror))
-                .add(sunlight.mul(glint(surface, view, uSunDir, rough)).mul(0.78))
-                .add(uPlanetLight.mul(vec3(0.42, 0.36, 0.29)).mul(day.oneMinus()).mul(glint(surface, view, uPlanetDir, rough.add(0.13))));
-            light.assign(mix(light, water, cover));
+            // ---- water, only where there is some. (What a picture changes from pixel to pixel is asked before the branch.)
+            const pixelX = T3.dFdx(P).toVar(), pixelY = T3.dFdy(P).toVar(), placeX = T3.dFdx(place).toVar(), placeY = T3.dFdy(place).toVar(), shoal = T3.fwidth(ground.b).div(SHORE).toVar();
+            If(cover.greaterThan(0.003), () => {
+                const depth = clamp(ground.b.div(SHORE), 0, 1).oneMinus().toVar(), inland = smoothstep(SHORE + 0.004, SHORE + 0.05, ground.b).toVar();
+                const murk = mix(vec3(0.0035, 0.018, 0.050), vec3(0.030, 0.070, 0.050), smoothstep(0.12, 0.8, ground.r));
+                const bottom = mix(vec3(0.045, 0.070, 0.050), vec3(0.56, 0.56, 0.43), smoothstep(0.15, 0.8, tone));
+                const seen = exp(vec3(0.60, 0.115, 0.085).mul(square(depth).mul(39).add(0.3)).negate());      // light that comes back from the bottom
+                const body = mix(mix(murk, bottom, seen), vec3(0.010, 0.032, 0.044), inland).toVar();
+                const lean = vec2(0).toVar(), lost = float(0).toVar(), wind = float(0.5).toVar(), slick = float(0).toVar(), foam = float(0).toVar(), blow = float(0.4).toVar();
+                if (waves) {
+                    // Wind: broad gusts, and streaks along it in which the water is rough or smooth.
+                    const COURSE = RING_SWELL.course, gusts = laid(place, placeX, placeY, 1490, COURSE, 6, 1, 2).value.b.toVar(), streaks = laid(place, placeX, placeY, 420, COURSE - 0.12, 3, 5, 1).value.b.toVar();
+                    blow.assign(mix(float(0.45), uBlow, smoothstep(2500, 6500, far).oneMinus()).mul(gusts.mul(0.9).add(0.55)));
+                    wind.assign(clamp(gusts.mul(0.5).add(streaks.mul(0.5)).add(blow.sub(0.45).mul(0.35)), 0, 1));
+                    slick.assign(smoothstep(0.22, 0.42, streaks.add(gusts.sub(0.5).mul(0.5))).oneMinus().mul(smoothstep(0.35, 0.8, blow).oneMinus()));
+
+                    // The swell: behind (radians) and arriving, here and around here, so also which way it is bent.
+                    const near = vec2(12 / AROUND, 12 / WIDE), a = cloudField.swell(place.sub(near)).toVar(), b = cloudField.swell(place.add(vec2(near.x, near.y.negate()))).toVar(), c = cloudField.swell(place.add(vec2(0, near.y))).toVar();
+                    const here = a.add(b).mul(0.25).add(c.mul(0.5)).toVar(), bent = vec2(b.x.sub(a.x).div(24), c.x.sub(a.x.add(b.x).mul(0.5)).div(24)).toVar();
+                    const arrives = here.y.mul(inland.oneMinus()).toVar(), stepX = vec2(dot(pixelX, around), pixelX.x).toVar(), stepY = vec2(dot(pixelY, around), pixelY.x).toVar();
+                    const crest = vec2(0).toVar(), rows = float(0.32).toVar(), tall = blow.mul(0.55).add(0.75).toVar();
+                    trains.forEach(({ x, y, k, steep, bend, phase }, i) => {
+                        const run = vec2(x, y).add(bent.mul(bend)).toVar(), from = place.x.mul(x * AROUND).add(place.y.mul(y * WIDE)).add(here.x.mul(bend)).sub(phase).toVar();
+                        // A crest that is finer than three pixels is not drawn: it roughens the sea.
+                        const wide = abs(dot(run, stepX)).add(abs(dot(run, stepY))).toVar(), kept = smoothstep(1.2, 2.7, wide).oneMinus().toVar();
+                        const much = arrives.mul(sqrt(arrives)).mul(tall).mul(steep).mul(inland.oneMinus()).toVar(), s = T3.sin(from).toVar(), c = T3.cos(from).toVar();
+                        lean.addAssign(run.div(k).mul(c.mul(exp(s.sub(1)).mul(1.45))).mul(much.mul(kept)));      // (crests are narrower than troughs)
+                        lost.addAssign(square(much).mul(square(kept).oneMinus()));
+                        crest.addAssign(vec2(s, c).mul(kept.mul(steep / 0.134)));
+                        if (!i) rows.assign(mix(rows, smoothstep(0.25, 0.95, T3.sin(from.mul(2).sub(0.6))), smoothstep(1.2, 2.7, wide.mul(2)).oneMinus()));      // (before a beach they stand twice as close)
+                    });
+
+                    // The sea of the wind itself: two tiles of waves that run past each other, and the finest close by. Near a coast they turn with the swell.
+                    const turned = place.add(vec2(Math.cos(COURSE) / AROUND, Math.sin(COURSE) / WIDE).mul(here.x.mul(0.6 / OPEN))).toVar(), rise = wind.mul(0.9).add(0.55).mul(slick.mul(-0.6).add(1)).mul(inland.mul(-0.6).add(1)).toVar();
+                    const longer = laid(turned, placeX, placeY, 310, COURSE + 0.10, 7.4), shorter = laid(turned, placeX, placeY, 170, COURSE - 0.24, 5.3);
+                    lean.addAssign(longer.lean.mul(arrives.mul(0.5).add(0.5)).add(shorter.lean.mul(0.85)).mul(0.24).mul(rise));
+                    If(far.lessThan(3000), () => { lean.addAssign(laid(place, placeX, placeY, 66, COURSE + 0.2, 3.1).lean.mul(rise.mul(0.16)).mul(smoothstep(1600, 3000, far).oneMinus())); });
+
+                    // ---- white water: surf where the swell meets a shoal and a wash along the waterline, white horses where it blows
+                    If(depth.lessThan(0.8), () => {
+                        const grain = laid(place, placeX, placeY, 190, 0.3, 1.5).value.a.toVar(), strewn = laid(place, placeX, placeY, 58, COURSE, 2.2, 7).value.a;
+                        // (What breaks on a beach is the swell that comes in a few metres before it.)
+                        const comes = smoothstep(0.50, 0.92, max(max(a.y, b.y), c.y)).mul(inland.oneMinus()).toVar();
+                        const breaks = smoothstep(0.02, 0.08, depth).mul(smoothstep(0.12, 0.38, depth.mul(grain.mul(0.5).add(0.5))).oneMinus()).mul(comes);
+                        const line = rows.mul(crest.x.mul(0.35).add(0.9)).mul(smoothstep(0.34, 0.60, grain.mul(0.7).add(strewn.mul(0.3))));
+                        const wash = clamp(float(0.06).div(max(shoal, 0.001)), 0.3, 1).mul(smoothstep(0, max(float(0.06), shoal), depth).oneMinus()).mul(crest.x.mul(0.4).add(0.7)).mul(comes.mul(0.85).add(0.15)).mul(smoothstep(0.2, 0.5, grain).mul(0.5).add(0.5)).mul(inland.oneMinus());
+                        foam.addAssign(breaks.mul(line).mul(0.9).add(wash.mul(0.8)));
+                    });
+                    const often = smoothstep(0.42, 1.9, blow.mul(gusts.mul(0.7).add(streaks.mul(0.5)).add(0.4))).mul(arrives.mul(0.8).add(0.2)).toVar();
+                    If(often.greaterThan(0.001), () => { foam.addAssign(horsesAt(vec2(place.x.mul(AROUND), place.y.mul(WIDE)), often, max(length(stepX), length(stepY))).mul(0.75)); });
+                    // (in a gale the wind draws the foam out into long streaks)
+                    If(blow.greaterThan(0.85), () => { foam.addAssign(smoothstep(0.45, 0.95, laid(place, placeX, placeY, 58, COURSE, 2.2, 7).value.a).mul(smoothstep(0.85, 1.7, blow)).mul(0.20)); });
+                    foam.assign(clamp(foam, 0, 0.92));
+                }
+                // From high above the slopes of the sea are hard to see: they are drawn a little steeper there.
+                const flat = dot(up, view).add(1).clamp(0, 1).toVar(), drawn = lean.mul(flat.mul(-1.2).add(2.1)).toVar();
+                const leaning = (by) => normalize(up.sub(around.mul(by.x)).sub(vec3(by.y, 0, 0))).toVar(), surface = leaning(drawn), shining = leaning(lean.mul(0.36));
+                const rough = clamp(sqrt(square(tone.sub(0.5).mul(0.035).add(wind.mul(0.075)).add(0.066).mul(slick.mul(-0.45).add(1))).add(lost)), 0.035, 0.3).toVar();
+                const facing = dot(surface, view).add(1).clamp(0, 1).toVar(), mirror = pow(facing, 5).mul(0.98).add(0.02).mul(wind.sub(0.5).mul(-0.45).add(slick.mul(0.35)).add(1));
+                // (what it mirrors is its own sky: by day blue with a pale foot, by night nearly dark)
+                const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
+                const above = nightLight(p, up, up, day).add(skylight).toVar(), sunny = sunlight.mul(max(mix(high, dot(surface, uSunDir), 0.7), 0)).toVar();
+                const water = body.mul(sunny.add(above)).mul(foam.oneMinus())
+                    .add(weathered(mirrored, weather).mul(mirror).mul(foam.oneMinus()).mul(0.92))
+                    .add(sunlight.mul(glint(shining, view, uSunDir, rough)).mul(0.78).mul(foam.oneMinus()))
+                    .add(uPlanetLight.mul(vec3(0.42, 0.36, 0.29)).mul(day.oneMinus()).mul(glint(shining, view, uPlanetDir, rough.add(0.14))).mul(0.92))
+                    .add(vec3(0.74, 0.77, 0.78).mul(sunlight.mul(max(high, 0)).add(above)).mul(foam));
+                light.assign(mix(light, water, cover));
+            });
 
             // ---- settlements light up at dusk
             const towns = shape.a.mul(uLamps).mul(smoothstep(-0.10, 0.05, high).oneMinus());
@@ -352,14 +443,17 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const shaded = Fn(() => {
                 const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar(), at = uv();
                 const here = cloudsAt(at).toVar(), air = airBefore(P), sun = sunOver(up), { day, high } = sun;
-                // The side of a billow that faces the sun is lit, the other lies in its own shade.
-                const toward = vec2(dot(uSunDir, vec3(0, up.z.negate(), up.y)).div(Math.PI * 2 * SHEET), uSunDir.x.div(940)).mul(22);
-                const relief = here.z.sub(billowsAt(at.add(toward)));
-                const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter });
-                const light = sun.light.mul(eclipse).mul(max(high, 0).mul(0.60).add(0.30)).mul(clamp(relief.mul(1.5).add(here.y.mul(0.34)).add(0.66), 0.30, 1.12))
-                    .add(skyOver(sun).mul(1.15)).add(nightLight(p, up, up, day)).mul(0.85);
+                // The side of a billow, and of a whole tower, that faces the sun is lit, by night the one that faces the planet; the other lies in its own shade.
+                const lamp = mix(uPlanetDir, uSunDir, day).toVar(), toward = vec2(dot(lamp, vec3(0, up.z.negate(), up.y)).div(LONG), lamp.x.div(940)).toVar();
+                const relief = here.z.sub(billowsAt(at.add(toward.mul(22)))).mul(1.5).add(here.w.sub(cloudField.sample(at.add(toward.mul(70))).y).mul(1.2));
+                const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }), shaped = clamp(relief.add(here.y.mul(0.32)).add(here.z.sub(0.56).mul(0.42)).add(0.64), 0.30, 1.16).toVar();
+                const light = sun.light.mul(eclipse).mul(max(high, 0).mul(0.60).add(0.30)).mul(shaped)
+                    .add(skyOver(sun).mul(1.15)).add(nightLight(p, up, up, day).mul(shaped.mul(0.95).add(0.12))).mul(0.85);
+                // Lightning glows from inside of a tower, brightest where it is thick.
+                const bolt = vec2(fract(at.x.sub(uFlash.x).add(0.5)).sub(0.5).mul(LONG), at.y.sub(uFlash.y).mul(940)).div(uFlash.z);
+                const glow = vec3(0.62, 0.74, 1.0).mul(uFlash.w).mul(exp(dot(bolt, bolt).negate()).mul(1.15).add(exp(dot(bolt, bolt).mul(-0.16)).mul(0.16))).mul(here.y.mul(0.7).add(0.3)).mul(here.z.mul(1.5).add(0.15)).mul(day.mul(-0.85).add(1));
                 // (only the far side: over the viewer hang the volumetric clouds)
-                return vec4(air.before(light), here.x.mul(smoothstep(3500, 7000, air.far)));
+                return vec4(air.before(light.add(glow)), here.x.mul(smoothstep(2300, 3600, air.far)));
             })();
             cloudMat.colorNode = shaded.rgb;
             cloudMat.opacityNode = shaded.a;
@@ -402,7 +496,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         for (const m of [fogWall, ringClouds]) if (m) group.add(m);
 
         const sys = {
-            group, band, walls, clouds: ringClouds, cloudUniforms: cu, cloudField, cloudShadowStrength,
+            group, band, walls, clouds: ringClouds, cloudUniforms: cu, cloudField, cloudsAt, cloudShadowStrength,
             /** sun, planet, axis and haze as the materials see them */
             arcLight: { sunDir: uSunDir, center: uCenter, hazeCol: uHaze, moonDir: uPlanetDir },
             /** the lights of the settlements on the night side: 0 turns them off (opts.settlementLights) */
@@ -418,6 +512,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             disposeLights() { cloudField.dispose(); portrait.dispose(); return sys; },
             update(t) {
                 uClock.value = t;
+                for (const train of trains) train.phase.value = (train.speed * t + train.start) % (Math.PI * 2);
                 const wx = sys._wx, sk = sys._sky;
                 band.getWorldPosition(uCenter.value);
                 if (sk?.sunDir) uSunDir.value.copy(sk.sunDir).normalize();
@@ -442,17 +537,18 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 haze.setRGB(Math.max(haze.r, least[0]), Math.max(haze.g, least[1]), Math.max(haze.b, least[2]));
                 if (wx?.state?.def) {
                     const def = wx.state.def, k = wx.state.k ?? 1, less = (v) => 1 - (1 - (v ?? 1)) * k;
-                    cu.grey.value = (def.grey ?? 0) * k;
+                    uBlow.value = 0.25 + Math.min(1.35, (def.windK ?? 0) * 0.5) * k;
                     uClear.value = less(Math.exp(-4900 / (def.visibility ?? Infinity))) ** 2;
                     uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under), less(def.celestialVisibility));
                 }
-                // The far clouds take cover and density from the numbers of the volumetric ones.
+                // The weather of the far side goes its own way around the ring, along the band as the wind here. Only next to the
+                // viewer it takes cover and density from the numbers of the volumetric clouds.
+                cu.displacement.value.set(RING_DRIFT * t / LONG, 0);
+                const bolt = ringLightningAt(t, cloudField.lows, LONG); uFlash.value.set(bolt.around, bolt.across, bolt.size, bolt.strong);
                 const U = sk?.uniforms;
                 if (U) {
                     if (U.largeT) cu.cover.value = Math.max(0, Math.min(1, 1 - U.largeT.value));
                     if (U.finalMul) cu.dens.value = Math.max(0, Math.min(1.5, U.finalMul.value / 0.24));
-                    // (along the near arc +z runs around the ring and +x across its 940 m)
-                    if (U.cloudDisplacement) cu.displacement.value.set(U.cloudDisplacement.value.z / (Math.PI * 2 * RADIUS), U.cloudDisplacement.value.x / 940);
                 }
             },
             info: { radius: RADIUS, halfWidth: HALF, repeat, portrait, waterWaveMode: waves ? 'moving' : 'off', waterWavesActive: !!waves, geometryRelief: geometry.userData.ringRelief },

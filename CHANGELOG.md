@@ -44,8 +44,10 @@ scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun
 shadow no longer falls on the shield as dark patches beside them.
 
 **The other worlds.** Ringworld is a land now, not a pattern: coasts with shallow water, rivers, mountains,
-climates that change around the ring, and towns that light up on its night side while it is noon overhead. Its
-planet has a soft terminator and air at its rim.
+climates that change around the ring, and towns that light up on its night side while it is noon overhead. Swell runs over
+its sea, bends around the islands and breaks on open coasts, while gusts and slicks wander across it. And the ring has
+weather of its own, whatever hangs over the viewer: lows with an eye, fronts, broken decks and streets of cumulus drift
+around it and throw their shadows, and at night lightning flickers in them. Its planet has a soft terminator and air at its rim.
 
 Over Shieldworld stands a living star, with spots, lanes and arcs of fire above its edge. The shield above the
 clouds is a honeycomb one looks up into: its walls catch the light, packets of it run along the main lines, a thin

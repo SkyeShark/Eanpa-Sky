@@ -15,16 +15,17 @@ test('no shader of the ring reads a value before it is written', async () => {
 const log = console.log; console.log = () => {};
 await import('../engine/ringworld.js');
 const picture = (name, data = new Uint8Array(64 * 16 * 4).fill(120), width = 64, height = 16) => Object.assign(new T.DataTexture(data, width, height), {name, wrapS:T.RepeatWrapping, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter});
-const textures = () => { const tile = makeRingTile(32); return {repeat:3, ground:picture('ground'), relief:picture('relief'), panels:picture('panels'), tile:picture('tile', tile.data, 32, 32),
+const half = (width, height, fill) => Uint16Array.from({length:width * height * fill.length}, (_, i) => T.DataUtils.toHalfFloat(fill[i % fill.length]));
+const textures = () => { const tile = makeRingTile(32); return {swell:Object.assign(new T.DataTexture(half(16, 8, [0, 1, 0, 1]), 16, 8, T.RGBAFormat, T.HalfFloatType), {name:'swell', wrapS:T.RepeatWrapping}), repeat:3, ground:picture('ground'), relief:picture('relief'), panels:picture('panels'), tile:picture('tile', tile.data, 32, 32),
     heights:new T.DataTexture(new Uint16Array(64 * 16).fill(T.DataUtils.toHalfFloat(0.5)), 64, 16, T.RedFormat, T.HalfFloatType)}; };
 const ringIn = async (w, opts = {}, given = textures()) => {
     const ring = await globalThis.makeRingworld({textures:given, opts:{localReliefBlend:[700, 2000], ...opts}});
     ring.group.position.set(0, 4940, 0); ring.bindWeather(null, w?.sky ?? null); w?.scene.add(ring.group); ring.group.updateMatrixWorld(true); ring.update(1);
     return ring;
 };
-const meshes = ring => ({land:ring.band, rims:ring.walls, farRims:ring.walls.getObjectByName('ring_far_rims'), halo:ring.walls.getObjectByName('ring_halo'), clouds:ring.clouds.children[0]});
+const meshes = ring => ({weather:new T.Mesh(new T.PlaneGeometry(2, 2), ring.cloudField.material), land:ring.band, rims:ring.walls, farRims:ring.walls.getObjectByName('ring_far_rims'), halo:ring.walls.getObjectByName('ring_halo'), clouds:ring.clouds.children[0]});
 
-test('land, rims, halo and far clouds: no read before a write, and textures to spare on every graphics card', async () => {
+test('land, sea, rims, halo, far clouds and the picture of their weather: no read before a write, and textures to spare on every graphics card', async () => {
     const w = await makeWorld('ringworld'), ring = await ringIn(w);
     const shaders = Object.fromEntries(Object.entries(meshes(ring)).map(([name, mesh]) => [name, shaderOf(w, mesh)]));
     assert.deepEqual(faults(shaders), []);
