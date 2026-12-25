@@ -1,4 +1,4 @@
-"""Makes the land of the ringworld: assets/ringworld/ring_ground.jpg, ring_relief.jpg, ring_waters.png, ring_heights.bin.gz
+"""Makes the land of the ringworld: assets/ringworld/ring_ground.jpg, ring_height.jpg, ring_relief.jpg, ring_waters.png, ring_heights.bin.gz
 
   python qa/bake-ring-land.py [--out folder] [--keep folder] [--look picture.png]
 
@@ -8,7 +8,9 @@ balance, then the sea rises into the valleys. Everything else follows from that:
 run over, rain falls on the windward side of the ranges, plants grow where it is wet and not too high or steep,
 sand lies in the bays, people live at the mouths of rivers.
 
-  ring_ground   r plants, g tone of the ground (of the sea floor), b height: below 0.35 water, its depth; above it land
+  ring_ground   r plants, g tone of the ground or of the sea floor (b is not used: it repeats g)
+  ring_height   below 0.35 water, its depth; above it land. By itself, because a picture that shares its file with grainy
+                ones comes back grainy, and sand begins and ends within a metre
   ring_relief   r, g slope around and across, 0.5 = level (as sine of the angle), b openness to the sky
   ring_waters   r cover of water, g lights of settlements
   ring_heights  half floats for the triangles, a quarter as fine
@@ -27,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RADIUS, REPEAT = 5000, 3
 LX, LY = 2 * math.pi * RADIUS / REPEAT, 966.0            # metres along and across
 W, H = 8192, 768
-SHORE, TOP = 0.35, 72.0                                 # how ring_ground.b tells water from land, and the metres it ends at
+SHORE, TOP = 0.35, 72.0                                 # how ring_height tells water from land, and the metres it ends at
 
 
 # ---------------------------------------------------------------- noise and filters
@@ -306,7 +308,7 @@ def maps(b):
     rain = blur(rainfall(blur(g, 7), sea, cell), 22); rain /= np.percentile(rain[~sea], 85); near_water = blur(np.maximum(river, wet * .5), 10)
     gy, gx = np.gradient(np.maximum(g, 0), cell); steep = blur(np.hypot(gx, gy), 5); high = np.clip(g / TOP, 0, 1)
     n1, n2, n3, n4 = noise(91, 700, 120, 2), noise(92, 160, 22, 1.8), noise(93, 34, 5, 1.3), noise(94, 9, 2.6, .8)
-    plants = np.clip(.60 + .30 * (np.clip(rain, 0, 1.6) - .8) + .50 * np.clip(near_water * 2.4, 0, .8) + .19 * n1 + .12 * n2 + .08 * n3 - .95 * soft(.32, .74, high) - .28 * soft(.42, .72, steep), 0, 1)
+    plants = np.clip(.60 + .30 * (np.clip(rain, 0, 1.6) - .8) + .50 * np.clip(near_water * 2.4, 0, .8) + .26 * n1 + .08 * n2 + .06 * n3 - .95 * soft(.32, .74, high) - .28 * soft(.42, .72, steep), 0, 1)
     plants *= 1 + .15 * n4 * soft(.25, .7, plants)
     mouths = blur(draw_rivers(area, ground.to, wet, cell, 9e3, 3.) * soft(40, 6, distance(sea, cell)), 9); plume = np.clip(blur(mouths * 9, 14) + mouths * 5, 0, 1) * soft(150, 10, off)
     plants = np.where(sea, .10 + .55 * plume + .13 * soft(120, 0, off) + .10 * noise(97, 700, 60, 1.9), plants)
@@ -338,7 +340,8 @@ def write(c, out):
     number = np.where(~sea & (cover > .25), np.maximum(number, SHORE + .062), number)       # lakes and rivers have a dark water of their own, not that of a shore
     land = np.maximum(h, 0); gx = (np.roll(land, -1, 1) - np.roll(land, 1, 1)) / (2 * cell); gy = np.gradient(land, cell, axis=0); n = (1 - np.clip(cover, 0, 1)) / np.sqrt(1 + gx * gx + gy * gy)
     picture = lambda name, planes, **k: Image.fromarray(np.stack(planes, -1)).save(out / name, optimize=True, **k)
-    picture('ring_ground.jpg', [byte(c['plants']), byte(c['tone']), byte(number)], quality=90, subsampling=0)
+    picture('ring_ground.jpg', [byte(c['plants']), byte(c['tone']), byte(c['tone'])], quality=88, subsampling=0)
+    Image.fromarray(byte(number)).save(out / 'ring_height.jpg', optimize=True, quality=94)
     picture('ring_relief.jpg', [byte(.5 + .5 * gx * n), byte(.5 + .5 * gy * n), byte(c['open'])], quality=91, subsampling=0)
     picture('ring_waters.png', [byte(cover), byte(c['lights'] / 1.6), np.zeros((H, W), np.uint8)])
     q, metres = 4, 85.0; pick = lambda a: a[q // 2::q, q // 2::q]

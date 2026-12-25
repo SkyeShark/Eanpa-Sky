@@ -194,9 +194,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             land.assign(mix(land, vec3(0.024, 0.056, 0.021), smoothstep(0.52, 0.80, green)));
             const bare = smoothstep(0.50, 0.72, steep).mul(smoothstep(0.3, 0.6, green).mul(-0.75).add(1)).add(smoothstep(0.56, 0.80, height).mul(0.85));
             land.assign(mix(land, mix(vec3(0.092, 0.088, 0.084), vec3(0.205, 0.185, 0.160), tone), clamp(bare, 0, 1).mul(dry.mul(-0.4).add(1))));
-            const beach = smoothstep(0.004, 0.022, height).oneMinus().mul(smoothstep(0.2, 0.5, steep).oneMinus()).mul(smoothstep(0.35, 0.8, tone));
+            const beach = smoothstep(0.002, 0.034, height).oneMinus().mul(smoothstep(0.2, 0.5, steep).oneMinus()).mul(smoothstep(0.35, 0.8, tone));
             land.assign(mix(land, vec3(0.50, 0.43, 0.30), beach.mul(0.8)));
-            land.mulAssign(tone.mul(0.44).add(0.78));
+            land.assign(mix(vec3(dot(land, vec3(0.2126, 0.7152, 0.0722))), land, 1.12).max(0).mul(tone.mul(0.44).add(0.78)));
             const line = climate.cold.mul(-0.50).add(dry.mul(0.6)).add(0.60).toVar();
             const snow = smoothstep(line.sub(0.05), line.add(0.07), height.add(tone.sub(0.5).mul(0.20)).sub(smoothstep(0.45, 0.75, steep).mul(0.14)));
             land.assign(mix(land, vec3(0.80, 0.84, 0.90), snow));
@@ -259,7 +259,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     c = blend3(c, [0.80, 0.84, 0.90], step(-0.05, 0.07, high - (0.6 - 0.5 * cold + 0.6 * dry)));
                     const deep = (1 - Math.min(1, code / SHORE)) ** 2 * 39 + 0.3, clear = [0.60, 0.115, 0.085].map((a) => Math.exp(-a * deep));
                     const water = [0.0035, 0.018, 0.050].map((v, n) => v + ([0.40, 0.42, 0.32][n] * (0.2 + tone * 0.8) - v) * clear[n]);
-                    c = blend3(c, water, cover); c.forEach((v, n) => { sum[n] += v / 6; });
+                    // (what lies below the viewer is the host's own land, not the band's)
+                    c = blend3(blend3(c, water, cover), [0.26, 0.18, 0.115], 1 - step(0.024, 0.045, Math.abs(turn))); c.forEach((v, n) => { sum[n] += v / 6; });
                 }
                 sum.forEach((v, n) => { out[(y * w + x) * 4 + n] = Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
                 out[(y * w + x) * 4 + 3] = 255;

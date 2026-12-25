@@ -69,17 +69,17 @@ const picture = async (name) => {
 let pendingTextures = null;
 export function loadRingRelief(THREE) {
     if (!pendingTextures) pendingTextures = (async () => {
-        const [heights, ground, relief, waters] = await Promise.all([
-            fetched('ring_heights.bin.gz').then((r) => r.arrayBuffer()), picture('ring_ground.jpg'), picture('ring_relief.jpg'), picture('ring_waters.png'),
+        const [heights, ground, height8, relief, waters] = await Promise.all([
+            fetched('ring_heights.bin.gz').then((r) => r.arrayBuffer()), picture('ring_ground.jpg'), picture('ring_height.jpg'), picture('ring_relief.jpg'), picture('ring_waters.png'),
         ]);
         const packed = new Uint8Array(heights);
         const plain = packed[0] === 0x1f && packed[1] === 0x8b
             ? await new Response(new Blob([heights]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : heights;
         const decoded = decodeRingHeights(plain), { width, height } = ground;
-        for (const other of [relief, waters]) if (other.width !== width || other.height !== height) throw new Error('The pictures of the ring differ in size');
-        // The third picture fills the free fourth channel of the other two.
-        const a = new Uint8Array(ground.data.buffer), b = new Uint8Array(relief.data.buffer), c = waters.data;
-        for (let i = 0; i < a.length; i += 4) { a[i + 3] = c[i]; b[i + 3] = c[i + 1]; }
+        for (const other of [height8, relief, waters]) if (other.width !== width || other.height !== height) throw new Error('The pictures of the ring differ in size');
+        // Two textures of four channels: plants, tone, height, cover of water; slopes, openness, settlements.
+        const a = new Uint8Array(ground.data.buffer), b = new Uint8Array(relief.data.buffer), c = waters.data, h = height8.data;
+        for (let i = 0; i < a.length; i += 4) { a[i + 2] = h[i]; a[i + 3] = c[i]; b[i + 3] = c[i + 1]; }
         const texture = (name, data, w, h, options = {}) => Object.assign(new THREE.DataTexture(data, w, h, options.format ?? THREE.RGBAFormat, options.type ?? THREE.UnsignedByteType), {
             name, colorSpace: THREE.NoColorSpace, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter,
             // The band is seen from tens of times its width away and at flat angles.
