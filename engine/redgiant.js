@@ -190,6 +190,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     // Three fans of threads share their feet and lean apart: [width, height, lean, shift, share, threads].
     // One strong arc carries each fan, finer threads lie inside it.
     const FANS = [[1.0, 1.0, -0.10, 0, 1.0, 9], [0.74, 0.72, 0.36, 0.10, 0.9, 7], [0.60, 0.88, -0.42, -0.10, 0.85, 7]];
+    const TALLEST = 1 + 1.75 * Math.max(0.2, ...FLARES.map((f) => f.high ?? 0.2));       // no arc reaches farther from the middle of the star
     /** Arcs of fire near a place: x their threads, y the glow around them, z the heat of their feet. Far from all of them this costs a few lines. */
     const arcsAt = (face, rho, pixel) => {
         const sum = vec3(0).toVar();
@@ -225,8 +226,11 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
      */
     const shadeStar = (dir, col) => {
         const face = vec2(dot(dir, uStarRight), dot(dir, uStarUp)).div(SIN_R).toVar(), rho = length(face).toVar(), round = face.div(tmax(rho, 1e-3)).toVar(), pixel = pixelOf().toVar();
-        const arcs = arcsAt(face, rho, pixel).toVar(), light = vec3(0).toVar(), edge = smoothstep(0.984, 1.004, rho).oneMinus().toVar();
-        const beam = broad.sample(vec3(round.mul(1.45).add(vec2(0.2, 0.6)), rho.mul(0.16).sub(uBoil.z))).level(0).toVar(), base = beam.r.mul(-0.45).add(1).toVar();
+        const arcs = vec3(0).toVar(), beam = vec4(0.5).toVar(), light = vec3(0).toVar(), edge = smoothstep(0.984, 1.004, rho).oneMinus().toVar();
+        If(rho.lessThan(TALLEST), () => { arcs.assign(arcsAt(face, rho, pixel)); });
+        // (rays of the corona: farther out they are lost in its glow)
+        If(rho.lessThan(2.6), () => { beam.assign(broad.sample(vec3(round.mul(1.45).add(vec2(0.2, 0.6)), rho.mul(0.16).sub(uBoil.z))).level(0)); });
+        const base = beam.r.mul(-0.45).add(1).toVar();
         If(edge.greaterThan(0), () => {
             const mu = sqrt(tmax(dot(face, face).oneMinus(), 1e-5)).toVar(), heat = surface(face, mu, pixel).add(arcs.z.mul(0.5));
             const rim = exp(tmax(rho.oneMinus(), 0).div(-0.020)).mul(base);
@@ -321,23 +325,27 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             const cell = mix(b, a, step(dot(a, a), dot(b, b))).toVar(), id = floor(p.sub(cell).mul(vec2(2, 2 / 1.7320508)).add(0.5)).toVar(), middle = id.mul(vec2(0.5, 1.7320508 / 2)).toVar();
             const half = abs(cell).toVar(), slant = dot(half, vec2(0.5, 0.8660254)).toVar();
             const x = float(0.5).sub(tmax(slant, half.x)).toVar(), y = float(0.5).sub(tmax(slant.min(half.x), abs(slant.sub(half.x)))).toVar();      // how far the nearest line is and the next one: 0 on them, both 0 where three meet
-            const across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar(), steep = dot(across, p).div(HEXSCALE).toVar();
+            const across = mix(vec2(1, 0), vec2(0.5, 0.8660254), step(half.x, slant)).mul(T3.sign(cell)).toVar(), steep = dot(across, p).div(HEXSCALE).toVar();
             // Lines that run toward the viewer stay sharp longest, and one is stronger than the next: far out
             // that alone would be left, rows of bright dashes. So there all become alike before they are lost.
             const alike = smoothstep(0.05, 0.22, most).toVar();
             const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = mix(steep.mul(steep).add(1).mul(pixel.mul(pixel)), most.mul(most), alike).toVar();      // square of what the pixel covers across the line
             const wide2 = foot2.mul(0.6).add(LINE * LINE).toVar(), softer = float(1).div(sqrt(foot2).mul(0.8).add(SOFT)).toVar(), knot = float(NODE).div(most.mul(0.6).add(NODE)).toVar();
             const core = exp(x.mul(x).div(wide2).negate()).mul(LINE).div(sqrt(wide2)).toVar(), soft = exp(x.mul(softer).negate()).mul(softer).mul(SOFT).toVar(), node = bell(x.add(y).mul(knot).div(NODE)).mul(knot).mul(knot).toVar();
-            // Every line has a strength of its own, and now and then a pulse runs through it.
-            const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
-            const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar();
-            const alive = mix(force.mul(force).mul(0.75).add(0.55).add(hard.mul(hard).mul(hard).mul(hard).mul(hard).mul(patch.mul(1.5).add(0.38))), float(0.95), alike);
+            // Every line has a strength of its own, and now and then a pulse runs through it. Toward its ends
+            // that fades into what all lines have in common, so three of them meet without a seam.
+            const alive = float(0.95).toVar();
+            If(alike.lessThan(1), () => {
+                const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
+                const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar();
+                alive.addAssign(force.mul(force).mul(0.75).sub(0.40).add(hard.mul(hard).mul(hard).mul(hard).mul(hard).mul(patch.mul(1.5).add(0.38))).mul(y.sub(x).mul(9).min(1)).mul(alike.oneMinus()));
+            });
             lattice.assign(mix(soft.mul(0.20).add(core).mul(alive).add(patch.add(0.4).mul(0.55).mul(node)), lattice, even));
 
             // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
             const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar();
             const off = apart.sub(own.mul(own).mul(1.1)).sub(0.15).toVar();
-            If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28), () => {
+            If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28).and(alike.lessThan(1)), () => {
                 const turn = own.mul(Math.PI * 2).toVar(), sways = sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06);
                 const face = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
                 pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(1.15).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, alike));
