@@ -88,6 +88,17 @@ test('an eruption on the star raises the hits on the shield, and night leaves on
     assert.ok(night.all < day.all * 0.75 && night.all > 0, 'the planet shields the night side');
 });
 
+test('a wide star lights the land until the last of it has set, from the middle of what is left', async () => {
+    const rg = await giant(), deg = 180 / Math.PI, at = up => rg.lightHeight(up / deg) * deg, wide = rg.angularRadius * deg;
+    assert.equal(at(40), 40); assert.ok(Math.abs(at(0) - 0.4244 * wide) < 0.01, 'half set it stands at 7 degrees');
+    assert.ok(Math.abs(at(-wide - 5) + 5) < 1e-9);
+    let last = at(-60);
+    for (let up = -59.9; up < 60; up += 0.1) { const now = at(up); assert.ok(now > last && now - last < 0.12, `${up.toFixed(1)}: from ${last} to ${now}`); last = now; }
+    // the picture of the star stays where the star is, whatever the sky's sun does
+    const own = new T.Vector3(0.3, -0.1, 0.8); rg.update(3, own);
+    assert.ok(rg.uniforms.starDir.value.distanceTo(own.normalize()) < 1e-9);
+});
+
 test('the star and the shield can be recoloured, and a host may bring its own calendar or none', async () => {
     const rg = await giant({shieldColor:[1, 0.2, 0.1]});
     assert.equal(rg.setShieldColor([0.1, 2, 0.3]).setStarColor([0.5, 0.7, 1.5]), rg);

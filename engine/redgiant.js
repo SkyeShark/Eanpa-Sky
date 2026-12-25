@@ -293,9 +293,9 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const pixel = uTanHalfFov.mul(2 * HEXSCALE).div(T3.screenSize.y).div(up).toVar(), most = pixel.div(up).toVar();
         const out = dir.xz.div(tmax(length(dir.xz), 1e-4)).toVar(), across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar();
         const foot = pixel.mul(length(vec2(across.x.mul(out.y).sub(across.y.mul(out.x)), dot(across, out).div(up)))).toVar(), even = smoothstep(0.2, 0.7, most).toVar();
-        const LINE = 0.014, SOFT = 0.06, wide = sqrt(foot.mul(foot).mul(0.36).add(LINE * LINE)).toVar(), softer = foot.mul(0.5).add(SOFT).toVar();
+        const LINE = 0.014, SOFT = 0.06, wide = sqrt(foot.mul(foot).mul(0.6).add(LINE * LINE)).toVar(), softer = foot.mul(0.8).add(SOFT).toVar();
         const core = bell(x.div(wide)).mul(LINE).div(wide).toVar(), soft = exp(x.div(softer).negate()).mul(SOFT).div(softer).toVar();
-        const NODE = 0.045, corner = tmax(length(half.sub(vec2(0, 0.57735))).min(length(half.sub(vec2(0.5, 0.288675)))), 0), knot = sqrt(most.mul(most).mul(0.3).add(NODE * NODE)).toVar();
+        const NODE = 0.045, corner = tmax(length(half.sub(vec2(0, 0.57735))).min(length(half.sub(vec2(0.5, 0.288675)))), 0), knot = sqrt(most.mul(most).mul(0.45).add(NODE * NODE)).toVar();
         const node = bell(corner.div(knot)).mul(NODE * NODE).div(knot.mul(knot)).toVar();       // where three lines meet
 
         // Weather of the field: broad patches, and waves that run outward from where the star presses.
@@ -307,7 +307,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
         const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar(), pulse = hard.mul(hard).mul(hard).mul(hard).mul(hard);
         const alive = force.mul(force).mul(0.75).add(0.55).add(pulse.mul(1.5).mul(patch.add(0.25)));
-        const lines = mix(core.add(soft.mul(0.20)).mul(alive).add(node.mul(0.55).mul(patch.add(0.4))), float(0.105), even).mul(calm);
+        const lines = mix(core.add(soft.mul(0.20)).mul(alive).add(node.mul(0.55).mul(patch.add(0.4))), float(0.086), even).mul(calm);
 
         // High as it hangs, the shield still sees the star long after it has set down here.
         const mu = dot(dir, uStarDir).toVar(), way = sqrt(dir.y.mul(dir.y).add(SHELL * SHELL - 1)).sub(dir.y), lit = smoothstep(-0.55, -0.03, uStarDir.y.add(way.mul(mu)).div(SHELL)).toVar();
@@ -427,7 +427,21 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             sys.shield = shield;
             return sys;
         },
-        update(t) {
+        /**
+         * How high the star's light stands when its middle stands `up` above the horizon (radians).
+         * A star 32 degrees wide lights the land as long as any of it is to be seen, and from the
+         * middle of that part: half set, it shines like a small sun at 7 degrees. Once all of it is
+         * down the light follows its upper rim. A host may give the sky a sun at this height.
+         */
+        lightHeight(up) {
+            const x = up / STAR_R;
+            if (x >= 1) return up;
+            if (x <= -1) return up + STAR_R;
+            const side = Math.sqrt(1 - x * x);
+            return STAR_R * (x + 2 / 3 * side ** 3 / Math.max(1e-9, Math.acos(-x) + x * side));
+        },
+        /** direction: where the middle of the star stands, if the sky's own sun stands elsewhere (`lightHeight`) */
+        update(t, direction = null) {
             uStarT.value = t;
             const sky = sys._sky;
             if (sky) {
@@ -436,8 +450,8 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 // default disc + forward-scatter glow lobes OFF (the weather
                 // system rewrites sunDiscI per state; the glow lobes read as
                 // a phantom white core dead-center in the giant)
-                uStarDir.value.copy(sky.sunDir).normalize();
-                const up0 = Math.abs(sky.sunDir.y) > 0.93 ? new T3.Vector3(1, 0, 0) : new T3.Vector3(0, 1, 0);
+                uStarDir.value.copy(direction ?? sky.sunDir).normalize();
+                const up0 = Math.abs(uStarDir.value.y) > 0.93 ? new T3.Vector3(1, 0, 0) : new T3.Vector3(0, 1, 0);
                 uStarRight.value.crossVectors(up0, uStarDir.value).normalize();
                 uStarUp.value.crossVectors(uStarDir.value, uStarRight.value).normalize();
                 sky.uniforms.sunDiscI.value = 0;

@@ -105,6 +105,7 @@ export async function makeShieldworld({
             hours, clouds: cloudPreset,
             celestial: rg.celestial,
             paletteTint: rg.paletteTint,
+            cloudPhaseSoften: 0.35,        // a star this wide does not burn out the rims of clouds
             moonLightColor: [1.0, 0.62, 0.35],
             skySamples: quality.skySamples,
             cloudDisplayCapture: quality.cloudDisplayCapture,
@@ -112,6 +113,15 @@ export async function makeShieldworld({
         },
     });
     globalThis._sky = sky;
+    // The sky's sun is where the light comes from: the middle of what is still to be seen of the
+    // star. So its evening lasts until the last of it has set. The star itself stands at `starDir`.
+    const starDir = new THREE.Vector3(), lightDir = new THREE.Vector3();
+    const placeStar = () => {
+        starDir.copy(sky.sunDir);
+        sky.setSun(Math.atan2(starDir.z, starDir.x), rg.lightHeight(Math.asin(Math.max(-1, Math.min(1, starDir.y)))));
+        lightDir.copy(sky.sunDir);
+    };
+    placeStar();
     sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade}];
     rgSys = rg.attach({ scene, sky });
     rgSys?.shield?.traverse?.((o) => {
@@ -147,7 +157,7 @@ export async function makeShieldworld({
         sky,
         supportsWeather: true,
         weatherTransitionSeconds: weatherAttachment.weatherTransitionSeconds,
-        setTime(h) { curHours = h; sky.setTime(h); },
+        setTime(h) { curHours = h; sky.setTime(h); placeStar(); },
         setCloudPreset(name, onTransitionStart) {
             return weatherAttachment.setCloudPreset(name, onTransitionStart);
         },
@@ -162,11 +172,12 @@ export async function makeShieldworld({
             const th = (((curHours - 22.3) + 24) % 24) / 6.2 * Math.PI;
             moon.position.set(Math.cos(th) * 34000, Math.sin(th) * 22000 + 2000, -12000);
             moon.rotation.set(t * 0.01, t * 0.017, 0);
+            if (!lightDir.equals(sky.sunDir)) placeStar();      // (somebody set the sky's clock)
             sky.setMoonDirection(moon.position);
 
             sky.update(t, camera);
             weatherAttachment.update(t);
-            rg.update(t);
+            rg.update(t, starDir);
 
             // per-frame engine light model + shieldworld night specifics
             sky.applyToLights({ sun, hemi, fog: scene.fog });
@@ -189,7 +200,7 @@ export async function makeShieldworld({
             // Moon lighting: star direction/spectrum and atmospheric extinction
             // pins visibility above the lattice's horizon-fade band
             const mu = moonSys.uniforms;
-            mu.sunDir.value.copy(sky.sunDir).normalize();
+            mu.sunDir.value.copy(starDir).normalize();
             // The moon receives the star's spectrum even while the observer
             // is on the planet's night side. The local twilight palette is
             // atmospheric attenuation at the observer, not at the moon.
