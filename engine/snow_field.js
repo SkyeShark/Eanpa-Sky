@@ -141,15 +141,21 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const seen = Fn(([world, slack, beyond, foot, ahead]) => {
         const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.12, close).toVar();
         const q = mix(world.xz.add(ahead).sub(u.farCenter).div(farRadius * 2), world.xz.sub(u.center).div(u.span), here), p = clamp(q.mul(size).add(size / 2 - 0.5), 0, size - 1.001).toVar();
-        const i = ivec2(floor(p).add(vec2(0, here.oneMinus().mul(size)))).toVar(), f = fract(p).toVar(), at = (x, z) => T.textureLoad(paintMap, i.add(ivec2(x, z))).level(0).rg.toVar();
-        const a = at(0, 0), b = at(1, 0), c = at(0, 1), d = at(1, 1), low = mix(a, b, f.x).toVar(), high = mix(c, d, f.x).toVar(), all = mix(low, high, f.y).toVar();
+        // A smooth surface through nine texels: a rut far out is hardly wider than two of them, and from four its slope would
+        // change at every texel's border, so that a rut which crosses them looks like a saw. (x y: slope, z w: the two numbers)
+        const all = vec4(0).toVar();
+        Loop(3, 3, ({ i, j }) => {
+            const one = floor(p.add(0.5)).add(vec2(float(i), float(j))).sub(1).toVar(), v = p.sub(one).toVar(), a = abs(v).sub(1.5).toVar(), b = min(a.add(1), 0).toVar();
+            const w = a.mul(a).sub(b.mul(b).mul(3)).mul(0.5).toVar(), slope = T.sign(v).mul(a.sub(b.mul(3))).mul(w.yx);
+            all.addAssign(vec4(slope, vec2(w.x.mul(w.y))).mul(T.textureLoad(paintMap, ivec2(max(one, 0).add(vec2(0, here.oneMinus().mul(size))))).level(0).gggr));
+        });
         If(here.greaterThan(0.5), () => {
-            const open = max(smoothstep(slack, slack.add(0.10), all.r.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, all.g).oneMinus());
+            const open = max(smoothstep(slack, slack.add(0.10), all.w.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, all.z).oneMinus());
             out.w.assign(mix(beyond, open, close));
         }).Else(() => {
-            // (x: trodden down to the ground, y: how deep, in metres)
-            const sinks = vec3(mix(b.g.sub(a.g), d.g.sub(c.g), f.y), high.g.sub(low.g), all.g).mul(smoothstep(0.16, 0.55, foot).oneMinus()).toVar();
-            out.assign(vec4(sinks.xy.div(-farTexel), smoothstep(0.004, 0.10, sinks.z), beyond.mul(all.r.oneMinus())));
+            // (z: how deep, in metres, w: trodden down to the ground)
+            const sinks = all.xyz.mul(smoothstep(0.16, 0.55, foot).oneMinus()).toVar();
+            out.assign(vec4(sinks.xy.div(-farTexel), smoothstep(0.004, 0.10, sinks.z), beyond.mul(all.w.oneMinus())));
         });
         return out;
     });

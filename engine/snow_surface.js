@@ -92,6 +92,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const vOut = pass('vec2', 'vSnowOut');          // which way outward is
     const vFlat = pass('vec2', 'vSnowFlat');        // the place on the snow, its round faces rolled out flat
     const vWhole = pass('float', 'vSnowWhole');     // 1 at a corner that counts, far below zero at one that does not: so no pixel of a cell with such a corner is drawn, not even on its far edge
+    const vNet = pass('vec3', 'vSnowNet');          // of the net: the top of the snow nobody touched, how far the ground climbs within a step or two, and the size of a cell
     /** 1 where the eye follows its ray down into prints, 0 where they are only shaded */
     const closeBy = (xz) => (raySteps > 0 ? smoothstep(13, 17, length(xz.sub(eye))).oneMinus() : float(0));
     /** Is it an edge for snow of this thickness? 0: it falls no deeper than the snow is thick, only a wave; 1: a rim. */
@@ -133,6 +134,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const sunk = max(pressed, 0).mul(print.w).toVar();
         vDeep.assign(lies.y); vSunk.assign(sunk); vSlope.assign(slopeAt(flat, clamp(size.mul(0.5), 0.05, 0.16).toVar()));
         vRim.assign(vec3(0, 1, 1)); vOut.assign(vec2(1, 0)); vFlat.assign(flat);
+        const uphill = vSlope.div(max(length(vSlope), 1e-3)).mul(0.35).toVar();
+        vNet.assign(vec3(lies.x, abs(field.support(flat.add(uphill)).sub(field.support(flat.sub(uphill)))), size.mul(slide.add(1))));
         return vec3(flat.x, lies.x.sub(sunk).sub(dive(lies.y)).add(size.mul(slide.add(1)).mul(0.006)), flat.y);
     });
 
@@ -210,7 +213,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(slopeAt(look, float(0.055)), -1.4, 1.4), open(look)));
-        vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled))); vWhole.assign(float(1));
+        vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled))); vWhole.assign(float(1)); vNet.assign(vec3(0));
         // (what carries no cushion is hidden well below the paint, for its edge may be rounder than the outline; where an edge
         // fades out, what went on below the thing goes under the snow; and the last row dives below the net)
         const under = clamp(x.negate(), 0, 0.06).mul(select(upper, float(0), rim.oneMinus())), last1 = select(select(upper, part.greaterThan(1.5), part.greaterThan(0.5)).and(a.greaterThan(0.99)), 0.010, 0);
@@ -276,6 +279,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             });
             return vec3(clamp(sum.div(e.mul(2)), -4, 4), pixel);
         })().toVar();
+        // A wall that leans back is no edge for the picture from above but a steep ramp, and the net would hang before it from the
+        // ground to its top. How steep it climbs here follows from what neighbouring pixels see of the same cell.
+        const right = T.dFdx(T.positionWorld).toVar(), down = T.dFdy(T.positionWorld).toVar(), climb = vec2(T.dFdx(vNet.x), T.dFdy(vNet.x)).toVar(), turned = right.x.mul(down.z).sub(right.z.mul(down.x)).toVar();
+        const steep = length(vec2(climb.x.mul(down.z).sub(climb.y.mul(right.z)), climb.y.mul(right.x).sub(climb.x.mul(down.x)))).div(max(abs(turned), 1e-9)).toVar();
+        const hangs = steep.greaterThan(1.7).and(max(vNet.y, steep.mul(vNet.z)).greaterThan(max(vDeep.mul(1.2), 0.2))).toVar();
         const outward = normalize(vOut).toVar(), rim = normalize(vRim.xy).toVar(), flat = vFlat.add(seat.sub(root)).toVar();
         const relief = shading.relief(flat, shape.z, here.z, windy).toVar();
         // Thin snow is soft on bumps of the ground below it and has little of its own shape.
@@ -304,7 +312,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                 const tuft = shading.noise(seat.mul(13), float(21)).x.mul(0.6).add(shading.noise(seat.mul(41), float(22)).x.mul(0.4));
                 grain.assign(mix(tuft, float(0.5), smoothstep(0.01, 0.04, shape.z)));
             });
-            return vWhole.greaterThan(0).and(here.x.greaterThan(grain.mul(0.022).add(0.002)));
+            return vWhole.greaterThan(0).and(hangs.not()).and(here.x.greaterThan(grain.mul(0.022).add(0.002)));
         })();
         // Prints, tracks and heaps throw their own shadow: a short walk toward the sun over the
         // snow. Walls and roofs are left to the shadow map.
