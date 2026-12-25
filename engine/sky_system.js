@@ -1640,11 +1640,18 @@ function weatherMapValues() {
                 });
                 return true;
             },
-            /** The light that the land sends up, as the scene's hemisphere light has it: the light map takes it for everything
-             *  below the horizon. Weather and snow change that light after applyToLights; weather.snowLight() says it again. */
-            landLit(hemi) {
-                const { r, g, b } = hemi.groundColor, k = hemi.intensity / Math.PI;
-                u.landGlow.value.set(r * k, g * k, b * k, 1);
+            /** The land's own colour, linear, 0 to 1. Walls, undersides and mirrors have half of their light from it. */
+            land: { color: opts.landColor ?? [0.20, 0.17, 0.11] },
+            /** The light that the land sends up, out of what falls on it: the light map takes it for everything below the
+             *  horizon. Weather dims the lights after applyToLights; weather.snowLight() then says it again.
+             *  white: 0 to 1, how much of the land is snow. */
+            landLit({ sun = null, hemi, white = 0 }) {
+                const high = Math.max(0, (state.el < MOONRISE ? sys.moonDir : sys.sunDir).y);
+                // (between broken clouds a share of the land lies in their shadows; a shadow in space darkens the sun where one stands)
+                const open = Math.max(0.08, Math.min(1, 0.08 + 1.5 * (u.largeT.value - 0.05))) * (sys._solarOcclusion ? u.solarVisibility.value : 1);
+                const lit = ['r', 'g', 'b'].map((c, i) => (sys.land.color[i] * (1 - white) + 0.8 * white)
+                    * (hemi.color[c] * hemi.intensity + (sun ? sun.color[c] * sun.intensity * high * open : 0)) / Math.PI);
+                u.landGlow.value.set(...lit, 1);
             },
             applyToLights({ sun, hemi, fog } = {}) {
                 if (sun) cloudShadowSun = sun;
@@ -1691,7 +1698,7 @@ function weatherMapValues() {
                     hemi.color.setRGB(...sky.map((v) => v / full));
                     hemi.groundColor.setRGB(...land.map((v) => v / full));
                     hemi.intensity = full * u.solarSkyVisibility.value;
-                    sys.landLit(hemi);
+                    sys.landLit({ sun, hemi });
                 }
                 // FOG FOLLOWS THE WEATHERED SKY, not the clean TOD palette.
                 // pal.hor is the authored time-of-day horizon; the weather
@@ -2136,8 +2143,10 @@ function weatherMapValues() {
             // bopts.ringworld = { centerY, radius, halfWidth, map, mask,
             // repeat } traces the ringworld band analytically into the bake so
             // reflections/env-IBL carry the arc.
+            // bopts.strip = [i, n] draws only the i-th of n strips, so that a sharp panorama costs no frame much;
+            // it is whole after the last one.
             async bakeEnv(renderer, bopts = {}) {
-                const W = bopts.width ?? 512, H = bopts.height ?? 256;
+                const W = bopts.width ?? 512, H = bopts.height ?? 256, [strip, strips] = bopts.strip ?? [0, 1];
                 if (sys.cachedCloudDisplay) await sys.cachedCloudDisplay.ensureReady();
                 // three's WebGPU backend redundantly re-creates RT textures that
                 // a later pass samples ("Texture already initialized" throw) —
@@ -2263,12 +2272,16 @@ function weatherMapValues() {
                 }
                 const prev = renderer.getRenderTarget?.();
                 bake.aim({ height: H });
+                const clears = renderer.autoClear, from = Math.round(H * strip / strips);
+                if (strips > 1) { target.scissorTest = true; target.scissor.set(0, from, W, Math.round(H * (strip + 1) / strips) - from); renderer.autoClear = false; }
                 try {
                     renderer.setRenderTarget(target);
                     if (renderer.renderAsync) await renderer.renderAsync(bake.scene, bake.camera);
                     else renderer.render(bake.scene, bake.camera);
                 } finally {
                     renderer.setRenderTarget(prev ?? null);
+                    renderer.autoClear = clears;
+                    if (strips > 1) { target.scissorTest = false; target.scissor.set(0, 0, W, H); }
                 }
                 target.texture.userData = target.texture.userData || {};
                 target.texture.userData._pmremPreInit = true;

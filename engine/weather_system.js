@@ -2019,12 +2019,12 @@ import { makeSnowPaint } from './snow_paint.js';
             snowLight({ sun, hemi } = {}) {
                 const cover = u.snowCover.value;
                 if (!hemi?.groundColor) return;
-                if (!(cover > 0.002)) { sky?.landLit?.(hemi); return; }
+                if (!(cover > 0.002)) { sky?.landLit?.({ sun, hemi }); return; }
                 snowGlow.copy(hemi.color).multiplyScalar(0.8);
                 const high = Math.max(0, sky?.sunDir?.y ?? 0);
                 if (sun && hemi.intensity > 1e-4) snowGlow.addScaledColor(sun.color, 0.4 * high * sun.intensity / hemi.intensity);
                 hemi.groundColor.lerp(snowGlow, cover * 0.85);
-                sky?.landLit?.(hemi);
+                sky?.landLit?.({ sun, hemi, white: cover * 0.85 });
             },
             wrapMaterial, wrapScene,
             surfaceField,listener,accumulation,

@@ -1243,6 +1243,9 @@ function assignReflectionEnvironment(env) {
 // The sky whose bake a sliced PMREM refresh is filtering (stepReflectionFilter publishes it, or drops it if the sky
 // was switched meanwhile).
 let reflectionFilterOwner = null;
+// A refresh in play draws the panorama of the sky in strips, one a frame, before it is filtered.
+const SKY_STRIPS = 4;
+let skyStrips = null;          // { owner, next, fade } while one is under way
 function stepReflectionFilter() {
     if (!filteredEnvironment.busy) return;
     if (active !== reflectionFilterOwner) { filteredEnvironment.cancel(); reflectionFilterOwner = null; return; }
@@ -1252,8 +1255,10 @@ function stepReflectionFilter() {
 }
 
 async function rebakeReflections(force = false, fade = 90) {
-    if (!force && !reflectionDirty) return;
+    if (!force && !reflectionDirty && !skyStrips) return;
+    if (force || skyStrips?.owner !== active) skyStrips = null;
     if (force) { filteredEnvironment.cancel(); reflectionFilterOwner = null; }
+    else if (!skyStrips) skyStrips = { owner: active, next: 0, fade };
     try {
         const sky = active?.sky;
         if (!sky?.bakeEnv) return;
@@ -1270,8 +1275,13 @@ async function rebakeReflections(force = false, fade = 90) {
             // pixels instead of angular sky radiance, producing oil-like
             // colour bands and visibly incorrect roughness response.
             includeClouds: true,
+            ...(skyStrips && { strip: [skyStrips.next, SKY_STRIPS] }),
         });
         if (active !== owner) return;
+        if (skyStrips) {
+            if (++skyStrips.next < SKY_STRIPS) return;       // the next one in the next frame
+            fade = skyStrips.fade; skyStrips = null;
+        }
         // A refresh in play filters its PMREM over the next frames, a few
         // render passes each (stepReflectionFilter); the first bake, a size
         // change and forced bakes (boot, sky switches) filter at once.
@@ -1299,7 +1309,7 @@ async function rebakeReflections(force = false, fade = 90) {
         };
         console.log(`[eanpa] Eidoverse sky environment installed for ${count} PBR materials`);
     } catch (e) {
-        reflectionDirty = false;   // avoid an error storm; the next state change retries
+        reflectionDirty = false; skyStrips = null;   // avoid an error storm; the next state change retries
         reflectionLastBake = performance.now();
         console.error('[eanpa] reflection env bake failed', e);
     }
@@ -1447,6 +1457,7 @@ async function buildSkybox() {
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);
+        if (active?.sky?.land) active.sky.land.color = [0.33, 0.11, 0.05];       // the mean of the red ground's own pictures: metal and undersides glow with it
         if (active?.supportsWeather !== true || typeof active.setWeather !== 'function') {
             throw new Error(`${kind} skybox did not provide the shared weather contract`);
         }
@@ -1892,6 +1903,9 @@ async function tick(now, dt) {
     if (filteredEnvironment.busy) {
         globalThis._frameStage = 'reflection-filter';
         stepReflectionFilter();
+    } else if (skyStrips) {
+        globalThis._frameStage = 'reflection-bake';
+        await rebakeReflections();
     } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged||jumped?150:1500)) {
         globalThis._frameStage = 'reflection-bake';
         await rebakeReflections(false, jumped ? 8 : eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
