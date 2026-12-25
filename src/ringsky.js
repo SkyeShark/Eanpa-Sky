@@ -31,8 +31,6 @@ export async function makeRingworld({
 }) {
     await loadEngine('sky_system.js');
     await loadEngine('ringworld.js');
-    // The band now uses displaced geometry; the engine's optional parallax
-    // path remains available to other hosts that provide that helper.
 
     const load = globalThis.loadImageTexture;
     const stars = await load('./assets/starmap_tycho_4k.jpg', { srgb: true });

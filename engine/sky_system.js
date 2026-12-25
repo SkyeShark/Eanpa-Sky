@@ -1070,20 +1070,19 @@ function weatherMapValues() {
                 const nz = sqrt(float(1).sub(r2));
                 const lon = atan2f(nz, lx), lat = asin(clamp(ly, -1, 1));
                 const muv = vec2(lon.div(Math.PI * 2).add(0.25), lat.div(Math.PI).add(0.5));
-                if (!dusty) If(length(vec2(lx, ly)).lessThan(1.12).and(dot(dir, u.moonDir).greaterThan(0)), () => {
+                if (dusty) {
+                    const albedo = moonNode.sample(muv).level(0).rgb;   // EANPA: explicit LOD
+                    const nWorld = u.moonRight.mul(lx).add(u.moonUp.mul(ly)).add(u.moonDir.mul(nz.negate()));
+                    // Dust throws light back toward where it came from: a full moon is flat, as bright at its rim as in its middle.
+                    // (A world of its own is a ball.)
+                    const facing = dot(nWorld, u.sunDir).toVar(), shine = mix(float(1), moonShine, u.moonLightK);
+                    const lit = max(dusty ? max(facing, 0).mul(1.6).div(max(facing, 0).add(nz).max(1e-3)).min(1) : facing, float(0.03).div(shine));
+                    // day floor 0.5 (was 0.15): the moon/planet is a DAYTIME object
+                    // too — a giant companion world must read against the blue sky
+                    col.addAssign(albedo.mul(lit).mul(moonDisc).mul(air).mul(shine).mul(2.2).mul(u.moonLightK.mul(0.5).add(0.5)));
+                } else If(length(vec2(lx, ly)).lessThan(1.12).and(dot(dir, u.moonDir).greaterThan(0)), () => {
                     col.addAssign(worldLight(lx, ly, nz, muv, moonDisc).mul(air).mul(u.moonLightK.mul(0.5).add(0.5)));
                 });
-                else {
-                const albedo = moonNode.sample(muv).level(0).rgb;   // EANPA: explicit LOD
-                const nWorld = u.moonRight.mul(lx).add(u.moonUp.mul(ly)).add(u.moonDir.mul(nz.negate()));
-                // Dust throws light back toward where it came from: a full moon is flat, as bright at its rim as in its middle.
-                // (A world of its own is a ball.)
-                const facing = dot(nWorld, u.sunDir).toVar(), shine = mix(float(1), moonShine, u.moonLightK);
-                const lit = max(dusty ? max(facing, 0).mul(1.6).div(max(facing, 0).add(nz).max(1e-3)).min(1) : facing, float(0.03).div(shine));
-                // day floor 0.5 (was 0.15): the moon/planet is a DAYTIME object
-                // too — a giant companion world must read against the blue sky
-                col.addAssign(albedo.mul(lit).mul(moonDisc).mul(air).mul(shine).mul(2.2).mul(u.moonLightK.mul(0.5).add(0.5)));
-                }
             }
             // CUSTOM CELESTIAL hook: a scene-authored body (procedural star,
             // gas giant, megastructure…) composited after the moon/stars and

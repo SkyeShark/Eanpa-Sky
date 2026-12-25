@@ -225,7 +225,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
             const water = body.mul(sunlight.mul(max(high, 0)).add(skylight).add(nightLight(p, up, up, day)))
                 .add(mirrored.mul(mirror).mul(weather.y))
-                .add(sunlight.mul(glint(surface, view, uSunDir, rough)))
+                .add(sunlight.mul(glint(surface, view, uSunDir, rough)).mul(0.78))
                 .add(uPlanetLight.mul(vec3(0.42, 0.36, 0.29)).mul(day.oneMinus()).mul(glint(surface, view, uPlanetDir, rough.add(0.13))));
             light.assign(mix(light, water, cover));
 
