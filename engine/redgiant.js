@@ -96,11 +96,12 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const part = (v) => v - Math.floor(v);
         uBoil.value.set(part(t * 0.0016 * SPEED), part(t * 0.008 * SPEED), part(t * 0.006 * SPEED), part(t * 0.03 * SPEED));
         uSway.value.set(t * 0.031 * SPEED % (Math.PI * 2), t * 0.027 * SPEED % (Math.PI * 2));
-        let arcs = 0, spots = 0;
+        let arcs = 0, spots = 0, most = 0;
         const boost = Number(opts.flareBoost ?? 0);              // lookdev: hold the first arc at its peak
         FLARES.forEach((f, i) => {
             const group = f.center ? groupAt(f, t) : null, cycle = Math.floor(t * f.rate + f.ph0), own = (k) => chance(cycle + i * 17, k);
-            const env = Math.max(flareEnv(f, t), i === 0 ? boost : 0) * (group ? group.strength * ramp(0.1, 0.3, group.place.z) : 1);
+            const force = flareEnv(f, t), env = Math.max(force, i === 0 ? boost : 0) * (group ? group.strength * ramp(0.1, 0.3, group.place.z) : 1);
+            most = Math.max(most, force);
             if (group && group.place.z > 0.05 && group.strength > 0.01) for (const [along, off, size] of GROUP) {
                 const turn = f.th + 0.4, r = 0.085 * (0.8 + 0.4 * chance(i, 5)), x = group.place.x + (Math.cos(turn) * along - Math.sin(turn) * off) * r, y = group.place.y + (Math.sin(turn) * along + Math.cos(turn) * off) * r;
                 if (x * x + y * y < 0.98) spotData[spots++].set(x, y, r * size, group.strength);
@@ -121,7 +122,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             }
             arcs++;
         });
-        uArcCount.value = arcs; uSpotCount.value = spots;
+        uArcCount.value = arcs; uSpotCount.value = spots; uBurstK.value = most;
     };
 
     // ---- the star's light ----
@@ -369,18 +370,20 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
      * during it (the storm ARRIVES). The planet is the best shield: once the star has set only
      * a cosmic patter is left, spread over the whole sky.
      */
+    const slots = Array.from({ length: HITS }, () => ({ cycle: NaN }));
     const strike = (t) => {
         const s = uStarDir.value, day = ramp(-0.10, 0.20, s.y), high = Math.max(s.y, 0.15), sx = s.x / high * HEXSCALE, sz = s.z / high * HEXSCALE, near = Math.min(1, 1.5 * HEXSCALE / Math.max(1e-3, Math.hypot(sx, sz)));
         uPress.value.set(sx * near, sz * near, ramp(-0.45, 0.05, s.y), 1 - 0.76 * ramp(-0.10, 0.45, s.y));      // (by day a hint, by night a wonder)
         let hits = 0, flash = 0;
         for (let i = 0; i < HITS; i++) {
-            const life = 5.2 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), age = (at - cycle) * life;
-            let burst = 0;
-            for (const f of FLARES) burst = Math.max(burst, flareEnv(f, t - age));
-            if (chance(cycle, i * 7 + 3) < 0.62 - 0.35 * burst * day - 0.12 * day) continue;
-            const turn = chance(cycle, i * 7 + 1) * Math.PI * 2, share = Math.sqrt(chance(cycle, i * 7 + 2)), away = share * HEXSCALE * (1.25 - 0.55 * day);
-            const strength = (0.45 + 0.55 * chance(cycle, i * 7 + 4)) * (0.70 + 0.9 * burst * day) * (1 - 0.35 * share * day);
-            hitData[hits * 2].set(sx * near * day + Math.cos(turn) * away, sz * near * day + Math.sin(turn) * away, age, strength);
+            const life = 5.2 + i * 1.1, at = t / life + i * 0.37, cycle = Math.floor(at), age = (at - cycle) * life, own = slots[i];
+            if (own.cycle !== cycle) {                           // (what a hit is made of is settled as it is born)
+                own.cycle = cycle; own.chance = chance(cycle, i * 7 + 3); own.turn = chance(cycle, i * 7 + 1) * Math.PI * 2; own.share = Math.sqrt(chance(cycle, i * 7 + 2)); own.force = 0.45 + 0.55 * chance(cycle, i * 7 + 4);
+                own.burst = FLARES.reduce((most, f) => Math.max(most, flareEnv(f, (cycle - i * 0.37) * life)), 0);
+            }
+            if (own.chance < 0.62 - 0.35 * own.burst * day - 0.12 * day) continue;
+            const away = own.share * HEXSCALE * (1.25 - 0.55 * day), strength = own.force * (0.70 + 0.9 * own.burst * day) * (1 - 0.35 * own.share * day);
+            hitData[hits * 2].set(sx * near * day + Math.cos(own.turn) * away, sz * near * day + Math.sin(own.turn) * away, age, strength);
             hitData[hits * 2 + 1].set(HEXSCALE * (0.22 + 0.42 * Math.min(1.2, strength)), 1 - ramp(0.55, 1, age / life), 0, 0);
             flash += strength * Math.exp(-age / 0.35);
             hits++;
@@ -481,7 +484,6 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 if (sky.uniforms.tanHalfFov) uTanHalfFov.value = sky.uniforms.tanHalfFov.value;
                 uShown.value = Math.min(1, (sky.uniforms.celestialVisibility?.value ?? 1) / 0.06);
             }
-            uBurstK.value = FLARES.reduce((most, f) => Math.max(most, flareEnv(f, t)), 0);
             moveStar(t);
             if (shield) {
                 // far above everything: whoever walks below it stays under the same cells
