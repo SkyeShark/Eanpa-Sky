@@ -96,8 +96,8 @@ test('a wide star lights the land until the last of it has set, from the middle 
     let last = at(-60);
     for (let up = -59.9; up < 60; up += 0.1) { const now = at(up); assert.ok(now > last && now - last < 0.12, `${up.toFixed(1)}: from ${last} to ${now}`); last = now; }
     // the picture of the star stays where the star is, whatever the sky's sun does
-    const own = new T.Vector3(0.3, -0.1, 0.8); rg.update(3, own);
-    assert.ok(rg.uniforms.starDir.value.distanceTo(own.normalize()) < 1e-9);
+    const own = rg.direction = new T.Vector3(0.3, -0.1, 0.8); rg.update(3);
+    assert.ok(rg.uniforms.starDir.value.distanceTo(own.clone().normalize()) < 1e-9);
 });
 
 test('Shieldworld is lit by what is left of its star, which itself stands where the clock says', async () => {

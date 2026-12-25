@@ -122,6 +122,7 @@ export async function makeShieldworld({
         lightDir.copy(sky.sunDir);
     };
     placeStar();
+    rg.direction = starDir;
     sky.depthLayers = [{objects:[moon],renderOrder:-99.5,opacity:moonFade}];
     rgSys = rg.attach({ scene, sky });
     rgSys?.shield?.traverse?.((o) => {
@@ -177,7 +178,7 @@ export async function makeShieldworld({
 
             sky.update(t, camera);
             weatherAttachment.update(t);
-            rg.update(t, starDir);
+            rg.update(t);
 
             // per-frame engine light model + shieldworld night specifics
             sky.applyToLights({ sun, hemi, fog: scene.fog });

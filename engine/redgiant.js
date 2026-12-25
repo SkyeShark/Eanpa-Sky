@@ -213,7 +213,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     /** light of thin, hot gas: orange where there is little of it, gold where there is much */
     const fire = (x) => { const v = tmax(x, 1e-3).toVar(); return vec3(2.5, 0.75, 0.10).mul(vec3(pow(v, 1.2), pow(v, 1.7), pow(v, 2.6))); };
     /** what the air leaves of light from low down: less of all, least of the blue */
-    const throughAir = (dir) => exp(vec3(0.035, 0.085, 0.17).mul(float(1).div(tmax(dir.y, 0).add(0.09)).sub(1).max(0)).negate());
+    const throughAir = (dir) => exp(vec3(0.045, 0.125, 0.25).mul(float(1).div(tmax(dir.y, 0).add(0.09)).sub(1).max(0)).negate());
 
     /**
      * The sky with the star in it. dir: any direction, col: the light of the sky there without
@@ -393,6 +393,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         angularRadius: STAR_R,         // half its width in the sky, in radians: how soft its shadows are
         uniforms: { starDir: uStarDir, starT: uStarT, burstK: uBurstK, hits: uHits, hitCount: uHitCount, arcs: uArcs, arcCount: uArcCount, spots: uSpots, spotCount: uSpotCount, press: uPress },
         shield: null,
+        direction: null,               // a host's vector to the middle of the star, if it gives the sky a sun at another height (`lightHeight`)
         flash: 0,                      // how bright the hits of this moment flash: 0, or about 1 while one lands
         // Recolour the hex shield live. [r,g,b] in linear HDR — values above 1
         // are intentional (the lattice is emissive). Default [0.38, 0.95, 1.3]
@@ -432,7 +433,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             // shadow map must not be used here. It follows the sun and not the
             // eye, so it would leave dark patches beside the clouds.)
             shieldMat.colorNode = T3.Fn(() => {
-                const dir = normalize(T3.positionWorld).toVar(), light = vec3(0).toVar();
+                const dir = normalize(T3.positionLocal).toVar(), light = vec3(0).toVar();         // (its middle is the eye, see update)
                 If(dir.y.greaterThan(0.015).and(uShown.greaterThan(0)), () => { light.assign(shieldLight(dir, uShieldColor).mul(uShown)); });
                 return light;
             })();
@@ -462,8 +463,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             const side = Math.sqrt(1 - x * x);
             return STAR_R * (x + 2 / 3 * side ** 3 / Math.max(1e-9, Math.acos(-x) + x * side));
         },
-        /** direction: where the middle of the star stands, if the sky's own sun stands elsewhere (`lightHeight`) */
-        update(t, direction = null) {
+        update(t) {
             uStarT.value = t;
             const sky = sys._sky;
             if (sky) {
@@ -472,7 +472,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 // default disc + forward-scatter glow lobes OFF (the weather
                 // system rewrites sunDiscI per state; the glow lobes read as
                 // a phantom white core dead-center in the giant)
-                uStarDir.value.copy(direction ?? sky.sunDir).normalize();
+                uStarDir.value.copy(sys.direction ?? sky.sunDir).normalize();
                 const up0 = Math.abs(uStarDir.value.y) > 0.93 ? new T3.Vector3(1, 0, 0) : new T3.Vector3(0, 1, 0);
                 uStarRight.value.crossVectors(up0, uStarDir.value).normalize();
                 uStarUp.value.crossVectors(uStarDir.value, uStarRight.value).normalize();
@@ -483,7 +483,11 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             }
             uBurstK.value = FLARES.reduce((most, f) => Math.max(most, flareEnv(f, t)), 0);
             moveStar(t);
-            if (shield) strike(t);
+            if (shield) {
+                // far above everything: whoever walks below it stays under the same cells
+                if (sky?.uniforms.camWorld) shield.position.setFromMatrixPosition(sky.uniforms.camWorld.value);
+                strike(t);
+            }
         },
     };
     return sys;
