@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "width": 2048,
+  "height": 192,
+  "heightMeters": 85.0,
+  "seaFloorMeters": 2,
+  "tileMeters": 10471.975511965977,
+  "widthMeters": 966.0,
+  "repeat": 3,
+  "heightFormat": "r16float",
+  "sha256": "f23b385ab8c6885e6faa0cfe00d5c98e22616de171e687060973ec1a3df04690",
+  "pictures": {
+    "size": [
+      8192,
+      768
+    ],
+    "ring_ground": [
+      "plants",
+      "tone of the ground",
+      "height or depth"
+    ],
+    "ring_relief": [
+      "slope around",
+      "slope across",
+      "openness"
+    ],
+    "ring_waters": [
+      "cover of water",
+      "settlements"
+    ]
+  },
+  "shoreCode": 0.35,
+  "topMeters": 72.0,
+  "peakMeters": 59.60700225830078,
+  "landShare": 0.40270201365152997
+}

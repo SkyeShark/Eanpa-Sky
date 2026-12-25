@@ -1,1012 +1,303 @@
-﻿// makeRingworld — loads the authored RINGWORLDskyelement.glb (v2 export:
-// "walls" and "terrain" pre-split) and dresses it for alien skies (task #41):
-//   · WALLS: fresh cylindrical-planar UVs (arc-length u, radial v, in
-//     panel-tile units, per-triangle seam unwrap) + tiled solar-panel PBR —
-//     the authored wall UVs were smeared band UVs
-//   · TERRAIN: stitched displacement from the eroded height/normal field,
-//     with closed shore skirts and a blend into the local playable patch.
-//     The authored water mask and animated water response are retained:
-//     the mask's BLACK blobs identify reflective lakes.
+// The inside of a ringworld: land and sea on a band that rises behind the local scene and
+// closes overhead, the rims that hold its air, and the clouds over its far side.
 //
-//   const ring = await globalThis.makeRingworld({ glbBytes: ASSETS.ring,
-//       textures: { landmask, solarColor, solarNormal, solarRough, solarMetal },
-//       opts: { panelTile: 60 } });
+//   const ring = await globalThis.makeRingworld({ textures, opts });
 //   scene.add(ring.group);
-//   // Per serialized frame: ring.update(t); await ring.prepareFrame(renderer);
-import { makeRingTerrainGeometry } from './ring_terrain_geometry.js';
+//   ring.bindWeather(weather, sky);          // before the first picture: its sun, its planet, its air
+//   ring.update(t); await ring.prepareFrame(renderer);          // every frame
+//
+// textures (src/ring_relief.js loads them; the pictures repeat `repeat` times around the ring):
+//   ground   r plants, g tone of the ground, b height of the land or depth of the water, a cover of water
+//   relief   r, g slopes around and across the band, b openness to the sky, a settlements
+//   tile     a small tile that joins on all sides: r, g slopes of waves, b gusts on the water, a billows of clouds
+//   heights  the same land for the triangles, as half floats
+//   panels   the solar panels on the inner side of the rims
+//
+// Every place of the ring has its own hour. While it is noon here, the arc overhead has night,
+// and at midnight the far arc shines in full daylight. So the band is not lit by the lights of the
+// scene, which belong to the viewer's place and hour: its materials work out sun, skylight, the
+// light of the planet and that of the ring's own day side for each point, and lay the air of the
+// viewer over the result.
+import { makeRingTerrainGeometry, makeRingRimGeometry } from './ring_terrain_geometry.js';
 import { makeRingCloudField } from './ring_cloud_field.js';
 import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js';
 
 (function () {
     const T3 = globalThis.THREE;
 
-    globalThis.makeRingworld = async function ({ glbBytes, textures = {}, opts = {} } = {}) {
-        const { texture, uv, mix, smoothstep, float, vec2, vec3, fract, floor, uniform } = T3;
-        // Lookdev and quality overrides are explicit constructor options. They
-        // are read while the material graph is built because most affect static
-        // shader structure rather than per-frame uniforms.
-        // REAL-LIGHT BAND — the default. Declared here because it is consumed in
-        // two places spread through the build: the albedo/emissive split in the
-        // terrain shading, and the band's own lights near the end.
-        //
-        // The band takes light from its own sun and planetshine instead of having
-        // its look painted into emissiveNode. Measured on the overhead arc at
-        // local midnight, sampled along its length:
-        //     emissive   29.7  30.7  30.7  30.4  30.0     (flat)
-        //     real light 34.2  34.1  37.5  47.6  53.1     (a gradient)
-        // A solid emissive layer cannot produce a gradient, which is why the arc
-        // read as an evenly washed sheet with the albedo detail drowned. Real N.L
-        // is signed and continuous, so it cannot crease, cannot confuse
-        // toward-sun with away-from-sun, and its terminator sweeps along the arc
-        // as the sun's elevation changes.
-        //
-        // HOW THE LIGHT REACHES ONLY THE BAND. Not with layers: the renderer's
-        // test is
-        //     if (object.isLight && object.layers.test(camera.layers))
-        //         renderList.pushLight(object)
-        // so layers decide whether a light is in the frame AT ALL, and every light
-        // that survives lights every object. Measured both ways: the band sun on
-        // "its own" layer brightened a local monolith by +28.5 luma, and on a
-        // layer the camera does not enable it changed nothing whatsoever (63.4 dB
-        // PSNR, the deterministic noise floor) because it had been dropped from
-        // the render rather than restricted.
-        //
-        // So both are used, for what each actually does: the lights sit on a layer
-        // the camera never enables, which keeps them out of the global light list,
-        // and bandMat.lightsNode names them explicitly, which is NodeMaterial's
-        // per-material light list. opts.litBand=false restores the analytic emissive path.
-        const RING_LIT = opts.litBand !== false;
-        // Night haze floor — see the note at the hazeCol write in update(). The
-        // colour is the planetshine (normalised so the level, not the constant's
-        // magnitude, sets the brightness); opts.hazeNightLevel=0 restores the old
-        // palette-only haze that went black at night.
-        const PS_RAW = Array.isArray(opts.planetShineColor) && opts.planetShineColor.length === 3
-            ? opts.planetShineColor : [1.00, 0.92, 0.82];
-        const PS_MAX = Math.max(PS_RAW[0], PS_RAW[1], PS_RAW[2], 1e-4);
-        const PS_HAZE = [PS_RAW[0] / PS_MAX, PS_RAW[1] / PS_MAX, PS_RAW[2] / PS_MAX];
-        const HAZE_NIGHT_LEVEL = Number(opts.hazeNightLevel ?? 0.055);
-        // the colour the band's sun holds at local night — see the handover note
-        // in update(). Faintly warm rather than pure white so the arc does not
-        // read colder than the daylit side it is continuous with.
-        const _DAYLIGHT = new T3.Color(1.0, 0.97, 0.92);
+    /** The climates around the ring, by place (turns from the viewer, positive toward +z) and reach. */
+    const CLIMATES = [
+        { at: 0, reach: 0.062, dry: 1.0, cold: -0.10 },       // the dry country the viewer stands in
+        { at: 0.185, reach: 0.060, dry: 0, cold: 0.62 },      // a northern land with ice on its ranges
+        { at: -0.335, reach: 0.045, dry: 0.75, cold: 0 },
+        { at: 0.5, reach: 0.070, dry: 0.85, cold: 0 },        // deserts overhead
+    ];
+    const MILD = { dry: 0, cold: 0.16 };
 
-        // ---- parse GLB, find the split meshes ----
-        const buf = glbBytes.buffer.slice(glbBytes.byteOffset, glbBytes.byteOffset + glbBytes.byteLength);
-        const gltf = await new Promise((res, rej) => new globalThis.GLTFLoader().parse(buf, '', res, rej));
-        gltf.scene.updateMatrixWorld(true);
-        let walls = null, terrain = null;
-        // GLTFLoader owns these decoded textures. The scene wrapper replaces
-        // the source materials, but still samples the authored color/normal
-        // maps from its node graph. Expose the complete owned set so a
-        // Ringworld preset rebuild can explicitly retire their GPU storage.
-        const sourceTextures = new Set();
-        const sourceMaterials = new Set();
-        gltf.scene.traverse((o) => {
-            if (!o.isMesh) return;
-            const meshMaterials = Array.isArray(o.material) ? o.material : [o.material];
-            for (const material of meshMaterials) {
-                if (!material) continue;
-                sourceMaterials.add(material);
-                for (const value of Object.values(material)) {
-                    if (value?.isTexture) sourceTextures.add(value);
-                }
-            }
-            if (/wall/i.test(o.name)) walls = o;
-            else if (/terrain|band|ground/i.test(o.name)) terrain = o;
-        });
-        if (!walls || !terrain) throw new Error(`[ringworld] expected "walls" + "terrain" meshes, got walls=${!!walls} terrain=${!!terrain}`);
-        const origMat = Array.isArray(terrain.material) ? terrain.material[0] : terrain.material;
-        if(textures.bandHeight && opts.geometryRelief !== false){
-            const originalGeometry=terrain.geometry;
-            terrain.geometry=makeRingTerrainGeometry(T3,originalGeometry,textures.bandHeight,{
-                heightMeters:opts.terrainHeightMeters??85,
-                repeat:origMat.map?.repeat.x??8,
-                localReliefBlend:opts.localReliefBlend,
-            });
-            originalGeometry.dispose();
-        }
-        console.log(`[ringworld] walls=${walls.geometry.getAttribute('position').count}v terrain=${terrain.geometry.getAttribute('position').count}v`);
-        // SPOM marches in TANGENT space, so the terrain needs tangents. Computing
-        // them needs an index plus uv and normal. Without them a relief normal
-        // graph miscompiles into an INVISIBLE mesh rather than failing loudly, so
-        // the requirement is checked up front and the feature dropped if unmet.
-        let bandTangents = !!terrain.geometry.getAttribute('tangent');
-        if (!bandTangents && opts.pomEnabled === true) {
-            const g = terrain.geometry;
-            if (g.index && g.getAttribute('uv') && g.getAttribute('normal')) {
-                try { g.computeTangents(); bandTangents = !!g.getAttribute('tangent'); }
-                catch (e) { console.warn(`[ringworld] computeTangents failed: ${e.message}`); }
-            } else {
-                console.warn('[ringworld] terrain has no index/uv/normal — cannot compute tangents');
-            }
-        }
+    globalThis.makeRingworld = async function ({ textures = {}, opts = {} } = {}) {
+        const { Fn, texture, uv, uniform, vec2, vec3, vec4, float, mix, smoothstep, clamp, min, max, dot, normalize, length, exp, pow, sqrt, abs, fract, reflect,
+            positionWorld, cameraPosition, normalWorld } = T3;
+        const RADIUS = 5000, HALF = 483, V = (x, y, z) => new T3.Vector3(x, y, z);
 
-        // ---- shared ARC LIGHT + AERIAL PERSPECTIVE state (engine-owned) ----
-        // The arc is never shaded by scene lights (they leak — layer masking
-        // doesn't mask on this backend), but it IS seen through the local
-        // atmosphere: per-channel transmittance by apparent elevation with
-        // longer optical paths at low local sun, inscatter toward the local
-        // horizon palette, and a fixed-tonemap exposure emulation so the arc
-        // tracks the day cycle instead of blazing constant-noon (Halo Infinite
-        // behavior, not classic-Halo baked textures).
-        const uSunDir = new T3.Vector3(0, 1, 0);      // TRUE astronomical sun (fed by update() from the bound sky)
-        const uRingC = new T3.Vector3(0, 4940, 0);    // cylinder center in world space (terrain mesh frame)
-        const uSunDirN = T3.uniform(uSunDir);
-        const uRingCN = T3.uniform(uRingC);
-        const uHazeCol = T3.uniform(new T3.Color(0.55, 0.62, 0.72));   // local HORIZON palette (fed per frame)
-        const uSunCol = T3.uniform(new T3.Color(1, 0.98, 0.94));       // local SUN color (fed per frame)
-        const uSunElev = T3.uniform(0.5);                              // local sun elevation (sunDir.y)
-        const uMoonDirN = T3.uniform(new T3.Vector3(0, 1, 0));         // moon/planet dir — night-side relief light (planet-shine)
-        const uRainHazeN = T3.uniform(0);                              // blended rain strength — sub-cloud rain veil (fed per frame)
-        const tU = T3.uniform(0);                                      // module time — declared HERE because arcShade's curtain field builds before the sheet block (TDZ)
-        // Research-verified model (Halo Infinite / Hillaire): the arc is SUNLIT
-        // TERRAIN inside the same TOD sim — its radiance TRACKS the local sun
-        // (dayFactor, wrap floor), is seen through per-channel air-mass
-        // transmittance, gains a palette inscatter veil that collapses at
-        // night, and a day/night gain guards the fixed-exposure ACES shoulder.
-        const arcShade = () => {
-            const { vec3: v3, float: f, mix: mx, smoothstep: ss, clamp: cl } = T3;
-            const Pw = T3.positionWorld;
-            const eclipse = ringSolarVisibilityNode(T3,Pw,uSunDirN,{center:uRingCN});
-            const inward = T3.normalize(v3(f(0), uRingCN.y.sub(Pw.y), uRingCN.z.sub(Pw.z)));
-            const dSun = T3.dot(inward, uSunDirN);
-            const litK = ss(f(-0.22), f(0.30), dSun).mul(eclipse);
-            const warmT = mx(v3(1.14, 0.82, 0.55), v3(1, 1, 1), cl(dSun.mul(2), f(0), f(1))); // golden band eases across the same width
-            const pVis = ss(f(-0.38), f(0.48), T3.dot(inward, uMoonDirN)).pow(0.8);          // planet-shine terminator: WIDE + lifted toe — the dot compresses fast near planetrise, so the band must be generous to stay soft on screen
-            const dayF = ss(f(-0.10), f(0.15), uSunElev);                                    // how "day" it is locally
-            const sunTerm = uSunCol.mul(mx(f(0.22), f(1), dayF));                            // radiance tracks the LOCAL sun (wrap floor = ring-shine/altitude)
-            const viewD = T3.normalize(Pw.sub(T3.cameraPosition));
-            const fragD = T3.length(Pw.sub(T3.cameraPosition));
-            const elevation = T3.max(viewD.y, f(.00001));
-            const opticalHeight = elevation.mul(fragD).div(8000);
-            const integral = f(1).sub(T3.exp(opticalHeight.negate())).mul(8000).div(elevation);
-            const opticalLength = mx(fragD, integral, ss(.001,.005,opticalHeight));
-            const trans0 = T3.exp(v3(.000026,.000041,.000070).mul(opticalLength).negate());
-            // SUB-CLOUD RAIN VEIL: in rain, everything seen through the falling
-            // layer hazes toward the horizon palette. Path length = the ray's
-            // run below the local cloud ceiling — the near arc plunging behind
-            // the horizon crosses kilometres of rain and washes out, while
-            // high-elevation rays exit the layer in a few hundred metres (rain
-            // only exists UNDER the clouds; the deck itself hides what's above).
-            const underLen = T3.min(fragD, cl(f(730).sub(T3.cameraPosition.y), f(0), f(1e5)).div(T3.max(viewD.y, f(0.02))));
-            // the veil hugs the RAIN LAYER: full on fragments below the cloud
-            // ceiling, gone by ~3× ceiling — pure slant-path length also fogged
-            // the HIGH arc (a flat fog band way above the weather)
-            const belowClouds = ss(f(2200), f(730), Pw.y);
-            // RAIN CURTAINS: a uniform veil reads as white
-            // plaster. Real distance-rain falls in drifting sheets — a 2-octave
-            // noise in view-direction space (near-columnar at the horizon,
-            // where the veil lives) modulates the optical depth: dense bands
-            // close over the arc, gaps let it ghost through, and the whole
-            // field crawls with time like wind-blown curtains.
-            const h2c2 = (p) => {
-                const a3 = T3.fract(v3(p.x, p.y, p.x).mul(0.1031));
-                const dd = T3.dot(a3, v3(a3.y, a3.z, a3.x).add(33.33));
-                const b3 = a3.add(dd);
-                return T3.fract(b3.x.add(b3.y).mul(b3.z));
-            };
-            const vn2 = (p) => {
-                const i = T3.floor(p), fr = T3.fract(p);
-                const smf = fr.mul(fr).mul(f(3).sub(fr.mul(2)));
-                return mx(mx(h2c2(i), h2c2(i.add(T3.vec2(1, 0))), smf.x),
-                    mx(h2c2(i.add(T3.vec2(0, 1))), h2c2(i.add(T3.vec2(1, 1))), smf.x), smf.y);
-            };
-            const cD = tU.mul(0.028);
-            const curt = vn2(viewD.xz.mul(6).add(T3.vec2(cD, cD.mul(0.3)))).mul(0.65)
-                .add(vn2(viewD.xz.mul(14).sub(T3.vec2(cD.mul(1.7), 0))).mul(0.35));
-            const rainT = T3.exp(underLen.mul(uRainHazeN).mul(belowClouds)
-                .mul(f(0.0018).mul(curt.mul(1.2).add(0.4))).negate());
-            const veil = f(0.35).add(dayF.mul(0.65));                                        // the veil collapses at night
-            // fold the rain layer into the air result: (surface·trans + insc)
-            // attenuates by rainT and the rain's own inscatter fills the gap —
-            // every arcShade consumer (terrain/walls/water/ring clouds)
-            // inherits the veil from this one spot
-            const trans = trans0.mul(rainT);
-            // rain fill ×0.55: the palette horizon is brighter than the actual
-            // rain sky (bg grey + cloud occlusion) — an un-dimmed fill made the
-            // hazed arc GLOW ~35% brighter than the sky it should melt into.
-            // The curtain field also shades the fill (dense sheets read a
-            // touch darker-grey) so the murk itself has cloudy structure.
-            // NIGHT COLLAPSE. Inscatter is light scattered INTO the view ray,
-            // so it is proportional to the light available to scatter — at
-            // night there is almost none. Left at full strength it is a flat
-            // ADDITIVE veil that swamps every relief-modulated term on the
-            // night side (which is scaled right down), and the arc reads as a
-            // smooth blue wash with the normal-map detail visible but drowned.
-            // Daytime is unaffected: there litArc dwarfs the veil anyway.
-            const inscNight = mx(f(Number(opts.inscatterNightLevel ?? 0.28)), f(1), dayF);
-            const insc = uHazeCol.mul(f(1).sub(trans0)).mul(veil).mul(rainT)
-                .add(uHazeCol.mul(f(1).sub(rainT)).mul(veil).mul(f(0.55))
-                    .mul(f(1.08).sub(curt.mul(0.22))))
-                .mul(inscNight).mul(mx(f(.12),f(1),eclipse));
-            const gain = mx(f(0.15), f(1), dayF)                                             // NIGHT_GAIN..DAY_GAIN for fixed-exposure ACES
-                .mul(mx(f(0.4), f(1), ss(f(-0.05), f(0.12), uSunElev)));                     // extra twilight rolloff — no sunset spike
-            // the far arc is STILL fully sunlit at local midnight — its lit
-            // segments are at THEIR noon (Niven's Arch never turns off).
-            // Track the local sun through day/dusk (fixed-exposure emulation),
-            // then HAND OVER to a dusk-level hold in WHITE daylight — never to
-            // the night palette, which crushed the sunlit side below display
-            // black and turned the night terminator into a hard cliff.
-            const arch = ss(f(0.10), f(-0.06), uSunElev);
-            const litCol = mx(sunTerm.mul(gain), v3(0.90, 0.93, 1).mul(f(0.24)), arch);
-            // FOOT VEIL — what dissolves the seam where the band's base meets the
-            // local scene. Only the true FOOT, not the low arc's detail.
-            //
-            // WIDER AT NIGHT, and that is not a taste call. 0.022 in ray-y is
-            // ~1.3 deg, about 17 px at this FOV. In daylight the seam is covered
-            // by a much broader gradient than that, because the fog wall and the
-            // arc's inscatter are bright enough across their full height to stay
-            // above the ACES toe (measured: a smooth 162.6 -> 173.2 rise spanning
-            // 60+ px). At night everything haze-coloured dims toward the toe and
-            // only each gradient's innermost part survives, so the SAME authored
-            // geometry reads as a narrow bright spike with a dark gap above it
-            // (39.2 -> 31.7 -> 44.1 over 25 px) — the band appearing to shrink to
-            // a sliver. Widening the veil as the light falls keeps the covered
-            // angle roughly constant instead of letting the toe decide it.
-            const footW = mx(f(Number(opts.footWidthNight ?? 0.075)),
-                f(0.022), dayF);
-            const foot = f(1).sub(ss(f(0.0), footW, viewD.y)).mul(ss(1600,3800,fragD));
-            return { litK, warmT, trans, insc, expK: gain, litCol, dSun, sunTerm, foot, dayF, pVis };
+        // ---- what changes from frame to frame
+        const uSunDir = uniform(V(0, 1, 0));                    // the true sun, also below the viewer's horizon
+        const uPlanetDir = uniform(V(0, 1, 0));                 // the companion planet
+        const uCenter = uniform(V(0, 4940, 0));                 // a point on the axis, in the world
+        const uNoon = uniform(V(0, RADIUS, 0));                 // from there to the place where it is noon now
+        const uSunLight = uniform(V(1, 1, 1));                  // a high sun on level ground, over pi
+        const uPlanetLight = uniform(V(1, 1, 1));               // the same for the planet
+        const uArcLight = uniform(0);                           // light of the ring's day side on its night side
+        const uHaze = uniform(new T3.Color(0.55, 0.62, 0.72));  // the viewer's horizon, for the veils around the scene
+        const uRain = uniform(0);                               // 1 in heavy rain
+        const uUnder = uniform(new T3.Vector2(1, 1));           // what the weather leaves of sun and skylight around the viewer
+        const uLamps = uniform(1);                              // lights of the settlements
+        const uClock = uniform(0);
+        const planetColor = Array.isArray(opts.planetShineColor) && opts.planetShineColor.length === 3 ? opts.planetShineColor : [1.00, 0.92, 0.82];
+        const HAZE_NIGHT = Number(opts.hazeNightLevel ?? 0.055), brightest = Math.max(...planetColor, 1e-4);
+        const square = (x) => x.mul(x);
+        let lamps = Math.max(0, Number(opts.settlementLights ?? 1));
+
+        // ---- light and air, the same for land, water, rims and far clouds ----
+
+        /** The sun over a place: `up` is that place's own zenith. */
+        const sunOver = (up) => {
+            const high = dot(up, uSunDir).toVar();
+            // How many times more air than overhead lies before a low sun: it loses its blue first, then its green.
+            const more = float(1).div(max(high, 0).add(0.052)).sub(0.95);
+            return { high,
+                light: exp(vec3(0.021, 0.055, 0.128).mul(more).negate()).mul(smoothstep(-0.014, 0.05, high)).mul(uSunLight).toVar(),
+                day: smoothstep(-0.12, 0.27, high).toVar() };
+        };
+        /** Light of the open sky over a place, over pi: blue by day, violet for a while after sunset. */
+        const skyOver = ({ high, day }) => vec3(0.088, 0.135, 0.215).mul(day)
+            .add(vec3(0.034, 0.020, 0.030).mul(exp(square(high.sub(0.02).div(0.10)).negate())));
+        /** The night has two lamps: the planet, a third of the sky wide, and the arc on which it is day. */
+        const nightLight = (p, up, normal, day) => {
+            const planet = clamp(dot(normal, uPlanetDir).add(0.28).div(1.28), 0, 1).mul(smoothstep(-0.28, 0.30, dot(up, uPlanetDir)));
+            const arc = dot(normal, normalize(uNoon.sub(p))).mul(0.72).add(0.28).max(0).mul(uArcLight);
+            return uPlanetLight.mul(planet).add(vec3(0.72, 0.86, 1.0).mul(arc)).mul(day.oneMinus());
+        };
+        // The clear air between the viewer and the band: what it takes from the light on its way, and what it
+        // adds. That air hangs over the viewer, whatever hour it is over there. All of it together shines as
+        // the sky does in that direction, so a part of it adds that share of the sky's light: the band can
+        // never stand before the sky as a black strip.
+        const AIR = vec3(0.000026, 0.000041, 0.000070), THICK = 8000;       // what a metre takes at the ground, and its height
+        const skyBehind = (view) => {
+            const sky = sys._sky;
+            if (!sky?.tslSkyGradient) return vec3(uHaze);
+            return sky.tslSkyGradient(view).mul(sky.uniforms.solarSkyVisibility);
+        };
+        const FOOT = Math.sin(7 * Math.PI / 180);
+        const airBefore = (P) => {
+            const way = P.sub(cameraPosition).toVar(), far = length(way).toVar(), view = way.div(far).toVar(), rise = max(view.y, 0.00001).toVar();
+            const climb = rise.mul(far).div(THICK), through = mix(far, exp(climb.negate()).oneMinus().mul(THICK).div(rise), smoothstep(0.001, 0.005, climb)).toVar();
+            // Rain falls below the clouds only: the foot of the band drowns in it, the high arc does not.
+            const wet = min(far, clamp(float(730).sub(cameraPosition.y), 0, 1e5).div(max(view.y, 0.02))).mul(smoothstep(2200, 730, P.y).clamp(0, 1)).mul(uRain).mul(0.0016).toVar();
+            const clear = exp(AIR.mul(through).negate()).toVar(), whole = exp(AIR.mul(min(float(THICK).div(rise), 3e5)).negate()), dry = exp(wet.negate()).toVar();
+            const behind = skyBehind(view).toVar();
+            const veil = opts.inscatterEnabled === false ? vec3(0)
+                : behind.mul(clear.oneMinus().div(whole.oneMinus())).mul(dry).add(uHaze.mul(dry.oneMinus()).mul(0.6)).toVar();
+            // Its foot stands behind the last hills of the scene and comes out of the haze like them.
+            const foot = opts.footVeil === false ? float(0) : smoothstep(0, FOOT, view.y).oneMinus().mul(smoothstep(300, 800, far));
+            return { view, far, before: (light) => mix(light.mul(clear).mul(dry).add(veil), behind, foot) };
         };
 
-        // ---- WALL UVs: cylindrical-planar, tiles in panel units ----
-        // u = arc length around the ring / tile, v = radius / tile. Non-indexed
-        // so the ±π seam triangles can unwrap independently instead of
-        // interpolating the whole range across one face.
-        const R_REF = 5000;
-        const tile = opts.panelTile ?? 60;
-        {
-            const g = walls.geometry.index ? walls.geometry.toNonIndexed() : walls.geometry;
-            walls.geometry = g;
-            const wp = g.getAttribute('position');
-            const wu = new Float32Array(wp.count * 2);
-            for (let t = 0; t < wp.count / 3; t++) {
-                const th = [], rr = [];
-                for (let k = 0; k < 3; k++) {
-                    const y = wp.getY(t * 3 + k), z = wp.getZ(t * 3 + k);
-                    th.push(Math.atan2(z, y)); rr.push(Math.hypot(y, z));
-                }
-                const mx = Math.max(...th), mn = Math.min(...th);
-                for (let k = 0; k < 3; k++) {
-                    let a = th[k];
-                    if (mx - mn > Math.PI && a < 0) a += Math.PI * 2;  // seam unwrap
-                    wu[(t * 3 + k) * 2] = a * R_REF / tile;
-                    wu[(t * 3 + k) * 2 + 1] = rr[k] / tile;
-                }
-            }
-            g.setAttribute('uv', new T3.BufferAttribute(wu, 2));
-        }
-        for (const key of ['solarColor', 'solarNormal', 'solarRough', 'solarMetal']) {
-            if (textures[key]) { textures[key].wrapS = textures[key].wrapT = T3.RepeatWrapping; }
-        }
-        walls.material = new T3.MeshStandardNodeMaterial({
-            map: textures.solarColor ?? null,
-            normalMap: textures.solarNormal ?? null,
-            roughnessMap: textures.solarRough ?? null,
-            metalnessMap: textures.solarMetal ?? null,
-            roughness: 1, metalness: textures.solarMetal ? 1 : 0.6, fog: false,
-        });
-        walls.material.userData.keepEnv = true;   // sky element: metal panels NEED the sky env or they render black under env suppression
-        // walls follow the same arc rules: self-emissive (no scene lamps),
-        // terminator'd, and seen through the local air
-        if (textures.solarColor) {
-            const { texture: texN, uv: uvN, float: fN, mix: mxN } = T3;
-            const A = arcShade();
-            const panel = texN(textures.solarColor, uvN()).rgb;
-            const wallLit = panel.mul(A.warmT).mul(fN(0.55));
-            const wallNight = panel.mul(fN(0.05));
-            walls.material.emissiveNode = mxN(wallNight, wallLit, A.litK).mul(A.trans)
-                .mul(T3.max(A.expK, fN(0.20)))   // Arch hold: sunlit panels stay dimly visible at local night, matching the band
-                .add(A.insc.mul(fN(0.85)));
-            walls.material.colorNode = T3.vec3(0);
-        }
-
-        // ---- TERRAIN: authored look + landmask water (mask BLACK = water) ----
-        textures.landmask.wrapS = textures.landmask.wrapT = T3.RepeatWrapping;
-        textures.landmask.colorSpace = T3.NoColorSpace;
-        const bandMat = new T3.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, fog: false });
-        bandMat.userData.keepEnv = true;          // sky element — keeps the baked sky env under reflection-hook suppression
-        let sysArcLight = null;                   // set inside the band block (terminator uniforms)
-        let sysBandLayer = null;                  // layer the band + its own lights live on
-        let sysPendingLights = [];                // band lights, added to the SCENE in attach()
-        // `lightweight` preserves moving water in the realtime skybox with two
-        // filtered reads from the already-resident band normal. `full` retains
-        // the older procedural value-noise field for offline/lookdev callers.
-        // This mode is selected by the Ringworld wrapper, not by sky quality.
-        const waterWaveMode = opts.waves === false ? 'off'
-            : (opts.waves === 'lightweight' ? 'lightweight' : 'full');
-        let waterWavesActive = false;
-        {
-            const uvB = uv();
-            // the landmask is the MAP's texel-for-texel companion (same
-            // 2172×724 layout) — it tiles with the map's KHR transform (8×1
-            // around the ring), so water lines up with the water PAINTED IN
-            // COLOR. Explicit-uv TSL sampling bypasses texture.matrix, so the
-            // transform is applied by hand to BOTH.
-            const repM = origMat.map.repeat, offM = origMat.map.offset;
-            const uvT = uvB.mul(vec2(repM.x, repM.y)).add(vec2(offM.x, offM.y));
-            // the mask arrives via loadImageTexture (row order as-displayed)
-            // while the GLB map is GLTF-convention (flipY=false) — same image
-            // space, OPPOSITE v at sample time. Without this flip the water
-            // splotches render v-mirrored across the band from the painted seas.
-            // ---- SPOM: silhouette parallax occlusion mapping on the terrain ----
-            // The band is a 31 km landscape read at a grazing angle from tens of
-            // km away, which is exactly where a normal map stops being enough: it
-            // shades relief but never MOVES it, so ridges do not occlude the
-            // valleys behind them and the whole band reads as painted.
-            // parallaxOcclusionUV ray-marches the height field and hands back a
-            // displaced UV, so every subsequent sample (colour, mask, normal, AO)
-            // reads from where the eye would actually land on the relief.
-            //
-            // silhouette:false on purpose. Outline carving is for an object seen
-            // against a background; the band IS the background, and clipping its
-            // edge would eat into the arc's own outline against the sky.
-            //
-            // Two UV conventions have to be kept in step: the GLB map is
-            // glTF-convention while the mask/normal/AO/height arrive from
-            // loadImageTexture with the opposite v, so the march runs in the
-            // flipped space and `uvP` mirrors its result back for the map.
-            let uvF = vec2(uvT.x, float(1).sub(uvT.y));   // mask / normal / AO / height
-            let uvP = uvT;                                 // the authored colour map
-            let pomShadow = null;
-            const POM_ON = textures.bandHeight
-                && !!globalThis.parallaxOcclusionUV
-                && bandTangents
-                && opts.pomEnabled === true;
-            if (POM_ON) {
-                textures.bandHeight.wrapS = textures.bandHeight.wrapT = T3.RepeatWrapping;
-                textures.bandHeight.colorSpace = T3.NoColorSpace;
-                const pom = globalThis.parallaxOcclusionUV(textures.bandHeight, {
-                    uvNode: uvF,
-                    scale: Number(opts.pomScale ?? 0.03),
-                    // the band covers a huge screen area at a grazing angle, so
-                    // The offline relief bake keeps fine drainage in its
-                    // normal field; the bounded march resolves larger ridges.
-                    minLayers: Number(opts.pomMinLayers ?? 10),
-                    maxLayers: Number(opts.pomMaxLayers ?? 28),
-                    silhouette: false,
-                });
-                uvF = pom.uv;
-                uvP = vec2(pom.uv.x, float(1).sub(pom.uv.y));
-                pomShadow = pom.shadow;
-            } else if (textures.bandHeight && !globalThis.parallaxOcclusionUV) {
-                console.warn('[ringworld] SPOM unavailable (parallaxOcclusionUV not installed) — terrain uses normal mapping only');
-            }
-            const mAt = (ox, oy) => texture(textures.landmask,
-                vec2(uvF.x.add(ox), uvF.y.add(oy))).r;
-            const mRaw = mAt(float(0), float(0));
-            // SHORELINE. The mask is a hard two-tone paint, so thresholding it
-            // over 0.45..0.55 put the entire land/water transition inside a
-            // single texel — a hard cut, and very visible once real light plays
-            // across both surfaces at once, because albedo, roughness AND normal
-            // all switch on the same step.
-            //
-            // Blur the MASK spatially first, so the transition has a width in
-            // METRES rather than in texels, then threshold that over a wide band.
-            // 3x3 taps at a few texels' radius, weights summing to 1.
-            const MW = textures.landmask.image?.width || 2172;
-            const MH = textures.landmask.image?.height || 724;
-            const ST = Number(opts.shoreTexels ?? 3.0);
-            const sx = float(ST / MW), sy = float(ST / MH);
-            const mSoft = mRaw.mul(0.36)
-                .add(mAt(sx, float(0)).add(mAt(sx.negate(), float(0)))
-                    .add(mAt(float(0), sy)).add(mAt(float(0), sy.negate())).mul(0.11))
-                .add(mAt(sx, sy).add(mAt(sx.negate(), sy))
-                    .add(mAt(sx, sy.negate())).add(mAt(sx.negate(), sy.negate())).mul(0.05));
-            const mSel = opts.waterWhite ? mSoft : float(1).sub(mSoft);
-            // Material masks cannot keep water level on displaced triangles.
-            // Geometry relief has a separate sea cylinder in the same draw;
-            // its land intersections define the shoreline through depth.
-            const levelSea=!!terrain.geometry.getAttribute('ringWater');
-            const k = levelSea ? T3.attribute('ringWater','float') : smoothstep(0.30, 0.70, mSel);
-            // WET SHORE — peaks ON the waterline and falls to zero in open water
-            // and inland. A real shoreline is not just a blend of two materials:
-            // the land right at the edge is wet, so it darkens and takes a
-            // sharper specular. Without this the widened blend reads as a soft
-            // but flat smear instead of a beach.
-            const shore = levelSea
-                ? float(1).sub(smoothstep(0,1.8,T3.attribute('ringElevation','float').max(0))).mul(float(1).sub(k))
-                : T3.clamp(float(1).sub(k.sub(0.5).abs().mul(2)), float(0), float(1));
-            // canonical sin-free hash21 (Hoskins) — the simple fract-product
-            // hash correlates at large lattice coords (giant pseudo-tiling)
-            const h2 = (p) => {
-                const a = fract(vec3(p.x, p.y, p.x).mul(0.1031));
-                const d = T3.dot(a, vec3(a.y, a.z, a.x).add(33.33));
-                const b = a.add(d);
-                return fract(b.x.add(b.y).mul(b.z));
-            };
-            const vn = (p) => {
-                const i = floor(p), f = fract(p);
-                const s = f.mul(f).mul(float(3).sub(f.mul(2)));
-                const a = h2(i), b = h2(i.add(vec2(1, 0))), c = h2(i.add(vec2(0, 1))), d = h2(i.add(vec2(1, 1)));
-                return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
-            };
-            // frequency ratio matches the band's physical aspect (u spans the
-            // full 31 km ring, v ~1 km) so features stay isotropic
-            const drift = tU.mul(0.012);
-            const shimRaw = vn(uvB.mul(vec2(900, 30)).add(vec2(drift, drift.mul(0.7))))
-                .add(vn(uvB.mul(vec2(1700, 56)).sub(vec2(drift.mul(1.6), drift)))).mul(0.5);
-            // no mips on procedural noise: fade shimmer/waves to their mean
-            // before the cells go sub-pixel and alias into stripes at distance
-            const camDist = T3.length(T3.positionWorld.sub(T3.cameraPosition));
-            const farK = smoothstep(float(2500), float(9000), camDist);
-            // Seen at a flat angle they get there much sooner: how many cells one pixel covers.
-            const cellsPerPixel = (p) => T3.max(T3.length(T3.dFdx(p)), T3.length(T3.dFdy(p)));
-            const tooFine = smoothstep(float(0.30), float(1.0), cellsPerPixel(uvB.mul(vec2(1700, 56))));
-            const shim = mix(shimRaw, float(0.5), T3.max(farK, tooFine));
-            const land = textures.bandColor ? texture(textures.bandColor, uvF).rgb : texture(origMat.map, uvP).rgb;
-            // dark low-saturation water — the silvery authored look comes from
-            // REFLECTION (low roughness + env/sun), not albedo blue
-            const deep = vec3(0.020, 0.042, 0.055), shallow = vec3(0.055, 0.10, 0.115);
-            const waterCol = mix(deep, shallow, shim).add(shim.pow(8).mul(0.3)); // sparkle crests
-            // ARC LIGHTING + AERIAL PERSPECTIVE (shared arcShade): unlit
-            // self-emissive terminator model, relief shaded against the TRUE
-            // sun via the normal-mapped surface, then the whole thing seen
-            // THROUGH the local air — transmittance dims/warms it, inscatter
-            // washes it toward the local horizon palette, exposure tracks the
-            // day cycle. Constant-noon Vegas and black-arc are both wrong.
-            const A = arcShade();
-            // baked cavity AO: sun-angle-INDEPENDENT relief — a normal map
-            // goes flat when a segment's sun nears its local noon (light ∥
-            // mean normal); valleys staying dark is what keeps the terrain
-            // reading 3D at every time of day (Halo bakes this into vistas).
-            // LAND only — seas stay flat (k = water mask).
-            let albedoArc = mix(land, waterCol, k);
-            // wet sand: the strip right at the waterline darkens, which is what
-            // actually sells a shoreline. Applied to the BLEND, so it darkens the
-            // land side and the shallows together rather than drawing a line.
-            albedoArc = albedoArc.mul(float(1).sub(shore.mul(float(
-                Number(opts.shoreWetness ?? 0.20)))));
-            // SPOM SELF-SHADOW — ridges cast onto the ground behind them, marched
-            // against the same height field. This is the half of relief a normal
-            // map cannot do at all: a normal map can shade a slope away from the
-            // light but can never let one landform darken another. Multiplied into
-            // albedo, which is what the library's own wrapper does; a floor keeps
-            // shadowed ground from going to pure black where the ambient and the
-            // planetshine should still reach it.
-            if (pomShadow && opts.pomShadow !== false) {
-                const lightView = T3.cameraViewMatrix.mul(T3.vec4(uSunDirN, float(0))).xyz;
-                const sFloor = Number(opts.pomShadowFloor ?? 0.45);
-                const s = pomShadow(lightView, {
-                    steps: Number(opts.pomShadowSteps ?? 12), strength: 6, bias: 0.03,
-                });
-                albedoArc = albedoArc.mul(s.mul(1 - sFloor).add(sFloor));
-            }
-            let nightAO = float(1);
-            if (textures.bandAO) {
-                textures.bandAO.wrapS = textures.bandAO.wrapT = T3.RepeatWrapping;
-                textures.bandAO.colorSpace = T3.NoColorSpace;
-                const aoSample = texture(textures.bandAO, uvF);
-                const aoS = opts.bandAOPackedNormal ? aoSample.a : aoSample.r;
-                // THE cue that survives face-on light. When the star sits along a
-                // segment's normal, N.L is uniform there and every light-dependent
-                // term — Lambert, normal map, cast shadow — goes flat together, so
-                // the only thing that can still say "this is a landscape" is
-                // occlusion baked into the surface itself. Deepening the floor is
-                // therefore what fixes head-on flatness, where more sun does not.
-                // opts.bandAOFloor sets how dark a fully occluded valley gets.
-                const aoLo = float(Number(opts.bandAOFloor ?? 0.62));
-                const aoK = mix(mix(aoLo, float(1.06), aoS), float(1), k);
-                albedoArc = albedoArc.mul(aoK);
-                nightAO = mix(aoS.mul(aoS).mul(1.15), float(1), k);   // deeper valley shadow under moonlight (land only)
-            }
-            // REAL normal-map relief in the UNLIT path: material.normalNode
-            // only feeds LIT shading — an emissive band must perturb its own
-            // normal. The band is a cylinder about X, so the tangent frame is
-            // analytic and exact: radial, around-ring, and X̂ across the band.
-            let relief, nightRelief;
-            if (textures.bandNormal) {
-                const PwB = T3.positionWorld;
-                const rHat = T3.normalize(vec3(float(0), PwB.y.sub(uRingCN.y), PwB.z.sub(uRingCN.z)));  // radial OUT
-                const nGeo = rHat.negate();                                        // inner-surface normal
-                const tAround = T3.normalize(T3.cross(vec3(1, 0, 0), rHat));       // +u around the ring
-                const nmS = texture(textures.bandNormal, uvF).xyz.mul(2).sub(1);
-                const pertN = T3.normalize(tAround.mul(nmS.x.negate()).add(vec3(1, 0, 0).mul(nmS.y.negate())).add(nGeo.mul(nmS.z)));
-                // LIT-side face-on flatness — the mirror of the night problem
-                // solved below. dot(N, sunDir) loses ALL slope response when
-                // the star sits face-on to a segment, and that is exactly the
-                // geometry of the far arc at LOCAL NIGHT: still fully sunlit,
-                // but seen face-on, so the band reads as a painted map with no
-                // relief. Rake the lit term the same way the night term is
-                // raked, and blend it in by how face-on the light has become
-                // (grazing segments keep the true dot, which is correct there).
-                const nmL = T3.normalize(tAround.mul(nmS.x.mul(2.3)).add(vec3(1, 0, 0).mul(nmS.y.mul(2.3))).add(nGeo.mul(nmS.z)));
-                const sTan = T3.normalize(uSunDirN.sub(nGeo.mul(T3.dot(uSunDirN, nGeo))).add(vec3(0.02, 0, 0.01)));
-                const sRake1 = T3.normalize(sTan.add(nGeo.mul(0.35)));
-                const sRake2 = T3.normalize(T3.cross(nGeo, sTan).add(nGeo.mul(0.35)));
-                const litRake = T3.clamp(
-                    float(0.22).add(T3.dot(nmL, sRake1).mul(1.05)).add(T3.dot(nmL, sRake2).abs().mul(0.45)),
-                    float(0.08), float(1.4));
-                // Never let the rake drop out entirely: a pure face-on test
-                // leaves a band of intermediate angles where the plain dot is
-                // ALREADY flattening but the rake has not faded in — the
-                // "flat at certain lighting angles" gap. Floor the blend so
-                // some slope response is always present, ramping to full when
-                // the light goes face-on.
-                const faceOn = T3.clamp(T3.dot(uSunDirN, nGeo).abs().sub(0.05).mul(1.8).add(0.38), float(0.38), float(1));
-                relief = mix(T3.clamp(T3.dot(pertN, uSunDirN), float(0), float(1)), litRake, faceOn);
-                // NIGHT: the planet illuminant sits near face-on to the visible
-                // arc — dot(pertN, moonDir) ≈ nz ± a few % = noon-flatness all
-                // over again. RAKE the night light instead: project the moon
-                // dir onto the band's tangent plane (grazing, moonrise-style)
-                // and exaggerate the night normal amplitude — relief responds
-                // at full strength regardless of where the planet sits.
-                const nmN = T3.normalize(tAround.mul(nmS.x.mul(2.3)).add(vec3(1, 0, 0).mul(nmS.y.mul(2.3))).add(nGeo.mul(nmS.z)));
-                const mTan = T3.normalize(uMoonDirN.sub(nGeo.mul(T3.dot(uMoonDirN, nGeo))).add(vec3(0.02, 0, 0.01)));
-                // BI-DIRECTIONAL hillshade: a single rake has a blind axis —
-                // ridges perpendicular to it read flat (the mid-planetrise
-                // flat zone). The giant is a huge close disc + ring-shine, a
-                // genuinely soft multi-directional source: main rake at ~20°
-                // elevation plus an unsigned perpendicular secondary models
-                // every slope orientation.
-                const rake1 = T3.normalize(mTan.add(nGeo.mul(0.35)));
-                const tPerp = T3.normalize(T3.cross(nGeo, mTan));
-                const rake2 = T3.normalize(tPerp.add(nGeo.mul(0.35)));
-                const s1 = T3.dot(nmN, rake1);
-                const s2 = T3.dot(nmN, rake2).abs();
-                nightRelief = T3.clamp(float(0.22).add(s1.mul(1.15)).add(s2.mul(0.5)), float(0.08), float(1.5));
-            } else {
-                relief = T3.clamp(T3.dot(T3.normalWorld, uSunDirN), float(0), float(1));
-                nightRelief = relief;
-            }
-            // night side is PLANET-SHINE lit — the same relief that shapes the
-            // day terrain shapes the night terrain under the giant's light.
-            // CRITICAL: calibrated OUTSIDE the day exposure gain — the gain
-            // exists to stop the LIT side clipping; multiplied into the night
-            // term it crushed it to ~0.3% luminance (flat black cutout, only
-            // the water/land albedo boundary surviving).
-            const nightVis = float(1).sub(A.dayF);
-            // planet-shine only reaches segments with the giant above THEIR
-            // horizon — elsewhere the night side drops to a starlight +
-            // ring-shine floor. The floor must sit ABOVE display black: at
-            // 0.15 everything past mid-gradient crushed under the ACES toe,
-            // so the smooth pVis terminator READ as a hard edge and the
-            // no-shine zone lost its relief entirely (flat black band).
-            const shine = float(0.40).add(A.pVis.mul(0.60));
-            // 0.42 -> 0.60: with the inscatter veil no longer propping up the
-            // night side, that brightness has to come from the term that
-            // actually RESPONDS to relief, or the arc goes flat-black again
-            // (the failure the shine floor above was added to prevent).
-            // NIGHT TINT — cool, but nowhere near as saturated as it was.
-            // (0.30, 0.34, 0.50) put blue at 1.67x red, which overwhelmed the
-            // terrain's own greens and browns: the relief resolved fine but
-            // every biome read as the same uniform blue. This is the same
-            // Rec.709 luma (0.343) with blue pulled back to 1.22x red, so the
-            // arc keeps a moonlit cast while the albedo's chroma survives.
-            // opts.nightTint overrides.
-            // NIGHT TINT = the PLANETSHINE colour. The arc's shaded side is lit
-            // by the same body that lights the local ground — so it must be the
-            // same hue, or the two disagree about what is in the sky. Derived
-            // from opts.planetShineColor at the authored night LUMINANCE
-            // (Rec.709 0.343), so the scene states the colour once and both
-            // the ground light and the band inherit it.
-            //
-            // The old default was cool (blue > red), inherited from Earth-moon
-            // assumptions. A body whose albedo is orange mineral reflects a
-            // WARM near-white, not cool blue — a grey moon reflects cool light
-            // because it is grey, not because moonlight is intrinsically blue.
-            const PS = opts.planetShineColor;
-            let nt = opts.nightTint;
-            if (!nt && Array.isArray(PS) && PS.length === 3) {
-                const L = 0.2126 * PS[0] + 0.7152 * PS[1] + 0.0722 * PS[2];
-                const k = 0.343 / Math.max(L, 1e-4);     // hold the authored night luma
-                nt = [PS[0] * k, PS[1] * k, PS[2] * k];
-            }
-            nt = nt ?? [0.369, 0.339, 0.302];   // warm default, same 0.343 luma
-            // SATURATION RECOVERY. Measured on an arc-only crop, the night side
-            // has healthy CONTRAST (Y spread 112 vs day's 103) but its chroma
-            // range collapses: V (red<->green) spans 39 by day and only 20 at
-            // night, with nothing below neutral — the terrain's greens simply
-            // vanish and the arc reads as a flat wash. That is not an additive
-            // veil (inscatter was ruled out by bisect: V spread 20/20/19 at
-            // insc 0.28/0.10/0.0); it is the night term being so dark that
-            // 8-bit chroma quantises away. Expanding chroma about the term's
-            // own luma restores the hue separation without touching contrast
-            // or brightness. opts.nightSat overrides; 1 = off.
-            const nSat = float(Number(opts.nightSat ?? 1.3));
-            let nBase = albedoArc.mul(vec3(nt[0], nt[1], nt[2]));
-            const nLum = T3.dot(nBase, vec3(0.2126, 0.7152, 0.0722));
-            nBase = mix(vec3(nLum, nLum, nLum), nBase, nSat).max(vec3(0));
-            // 0.60 -> 1.20. THE dominant cause of the washed-out night arc, and
-            // it is not a colour bug: measured local detail was already fine
-            // (high-pass energy 5.16 at night vs 5.44 by day, i.e. equal), but
-            // the arc sat at mean luma 32/255 against day's 139 — deep in the
-            // ACES toe, where the curve compresses AND desaturates. Chroma
-            // range therefore grows SUPERLINEARLY as the level rises: V spread
-            // 35 -> 52 -> 67 at levels 0.60 / 1.20 / 2.00. Lifting out of the
-            // toe is what restores the terrain's hue separation; the small
-            // nSat above only tops it up. opts.nightLevel overrides.
-            const nLev = float(Number(opts.nightLevel ?? 1.20));
-            const nightSide = nBase.mul(nightRelief).mul(nightAO).mul(shine).mul(nLev).mul(nightVis);
-            // strong graze response: at a segment's local morning/evening the
-            // ridges catch the sun and the valleys drop out — the flat-at-noon
-            // residue is carried by the baked AO above
-            const litArc = albedoArc.mul(A.warmT).mul(A.litCol).mul(float(0.22).add(relief.mul(1.05)));
-            // ---- opts.litBand=true: REAL LIGHT PATH --------------------------
-            // The default path below hands the band ZERO albedo and paints
-            // everything through emissiveNode. That opts the surface out of
-            // GTAO, out of specular/Fresnel shape, and out of any diffuse
-            // response to normalNode — and it lays two SOLID-colour terms
-            // (A.insc, and the foot mix toward uHazeCol) over detail that does
-            // carry albedo, which flattens it the way a flat emissive map over
-            // a PBR material always does.
-            //
-            // None of that is required by the geometry. The analytic dSun IS
-            // N.L against the inner-surface normal, verified: the ring at
-            // theta=0 is tangent to the ground so its normal IS the ground
-            // normal and it dims identically (0.6428/0.6428 at +40 deg,
-            // -0.6428/-0.6428 at -40); and overhead-at-night equals
-            // underfoot-at-day exactly (0.8192 both at |55| deg), which is the
-            // "flip the scene and it's daytime" symmetry. So a real
-            // directional light reproduces the wanted gradient for free, and
-            // the terminator sweeps along the arc as the sun's elevation
-            // changes through the cycle.
-            //
-            // Real albedo, so the surface takes light, AO and specular. The
-            // authored wide terminator is preserved as an irradiance SHAPE on
-            // top (raw N.L at -35 deg only lights theta>=150; the
-            // smoothstep(-0.22, 0.30) spreads it much further down the arc).
-            // REAL LIGHT is now the default. opts.litBand=false restores the old
-            // analytic path for comparison only.
-            //
-            // HOW THE LIGHT REACHES ONLY THE BAND. Not with layers: on this
-            // renderer a light is included when light.layers.test(camera.layers)
-            // passes and then lights EVERYTHING in the render list, so layers
-            // filter light-against-CAMERA, never light-against-object. That was
-            // measured the hard way — the band sun on its "isolated" layer 2
-            // brightened a local monolith by +28.5 luma, and the same sun on an
-            // empty layer 5 changed nothing at all because it had been dropped
-            // from the render entirely rather than restricted.
-            //
-            // The mechanism that does work is NodeMaterial's per-material light
-            // list: material.lightsNode overrides the scene's lights for that
-            // material alone. So the band's two lights sit on a layer the camera
-            // never enables (excluded from the global list => provably zero
-            // effect on local geometry) while bandMat names them explicitly. See
-            // the band-sun block.
-            //
-            // The analytic relief it replaces was not merely redundant, it was
-            // WRONG in a way no constant could fix. Its blend factor was
-            //     faceOn = clamp(dot(sunDir, nGeo).ABS() - .05, 0.38, 1)
-            // and .abs() DISCARDS THE SIGN of the sun angle, so a face turned
-            // toward the sun and one turned away shaded identically — the model
-            // literally could not tell day from night on a given facing. That is
-            // why parts of the arc read as night at noon and as day at midnight.
-            // Worse, nGeo has no X component and the dot ignores the sun's X, so
-            // the locus where that abs() creases is a STRAIGHT LINE parallel to
-            // the ring axis, and the clamp flat-topped either side of it: hence
-            // hard-edged bands with no gradient between them. Three .abs()
-            // folds and two plateau clamps were generating the artifact.
-            //
-            // Real N.L is signed and continuous. It cannot crease, cannot
-            // confuse toward-sun with away-from-sun, and its gradient is smooth
-            // by construction. The water already proved the light was reaching
-            // this mesh all along: its roughness drops to 0.07 so it shows real
-            // specular from the real sun, while the terrain sat at
-            // colorNode = vec3(0) with nothing for light to land on.
-            if (RING_LIT) {
-                // Real albedo, UNATTENUATED. Do not fold A.trans in here:
-                // transmittance over a 10 km path is small, and multiplying it
-                // into ALBEDO crushes the surface to near-black so no amount of
-                // light can recover it (albedo is a material property, not a
-                // path integral). Aerial perspective belongs on the RESULT, and
-                // is applied there via setupOutput below.
-                bandMat.colorNode = albedoArc;
-                if (nightAO) bandMat.aoNode = nightAO;
-                // DIRECT-TO-AMBIENT RATIO. This is what makes the terrain read
-                // flat, and neither the normal map nor SPOM can fix it: they
-                // describe the surface correctly, but if the light arriving is
-                // omnidirectional there is nothing for the surface to shape.
-                //
-                // Measured: with the band sun at 0 the band read 141.8, at 3.2 it
-                // read 154.5 — so the SUN was 8% of the band's brightness and flat
-                // env-IBL was the other 92%. That is backwards; on a daylit
-                // landscape direct sun dominates sky ambient several times over.
-                // The water hid it, because specular is a mirror response and
-                // shows the sun's disc regardless of how much ambient surrounds
-                // it — a crisp sun reflection on the lakes over dead-flat land is
-                // the exact signature of this.
-                //
-                // BUT raising the sun and cutting the ambient is NOT the fix, and
-                // this was measured rather than assumed: sun 9 / env 0.3 gave
-                // YAVG 165.3 with a YLOW..YHIGH spread of 38, against sun 3.2 /
-                // env 1.0 at YAVG 149.8 and spread 57. Brighter and FLATTER.
-                //
-                // Because the flatness is geometric, not an exposure problem. When
-                // the star sits face-on to the visible stretch of band, N.L is
-                // near-uniform across all of it, so a stronger directional light
-                // adds a uniform wash and nothing else — real terrain lit head-on
-                // at noon flattens the same way. The cue that survives face-on
-                // light is the one that does not depend on the light at all: the
-                // baked cavity AO. Hence the ambient stays, and the relief comes
-                // from AO (below) plus SPOM's own occlusion.
-                bandMat.envMapIntensity = Number(
-                    opts.bandEnvIntensity ?? 1.0);
-            } else {
-                bandMat.colorNode = vec3(0);
-            }
-            // animated water shimmer survives the day-cycle dimming: added
-            // AFTER the air/exposure terms; lit seas glint by sun, night seas
-            // glint by planet-shine (sun glints ride the day gain so the
-            // night Arch doesn't glitter at full noon strength)
-            const sparkle = k.mul(shim.pow(8)).mul(float(0.55))
-                .mul(A.litK.mul(mix(float(0.35), float(1), A.dayF)).add(nightVis.mul(0.5)));
-            // LIT PATH: no emissive LIGHTING. What goes to zero is the painted
-            // sun — litArc, nightSide and sparkle, the terms that stood in for a
-            // light and flattened the albedo by laying a solid colour over it.
-            //
-            // The ATMOSPHERE stays, and belongs in emissive: inscatter is light
-            // the air adds along the view path, not light the surface reflected,
-            // so it is emissive by definition and no amount of relighting the
-            // terrain replaces it. That includes the foot veil, which is what
-            // dissolves the seam where the band's base meets the local scene —
-            // without it the ring ends in a hard line against the horizon.
-            const arcOut = RING_LIT
-                // atmosphere only — no painted sun. opts.inscatterEnabled=false
-                // zeroes it to test how much of the band's flat pale wash is haze
-                // rather than shading.
-                ? (opts.inscatterEnabled === false ? vec3(0) : A.insc.mul(float(0.68)))
-                : litArc.mul(A.litK).mul(A.trans)
-                    .add(nightSide.mul(float(1).sub(A.litK)).mul(A.trans))
-                    .add(A.insc.mul(float(0.68)))
-                    .add(sparkle);
-            // opts.footVeil=false: debug — the foot veil assumes a GROUND camera (ray
-            // near horizontal = band foot in local haze); from an exterior
-            // camera it whitewashes the whole lower arc and impersonates a
-            // cloud lining
-            bandMat.emissiveNode = opts.footVeil === false
-                ? arcOut
-                : mix(arcOut, uHazeCol, A.foot.mul(float(0.8)));   // foot -> local horizon haze
-            if (opts.debugBand === 'lighting') {
-                // TEMP diagnostic: R=sun terminator, G=planet-shine terminator, B=night relief
-                bandMat.emissiveNode = vec3(A.litK, A.pVis, nightRelief.mul(float(0.4)));
-            }
-            // land 0.95 -> water 0.07, and wet sand at the waterline takes a
-            // sharper specular than dry land, so the shore pulls roughness down
-            // on the land side too — the gloss crosses the edge continuously
-            // instead of appearing the instant the albedo switches.
-            bandMat.roughnessNode = T3.clamp(
-                mix(float(0.95), float(0.07).add(shim.mul(0.16)), k).sub(shore.mul(0.34)),
-                float(0.05), float(1));
-            bandMat.metalnessNode = float(0);
-            sysArcLight = { sunDir: uSunDirN, center: uRingCN, hazeCol: uHazeCol, sunCol: uSunCol, sunElev: uSunElev, moonDir: uMoonDirN };
-            // optional SMOOTH terrain relief (textures.bandNormal): a height-
-            // derived normal map (blurred landmask plateaus + broad interior
-            // swell — no high-frequency noise) so grazing light models the
-            // band instead of reading flat. Same uv convention as the mask
-            // (loadImageTexture row order -> v flipped vs the GLB map).
-            if (textures.bandNormal) {
-                textures.bandNormal.wrapS = textures.bandNormal.wrapT = T3.RepeatWrapping;
-                textures.bandNormal.colorSpace = T3.NoColorSpace;
-                const nSample = texture(textures.bandNormal, uvF);
-                const ns = opts.bandNormalScale ?? 1.4;
-                bandMat.normalNode = T3.normalMap(nSample, vec2(ns, ns));
-            }
-            // ANALYTIC tangent frame — the band is a cylinder around X, so no
-            // NormalMapNode/tangent attributes needed (its derivative-TBN
-            // fallback emits WGSL that dies whenever shadow-map code is woven
-            // into the material — the black-band-in-shadowed-scenes bug):
-            //   T = around-ring direction, B = ring axis, N = authored normal
-            // TERRAIN NORMAL. Prefer the band's own height-derived normal map over
-            // the GLB's authored one — and this was the flat-terrain bug, not a
-            // preference. bandMat.normalNode is assigned from bandNormal above and
-            // then OVERWRITTEN by the wave block below, whose land normal came
-            // from origMat.normalMap; where the GLB carries none that falls back to
-            // vec3(0.5,0.5,1), a perfectly flat tangent normal. So the terrain was
-            // shaded with the bare cylinder normal: N.L then varies only with the
-            // ring's curvature, which is smooth and slow, and the land reads dead
-            // flat while the water still shows a crisp sun spot — the water's shape
-            // comes from SPECULAR, whose half-vector changes fast across the
-            // surface, so it survives what kills the diffuse.
-            const NSC = Number(opts.bandNormalScale ?? 1.4);
-            const landTSraw = textures.bandNormal
-                ? texture(textures.bandNormal, uvF).rgb
-                : (origMat.normalMap ? texture(origMat.normalMap, uvP).rgb : vec3(0.5, 0.5, 1));
-            const landTS = landTSraw;
-            const lightweightWaveTexture = textures.waterWaveNormal ?? textures.bandNormal ?? origMat.normalMap ?? null;
-            const canBuildWaves = waterWaveMode !== 'off'
-                && T3.transformNormalToView && T3.positionLocal && T3.normalLocal
-                && (waterWaveMode !== 'lightweight' || lightweightWaveTexture);
-            if (canBuildWaves) {
-                const posL = T3.positionLocal;
-                const Tn = T3.normalize(vec3(0, posL.z.negate(), posL.y));
-                const Bn = vec3(1, 0, 0);
-                // BASE NORMAL, ANALYTIC — not the mesh's authored normalLocal.
-                // The band is a cylinder about X, so its inner-surface normal is
-                // exactly -radial, and every mesh transform here is a pure
-                // TRANSLATION (the group's placement, and the recenter onto the
-                // ring axis), so object-space and world-space normals are the
-                // same vector and this frame is exact.
-                //
-                // This matters because the authored normals do not agree with it.
-                // The emissive path always built its own `nGeo` this way and so
-                // never noticed, but the LIT path fed normalLocal to the real
-                // light and got N.L <= 0 across the land: the terrain went black
-                // while the water still showed, because water reads env-IBL
-                // specular rather than diffuse. The tell was that raising the
-                // band sun 62x (3.2 -> 200) moved the band by only +2.7 luma —
-                // not a dim light, a backfacing surface.
-                // opts.analyticBandNormal=false restores the authored normals for comparison.
-                const Nn = opts.analyticBandNormal === false
-                    ? T3.normalLocal
-                    : T3.normalize(vec3(float(0), posL.y, posL.z)).negate();
-                const landVr = landTS.mul(2).sub(1);
-                // Both texture axes oppose this analytic frame: +u follows
-                // decreasing cylinder angle and the height texture flips v.
-                // Match actual slopes instead of inverting the along-ring relief.
-                const landV = textures.bandNormal
-                    ? vec3(landVr.x.negate().mul(NSC), landVr.y.negate().mul(NSC), landVr.z)
-                    : landVr;
-                let landN = T3.normalize(Tn.mul(landV.x).add(Bn.mul(landV.y)).add(Nn.mul(landV.z)));
-                const localBlend=opts.localReliefBlend??[0,0];
-                if(localBlend[1]>localBlend[0]){
-                    const arcDistance=T3.abs(T3.atan(posL.z,posL.y.negate())).mul(R_REF);
-                    landN=T3.normalize(mix(Nn,landN,smoothstep(localBlend[0],localBlend[1],arcDistance)));
-                }
-                let waveSlope;
-                if (waterWaveMode === 'lightweight') {
-                    // Two scrolling reads of the existing filtered normal map.
-                    // uvT already repeats 8×1; 28×7 and 44×11 preserve the
-                    // Ringworld band's ~32:1 physical aspect, so ripples stay
-                    // approximately isotropic instead of stretching into lines.
-                    lightweightWaveTexture.wrapS = lightweightWaveTexture.wrapT = T3.RepeatWrapping;
-                    lightweightWaveTexture.colorSpace = T3.NoColorSpace;
-                    const waveClock = tU.mul(opts.lightweightWaveSpeed ?? 0.0065);
-                    const waveUv0 = vec2(uvT.x.mul(28), float(1).sub(uvT.y).mul(7))
-                        .add(vec2(waveClock, waveClock.mul(0.31)));
-                    const waveUv1 = vec2(uvT.x.mul(44), float(1).sub(uvT.y).mul(11))
-                        .sub(vec2(waveClock.mul(1.37), waveClock.mul(0.53)))
-                        .add(vec2(0.37, 0.61));
-                    const wave0 = texture(lightweightWaveTexture, waveUv0).xyz.mul(2).sub(1);
-                    const wave1 = texture(lightweightWaveTexture, waveUv1).xyz.mul(2).sub(1);
-                    waveSlope = vec2(
-                        wave0.x.add(wave1.y.mul(0.52)),
-                        wave0.y.sub(wave1.x.mul(0.52)),
-                    ).mul(opts.lightweightWaveAmp ?? 0.26)
-                        // Mip filtering carries the far field; retain a 42%
-                        // floor so night water never loses its moving glint.
-                        .mul(mix(float(1), float(0.42), farK))
-                        .mul(shimRaw.mul(0.18).add(0.87));
-                } else {
-                    // Full procedural lookdev field. Kept available explicitly,
-                    // but the realtime wrapper does not pay its many hash/FBM
-                    // evaluations merely because the GPU happens to be idle.
-                    const h2m = (p, rep) => h2(T3.mod(p, rep));
-                    const vnT = (p, rep) => {
-                        const i = floor(p), f = fract(p);
-                        const s = f.mul(f).mul(float(3).sub(f.mul(2)));
-                        return mix(mix(h2m(i, rep), h2m(i.add(vec2(1, 0)), rep), s.x),
-                            mix(h2m(i.add(vec2(0, 1)), rep), h2m(i.add(vec2(1, 1)), rep), s.x), s.y);
-                    };
-                    const wSpd = tU.mul(1.2);
-                    const rep1 = vec2(32, 1e6), rep2 = vec2(44, 1e6);
-                    const q1 = uvB.mul(vec2(12320, 385)), q2 = uvB.mul(vec2(24640, 770));
-                    const F = (o) => vnT(q1.add(vec2(wSpd, wSpd.mul(0.35))).add(o), rep1)
-                        .add(vnT(q2.sub(vec2(wSpd.mul(1.7), wSpd.mul(0.6))).add(o.mul(2)), rep2).mul(0.5));
-                    const eC = 0.5;
-                    const h0 = F(vec2(0, 0)), hx = F(vec2(eC, 0)), hy = F(vec2(0, eC));
-                    waveSlope = vec2(h0.sub(hx), h0.sub(hy))
-                        .mul(opts.waveAmp ?? 0.55)
-                        .mul(shimRaw.mul(0.8).add(0.5))
-                        .mul(float(1).sub(farK));
-                }
-                const waveN = T3.normalize(Nn.add(Tn.mul(waveSlope.x)).add(Bn.mul(waveSlope.y)));
-                // A pixel of the far sea holds many waves. What it cannot show of their slopes
-                // widens the highlight, or the sun would light single pixels white.
-                const acrossX = T3.dFdx(waveN), acrossY = T3.dFdy(waveN);
-                const spread = T3.min(T3.dot(acrossX, acrossX).add(T3.dot(acrossY, acrossY)).mul(0.5), float(0.05)).mul(k);
-                bandMat.roughnessNode = T3.sqrt(T3.sqrt(T3.clamp(T3.pow(bandMat.roughnessNode, float(4)).add(spread), float(0), float(1))));
-                let surfaceNormal=T3.normalize(mix(landN,waveN,k));
-                if(terrain.geometry.getAttribute('ringSkirt'))surfaceNormal=mix(surfaceNormal,T3.normalLocal,T3.attribute('ringSkirt','float'));
-                bandMat.normalNode = T3.transformNormalToView(surfaceNormal);
-                // NIGHT WATER: normalNode only reaches env/lit shading — the
-                // unlit emissive needs its own term. Same tangential rake as
-                // the night land: exaggerated ANIMATED wave normals glinting
-                // under grazing planet-light, water areas only, faded by day.
-                const waveNN = T3.normalize(Nn.add(Tn.mul(waveSlope.x.mul(3.2))).add(Bn.mul(waveSlope.y.mul(3.2))));
-                const mTanW = T3.normalize(uMoonDirN.sub(Nn.mul(T3.dot(uMoonDirN, Nn))).add(vec3(0.02, 0, 0.01)));
-                const rakeW = T3.clamp(T3.dot(waveNN, mTanW).mul(1.6), float(-1), float(1));
-                const rakePositive = T3.clamp(rakeW, float(0), float(1));
-                const glintW = rakePositive.pow(2).mul(0.6).add(rakePositive.mul(0.14)).add(float(0.05));
-                // seas in a segment whose sky holds no giant get the LOW state:
-                // dim water with only a starlight whisper — the shimmer belongs
-                // to planet-lit segments alone. Floor raised with the land's:
-                // below ~0.3 the whole low state fell under display black and
-                // the pVis gradient cut a hard line across the band.
-                const shineW = float(0.30).add(A.pVis.mul(0.70));
-                const waterNight = vec3(0.30, 0.36, 0.55).mul(glintW).mul(shineW)
-                    .mul(k).mul(float(1).sub(A.dayF)).mul(float(1).sub(A.litK)).mul(A.trans).mul(float(0.85));
-                bandMat.emissiveNode = bandMat.emissiveNode.add(waterNight);
-                waterWavesActive = true;
-            } else {
-                bandMat.normalMap = origMat.normalMap ?? null; // fallback: no waves
-                if (waterWaveMode !== 'off') console.warn('[ringworld] animated water unavailable (missing wave texture or TSL accessors)');
-            }
-        }
-        const debugBandMaterial = opts.debugBand === 'basic';
-        terrain.material = debugBandMaterial
-            ? new T3.MeshStandardNodeMaterial({ color: 0xff2020, fog: false })  // bisect: geometry/placement vs material graph
-            : bandMat;
-        if (debugBandMaterial) bandMat.dispose();
-        // The GLB source materials have now been replaced on both authored
-        // meshes. Their textures remain intentionally alive (and are exposed
-        // below), but the unused material objects need no renderer lifetime.
-        for (const material of sourceMaterials) material.dispose?.();
-
-        // ---- RING CLOUD LAYER: animated 2D procedural cloud sheet floating
-        // above the band ("up" = toward the ring axis, so SMALLER radius).
-        // Look is driven by the weather/sky state from update() — coverage per
-        // weather name, storm greying, palette tint, wind-matched drift.
-        const cloudH = opts.cloudHeight ?? 280;
+        // ---- far clouds: one atlas for the visible sheet and its shadows
+        const cloudH = opts.cloudHeight ?? 280, SHEET = RADIUS - cloudH;
         const cu = {
             cover: uniform(0.45), grey: uniform(0), dens: uniform(1), rad: uniform(1),
-            tintSun: uniform(new T3.Vector3(1, 0.97, 0.9)),
-            tintAmb: uniform(new T3.Vector3(0.72, 0.78, 0.9)),
+            tintSun: uniform(V(1, 0.97, 0.9)), tintAmb: uniform(V(0.72, 0.78, 0.9)),
             displacement: uniform(new T3.Vector2()),
         };
-        const cloudField=makeRingCloudField(T3,cu,tU,opts.cloudAtlas);
-        const worldToRing=uniform(new T3.Matrix4()).setGroup(T3.renderGroup);
-        const cloudShadowStrength=uniform(1).setGroup(T3.renderGroup);
-        const cloudGeo = new T3.CylinderGeometry(R_REF - cloudH, R_REF - cloudH, 940, 256, 1, true);
-        cloudGeo.rotateZ(Math.PI / 2);  // cylinder axis Y → ring axis X
-        // Standard-family, NOT Basic: with shadow maps enabled, a Basic sheet's
-        // pipeline compiles to an EMPTY fragment output struct — Dawn tolerates
-        // it, stricter Naga validation rejects it ("Structure types must have at least one
-        // member") and the sheet silently dies. Standard is proven under
-        // shadows here; the clouds stay visually unlit by routing colour
-        // through emissiveNode.
-        const cloudMat = new T3.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: T3.FrontSide, fog: false, roughness: 1, metalness: 0 });
+        const cloudField = makeRingCloudField(T3, cu, uClock, opts.cloudAtlas);
+        const uSheet = uniform(V(0, 4940, 0));                  // the axis of the sheet, in the world
+        const cloudShadowStrength = uniform(1);
+        const sheetUV = (at) => vec2(fract(T3.atan(at.y, at.z).div(Math.PI * 2)), at.x.div(940).add(0.5));
+        const tile = textures.tile ?? null, billowsAt = (at) => tile ? texture(tile, at.sub(cu.displacement).mul(vec2(63, 2))).a : float(0.55);
+        /** The far clouds at a place of their sheet: the atlas has their broad shapes, the tile their billows. x: cover, y: how thick they are, z: billows */
+        const cloudsAt = (at) => {
+            const billows = billowsAt(at).toVar(), deep = cloudField.sample(at).y.sub(cu.cover.mul(-0.55).add(0.93)).add(billows.sub(0.52).mul(0.42)).toVar();
+            const inside = min(at.y, at.y.oneMinus()).add(billows.sub(0.5).mul(0.10)), thick = smoothstep(0, 0.42, deep).toVar();
+            return vec3(smoothstep(0, 0.12, deep).mul(thick.mul(0.45).add(0.50)).mul(min(cu.dens, 1)).mul(smoothstep(0.005, 0.09, inside)), thick, billows);
+        };
+        /** How much sunlight the clouds let through to a place. */
+        const belowClouds = (P, far) => {
+            const p = P.sub(uSheet).toVar(), a = max(dot(uSunDir.yz, uSunDir.yz), 0.000001), q = dot(p.yz, uSunDir.yz).toVar();
+            const depth = q.mul(q).sub(a.mul(dot(p.yz, p.yz).sub(SHEET * SHEET))).toVar();
+            const way = q.negate().sub(sqrt(max(depth, 0))).div(a).toVar(), hit = p.add(uSunDir.mul(way)).toVar(), at = sheetUV(hit).toVar();
+            const slant = max(abs(dot(normalize(hit.yz), uSunDir.yz)), 0.12);
+            const over = depth.greaterThan(0).and(way.greaterThan(0)).and(at.y.greaterThan(0)).and(at.y.lessThan(1));
+            const open = pow(max(cloudsAt(at).x.mul(0.9).oneMinus(), 0.001), float(1).div(slant));
+            const sheet = mix(float(1), open, over.select(smoothstep(3500, 7000, far), float(0)).mul(cloudShadowStrength));
+            // Close by the band lies below the same clouds as the scene.
+            const local = sys._sky?.tslCloudShadow?.(P) ?? float(1);
+            return sheet.mul(mix(local, float(1), smoothstep(2500, 5000, far)));
+        };
+        /** Under a closed deck the land around the viewer has less light, the far arc keeps its own. */
+        const weatherAt = (far) => mix(uUnder, vec2(1, 1), smoothstep(2500, 6500, far));
+
+        // ---- land and water ----
+        const repeat = Number(textures.repeat ?? 3), relief = Number(opts.bandNormalScale ?? 1), blend = opts.localReliefBlend ?? [0, 0];
+        const geometry = makeRingTerrainGeometry(T3, null, textures.heights, {
+            radius: RADIUS, halfWidth: HALF, repeat, localReliefBlend: blend,
+            heightMeters: opts.geometryRelief === false ? 0 : opts.terrainHeightMeters ?? 85,
+        });
+        const SHORE = 0.35;                                     // in ground.b: water below, land above
+        /** dryness and cold at a place, `turn`: turns from the viewer */
+        const climateAt = (turn) => {
+            let dry = float(MILD.dry), cold = float(MILD.cold);
+            for (const c of opts.climates ?? CLIMATES) {
+                const off = abs(turn.sub(c.at)).toVar(), near = exp(square(min(off, off.oneMinus()).div(c.reach)).negate()).toVar();
+                dry = dry.add(near.mul(c.dry)); cold = cold.add(near.mul(c.cold));
+            }
+            return { dry, cold };
+        };
+        /** Sunlight, or that of the planet, off water whose small waves lean every way: a broad soft patch. `rough`: the spread of the slopes. */
+        const glint = (normal, view, light, rough) => {
+            const half = normalize(light.sub(view)).toVar(), a2 = square(rough), nh = max(dot(normal, half), 0), d = square(nh).mul(a2.sub(1)).add(1);
+            const mirror = pow(max(dot(half, view).add(1), 0), 5).mul(0.98).add(0.02);
+            return a2.div(square(d)).mul(mirror).mul(0.25).div(max(dot(normal, view).negate(), 0.12));
+        };
+        const bandMat = new T3.MeshBasicNodeMaterial({ fog: false });
+        bandMat.name = 'ring land';
+        const waves = opts.waves === false ? null : tile;
+        bandMat.colorNode = Fn(() => {
+            const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar();
+            const around = vec3(0, up.z.negate(), up.y).toVar(), place = uv(), at = vec2(place.x.mul(repeat), place.y).toVar();
+            const ground = texture(textures.ground, at).toVar(), shape = texture(textures.relief, at).toVar();
+            const air = airBefore(P), { view, far } = air, sun = sunOver(up), { high, day } = sun;
+
+            // ---- the lie of the land
+            const height = pow(clamp(ground.b.sub(SHORE).div(1 - SHORE), 0, 1), 1 / 0.7).toVar(), cover = ground.a, open = shape.b;
+            const settled = blend[1] > blend[0] ? smoothstep(blend[0], blend[1], abs(place.x).mul(Math.PI * 2 * RADIUS)) : float(1);
+            const slope = shape.rg.mul(2).sub(1).mul(relief).mul(settled).toVar(), level = sqrt(max(dot(slope, slope).oneMinus(), 0.05)).toVar();
+            const normal = normalize(up.mul(level).sub(around.mul(slope.x)).sub(vec3(slope.y, 0, 0))).toVar();
+            const steep = length(slope).div(level).toVar();
+
+            // ---- what grows on it, by climate
+            const climate = climateAt(place.x), tone = ground.g, dry = clamp(climate.dry.add(tone.sub(0.5).mul(0.25)), 0, 1).toVar();
+            const green = clamp(ground.r.sub(dry.mul(ground.r.mul(-0.30).add(0.80))).add(tone.sub(0.5).mul(0.22)), 0, 1).toVar();
+            const land = mix(mix(vec3(0.10, 0.076, 0.055), vec3(0.17, 0.118, 0.075), smoothstep(0.25, 0.7, tone)),
+                mix(vec3(0.33, 0.150, 0.075), vec3(0.46, 0.30, 0.165), smoothstep(0.25, 0.75, tone)), dry).toVar();
+            land.assign(mix(land, vec3(0.225, 0.196, 0.082), smoothstep(0.08, 0.32, green)));
+            land.assign(mix(land, vec3(0.082, 0.138, 0.034), smoothstep(0.30, 0.56, green)));
+            land.assign(mix(land, vec3(0.024, 0.056, 0.021), smoothstep(0.52, 0.80, green)));
+            const bare = smoothstep(0.50, 0.72, steep).mul(smoothstep(0.3, 0.6, green).mul(-0.75).add(1)).add(smoothstep(0.56, 0.80, height).mul(0.85));
+            land.assign(mix(land, mix(vec3(0.092, 0.088, 0.084), vec3(0.205, 0.185, 0.160), tone), clamp(bare, 0, 1).mul(dry.mul(-0.4).add(1))));
+            const beach = smoothstep(0.004, 0.022, height).oneMinus().mul(smoothstep(0.2, 0.5, steep).oneMinus()).mul(smoothstep(0.35, 0.8, tone));
+            land.assign(mix(land, vec3(0.50, 0.43, 0.30), beach.mul(0.8)));
+            land.mulAssign(tone.mul(0.44).add(0.78));
+            const line = climate.cold.mul(-0.50).add(dry.mul(0.6)).add(0.60).toVar();
+            const snow = smoothstep(line.sub(0.05), line.add(0.07), height.add(tone.sub(0.5).mul(0.20)).sub(smoothstep(0.45, 0.75, steep).mul(0.14)));
+            land.assign(mix(land, vec3(0.80, 0.84, 0.90), snow));
+
+            // ---- its light
+            const weather = weatherAt(far).toVar(), eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter });
+            const shadow = belowClouds(P, far).mul(eclipse).toVar(), sunlight = sun.light.mul(shadow).mul(weather.x).toVar();
+            const skylight = skyOver(sun).mul(shadow.mul(0.4).add(0.6)).mul(weather.y).toVar();
+            // A low sun does not reach into the valleys.
+            const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55)));
+            const light = land.mul(sunlight.mul(lit).add(skylight.add(nightLight(p, up, normal, day)).mul(open))).toVar();
+
+            // ---- water
+            const depth = clamp(ground.b.div(SHORE), 0, 1).oneMinus(), inland = smoothstep(SHORE + 0.004, SHORE + 0.05, ground.b);
+            const murk = mix(vec3(0.0035, 0.018, 0.050), vec3(0.030, 0.070, 0.050), smoothstep(0.12, 0.8, ground.r));
+            const bottom = mix(vec3(0.045, 0.070, 0.050), vec3(0.56, 0.56, 0.43), smoothstep(0.15, 0.8, tone));
+            const seen = exp(vec3(0.60, 0.115, 0.085).mul(square(depth).mul(39).add(0.3)).negate());      // light that comes back from the bottom
+            const body = mix(mix(murk, bottom, seen), vec3(0.010, 0.032, 0.044), inland);
+            let surface = up, wind = float(0.5);
+            if (waves) {
+                const small = texture(waves, at.mul(vec2(116, 10.7)).add(vec2(uClock.mul(0.009), uClock.mul(0.004))));
+                const lean = small.rg.sub(0.5).mul(smoothstep(500, 2200, far).oneMinus().mul(0.34));      // (from afar no wave is seen, only what they do to the light)
+                surface = normalize(up.sub(around.mul(lean.x)).sub(vec3(lean.y, 0, 0))).toVar();
+                wind = texture(waves, at.mul(vec2(13, 1.2)).sub(vec2(uClock.mul(0.0011), uClock.mul(0.0006)))).b;
+            }
+            const rough = clamp(tone.sub(0.5).mul(0.10).add(wind.mul(0.09)).add(0.075), 0.05, 0.3).toVar();
+            const facing = dot(surface, view).add(1).clamp(0, 1), mirror = pow(facing, 5).mul(0.98).add(0.02);
+            // (what it mirrors is its own sky: by day blue with a pale foot, by night nearly dark)
+            const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
+            const water = body.mul(sunlight.mul(max(high, 0)).add(skylight).add(nightLight(p, up, up, day)))
+                .add(mirrored.mul(mirror).mul(weather.y))
+                .add(sunlight.mul(glint(surface, view, uSunDir, rough)))
+                .add(uPlanetLight.mul(vec3(0.42, 0.36, 0.29)).mul(day.oneMinus()).mul(glint(surface, view, uPlanetDir, rough.add(0.13))));
+            light.assign(mix(light, water, cover));
+
+            // ---- settlements light up at dusk
+            const lamps = shape.a.mul(uLamps).mul(smoothstep(-0.10, 0.05, high).oneMinus());
+            light.addAssign(mix(vec3(1.0, 0.50, 0.17), vec3(1.0, 0.72, 0.42), shape.a).mul(lamps).mul(1.7));
+            return air.before(light);
+        })();
+        const band = new T3.Mesh(geometry, bandMat);
+        band.name = 'ring_land';
+        // Mirrors and the light of the sky show the ring from a small picture of all of it, from straight above.
+        const portrait = (() => {
+            const { data, width, height } = textures.ground.image, w = 1024, h = 48, out = new Uint8Array(w * h * 4);
+            const step = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); }, blend3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+            for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                let turn = (x + 0.5) / w; if (turn > 0.5) turn--;
+                let dry = MILD.dry, cold = MILD.cold, sum = [0, 0, 0];
+                for (const c of opts.climates ?? CLIMATES) { const off = Math.abs(turn - c.at), near = Math.exp(-((Math.min(off, 1 - off) / c.reach) ** 2)); dry += near * c.dry; cold += near * c.cold; }
+                dry = Math.max(0, Math.min(1, dry));
+                for (let k = 0; k < 6; k++) {
+                    const px = Math.floor((((turn + (k + 0.5) / 6 / w) * repeat % 1) + 1) % 1 * width), py = Math.floor((y + (k * 0.618 % 1)) / h * height), i = (py * width + px) * 4;
+                    const [plants, tone, code, cover] = [0, 1, 2, 3].map((n) => data[i + n] / 255), high = Math.max(0, (code - SHORE) / (1 - SHORE)) ** (1 / 0.7), green = plants - dry * (0.8 - 0.3 * plants);
+                    let c = blend3([0.14, 0.10, 0.065], [0.40, 0.23, 0.12], dry);
+                    c = blend3(c, [0.200, 0.180, 0.080], step(0.08, 0.32, green)); c = blend3(c, [0.085, 0.130, 0.038], step(0.30, 0.56, green)); c = blend3(c, [0.024, 0.056, 0.021], step(0.52, 0.80, green));
+                    c = blend3(c, [0.80, 0.84, 0.90], step(-0.05, 0.07, high - (0.6 - 0.5 * cold + 0.6 * dry)));
+                    const deep = (1 - Math.min(1, code / SHORE)) ** 2 * 39 + 0.3, clear = [0.60, 0.115, 0.085].map((a) => Math.exp(-a * deep));
+                    const water = [0.0035, 0.018, 0.050].map((v, n) => v + ([0.40, 0.42, 0.32][n] * (0.2 + tone * 0.8) - v) * clear[n]);
+                    c = blend3(c, water, cover); c.forEach((v, n) => { sum[n] += v / 6; });
+                }
+                sum.forEach((v, n) => { out[(y * w + x) * 4 + n] = Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
+                out[(y * w + x) * 4 + 3] = 255;
+            }
+            return Object.assign(new T3.DataTexture(out, w, h), { name: 'ring_portrait', colorSpace: T3.SRGBColorSpace, wrapS: T3.RepeatWrapping,
+                magFilter: T3.LinearFilter, minFilter: T3.LinearMipmapLinearFilter, generateMipmaps: true, needsUpdate: true });
+        })();
+
+        // ---- the rims: a wall with a walk on top that keeps the air in ----
+        const wallMat = new T3.MeshBasicNodeMaterial({ fog: false });
+        wallMat.name = 'ring rims';
+        wallMat.colorNode = Fn(() => {
+            const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar();
+            const air = airBefore(P), { view, far } = air, sun = sunOver(up), normal = normalize(normalWorld).toVar(), place = uv();
+            const part = T3.attribute('ringPart', 'vec2'), glass = part.x, open = part.y;
+            const cells = textures.panels ? texture(textures.panels, place).rgb : vec3(0.03, 0.10, 0.16);
+            const colour = mix(vec3(0.46, 0.47, 0.48), cells, glass);
+            const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }), weather = weatherAt(far).toVar();
+            const sunlight = sun.light.mul(belowClouds(P, far)).mul(eclipse).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
+            const half = normalize(uSunDir.sub(view)), faces = dot(normal, uSunDir).toVar();
+            const shine = pow(max(dot(normal, half), 0), mix(float(26), float(90), glass)).mul(mix(float(1.5), float(2.4), glass)).mul(smoothstep(0, 0.1, faces));
+            const above = smoothstep(-0.25, 0.45, dot(reflect(view, normal), up));
+            const mirrored = mix(vec3(0.05, 0.05, 0.045), vec3(0.20, 0.32, 0.52), above).mul(sun.day).mul(mix(float(0.22), float(0.12), glass)).mul(open).mul(weather.y);
+            const light = colour.mul(sunlight.mul(max(faces, 0)).add(skylight.add(nightLight(p, up, normal, sun.day)).mul(open)))
+                .add(sunlight.mul(shine)).add(mirrored);
+            return air.before(light);
+        })();
+        const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: opts.panelTile ?? 60 }), wallMat);
+        walls.name = 'ring_rims';
+
+        // ---- the far clouds ----
+        const cloudGeo = new T3.CylinderGeometry(SHEET, SHEET, 940, 256, 1, true);
+        cloudGeo.rotateZ(Math.PI / 2);                          // its axis along x, as the ring's
+        const cloudMat = new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T3.FrontSide, fog: false });
+        cloudMat.name = 'ring clouds';
         {
-            // SATELLITE-IMAGERY clouds: the ring is a super-Earth-scale
-            // megastructure, so the sheet reads like weather systems seen from
-            // orbit — km-scale masses, domain-warped filament detail,
-            // isotropic cells (v cells = u cells / 33.4, the band's aspect).
-            const cuv = uv();
-            const cloudSample=cloudField.sample(cuv);
-            const cov=cloudSample.x,field=cloudSample.y;
-            const bright = mix(cu.tintSun, cu.tintAmb, smoothstep(0.2, 0.9, field)); // dense cores shade toward ambient
-            cloudMat.colorNode = vec3(0);   // no lit response — self-coloured via emissive
-            // ring clouds follow the ARC's day/night + air: night-side systems
-            // dim toward moon-grey, and the whole sheet is seen through the
-            // local atmosphere like the band beneath it
-            const Ac = arcShade();
-            // cu.rad is the sky's own cloudRadiance — the same readability
-            // multiplier the volumetric march is dimmed by (clear 1.0,
-            // overcast 0.45, storm 0.18, cyclone 0.10). Using it instead of a
-            // local grey approximation is what makes the far sheet read as the
-            // SAME weather as the deck overhead rather than a bright sheet
-            // pasted behind a dark storm.
-            const localCloudLight = bright
-                .mul(float(0.22).add(Ac.litK.mul(0.78)))
-                .mul(Ac.expK);
-            // At local midnight the opposite clouds are still in sunlight.
-            // The local moon palette/exposure must not turn those sunlit
-            // clouds into dark opaque patches over the illuminated far arc.
-            const farDaylight = vec3(.90,.93,1).mul(.24)
-                .mul(mix(float(1),float(.7),smoothstep(.2,.9,field)));
-            cloudMat.emissiveNode = mix(localCloudLight,farDaylight,
-                float(1).sub(Ac.dayF).mul(Ac.litK)).mul(cu.rad).mul(Ac.trans)
-                .add(Ac.insc.mul(float(0.35)));
-            // NEAR FADE: the sheet's local section would clip through the scene
-            // floor (it passes ~ground level near the viewer) — and clouds HERE
-            // are the local weather, already carried by the volumetric deck.
-            // The sheet only dresses the FAR side.
-            const sheetDist = T3.length(T3.positionWorld.sub(T3.cameraPosition));
-            // cu.dens carries the volumetric field's own density (finalMul), so
-            // a thin overcast sheet and a dense cyclone deck read differently
-            // here rather than at one fixed opacity.
-            cloudMat.opacityNode = cov.mul(smoothstep(float(3500), float(7000), sheetDist));
+            const shaded = Fn(() => {
+                const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar(), at = uv();
+                const here = cloudsAt(at).toVar(), air = airBefore(P), sun = sunOver(up), { day, high } = sun;
+                // The side of a billow that faces the sun is lit, the other lies in its own shade.
+                const toward = vec2(dot(uSunDir, vec3(0, up.z.negate(), up.y)).div(Math.PI * 2 * SHEET), uSunDir.x.div(940)).mul(22);
+                const relief = here.z.sub(billowsAt(at.add(toward)));
+                const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter });
+                const light = sun.light.mul(eclipse).mul(max(high, 0).mul(0.60).add(0.30)).mul(clamp(relief.mul(1.5).add(here.y.mul(0.34)).add(0.66), 0.30, 1.12))
+                    .add(skyOver(sun).mul(1.15)).add(nightLight(p, up, up, day)).mul(0.85);
+                // (only the far side: over the viewer hang the volumetric clouds)
+                return vec4(air.before(light), here.x.mul(smoothstep(3500, 7000, air.far)));
+            })();
+            cloudMat.colorNode = shaded.rgb;
+            cloudMat.opacityNode = shaded.a;
         }
-        // No G-buffer wrap needed: the engine's pass MRT weights aux
-        // attachments by material alpha, so this sheet's invisible near
-        // section (opacity 0) contributes nothing. Its geometry lies tangent
-        // to y=0 at the local origin — with alpha-1 padding it would silently
-        // ERASE the metalness of any scene floor beneath it.
-        // opts.ringClouds=false drops the sheet. It exists
-        // because the shared sky cloud field is a CAMERA-CENTERED dome and so
-        // cannot reach the far arc kilometres away or the overhead crossing —
-        // those are the sheet's whole job. The near fade above keeps it out of
-        // the local scene, where the volumetric deck is the right owner.
         let ringClouds = null;
         if (opts.ringClouds !== false) {
             const cloudMatBack = cloudMat.clone();
@@ -1020,487 +311,104 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             ringClouds.userData.noSupportCheck = true; ringClouds.userData.noWet = true;
         }
 
-        // ---- FOG BOUNDARY (engine-owned): a soft palette-colored haze wall
-        // ringing the local scene so ANY consumer's arbitrary terrain blends
-        // into the distant band instead of cutting against it. Opaque-ish at
-        // horizon level, dissolving upward; local opaques occlude it by depth.
-        let fogWall = null;
-        // opts.fogWall / opts.rainWall bisect the two horizon walls.
-        if (opts.fogWall !== false) {
-            const fwR = opts.fogWallRadius ?? 1250;
-            const fogGeo = new T3.CylinderGeometry(fwR, fwR, 90, 96, 1, true);
-            const fogMat = new T3.MeshStandardNodeMaterial({
-                transparent: true, depthWrite: false, side: T3.BackSide,
-                fog: false, roughness: 1, metalness: 0,
-            });
-            fogMat.colorNode = vec3(0);
-            fogMat.emissiveNode = uHazeCol;
-            fogMat.opacityNode = smoothstep(float(0.62), float(0.16), uv().y).mul(float(0.78));   // a low haze band, not a wall of soup
-            fogWall = new T3.Mesh(fogGeo, fogMat);
-            fogWall.name = 'ring_fog_boundary';
-            fogWall.userData.noSupportCheck = true; fogWall.userData.noWet = true;
-            fogWall.userData.allowIntersect = true;
-        }
-        // ---- RAIN WALL: the horizon fade band already has
-        // the depth read — DUPLICATE it, lighten it, stretch it up to the
-        // cloud base, and sit it slightly behind the boundary wall. It
-        // carries the rain murk 360° around the local area (the arc veil
-        // only covers the halo directions); opacity rides the blended rain
-        // gate, so it simply isn't there outside real rain.
-        let rainWall = null;
-        if (opts.fogWall !== false && opts.rainWall !== false) {
-            const rwR = (opts.fogWallRadius ?? 1250) + 130;
-            const rainGeoW = new T3.CylinderGeometry(rwR, rwR, 730, 96, 1, true);
-            const rainMatW = new T3.MeshStandardNodeMaterial({
-                transparent: true, depthWrite: false, side: T3.BackSide,
-                fog: false, roughness: 1, metalness: 0,
-            });
-            rainMatW.colorNode = vec3(0);
-            // Lighter than the haze band, but PROPORTIONALLY. Mixing toward
-            // absolute white pinned this curtain at a 0.22 floor regardless of
-            // conditions: fine in daylight where the haze is bright, but under
-            // a darkstorm sky (~0.02) it read as a hard WHITE STRIP along the
-            // horizon, brighter than the storm it was supposedly made of.
-            // Scaling keeps the same "a touch brighter than haze" intent and
-            // follows the sky all the way down to night.
-            rainMatW.emissiveNode = uHazeCol.mul(1.28);
-            rainMatW.opacityNode = smoothstep(float(0.9), float(0.12), uv().y)
-                .mul(float(0.7)).mul(uRainHazeN);
-            rainWall = new T3.Mesh(rainGeoW, rainMatW);
-            rainWall.name = 'ring_rain_wall';
-            rainWall.userData.noSupportCheck = true; rainWall.userData.noWet = true;
-            rainWall.userData.allowIntersect = true; rainWall.userData.noFacingCheck = true;
-        }
+        // ---- the edge of the scene: a low veil of haze in the colour of the horizon, so that
+        // any host's land melts into the band behind it, and a taller one for real rain
+        const veilWall = (name, radius, height, y, opacity, gain) => {
+            const material = new T3.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: T3.BackSide, fog: false, roughness: 1, metalness: 0 });
+            material.colorNode = vec3(0);
+            material.emissiveNode = uHaze.mul(gain);
+            material.opacityNode = opacity;
+            const mesh = new T3.Mesh(new T3.CylinderGeometry(radius, radius, height, 96, 1, true), material);
+            mesh.name = name; mesh.position.set(0, y, 0);
+            Object.assign(mesh.userData, { noSupportCheck: true, noWet: true, allowIntersect: true, noFacingCheck: true });
+            return mesh;
+        };
+        const veilRadius = opts.fogWallRadius ?? 1250;
+        const fogWall = opts.fogWall === false ? null
+            : veilWall('ring_fog_boundary', veilRadius, 90, -4915, smoothstep(float(0.62), float(0.16), uv().y).mul(0.78), 1);
+        const rainWall = opts.fogWall === false || opts.rainWall === false ? null
+            : veilWall('ring_rain_wall', veilRadius + 130, 730, -4620, smoothstep(float(0.9), float(0.12), uv().y).mul(0.7).mul(uRain), 1.28);
 
-        // ---- assemble (keep ONLY the two known meshes — stray helper objects
-        // like Blender's default cube ship in the GLB) ----
+        // ---- together ----
         const group = new T3.Group();
         group.name = 'ringworld';
-        for (const m of [terrain, walls]) {
+        for (const m of [band, walls]) {
             m.userData.noSupportCheck = true; m.userData.noWet = true;
+            // The sea lies 78 m below a scene whose group stands 4940 m up.
+            m.position.set(0, -18.339111328125, -0.458740234375);
             group.add(m);
         }
-        // the export frames the ring lifted into the sky (mesh translation) —
-        // recenter on the ring axis so scenes place it explicitly via the
-        // group; the local wall-UV math (atan2 in geometry space) is unaffected
-        // The structural walls define the axis. Displaced mountains must not
-        // shift the sea or the cloud field when their bounding box changes.
-        const ctr = new T3.Box3().setFromObject(walls).getCenter(new T3.Vector3());
-        for (const m of [terrain, walls]) m.position.sub(ctr);
-        if (fogWall) {
-            // group sits at the ring center (~y 4940); the wall belongs at the
-            // WORLD origin around the local scene: [-30..140] m of soft haze
-            fogWall.position.set(0, -4915, 0);   // world span ≈ [-70..+20] m — hugs the horizon line
-            group.add(fogWall);
-        }
-        if (rainWall) {
-            rainWall.position.set(0, -4620, 0);   // same convention: world span ≈ [-45..+685] m — foot at ground, head at the cloud base
-            group.add(rainWall);
-        }
-
-        group.add(ringClouds);   // built origin-centered — no recenter needed
-
-        // ---- THE BAND'S OWN TWO LIGHTS (lit-band path) --------------------
-        // The band needs the sun at FULL intensity while the local scene keeps
-        // its dimmed/moonlit one. Not so the band stays bright — the near band
-        // must and does go dark, because at theta=0 its normal is the ground
-        // normal and N.L is identical. It needs full intensity so that N.L has
-        // real SUNLIGHT to work with where the arc turns over at the top.
-        //
-        // An undimmed sun cannot simply be left on for the whole scene: local
-        // geometry with non-upward normals (the monoliths' undersides) would be
-        // lit from below at night, which the ground should be occluding.
-        //
-        // ISOLATION, THE PART THAT IS EASY TO GET WRONG. Layers do not restrict
-        // a light to an object. The renderer's test is
-        //     if (object.isLight && object.layers.test(camera.layers))
-        //         renderList.pushLight(object)
-        // so layers decide whether a light is in the frame AT ALL, and every
-        // light that survives lights every object. Measured both ways: this sun
-        // on "its own" layer 2 brightened a local monolith by +28.5 luma, and on
-        // an empty layer 5 it changed nothing whatsoever (63.4 dB PSNR, the
-        // deterministic noise floor) because it had been dropped entirely.
-        //
-        // So both are used, for what each actually does:
-        //   * the lights sit on a layer the camera never enables, which removes
-        //     them from the global light list => zero effect on the local scene;
-        //   * bandMat.lightsNode names them explicitly, which is NodeMaterial's
-        //     per-material light list and overrides the scene's. That is the
-        //     only mechanism here that means "these lights, this surface".
-        let bandSun = null, bandShine = null;
-        if (RING_LIT && opts.bandLights !== false) {
-            // deliberately NOT a layer the camera enables (see above)
-            const LIGHT_LAYER = Number(opts.bandLightLayer ?? 5);
-            //
-            // SUN — tracks the TRUE sun at FULL intensity always, day and
-            // night. It is never dimmed, because the dimming the local scene
-            // needs is already supplied here by geometry: at theta=0 the band's
-            // normal IS the ground normal, so N.L goes negative with the ground
-            // and the arc's foot darkens in exact step with it. Full intensity
-            // is what gives the arc's upper reaches real SUNLIGHT while your
-            // feet are dark — the sun passing underneath and shining up.
-            // Intensity is set against the env-IBL ambient the band also receives,
-            // not picked in the abstract — at 3.2 the sun was 8% of the band's
-            // brightness and the terrain read flat. See the ratio note at
-            // envMapIntensity.
-            bandSun = new T3.DirectionalLight(0xffffff,
-                Number(opts.bandSunIntensity ?? 3.2));
-            bandSun.layers.set(LIGHT_LAYER);
-            // SELF-SHADOWING ARCH. This light is its own, so it gets its own
-            // shadow camera sized for the RING — the +-50 m frustum that makes
-            // shadows hopeless here belongs to the LOCAL scene's sun, not to
-            // this one, and that mismatch is what used to smear a hard band
-            // across the arc. Spanning the ring instead lets the near arc cast
-            // a real shadow onto the far arc, and because the light is placed
-            // relative to the ring CENTRE (the group origin) rather than the
-            // local scene, that shadow sweeps around the ring as the sun goes
-            // under it. This is the ringworld's own "arch shadow".
-            // SHADOWS OFF, and this is a hard constraint of the isolation, not a
-            // preference. The shadow map is rendered by the shadow pass only for
-            // lights that pass the camera-layer test, and these lights are
-            // deliberately parked on a layer the camera never enables so they
-            // stay out of the scene's global light list. A castShadow light bound
-            // through lightsNode but skipped by the shadow pass compiles to a
-            // fragment shader referencing a map that was never created:
-            //   Shader validation error: Type [0] 'OutputType' is invalid
-            // which drops the whole band material to its fallback. So the arch
-            // self-shadow needs a different mechanism than a scene light, and the
-            // moving gradient — the thing actually asked for — does not need one.
-            bandSun.castShadow = opts.bandCastShadow === true;
-            if (bandSun.castShadow) {
-                const S = R_REF * 1.15;
-                const sc = bandSun.shadow.camera;
-                sc.left = -S; sc.right = S; sc.top = S; sc.bottom = -S;
-                sc.near = 1; sc.far = R_REF * 8;
-                sc.updateProjectionMatrix();
-                bandSun.shadow.mapSize.set(
-                    Number(opts.bandShadowMapSize ?? 4096),
-                    Number(opts.bandShadowMapSize ?? 4096));
-                // 10 km across a 4096 map is ~2.8 m/texel; the arch shadow is a
-                // kilometre-scale feature so that is ample, but the bias has to
-                // scale with the texel size or the band self-acnes.
-                bandSun.shadow.bias = -0.0006;
-                bandSun.shadow.normalBias = 12;
-            }
-            // PLANETSHINE — the companion body lights the arc's shaded side,
-            // in the same warm colour it lights the local ground with, because
-            // it is the same body. Aimed from the planet, not the sun.
-            const ps = opts.planetShineColor ?? [1.00, 0.92, 0.82];
-            bandShine = new T3.DirectionalLight(0xffffff, opts.bandShineIntensity ?? 0.55);
-            bandShine.color.setRGB(ps[0], ps[1], ps[2]);
-            bandShine.castShadow = false;
-            bandShine.layers.set(LIGHT_LAYER);
-            // THE ACTUAL BINDING. material.lightsNode replaces the scene's light
-            // list for this material only, so the band is lit by exactly these
-            // two and the local scene is lit by exactly its own — no leak in
-            // either direction, and no dependence on layers for the coupling.
-            // Both lights are added to the SCENE (not to `group`) so their world
-            // matrices update normally; their positions are therefore WORLD
-            // space, offset by the ring centre each frame in update() so the sun
-            // sits under the RING rather than under the local scene.
-            // terrain only: the walls are still an authored emissive panel look
-            // with zero albedo, so binding lights to them would change nothing
-            // but their specular.
-            if (T3.lights) {
-                bandMat.lightsNode = T3.lights([bandSun, bandShine]);
-            } else {
-                console.warn('[ringworld] TSL lights() unavailable — band falls back to scene lighting');
-            }
-            const originalLighting=bandMat.setupLightingModel;
-            bandMat.setupLightingModel=function(builder){
-                const model=originalLighting.call(this,builder),direct=model.direct;
-                model.direct=function(data,b){
-                    if(data.lightNode?.light===bandSun||data.lightNode?.light===bandShine){
-                        const shade=T3.Fn(()=>{
-                            const point=worldToRing.mul(T3.vec4(T3.positionWorld,1)).xyz;
-                            const direction=worldToRing.mul(T3.cameraWorldMatrix.mul(T3.vec4(data.lightDirection,0))).xyz.normalize();
-                            const a=T3.dot(direction.yz,direction.yz).max(.000001);
-                            const q=T3.dot(point.yz,direction.yz);
-                            const c=T3.dot(point.yz,point.yz).sub((R_REF-cloudH)**2);
-                            const discriminant=q.mul(q).sub(a.mul(c));
-                            const distance=q.negate().sub(discriminant.max(0).sqrt()).div(a);
-                            const transmission=float(1).toVar();
-                            T3.If(discriminant.greaterThan(0).and(distance.greaterThan(0)),()=>{
-                                const hit=point.add(direction.mul(distance));
-                                const coordinate=vec2(fract(T3.atan(hit.y,hit.z).div(Math.PI*2)),hit.x.div(940).add(.5));
-                                const opacity=cloudField.sample(coordinate).x;
-                                const cosine=T3.abs(T3.dot(hit.yz.normalize(),direction.yz)).max(.12);
-                                const remaining=float(1).sub(opacity).max(.001).pow(float(1).div(cosine));
-                                const inside=coordinate.y.greaterThan(0).and(coordinate.y.lessThan(1));
-                                const farLayer=smoothstep(3500,7000,T3.positionWorld.distance(T3.cameraPosition));
-                                transmission.assign(mix(float(1),remaining,inside.select(farLayer,0).mul(cloudShadowStrength)));
-                            });
-                            // The nearby band sits under the same local cloud
-                            // deck as buildings. Blend that shared world map
-                            // into the far cylindrical sheet's projection.
-                            const localTransmission=sys._sky?.tslCloudShadow(T3.positionWorld)??float(1);
-                            const localWeight=float(1).sub(smoothstep(2500,5000,T3.positionWorld.distance(T3.cameraPosition)));
-                            return transmission.mul(mix(float(1),localTransmission,localWeight));
-                        })();
-                        const eclipse=data.lightNode?.light===bandSun
-                            ?ringSolarVisibilityNode(T3,T3.positionWorld,uSunDirN,{center:uRingCN})
-                            :float(1);
-                        data={...data,lightColor:data.lightColor.mul(shade).mul(eclipse)};
-                    }
-                    return direct.call(this,data,b);
-                };
-                return model;
-            };
-            sysPendingLights = [bandSun, bandSun.target, bandShine, bandShine.target];
-
-            // cast AND receive, so the arc shadows itself. The meshes stay on the
-            // default layer: they must remain visible to the camera, and the
-            // light coupling is handled by lightsNode above, not by layers.
-            for (const m of [terrain, walls]) {
-                if (m) {
-                    m.castShadow = bandSun.castShadow;
-                    m.receiveShadow = bandSun.castShadow;
-                }
-            }
-        }
+        for (const m of [fogWall, rainWall, ringClouds]) if (m) group.add(m);
 
         const sys = {
-            group, band: terrain, walls, clouds: ringClouds, cloudUniforms: cu,cloudField,cloudShadowStrength,
-            arcLight: sysArcLight,
-            async prepareFrame(renderer){
-                group.updateWorldMatrix(true,false);worldToRing.value.copy(group.matrixWorld).invert();
-                return cloudField.prepare(renderer,tU.value);
+            group, band, walls, clouds: ringClouds, cloudUniforms: cu, cloudField, cloudShadowStrength,
+            /** sun, planet, axis and haze as the materials see them */
+            arcLight: { sunDir: uSunDir, center: uCenter, hazeCol: uHaze, moonDir: uPlanetDir },
+            /** the lights of the settlements on the night side: 0 turns them off (opts.settlementLights) */
+            get settlementLights() { return lamps; },
+            set settlementLights(value) { lamps = Math.max(0, Number(value) || 0); },
+            async prepareFrame(renderer) {
+                group.updateWorldMatrix(true, false);
+                group.getWorldPosition(uSheet.value);
+                return cloudField.prepare(renderer, uClock.value);
             },
             bindWeather(weather, sky) { sys._wx = weather; sys._sky = sky; },
-            // The band's lights must be parented to the SCENE, not to `group`.
-            // update() does this itself by walking up from the group, so there
-            // is no call for a scene to forget and no ordering to get wrong;
-            // this remains only for a scene that wants to attach them early.
-            attachLights(root) {
-                for (const o of sysPendingLights) if (o && !o.parent) root.add(o);
-                if (sysPendingLights.length) sysPendingLights = [];
-                return sys;
-            },
-            // Detach the band's lights from wherever they ended up.
-            //
-            // Necessary because they deliberately live on the SCENE ROOT rather
-            // than under `group`, so a host that tears the ring down with
-            // `scene.remove(ring.group)` would otherwise leave them behind, still
-            // lighting the next skybox from under the world. That never surfaced
-            // in the offline renderer, which builds one scene per render and
-            // exits; it matters in the realtime host, where the skybox is swapped
-            // live. Safe to call more than once, and safe if they never attached.
-            disposeLights() {
-                cloudField.dispose();
-                for (const o of [bandSun, bandSun?.target, bandShine, bandShine?.target]) {
-                    if (o?.parent) o.parent.remove(o);
-                    o?.dispose?.();
-                }
-                sysPendingLights = [];
-                return sys;
-            },
+            /** Lets go of what the renderer holds for the ring beside its meshes. */
+            disposeLights() { cloudField.dispose(); portrait.dispose(); return sys; },
             update(t) {
-                tU.value = t;
+                uClock.value = t;
                 const wx = sys._wx, sk = sys._sky;
-                // Arc lighting follows the cylinder's world center and the
-                // terminator follows the bound sky's TRUE sun vector —
-                // consumers wire nothing per frame (engine behavior, not scene)
-                if (sysArcLight) {
-                    // The displaced cylinder is centered in the terrain
-                    // mesh's local frame. The export's wall-bounds recentering
-                    // offsets that frame from the group by about 18 metres.
-                    // Using the group made the sea intersect its own analytic
-                    // eclipse cylinder on only one arc, producing hard bands.
-                    terrain.getWorldPosition(sysArcLight.center.value);
-                    if (sk?.sunDir) {
-                        sysArcLight.sunDir.value.copy(sk.sunDir).normalize();
-                        sysArcLight.sunElev.value = sk.sunDir.y;
-                    }
-                    if (sk?.moonDir) sysArcLight.moonDir.value.copy(sk.moonDir).normalize();
-                    // Lit-band path: drive the band's own sun from the TRUE sun
-                    // direction, including below the local horizon — that is
-                    // what lights the arc's upper reaches while the ground and
-                    // the arc's foot are correctly dark. Position is a
-                    // direction only (DirectionalLight aims at its target).
-                    // The lights are SCENE-parented, so their positions are world
-                    // space and get offset by the ring centre — that is what puts
-                    // the sun under the RING rather than under the local scene,
-                    // and what makes the arch shadow sweep around the ring as the
-                    // sun travels beneath it.
-                    const rc = sysArcLight.center.value;   // ring centre, WORLD
-                    // self-attach to the scene root on the first update, so a
-                    // scene cannot leave the band's lights orphaned (parented to
-                    // `group` they have no effect at all — measured)
-                    if (sysPendingLights.length) {
-                        let root = group;
-                        while (root.parent) root = root.parent;
-                        if (root !== group) sys.attachLights(root);
-                    }
-                    if (bandSun && sk?.sunDir) {
-                        bandSun.position.copy(sk.sunDir).multiplyScalar(R_REF * 4).add(rc);
-                        bandSun.target.position.copy(rc);
-                        bandSun.target.updateMatrixWorld();
-                        // COLOUR: the local palette while the local sun is up, so
-                        // the arc warms at its own sunset — then HAND OVER to
-                        // daylight white as it sets, and never to the night
-                        // palette.
-                        //
-                        // This is the whole reason the underground sun did nothing.
-                        // Intensity was correctly never dimmed, but the colour was
-                        // taken straight from the palette, and at local night the
-                        // palette's sun is very nearly black: 3.2 x black is no
-                        // light at all, so the light switched itself off at exactly
-                        // the hours it exists to serve. Measured at day, where the
-                        // palette sun is bright, the same light was working fine
-                        // (+12.7 luma on the band, 30.9 dB) — which is what made
-                        // this look like a dead light rather than a black one.
-                        //
-                        // Daylight white is also the physically right answer: the
-                        // far arc is at ITS noon while you stand in darkness, lit
-                        // by the same star from the other side. The emissive path
-                        // reached the same conclusion for the same reason.
-                        const pal = sk?.state?.palette;
-                        const el = sk.sunDir.y;
-                        const arch = Math.max(0, Math.min(1, (0.10 - el) / 0.16));
-                        if (pal?.sun) bandSun.color.setRGB(pal.sun[0], pal.sun[1], pal.sun[2]);
-                        else bandSun.color.setRGB(1, 1, 1);
-                        bandSun.color.lerp(_DAYLIGHT, arch);
-                    }
-                    if (bandShine && sk?.moonDir) {
-                        bandShine.position.copy(sk.moonDir).multiplyScalar(R_REF * 4).add(rc);
-                        bandShine.target.position.copy(rc);
-                        bandShine.target.updateMatrixWorld();
-                    }
-                    // haze + sun color follow the LOCAL palette — the arc's
-                    // radiance tracks the same sun that lights the ground
-                    const pal = sk?.state?.palette;
-                    // HAZE COLOUR MUST COME FROM THE WEATHERED SKY, not the raw
-                    // time-of-day palette. state.palette is the clean TOD
-                    // colour; the weather system greys and darkens the actual
-                    // sky (darkstorm: grey 0.97, dark 0.14, horMul 0.22) by
-                    // writing sky.uniforms.horizon. Reading pal.hor instead
-                    // left the haze band at a BRIGHT DAYTIME horizon under a
-                    // near-black storm — a white strip along the horizon, with
-                    // the world rain curtains (which mix toward white on top of
-                    // it) brighter still. Fall back to pal.hor only if the
-                    // uniform is missing.
-                    const hz = sk?.uniforms?.horizon?.value;
-                    if (hz) sysArcLight.hazeCol.value.setRGB(hz.x ?? hz.r, hz.y ?? hz.g, hz.z ?? hz.b)
-                        // (under a closed deck the air has less light than its horizon: `under` of the weather)
-                        .multiplyScalar((sk.uniforms.solarSkyVisibility?.value ?? 1) * (sk.uniforms.underK?.value ?? 1));
-                    else if (pal?.hor) sysArcLight.hazeCol.value.setRGB(pal.hor[0], pal.hor[1], pal.hor[2]);
-                    // NIGHT HAZE FLOOR. Every haze surface here is drawn IN this
-                    // colour — the foot veil that dissolves the seam where the
-                    // band meets the local scene, the horizon boundary wall, and
-                    // the rain curtain. The horizon palette goes nearly black at
-                    // night, so all three were being drawn black-on-black and the
-                    // seam-hiding veil vanished. It read as the band SHRINKING to
-                    // a sliver rather than fading, because a smoothstep gradient
-                    // dimming toward black clips under the ACES toe from the top
-                    // down: the faint upper gradient falls below display black
-                    // while the brightest bottom sliver survives.
-                    //
-                    // A dark horizon palette is also wrong here specifically. On a
-                    // ringworld the night sky is NOT dark — it is dominated by the
-                    // sunlit far arc overhead, a genuinely bright ceiling, plus
-                    // planetshine. Ground haze at night therefore has real light
-                    // to scatter, in the warm colour of the body providing it, so
-                    // the floor is derived from the same planetshine constant that
-                    // lights the ground and tints the night band. Physical, and it
-                    // keeps all three surfaces hue-consistent by construction.
-                    if (sk?.sunDir) {
-                        const nK = Math.max(0, Math.min(1, (0.06 - sk.sunDir.y) / 0.24));
-                        if (nK > 0) {
-                            const L = HAZE_NIGHT_LEVEL * nK;
-                            const c = sysArcLight.hazeCol.value;
-                            c.setRGB(
-                                Math.max(c.r, PS_HAZE[0] * L),
-                                Math.max(c.g, PS_HAZE[1] * L),
-                                Math.max(c.b, PS_HAZE[2] * L));
-                        }
-                    }
-                    if (pal?.sun) sysArcLight.sunCol.value.setRGB(pal.sun[0], pal.sun[1], pal.sun[2]).lerp(new T3.Color(1, 1, 1), 0.35);
+                band.getWorldPosition(uCenter.value);
+                if (sk?.sunDir) uSunDir.value.copy(sk.sunDir).normalize();
+                if (sk?.moonDir) uPlanetDir.value.copy(sk.moonDir).normalize();
+                const s = uSunDir.value, flat = Math.hypot(s.y, s.z);
+                uNoon.value.set(0, -s.y, -s.z).multiplyScalar(RADIUS / Math.max(flat, 1e-4));
+                const star = sk?.getColors?.().sun ?? [1, 1, 1], strength = Number(opts.bandSunIntensity ?? 3.2) / Math.PI;
+                // (a camera closed for a clear day would show the arc duller than the same arc at night)
+                const lens = Math.max(0.4, Math.min(1, sk?.exposure ?? 1)), shown = strength * (1 + (1 / lens - 1) * 0.8);
+                uSunLight.value.set(star[0], star[1], star[2] * 0.96).multiplyScalar(shown);
+                uLamps.value = lamps * (1 - 0.72 * Math.max(0, Math.min(1, (s.y + 0.10) / 0.25)));       // (by day the sky outshines them)
+                uPlanetLight.value.set(...planetColor).multiplyScalar(Number(opts.bandShineIntensity ?? 0.55) / Math.PI);
+                uArcLight.value = Number(opts.nightLevel ?? 1) * 0.11 * flat;
+                // The haze around the scene follows the weathered sky, not the clean palette of the hour. (Under a closed
+                // deck the air has less light than its horizon: `under` of the weather.)
+                const haze = uHaze.value, hz = sk?.uniforms?.horizon?.value, pal = sk?.state?.palette;
+                if (hz) haze.setRGB(hz.x ?? hz.r, hz.y ?? hz.g, hz.z ?? hz.b).multiplyScalar((sk.uniforms.solarSkyVisibility?.value ?? 1) * (sk.uniforms.underK?.value ?? 1));
+                else if (pal?.hor) haze.setRGB(...pal.hor);
+                // A ringworld's night is not dark: the far arc and the planet shine into its haze.
+                const dusk = Math.max(0, Math.min(1, (0.06 - s.y) / 0.24)), least = planetColor.map((v) => v / brightest * HAZE_NIGHT * dusk);
+                haze.setRGB(Math.max(haze.r, least[0]), Math.max(haze.g, least[1]), Math.max(haze.b, least[2]));
+                if (wx?.state?.def) {
+                    const def = wx.state.def, k = wx.state.k ?? 1, less = (v) => 1 - (1 - (v ?? 1)) * k;
+                    cu.grey.value = (def.grey ?? 0) * k;
+                    // (a sunny shower leaves the ring clear, a storm drowns its foot)
+                    const wet = Math.min(1, Math.max(0, ((def.rain ?? 0) * k - 0.45) / 0.5));
+                    uRain.value = wet * wet * (3 - 2 * wet);
+                    uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under));
                 }
-                if (wx && wx.state && wx.state.def) {
-                    cu.grey.value = (wx.state.def.grey ?? 0) * (wx.state.k ?? 1);
-                    // sub-cloud rain veil: gated ABOVE the light states —
-                    // sunshower (rain 0.45) gets NONE, rain (0.7) a moderate
-                    // wash, storms (0.9-1.0) the full murk
-                    const rk = (wx.state.def.rain ?? 0) * (wx.state.k ?? 1);
-                    const rg = Math.min(1, Math.max(0, (rk - 0.45) / 0.5));
-                    uRainHazeN.value = rg * rg * (3 - 2 * rg);
-                }
-                // MATCH THE LOCAL VOLUMETRICS. Coverage, density and colour all
-                // come from the very uniforms the volumetric march reads, not
-                // from a parallel per-state table here — a second table drifts
-                // from the clouds it is supposed to match the moment either
-                // side is retuned, and it cannot follow a weather transition
-                // that the sky is already lerping.
-                //   largeT  = coverage THRESHOLD (lower = more sky covered)
-                //   finalMul= field density
-                //   cloudLightColor / cloudAmbSky = the clouds' own lit/fill
-                //     colours, so paletteTint worlds (the red giant) match too
-                if (sk?.uniforms) {
-                    const U = sk.uniforms;
-                    if (U.largeT) {
-                        cu.cover.value = Math.max(0, Math.min(1, 1 - U.largeT.value));
-                    }
-                    if (U.finalMul) {
-                        // 0.24 is the fair-weather reference density
-                        cu.dens.value = Math.max(0, Math.min(1.5, U.finalMul.value / 0.24));
-                    }
-                    // cloudLightColor is HDR-calibrated (sunBase * pal.int * 7);
-                    // /7 puts it back on the palette scale this sheet's own
-                    // exposure term expects.
-                    if (U.cloudLightColor) {
-                        cu.tintSun.value.copy(U.cloudLightColor.value).multiplyScalar(0.42 / 7);
-                    }
-                    if (U.cloudAmbSky) {
-                        cu.tintAmb.value.copy(U.cloudAmbSky.value);
-                        const a=cu.tintAmb.value,k=(U.coverTint??U.cloudLightColor).value;
-                        const luminance=a.x*.2126+a.y*.7152+a.z*.0722;
-                        const peak=Math.max(k.x,k.y,k.z,.0001),grey=U.cloudWeatherGrey?.value??0;
-                        a.set(a.x+(luminance*k.x/peak-a.x)*grey,
-                            a.y+(luminance*k.y/peak-a.y)*grey,a.z+(luminance*k.z/peak-a.z)*grey);
-                    }
+                // The far clouds take cover, density and colour from the numbers of the volumetric ones.
+                const U = sk?.uniforms;
+                if (U) {
+                    if (U.largeT) cu.cover.value = Math.max(0, Math.min(1, 1 - U.largeT.value));
+                    if (U.finalMul) cu.dens.value = Math.max(0, Math.min(1.5, U.finalMul.value / 0.24));
                     if (U.cloudRadiance) cu.rad.value = U.cloudRadiance.value;
-                }
-                if (sk && sk.state && sk.state.palette) {
-                    if (sk.uniforms.cloudDisplacement) {
-                        const d = sk.uniforms.cloudDisplacement.value;
-                        // At the near arc, +Z runs along the circumference
-                        // and +X across the 940 m ribbon. Use metres for both
-                        // axes; dividing both by circumference froze the width.
-                        cu.displacement.value.set(d.z/(Math.PI*2*R_REF),d.x/940);
-                    }
+                    // (along the near arc +z runs around the ring and +x across its 940 m)
+                    if (U.cloudDisplacement) cu.displacement.value.set(U.cloudDisplacement.value.z / (Math.PI * 2 * RADIUS), U.cloudDisplacement.value.x / 940);
                 }
             },
-            // the layer the band's own lights are parked on, purely so they are
-            // excluded from the scene's global light list. Nothing needs to
-            // enable it — the band is on the default layer and visible normally.
-            get bandLightLayer() { return sysBandLayer; },
-            info: {
-                radius: R_REF,
-                tile,
-                halfWidth: 483,
-                repeat: origMat.map?.repeat?.x ?? 8,
-                mapTex: origMat.map,
-                maskTex: textures.landmask,
-                waterWaveMode,
-                waterWavesActive,
-                geometryRelief: terrain.geometry.userData.ringRelief ?? null,
-                sourceTextures: [...sourceTextures],
-            },
-            // 0 = light fully eclipsed by the band, 1 = clear. Analytic ray vs
-            // the ring cylinder from the stage origin toward the light — the
-            // classic ringworld sun-eclipse ("arch night"), soft penumbra.
+            info: { radius: RADIUS, halfWidth: HALF, repeat, portrait, waterWaveMode: waves ? 'moving' : 'off', waterWavesActive: !!waves, geometryRelief: geometry.userData.ringRelief },
+            // 0 = the sun is hidden behind the arc, 1 = clear: from a height over the origin, or from a point
             eclipseK(dir, originY = 0) {
-                const p=typeof originY==='object'?originY:{x:0,y:originY,z:0};
-                terrain.getWorldPosition(uRingC);
-                return ringSolarVisibility(p,dir,{radius:R_REF,center:uRingC,halfWidth:483});
+                const p = typeof originY === 'object' ? originY : { x: 0, y: originY, z: 0 };
+                band.getWorldPosition(uCenter.value);
+                return ringSolarVisibility(p, dir, { radius: RADIUS, center: uCenter.value, halfWidth: HALF });
             },
-            // Share the band's exact moving shadow with arbitrary local PBR
-            // receivers. Uniforms follow the same cylinder center and sun.
+            /** The band's moving shadow for any other material. */
             solarVisibilityNode(point) {
-                return ringSolarVisibilityNode(T3,point,uSunDirN,{radius:R_REF,center:uRingCN,halfWidth:483});
+                return ringSolarVisibilityNode(T3, point, uSunDir, { radius: RADIUS, center: uCenter, halfWidth: HALF });
             },
         };
         return sys;
     };
-    console.log('[ringworld] makeRingworld ready (v2 split GLB)');
+    console.log('[ringworld] makeRingworld ready');
 })();

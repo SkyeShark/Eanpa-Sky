@@ -4,42 +4,53 @@ import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { DataUtils } from '../vendor/three/three.core.js';
-import { decodeRingRelief } from '../src/ring_relief.js';
-import { readPng } from '../qa/png-data.mjs';
+import { decodeRingHeights, makeRingTile } from '../src/ring_relief.js';
 
-const bytes = gunzipSync(await readFile(new URL('../assets/ringworld/ring_relief_v3.bin.gz', import.meta.url)));
+const asset = (name) => new URL(`../assets/ringworld/${name}`, import.meta.url);
+const bytes = gunzipSync(await readFile(asset('ring_heights.bin.gz')));
 const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-const manifest = JSON.parse(await readFile(new URL('../assets/ringworld/ring_relief_v3.json', import.meta.url)));
+const manifest = JSON.parse(await readFile(asset('ring_heights.json')));
 
-test('baked relief matches its manifest and has finite height and unit normals', () => {
+test('the heights of the land match their manifest and stay between the sea floor and the peaks', () => {
     assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.sha256);
-    const decoded = decodeRingRelief(buffer);
-    assert.equal(decoded.width, manifest.width); assert.equal(decoded.height, manifest.height);
-    for (let i = 0; i < decoded.heightData.length; i++) {
-        const h = DataUtils.fromHalfFloat(decoded.heightData[i]);
-        assert.ok(Number.isFinite(h) && h >= 0 && h <= 1);
-        const n = decoded.normalAoData.subarray(i * 4, i * 4 + 3);
-        const length = Math.hypot(...Array.from(n, c => c / 127.5 - 1));
-        assert.ok(Math.abs(length - 1) < 0.007, 'normal quantization stays bounded');
+    const { width, height, data } = decodeRingHeights(buffer);
+    assert.deepEqual([width, height], [manifest.width, manifest.height]);
+    let land = 0;
+    for (const half of data) {
+        const h = DataUtils.fromHalfFloat(half);
+        assert.ok(Number.isFinite(h) && h >= 0 && h * manifest.heightMeters - manifest.seaFloorMeters <= manifest.peakMeters + 1);
+        if (h * manifest.heightMeters > manifest.seaFloorMeters) land++;
     }
+    const share = land / data.length;
+    assert.ok(share > 0.25 && share < 0.6 && Math.abs(share - manifest.landShare) < 0.05, `land and sea both: ${share}`);
 });
 
-test('the original water/shore field survives the bake and vertical storage flip', async () => {
-    const source = await readPng(new URL('../assets/ringworld/ring_band_height.png', import.meta.url));
-    const decoded = decodeRingRelief(buffer);
-    let samples = 0;
-    for (let y = 0; y < source.height; y++) for (let x = 0; x < source.width; x++) {
-        const original = source.data[(y * source.width + x) * source.channels] / 255;
-        if (original >= 0.045) continue;
-        const h = DataUtils.fromHalfFloat(decoded.heightData[(source.height - 1 - y) * source.width + x]);
-        assert.ok(Math.abs(h - original) < 0.00004);
-        samples++;
-    }
-    assert.ok(samples > 1000);
+test('the land joins itself around the ring and rises gently enough for its triangles', () => {
+    const { width: W, height: H, data } = decodeRingHeights(buffer), at = (x, y) => DataUtils.fromHalfFloat(data[y * W + (x + W) % W]) * manifest.heightMeters;
+    const dx = manifest.tileMeters / W, dy = manifest.widthMeters / H, slopes = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 0; x < W; x += 3) slopes.push(Math.hypot((at(x + 1, y) - at(x - 1, y)) / (2 * dx), (at(x, y + 1) - at(x, y - 1)) / (2 * dy)));
+    slopes.sort((a, b) => a - b);
+    assert.ok(slopes.at(-1) < 1.6 && slopes[Math.floor(slopes.length * 0.999)] < 1.1, 'no cliffs of one texel');
+    assert.ok(slopes[Math.floor(slopes.length * 0.9)] > 0.15, 'there are mountains');
+    let seam = 0, inside = 0;
+    for (let y = 0; y < H; y++) { seam += Math.abs(at(0, y) - at(-1, y)); inside += Math.abs(at(W / 2, y) - at(W / 2 - 1, y)); }
+    assert.ok(seam < inside * 3 + H * 0.4, 'no step where the picture repeats');
 });
 
-test('invalid terrain payloads fail before texture allocation', () => {
-    assert.throws(() => decodeRingRelief(new ArrayBuffer(8)), /header/);
-    assert.throws(() => decodeRingRelief(new ArrayBuffer(16)), /format/);
-    assert.throws(() => decodeRingRelief(buffer.slice(0, buffer.byteLength - 1)), /length/);
+test('damaged heights fail before a texture is made', () => {
+    assert.throws(() => decodeRingHeights(new ArrayBuffer(8)), /header/);
+    assert.throws(() => decodeRingHeights(new ArrayBuffer(16)), /format/);
+    assert.throws(() => decodeRingHeights(buffer.slice(0, buffer.byteLength - 1)), /length/);
+});
+
+test('the tile of waves and clouds joins on all sides, is level on average and is the same every time', () => {
+    const { data, width: n } = makeRingTile(64), again = makeRingTile(64), at = (x, y, c) => data[(((y + n) % n) * n + (x + n) % n) * 4 + c];
+    assert.deepEqual(data, again.data);
+    for (const c of [0, 1, 2, 3]) {
+        let sum = 0, edge = 0, inside = 0;
+        for (let i = 0; i < data.length; i += 4) sum += data[i + c];
+        assert.ok(Math.abs(sum / (n * n) - 127.5) < (c === 3 ? 45 : 6), 'no slope of its own');
+        for (let y = 0; y < n; y++) { edge += Math.abs(at(0, y, c) - at(-1, y, c)); inside += Math.abs(at(n / 2, y, c) - at(n / 2 - 1, y, c)); }
+        assert.ok(edge < inside * 2 + n, 'the edges meet');
+    }
 });

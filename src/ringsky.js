@@ -1,8 +1,7 @@
-// Ringworld skybox: the megastructure arc overhead, land/ocean band with
-// day-night terminator, solar-panel inner surfaces — the sky runs in ring
-// mode (cloud deck bows up along the band). Faithful port of the vista
-// wiring with browser-safe per-material baked reflections (never a global
-// scene.environment, which kills the Basic-family domes).
+// Ringworld skybox: the megastructure arc overhead, a band of land and sea with
+// its own day and night, rims with solar panels: the sky runs in ring mode
+// (its cloud deck bows up along the band). Reflections are baked per material
+// (never a global scene.environment, which kills the Basic-family domes).
 import { makeLazyWeatherAttachment } from './weathersky.js';
 import { loadRingRelief } from './ring_relief.js';
 
@@ -68,38 +67,23 @@ export async function makeRingworld({
         ring?.disposeLights?.();
         disposeObject(ring?.group);
         sky.dispose?.();
-        // These came from GLTFLoader, not the shared loadImageTexture
-        // cache. Material.dispose() does not dispose texture storage.
-        for (const texture of ring?.info?.sourceTextures ?? []) texture.dispose?.();
         if (globalThis._sky === sky) globalThis._sky = null;
         if (globalThis._ringworld === ring) globalThis._ringworld = null;
     };
 
     try {
 
-    const [glbBuffer, landmask, solarColor, solarNormal, solarRough, solarMetal, relief] = await Promise.all([
-        fetch('./assets/ringworld/RINGWORLDskyelement.glb').then(response => response.arrayBuffer()),
-        load('./assets/ringworld/ringworldlandmask.png', {}),
-        load('./assets/ringworld/solarpanel/SolarPanel001_1K-JPG_Color.jpg', { srgb: true }),
-        load('./assets/ringworld/solarpanel/SolarPanel001_1K-JPG_NormalGL.jpg', {}),
-        load('./assets/ringworld/solarpanel/SolarPanel001_1K-JPG_Roughness.jpg', {}),
-        load('./assets/ringworld/solarpanel/SolarPanel001_1K-JPG_Metalness.jpg', {}),
+    const [panels, relief] = await Promise.all([
+        load('./assets/ringworld/solarpanel/SolarPanel001_1K-JPG_Color.jpg', { srgb: true, mipmaps: true }),
         loadRingRelief(THREE),
     ]);
-    const glbBytes = new Uint8Array(glbBuffer);
+    panels.wrapS = panels.wrapT = THREE.RepeatWrapping;
+    panels.anisotropy = 8;
     ring = await globalThis.makeRingworld({
-        glbBytes,
-        textures: {
-            landmask, solarColor, solarNormal, solarRough, solarMetal,
-            ...relief,
-        },
-        // Preserve animated water/glint identically in every sky quality. This
-        // path uses two existing-normal reads, not the full procedural ALU field.
-        // planetShineColor states the engine default explicitly (prealpha parity).
-        opts: { waves: 'lightweight', planetShineColor: [1.00, 0.92, 0.82],
-            localReliefBlend:[700,2000],
-            cloudAtlas: quality.name==='high'?{width:4096,height:128}:{width:2048,height:64},
-            bandNormalScale: 1, bandAOPackedNormal: true },
+        textures: { ...relief, panels },
+        // planetShineColor: the light the planet throws on the ground, as above
+        opts: { planetShineColor: [1.00, 0.92, 0.82], localReliefBlend: [700, 2000],
+            cloudAtlas: quality.name==='high'?{width:4096,height:128}:{width:2048,height:64} },
     });
     globalThis._ringworld = ring;
     // authored placement: band rises from the horizon, crests ~9.8 km overhead
@@ -122,20 +106,7 @@ export async function makeRingworld({
     // erased their contribution, even though their coverage atlas was valid.
     sky.depthLayers = [{objects:[ring.band,ring.walls,ring.clouds].filter(Boolean),renderOrder:-99,near:20}];
 
-    // The band lights itself. The engine owns a real directional "underground
-    // sun" plus planetshine that track the sky's TRUE sun vector, so the arc
-    // warms at its own sunset and the arch shadow sweeps around the ring as the
-    // sun travels beneath it. They attach themselves to the scene root on the
-    // first update() and are isolated to the band via the material's own light
-    // list, so nothing here needs wiring per frame.
-    //
-    // This replaces a fixed layer-2 DirectionalLight that used to live here. It
-    // was wrong twice over. Its position was constant, so the band's lighting
-    // never moved with the day cycle. And the isolation it claimed did not
-    // exist: three.js light layers are tested against the CAMERA
-    // (`light.layers.test(camera.layers)`), not against the objects a light may
-    // touch — so once the camera enabled layer 2, that light lit the WHOLE
-    // scene from below. Layer 2 had no other user, so it is gone entirely.
+    // The band works out its own light: every place of it has its own hour of the day.
 
     weatherAttachment = await makeLazyWeatherAttachment({
         scene,
@@ -162,9 +133,8 @@ export async function makeRingworld({
                 centerY: ring.group.position.y,
                 radius: ring.info.radius,
                 halfWidth: ring.info.halfWidth,
-                map: ring.info.mapTex,
-                mask: ring.info.maskTex,
-                repeat: ring.info.repeat,
+                map: ring.info.portrait,
+                repeat: 1,
             },
         },
         supportsWeather: true,

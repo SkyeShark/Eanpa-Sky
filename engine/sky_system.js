@@ -1016,6 +1016,22 @@ function weatherMapValues() {
         // Moonlight falls from a disc: the smaller it is in the sky, the brighter it has to be. So a moon like
         // the Earth's outshines every cloud, and a world that fills a third of the sky does not.
         const moonDeg = opts.moonAngularDeg ?? 1.6, moonShine = Math.min(9, Math.max(1, 3.2 * (1.6 / moonDeg) ** 2)), dusty = moonDeg < 5;
+        // A world of its own, close by: `x`, `y` across its disc (1 = its rim), `z` toward the viewer. Its light, with a thin
+        // layer of air around it, to be added to the sky. The picture serves as its relief too: what is pale stands high,
+        // cracks are dark. So the ground has light and shade near the line between day and night, and is flat at its noon.
+        const worldLight = (x, y, z, uv, disc) => {
+            const s = vec3(dot(u.sunDir, u.moonRight), dot(u.sunDir, u.moonUp), dot(u.sunDir, u.moonDir).negate()).toVar(), n = vec3(x, y, z), facing = dot(n, s).toVar();
+            // one step on the ground toward the sun, in the picture
+            const way = normalize(s.sub(n.mul(facing)).add(vec3(1e-4, 0, 0))), across = max(y.mul(y).oneMinus(), 0.03), ahead = vec2(x.mul(way.z).sub(z.mul(way.x)).div(across).div(2 * Math.PI), way.y.div(sqrt(across)).div(Math.PI)).mul(0.0065);
+            const ground = moonNode.sample(uv).level(0).rgb.toVar(), next = moonNode.sample(uv.add(ahead)).level(0).rgb, height = vec3(0.30, 0.40, 0.30);
+            const slope = dot(ground.sub(next), height).mul(1.9), leans = facing.add(slope.mul(sqrt(max(facing.mul(facing).oneMinus(), 0))));
+            const day = smoothstep(-0.05, 0.30, leans).mul(leans.mul(0.75).add(0.25)).max(0), rich = pow(ground, vec3(1.32)).mul(3.1);
+            const colour = mix(vec3(1.0, 0.46, 0.20), vec3(1.0, 0.97, 0.93), smoothstep(0.0, 0.42, facing));
+            // Its air: a veil that thickens toward the rim, and a line that glows just outside of it.
+            const r = length(vec2(x, y)).toVar(), rim = z.oneMinus(), noon = smoothstep(-0.22, 0.45, facing), low = mix(vec3(1.0, 0.42, 0.20), vec3(0.34, 0.60, 1.0), smoothstep(-0.05, 0.30, facing));
+            const veil = low.mul(rim.mul(rim).mul(rim).mul(0.62).add(rim.mul(0.05))).mul(noon), line = low.mul(exp(max(r.sub(1), 0).mul(-85))).mul(noon).mul(0.55);
+            return rich.mul(colour).mul(day).mul(rim.mul(-0.30).add(1)).add(ground.mul(vec3(0.012, 0.015, 0.024))).add(veil).mul(disc).add(line.mul(disc.oneMinus()));
+        };
         const bgBody = (dirIn) => {
             const dir = dirIn;
             // gradient
@@ -1052,6 +1068,10 @@ function weatherMapValues() {
                 const nz = sqrt(float(1).sub(r2));
                 const lon = atan2f(nz, lx), lat = asin(clamp(ly, -1, 1));
                 const muv = vec2(lon.div(Math.PI * 2).add(0.25), lat.div(Math.PI).add(0.5));
+                if (!dusty) If(length(vec2(lx, ly)).lessThan(1.12).and(dot(dir, u.moonDir).greaterThan(0)), () => {
+                    col.addAssign(worldLight(lx, ly, nz, muv, moonDisc).mul(air).mul(u.moonLightK.mul(0.5).add(0.5)));
+                });
+                else {
                 const albedo = moonNode.sample(muv).level(0).rgb;   // EANPA: explicit LOD
                 const nWorld = u.moonRight.mul(lx).add(u.moonUp.mul(ly)).add(u.moonDir.mul(nz.negate()));
                 // Dust throws light back toward where it came from: a full moon is flat, as bright at its rim as in its middle.
@@ -1061,6 +1081,7 @@ function weatherMapValues() {
                 // day floor 0.5 (was 0.15): the moon/planet is a DAYTIME object
                 // too — a giant companion world must read against the blue sky
                 col.addAssign(albedo.mul(lit).mul(moonDisc).mul(air).mul(shine).mul(2.2).mul(u.moonLightK.mul(0.5).add(0.5)));
+                }
             }
             // CUSTOM CELESTIAL hook: a scene-authored body (procedural star,
             // gas giant, megastructure…) composited after the moon/stars and
