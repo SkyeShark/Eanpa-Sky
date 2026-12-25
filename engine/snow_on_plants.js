@@ -610,6 +610,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const body = layLedges(T, wood.flatMap((mesh) => ledgesOf(T, mesh, toPlant(mesh))));
             if (body.index.length) { add(level, geometryOf(body, {}), bodyMaterial(T.positionLocal), 'snow ridges'); report.ridges += body.index.length / 3; yield; }
         } else if (ridges) for (const mesh of wood) {
+            if (mesh.userData.snowSeats) continue;      // (this plant names the places itself: nothing else lies on it)
             const g = mesh.geometry, p = g.attributes.position, normal = g.attributes.normal, least = (leaves.length ? 0.012 : 0.0012) * coarse;
             if (!normal || mesh.isInstancedMesh || mesh.isSkinnedMesh) continue;
             const beside = (body) => { body.position.copy(mesh.position); body.quaternion.copy(mesh.quaternion); body.scale.copy(mesh.scale); };

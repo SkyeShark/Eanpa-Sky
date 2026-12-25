@@ -178,7 +178,8 @@ should take no part in it. `dressPlant` is for single trees (a trunk and instanc
 those of [SeedThree](https://github.com/SkyeShark/SeedThree); whole forests in one instanced
 mesh get the paint only. Leaves whose own shape says little about where snow rests (a head of single
 spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
-function that gives them. It takes a fence, a railing or a bench as well: every level top narrower than
+function that gives them. On a trunk an empty list means that nothing rests on it (a ribbed cactus, whose snow
+lies on its spines). It takes a fence, a railing or a bench as well: every level top narrower than
 22 cm gets a ridge about as high as it is wide, which the snow on the ground would leave out. Without snow
 it draws nothing. (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)

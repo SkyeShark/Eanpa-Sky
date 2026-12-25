@@ -74,6 +74,12 @@ test('a plant that knows where snow rests on it gets its cushions there', () => 
     }
 });
 
+test('nothing lies on a trunk that names its places and has none', () => {
+    const root = plant({centres:true}), trunk = root.children[0], of = () => { const handle = dressPlant(T, root, {snow:snowOf(0.25)}), n = handle.meshes.filter(m => m.name === 'snow ridges').length; handle.dispose(); return n; };
+    assert.ok(of() > 0);
+    trunk.userData.snowSeats = () => new Float32Array(0); assert.equal(of(), 0);
+});
+
 test('a fence wears a ridge on every rail and a cap on every post, and a wide table none', () => {
     const fence = new T.Group(), wood = new T.MeshStandardNodeMaterial(), put = (g, x, y, z, turn = 0) => { const m = new T.Mesh(g, wood); m.position.set(x, y, z); m.rotation.set(0.05, turn, 0, 'YXZ'); fence.add(m); };
     for (const x of [0, 2]) put(new T.CylinderGeometry(0.055, 0.065, 1.4, 10), x, 0.7, 0);

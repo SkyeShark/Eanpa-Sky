@@ -11,13 +11,14 @@ import * as GPU from 'three';
 import * as TSL from 'three/tsl';
 import { skyQualityPresets } from '../engine/quality_presets.js';
 import { makeSpatialCloudPass } from '../src/cloudspatial.js';
-import { sharedGroundMist } from '../engine/ground_mist.js';
-import { ditherToScreen } from '../src/screen_dither.js';
 import { makeReflectionEnvironment } from '../src/reflection_environment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { makeSkyGeometryLayer } from '../src/sky_geometry_layer.js';
 import { readsBeforeWrites } from './shader-assignments.mjs';
 import { makeTrees, makeYard } from './yard.mjs';
+// (An older version of the engine, laid over this one to compare them, does not have these.)
+const { sharedGroundMist } = await import('../engine/ground_mist.js').catch(() => ({}));
+const { ditherToScreen = (T, picture) => picture } = await import('../src/screen_dither.js').catch(() => ({}));
 
 const T = globalThis.THREE = { ...GPU, ...TSL };
 globalThis.GLTFLoader = GLTFLoader;       // the ring's parts are models
@@ -206,7 +207,7 @@ if (search.has('yard')) {
 // Radial haze like the demo's, but with an open country's visibility.
 scene.fog = new T.FogExp2(0xb2a18d, 0.000045);
 const fogColor = T.uniform(scene.fog.color);
-scene.fogNode = sharedGroundMist(T).fogNode({ color: fogColor, density: T.uniform(scene.fog.density) });
+if (sharedGroundMist) scene.fogNode = sharedGroundMist(T).fogNode({ color: fogColor, density: T.uniform(scene.fog.density) });
 
 const textures = new Map();
 globalThis.loadImageTexture = async (url, { srgb = false, mipmaps = false } = {}) => {
