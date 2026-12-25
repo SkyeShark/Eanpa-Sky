@@ -526,7 +526,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
 
     /** Both kinds of bodies: `lies` metres of snow at a pixel, `edge` 0 at the rim .. 1 */
     const snowMaterial = ({ lies, edge, open, position }) => {
-        const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, metalness: 0, roughness: 0.92 });
+        // (only the side turned away from the light throws the shadow: the lit one would throw it on itself, as a pattern of dots)
+        const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, shadowSide: T.BackSide, metalness: 0, roughness: 0.92 });
         const at = varying(T.positionGeometry), xz = at.xz.add(at.y.mul(vec3(0.71, 0, 0.37).xz)), size = shade ? shade.pixel() : float(0.01);
         // Clumps and grains from the noise alone. shade.relief is one shader function for all materials and reads uniforms by
         // the numbers of the first material that was built with it: in a second one these are other values, or do not compile.

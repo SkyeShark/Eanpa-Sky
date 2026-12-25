@@ -59,6 +59,7 @@ globalThis._c = camera;
 const sun = new T.DirectionalLight(0xffffff, 3), hemi = new T.HemisphereLight(0xa6c8ef, 0x655447, 1);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow, { bias: -0.0003, normalBias: 0.06 });       // (as in the demo)
 Object.assign(sun.shadow.camera, { left: -140, right: 140, top: 140, bottom: -140, near: 1, far: 400 });
 scene.add(sun, sun.target, hemi);
 

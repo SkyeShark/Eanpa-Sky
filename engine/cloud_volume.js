@@ -31,6 +31,7 @@ const ENOUGH = 110;                             // optical depth at which hardly
 const EVEN = [14, 26];                          // optical depth from which a deck lies in even light
 const DRAWN = 620;                              // depth of the cumulus layer the bodies were made for
 const NOTES = 4;                                // light looks a view ray may put off until its walk is over
+const CRUMB = 0.001;                            // of the picture: too little for a look of its own
 const DECK_SHARE = 0.5;                         // of the picture, for a look into a closed deck, whose light changes slowly
 
 export function makeCloudVolume(T, {
@@ -703,33 +704,49 @@ export function makeCloudVolume(T, {
         const noted = float(0).toVar(), full = float(0).toVar();
         const portion = float(1 / NOTES).toVar();           // the share of a note
         const room = float(0).toVar();                      // how much more the latest note may light
-        const hung = float(0).toVar();                      // how much it lights by now
+        const lastWet = float(-1e5).toVar();                // how far the ray had come when it last met water that the latest note lights
         const whereBefore = vec4(0).toVar(), whatBefore = vec4(0).toVar();      // both for the sample before
         const source = vec3(0).toVar(), earlier = vec3(0).toVar();              // (below the clouds: the light at this sample and at the one before)
         /** the latest note */
         const latest = (change) => notes.forEach((note, k) => If(noted.equal(k + 1), () => { change(note); }));
         const begin = (where, what, gain) => {
             noted.addAssign(1);
-            hung.assign(gain);
             room.assign(portion.sub(gain));
             latest((note) => { note.weight.assign(gain); note.where.assign(where); note.what.assign(what); });
         };
-        /** Light for a stretch from the sample before to `where`, `what`. `gain`: how much of the picture it covers, `middle`: where in it that lies, 0..1. */
-        const light = (gain, middle, where, what) => {
+        /** 1 if a gap of clear air lies between what the latest note lights and this stretch. (Not where there is hardly any water.) */
+        const wetness = (mean) => smoothstep(0, 5e-4, mean);
+        const gapBefore = (mean) => smoothstep(15 * unit, 45 * unit, before.sub(lastWet)).mul(wetness(mean));
+        /** 1 if the latest note already lights so much that it cannot leave its place */
+        const settled = () => smoothstep(0.004, 0.02, portion.sub(room));
+        /** How much of a stretch the latest note can take: what it has room for, and nothing from beyond a gap. (A note between
+         *  two pieces of cloud would stand in the clear air there, where the sun shines in.) */
+        const fitting = (gain, gap, firm) => clamp(room.div(gain.max(1e-9)), 0, 1).mul(gap.mul(firm).oneMinus());
+        /** ... and if it cannot take enough and none is left: this same step again after the looks */
+        const outOfNotes = (gain, mean) => { If(noted.greaterThan(NOTES - 0.5).and(gain.mul(fitting(gain, gapBefore(mean), settled()).oneMinus()).greaterThan(0.02)), () => { full.assign(1); Break(); }); };
+        /**
+         * Light for a stretch from the sample before to `where`, `what`. `gain`: how much of the picture it covers,
+         * `middle`: where in it that lies, 0..1, `mean`: its density, `end`: how far the ray has come with it.
+         */
+        const light = (gain, middle, where, what, mean, end) => If(gain.greaterThan(1e-5), () => {
             const at = (k) => [mix(whereBefore, where, k).toVar(), vec4(what.x, mix(whatBefore.yzw, what.yzw, k)).toVar()];
-            const share = noted.greaterThan(NOTES - 0.5).select(float(1), clamp(room.div(gain.max(1e-9)), 0, 1)).toVar(), half = min(middle, middle.oneMinus()).toVar(), here = gain.mul(share).toVar();
+            const gap = gapBefore(mean).toVar(), firm = settled().toVar(), apart = gap.mul(firm), fits = fitting(gain, gap, firm).toVar();
+            const share = noted.greaterThan(NOTES - 0.5).or(noted.greaterThan(0).and(gain.mul(fits.oneMinus()).lessThan(CRUMB))).select(float(1), fits).toVar();
+            const half = min(middle, middle.oneMinus()).toVar(), here = gain.mul(share).toVar();
             If(here.greaterThan(0), () => {
                 const [w, h] = at(middle.sub(half.mul(share.oneMinus())));
-                hung.addAssign(here);
                 room.subAssign(here);
                 latest((note) => {
+                    // (a note that holds hardly anything yet leaps over a gap and does not glide into it)
+                    const to = here.div(note.weight.mul(gap.mul(firm.oneMinus()).oneMinus()).add(here).max(1e-9)).toVar();
                     note.weight.addAssign(here);
-                    const to = here.div(note.weight.max(1e-9)).clamp(0, 1).toVar();
                     note.where.assign(mix(note.where, w, to)); note.what.assign(vec4(h.x, mix(note.what.yzw, h.yzw, to)));
                 });
             });
             If(share.lessThan(1), () => { begin(...at(middle.add(half.mul(share))), gain.sub(here)); });
-        };
+            // (as long as nothing of a new piece has a note of its own, it stays apart)
+            lastWet.assign(mix(lastWet, end, wetness(mean).mul(share.lessThan(1).select(float(1), apart.oneMinus()))));
+        });
         /** adds a stretch of cloud and returns how much of the picture it covers */
         const add = (mean, span, at) => {
             const left = exp(mean.mul(span).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
@@ -833,15 +850,6 @@ export function makeCloudVolume(T, {
                         next.assign(entry.add(fine.mul(0.6)));
                     });
                 }).Else(() => {
-                    // Out of one cloud and into the next: what is there needs light of its own. (Not if hardly anything of
-                    // the first was seen: then its shreds shine like what lies behind them.)
-                    if (clouds) If(run.equal(0).and(noted.greaterThan(0)).and(hung.greaterThan(0.05)), () => {
-                        If(noted.greaterThan(NOTES - 0.5), () => { full.assign(1); Break(); });       // (the same step again after the looks)
-                        room.assign(0);
-                    });
-                    beyond.assign(-1);
-                    tries.assign(0);
-                    leap.assign(0);
                     const span = min(max(t.sub(before), 0), max(limit.mul(1.25), fine)).toVar();
                     if (clouds) {
                         // (a funnel below the cloud is no crease of it: it would come out dark up here and light in the pass below)
@@ -855,13 +863,19 @@ export function makeCloudVolume(T, {
                         // (what closes a ray whose steps run out counts as it is)
                         const other = cut.greaterThan(0.5).select(ext.mul(0.5), strangeBefore.add(strange).mul(0.5)).toVar(), mean = max(cloud.add(other), 1e-6).toVar();
                         const middle = cloud.mul(part.y).mul(rich).div(water.max(1e-9)).add(cut.greaterThan(0.5).select(other, strange.mul(0.5))).div(mean).clamp(0, 1).toVar();
-                        If(run.equal(0).and(room.greaterThan(0)), () => { latest((note) => { note.where.assign(whereBefore); note.what.assign(whatBefore); }); });
+                        outOfNotes(through.mul(exp(mean.mul(span).negate()).oneMinus()).toVar(), mean);
+                        beyond.assign(-1);
+                        tries.assign(0);
+                        leap.assign(0);
                         dark.assign(max(body.gloom, body.coming.mul(0.82)));
                         portion.assign(mix(float(DECK_SHARE), float(1 / NOTES), max(heaped(body), body.coming)));
-                        light(add(mean, span, before.add(span.mul(middle))), middle, where, what);
+                        light(add(mean, span, before.add(span.mul(middle))), middle, where, what, mean, t);
                         whereBefore.assign(where); whatBefore.assign(what);
                         wetBefore.assign(wet); softBefore.assign(soft); richBefore.assign(rich); strangeBefore.assign(strange);
                     } else {
+                        beyond.assign(-1);
+                        tries.assign(0);
+                        leap.assign(0);
                         // A tornado's foot stands in the shade of the deck above it, and no
                         // walk is needed to know how deep that is.
                         const fold = mix(float(0.5), crease, smoothstep(0, 12 * unit, s));
@@ -899,7 +913,7 @@ export function makeCloudVolume(T, {
                         // The last stretch, to where the cloud ends between the two samples.
                         const span = min(max(t.sub(before), 0), max(limit.mul(1.25), fine)).max(1e-3).toVar(), part = between(wetBefore, wet, softBefore).toVar();
                         const mean = part.x.mul(richBefore).add(strangeBefore.mul(0.5).mul(clamp(exit.sub(before).div(span), 0, 1))).toVar();
-                        light(add(mean, span, before.add(span.mul(part.y))), part.y, vec4(t, mix(whereBefore.yzw, vec3(stands, waves, crease), close)).toVar(), vec4(whatBefore.xyz, max(s, sBefore.negate())).toVar());
+                        light(add(mean, span, before.add(span.mul(part.y))), part.y, vec4(t, mix(whereBefore.yzw, vec3(stands, waves, crease), close)).toVar(), vec4(whatBefore.xyz, max(s, sBefore.negate())).toVar(), mean, exit);
                     }
                 });
                 run.assign(0);
@@ -977,7 +991,6 @@ export function makeCloudVolume(T, {
             If(full.lessThan(0.5), () => { Break(); });
             noted.assign(0);
             room.assign(0);
-            hung.assign(0);
         });
         return { radiance, transmittance: through, distance, gloom, taken };
     };
