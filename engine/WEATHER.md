@@ -196,7 +196,9 @@ r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps
   it holds less water, drifts apart in rags and is frayed by fine threads.
 - **Density, light and the walk along a ray** (`engine/cloud_volume.js`). The ray
   strides by the distance that is known to be free, closes in on the surface from
-  both sides, and then looks at the same depths behind it as every other ray.
+  both sides, and then looks at the same depths behind it as every other ray. The density between
+  two looks is summed up exactly, and the light is looked up at a few places, each in the middle of an
+  equal share of what the ray sees.
   A small pass before it finds how far the air is clear for each block of 8 × 8
   pixels, and the rays of the block start there.
   Lumps smaller than a pixel fade to their average. Edges are therefore smooth

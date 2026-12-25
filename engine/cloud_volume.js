@@ -9,14 +9,17 @@
 //
 // EDGES. Lumps too small for the pixel fade to their mean (`seen`), and the walk
 // is led by s: long strides through clear air, shorter where the field is steep,
-// the crossing solved between two samples, short strides behind it. The picture
-// is a continuous function of the view direction, so there is no noise to hide
-// and nothing is blended between frames.
+// the crossing solved between two samples, short strides behind it. Between two
+// samples the density is summed up exactly, so nothing changes when one of them
+// slips in or out. The picture is a continuous function of the view direction:
+// there is no noise to hide and nothing is blended between frames.
 //
 // LIGHT. The walk toward the sun adds up all the cloud on the way. Light that was
 // scattered once or a few times keeps a direction and dies out fast; light that
 // was scattered often thins out slowly, which is what makes a storm's underside
 // dark grey and not black. Sky from above and land from below fill the rest.
+// A view ray needs that at a few places only: each lights an equal share of what
+// the ray sees and lies in the middle of it, and none in a gap between two clouds.
 //
 // A TORNADO is part of the same walk (funnel.js): above the cloud base it is
 // drawn with the clouds, below it by a pass in front of the land.
