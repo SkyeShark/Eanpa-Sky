@@ -17,6 +17,7 @@
 // the player's own, in degrees, and "wait" the seconds to let it run first, or
 // "frames" the whole frames: the right measure where one frame takes seconds.
 //
+// BROWSER_PATH and BROWSER_FLAGS: another browser, or switches that a machine needs (a rented one without a screen).
 // --soft: on the processor, without a graphics card. The look page starts there in
 // half a minute, the full demo in some seven minutes; both draw every material.
 import { spawn } from 'node:child_process';
@@ -72,7 +73,7 @@ const launch = () => spawn(chrome, ['--headless=new', '--remote-debugging-port=0
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
     // (a page nobody sees gets the lowest priority from Chrome and starves on a busy machine)
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling',
-    '--enable-unsafe-webgpu', ...(soft ? onProcessor : []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
+    '--enable-unsafe-webgpu', ...(soft ? onProcessor : []), ...(process.env.BROWSER_FLAGS?.split(' ').filter(Boolean) ?? []), '--mute-audio', `--window-size=${size[0]},${size[1]}`, 'about:blank'],
 { stdio: 'ignore', windowsHide: true });
 let browser = launch();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
