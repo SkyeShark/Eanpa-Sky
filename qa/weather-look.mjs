@@ -38,6 +38,7 @@ const quality = skyQualityPresets()[tier];
 if (lean) quality.cloudDiv = 1;
 if (lean && quality.cloudDisplayCapture) Object.assign(quality.cloudDisplayCapture, { width: 1024, height: 160, bands: 10 });
 if (!quality) throw new Error('Unknown quality tier');
+if (search.has('steps')) quality.skySamples = Number(search.get('steps'));      // (&steps=480: more looks along a view ray than the preset takes, to see what it misses)
 
 // (A browser gives a page 16 pictures a shader unless it asks for more. Rich bark with rain, snow, mist and shadow on it needs 17.)
 const most = (await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }))?.limits.maxSampledTexturesPerShaderStage ?? 16;
