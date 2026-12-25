@@ -18,7 +18,7 @@
 //   on the night side), nightLevel (light of the ring's own day side there), terrainHeightMeters, geometryRelief, bandNormalScale
 //   (relief of the land), localReliefBlend ([from, to] metres along the ring over which it rises beside the viewer), waves,
 //   ringClouds, cloudHeight, cloudAtlas, panelTile, inscatterEnabled and footVeil (false for a camera outside of the air),
-//   fogWall, fogWallRadius, rainWall and hazeNightLevel (the veils around the scene)
+//   fogWall, fogWallRadius and hazeNightLevel (the veil at the edge of the scene)
 //
 // Every place of the ring has its own hour. While it is noon here, the arc overhead has night,
 // and at midnight the far arc shines in full daylight. So the band is not lit by the lights of the
@@ -54,8 +54,8 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const uSunLight = uniform(V(1, 1, 1));                  // a high sun on level ground, over pi
         const uPlanetLight = uniform(V(1, 1, 1));               // the same for the planet
         const uArcLight = uniform(0);                           // light of the ring's day side on its night side
-        const uHaze = uniform(new T3.Color(0.55, 0.62, 0.72));  // the viewer's horizon, for the veils around the scene
-        const uRain = uniform(0);                               // 1 in heavy rain
+        const uHaze = uniform(new T3.Color(0.55, 0.62, 0.72));  // the viewer's horizon, for the veil around the scene
+        const uClear = uniform(1);                              // how clear the air of the scene is, as far as the edge of its land
         const uUnder = uniform(new T3.Vector2(1, 1));           // what the weather leaves of sun and skylight around the viewer
         const uLamps = uniform(1);                              // lights of the settlements
         const uNight = uniform(0);                              // 1 while the viewer has night
@@ -99,15 +99,12 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const airBefore = (P) => {
             const way = P.sub(cameraPosition).toVar(), far = length(way).toVar(), view = way.div(far).toVar(), rise = max(view.y, 0.00001).toVar();
             const climb = rise.mul(far).div(THICK), through = mix(far, exp(climb.negate()).oneMinus().mul(THICK).div(rise), smoothstep(0.001, 0.005, climb)).toVar();
-            // Rain falls below the clouds only: the foot of the band drowns in it, the high arc does not.
-            const wet = min(far, clamp(float(730).sub(cameraPosition.y), 0, 1e5).div(max(view.y, 0.02))).mul(smoothstep(730, 2200, P.y).oneMinus()).mul(uRain).mul(0.0016).toVar();
-            const clear = exp(AIR.mul(through).negate()).toVar(), whole = exp(AIR.mul(min(float(THICK).div(rise), 3e5)).negate()), dry = exp(wet.negate()).toVar();
-            const behind = skyBehind(view).toVar();
-            const veil = opts.inscatterEnabled === false ? vec3(0)
-                : behind.mul(clear.oneMinus().div(whole.oneMinus())).mul(dry).add(uHaze.mul(dry.oneMinus()).mul(0.6)).toVar();
+            // (Mist and rain are laid over the band by the sky's own dome of clouds, which stands before it.)
+            const clear = exp(AIR.mul(through).negate()).toVar(), whole = exp(AIR.mul(min(float(THICK).div(rise), 3e5)).negate());
+            const behind = skyBehind(view).toVar(), veil = opts.inscatterEnabled === false ? vec3(0) : behind.mul(clear.oneMinus().div(whole.oneMinus())).toVar();
             // Its foot stands behind the last hills of the scene and comes out of the haze like them.
             const foot = opts.footVeil === false ? float(0) : smoothstep(0, FOOT, view.y).oneMinus().mul(smoothstep(300, 800, far));
-            return { view, far, before: (light) => mix(light.mul(clear).mul(dry).add(veil), behind, foot) };
+            return { view, far, before: (light) => mix(light.mul(clear).add(veil), behind, foot) };
         };
 
         // ---- far clouds: one atlas for the visible sheet and its shadows
@@ -352,23 +349,18 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             ringClouds.userData.noSupportCheck = true; ringClouds.userData.noWet = true;
         }
 
-        // ---- the edge of the scene: a low veil of haze in the colour of the horizon, so that
-        // any host's land melts into the band behind it, and a taller one for real rain
-        const veilWall = (name, radius, height, y, opacity, gain) => {
-            const material = new T3.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: T3.BackSide, fog: false, roughness: 1, metalness: 0 });
+        // ---- the edge of the scene: a low veil of haze in the colour of the horizon, so that any
+        // host's land melts into the band behind it. Mist and rain have a haze of their own there.
+        let fogWall = null;
+        if (opts.fogWall !== false) {
+            const radius = opts.fogWallRadius ?? 1250, material = new T3.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: T3.BackSide, fog: false, roughness: 1, metalness: 0 });
             material.colorNode = vec3(0);
-            material.emissiveNode = uHaze.mul(gain);
-            material.opacityNode = opacity;
-            const mesh = new T3.Mesh(new T3.CylinderGeometry(radius, radius, height, 96, 1, true), material);
-            mesh.name = name; mesh.position.set(0, y, 0);
-            Object.assign(mesh.userData, { noSupportCheck: true, noWet: true, allowIntersect: true, noFacingCheck: true });
-            return mesh;
-        };
-        const veilRadius = opts.fogWallRadius ?? 1250;
-        const fogWall = opts.fogWall === false ? null
-            : veilWall('ring_fog_boundary', veilRadius, 90, -4915, smoothstep(0.16, 0.62, uv().y).oneMinus().mul(0.78), 1);
-        const rainWall = opts.fogWall === false || opts.rainWall === false ? null
-            : veilWall('ring_rain_wall', veilRadius + 130, 730, -4620, smoothstep(0.12, 0.9, uv().y).oneMinus().mul(0.7).mul(uRain), 1.28);
+            material.emissiveNode = uHaze;
+            material.opacityNode = smoothstep(0.16, 0.62, uv().y).oneMinus().mul(0.78).mul(uClear);
+            fogWall = new T3.Mesh(new T3.CylinderGeometry(radius, radius, 90, 96, 1, true), material);
+            fogWall.name = 'ring_fog_boundary'; fogWall.position.set(0, -4915, 0);
+            Object.assign(fogWall.userData, { noSupportCheck: true, noWet: true, allowIntersect: true });
+        }
 
         // ---- together ----
         const group = new T3.Group();
@@ -379,7 +371,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             m.position.set(0, -18.339111328125, -0.458740234375);
             group.add(m);
         }
-        for (const m of [fogWall, rainWall, ringClouds]) if (m) group.add(m);
+        for (const m of [fogWall, ringClouds]) if (m) group.add(m);
 
         const sys = {
             group, band, walls, clouds: ringClouds, cloudUniforms: cu, cloudField, cloudShadowStrength,
@@ -423,9 +415,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 if (wx?.state?.def) {
                     const def = wx.state.def, k = wx.state.k ?? 1, less = (v) => 1 - (1 - (v ?? 1)) * k;
                     cu.grey.value = (def.grey ?? 0) * k;
-                    // (a sunny shower leaves the ring clear, a storm drowns its foot)
-                    const wet = Math.min(1, Math.max(0, ((def.rain ?? 0) * k - 0.45) / 0.5));
-                    uRain.value = wet * wet * (3 - 2 * wet);
+                    uClear.value = less(Math.exp(-4900 / (def.visibility ?? Infinity))) ** 2;
                     uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under));
                 }
                 // The far clouds take cover and density from the numbers of the volumetric ones.
