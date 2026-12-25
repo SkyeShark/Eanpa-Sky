@@ -178,6 +178,8 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             heat.assign(mix(heat, streak.mul(0.16).add(0.24), core));
         });
         heat.mulAssign(smoothstep(0.25, 0.62, C.g.mul(0.6).add(C.b.mul(0.4))).oneMinus().mul(smoothstep(-0.25, 0.05, depth).oneMinus()).mul(plage).mul(0.45).add(1));
+        // (where lane crosses lane it still glows)
+        heat.assign(sqrt(heat.mul(heat).add(0.02)));
         // Toward the limb one looks into higher, cooler, evener layers: darker, redder, without lanes.
         return mix(float(0.80), heat, smoothstep(0, 0.55, mu)).mul(pow(mu, 0.7).mul(0.58).add(0.42));
     };
@@ -320,13 +322,16 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             const half = abs(cell).toVar(), slant = dot(half, vec2(0.5, 0.8660254)).toVar();
             const x = float(0.5).sub(tmax(slant, half.x)).toVar(), y = float(0.5).sub(tmax(slant.min(half.x), abs(slant.sub(half.x)))).toVar();      // how far the nearest line is and the next one: 0 on them, both 0 where three meet
             const across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar(), steep = dot(across, p).div(HEXSCALE).toVar();
-            const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = steep.mul(steep).add(1).mul(pixel.mul(pixel)).toVar();                              // square of what the pixel covers across the line
+            // Lines that run toward the viewer stay sharp longest, and one is stronger than the next: far out
+            // that alone would be left, rows of bright dashes. So there all become alike before they are lost.
+            const alike = smoothstep(0.05, 0.22, most).toVar();
+            const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = mix(steep.mul(steep).add(1).mul(pixel.mul(pixel)), most.mul(most), alike).toVar();      // square of what the pixel covers across the line
             const wide2 = foot2.mul(0.6).add(LINE * LINE).toVar(), softer = float(1).div(sqrt(foot2).mul(0.8).add(SOFT)).toVar(), knot = float(NODE).div(most.mul(0.6).add(NODE)).toVar();
             const core = exp(x.mul(x).div(wide2).negate()).mul(LINE).div(sqrt(wide2)).toVar(), soft = exp(x.mul(softer).negate()).mul(softer).mul(SOFT).toVar(), node = bell(x.add(y).mul(knot).div(NODE)).mul(knot).mul(knot).toVar();
             // Every line has a strength of its own, and now and then a pulse runs through it.
             const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
             const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar();
-            const alive = force.mul(force).mul(0.75).add(0.55).add(hard.mul(hard).mul(hard).mul(hard).mul(hard).mul(patch.mul(1.5).add(0.38)));
+            const alive = mix(force.mul(force).mul(0.75).add(0.55).add(hard.mul(hard).mul(hard).mul(hard).mul(hard).mul(patch.mul(1.5).add(0.38))), float(0.95), alike);
             lattice.assign(mix(soft.mul(0.20).add(core).mul(alive).add(patch.add(0.4).mul(0.55).mul(node)), lattice, even));
 
             // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
@@ -335,7 +340,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28), () => {
                 const turn = own.mul(Math.PI * 2).toVar(), sways = sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06);
                 const face = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
-                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(1.15).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, even));
+                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(1.15).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, alike));
             });
 
             // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
