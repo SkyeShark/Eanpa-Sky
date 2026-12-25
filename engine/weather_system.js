@@ -893,7 +893,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // previous surface mask used local XY on a spinning icosphere,
             // exposing hard balloon silhouettes and a flat painted interior.
             const puffVolume={age:puffAge,life:puffAge01,alpha:puffAlpha,color:puffColor,
-                glowColor:puffGlowColor,sceneLight:u.rainLight};
+                glowColor:puffGlowColor,sceneLight:u.rainLight,air:sky?airAround.uniforms.color:null};
             const puffRgba=makeImpactSmoke(T3,puffVolume);
             puffMaterial.userData.volumeUniforms=puffVolume;
             puffMaterial.colorNode = puffRgba.rgb;
