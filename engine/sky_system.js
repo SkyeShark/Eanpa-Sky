@@ -953,16 +953,16 @@ function weatherMapValues() {
             const inBand = float(1).sub(smoothstep(
                 rw.halfWidth - 30, rw.halfWidth + 30, hx.abs(),
             ));
-            const theta = atan2f(hz, hy.negate());          // 0 at the overhead crest
+            const theta = atan2f(hz, hy.negate());          // 0 at the viewer's foot
             const uT = theta.div(Math.PI * 2).mul(rw.repeat ?? 8);
             const vT = hx.div(rw.halfWidth * 2).add(0.5);
             const land = T3.texture(rw.map, vec2(uT, vT)).rgb;   // T3-qualified: bare texture() is NOT in this scope — the bake's original inline trace used it and silently died for every ringworld bake (the long-standing 'MeshBasicNodeMaterial invalid pipeline' audit noise)
             const mraw = rw.mask ? T3.texture(rw.mask, vec2(uT, float(1).sub(vT))).r : float(1);
             const wk = float(1).sub(smoothstep(0.45, 0.55, mraw)); // mask BLACK = water
             const ringAlbedo = mix(land, vec3(0.03, 0.055, 0.07), wk);
-            // radial-inward normal lambert vs the sun + ambient
-            const nrm = normalize(vec3(0, hy.negate(), hz.negate()));
-            const lit = clamp(dot(nrm, u.sunDir), 0, 1).mul(0.75).add(0.3);
+            // its normal looks inward; skylight comes and goes with the day at that place, and its night side is dark
+            const nrm = normalize(vec3(0, hy.negate(), hz.negate())), sunward = dot(nrm, u.sunDir).toVar();
+            const lit = clamp(sunward, 0, 1).mul(0.75).add(smoothstep(-0.12, 0.27, sunward).mul(0.28)).add(0.02);
             const col = ringAlbedo.mul(lit).mul(u.cloudDim);
             // haze out where the band dives to the horizon (huge t)
             const hazeK = float(1).sub(smoothstep(

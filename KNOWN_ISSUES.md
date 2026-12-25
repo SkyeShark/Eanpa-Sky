@@ -39,10 +39,9 @@ The final red giant and rain-arrival corrections are in
   The High sky tier and detailed terrain also carry substantial GPU/memory costs.
   Benchmark files record unrelated CPU/GPU activity. Contended runs must not
   be used to rank quality tiers against quiet runs or to claim a speedup.
-- **The ring's sharper relief increases the asset payload.** Compressed terrain
-  height/normal data and albedo total approximately 19.3 MB after the terrain
-  slope correction. The current standalone
-  loads this dataset as a whole; it does not stream terrain tiles.
+- **The ring is loaded as a whole.** Its land, relief, planet and rim panels come to
+  about 9.7 MB; nothing of it is streamed. The land repeats three times around the
+  ring. Climates that change hide it, but a long lens could find the same coast again.
 - **Player collision coverage is bounded.** The actual temple stair flight,
   authored convex rock landing, and impact behavior have passed checks. Decorative
   stair trim, unusual corners, and every possible hand-authored cliff placement

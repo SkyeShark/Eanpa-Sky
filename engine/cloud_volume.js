@@ -236,12 +236,13 @@ export function makeCloudVolume(T, {
             const lane = clamp(dot(to, f.slot), 1000, 9000).toVar(), dry = length(to.sub(f.slot.mul(lane))).add(rough.mul(0.8)).sub(lane.mul(0.10).add(330));
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
             // (what remains in it is thin torn cloud, pale against the base, with only a few gaps right through)
-            veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).max(0).mul(here).mul(unit));
+            const fine = float(0.47).sub(rag.g).add(float(0.5).sub(rag.b).mul(0.55)).toVar();       // its smaller lumps: thin cloud is streaked by them, and they catch the level light
+            veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).add(fine.mul(420)).max(0).mul(here).mul(unit));
             // Dry air eats into both from outside: the rim's bays are broad, their edges hang in rags.
             ragged.assign(max(smoothstep(-600, -60, inner).mul(smoothstep(240, 850, inner).oneMinus()), smoothstep(-80 * unit, 280 * unit, slot).oneMinus()).mul(here).mul(f.ragged));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
-            open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15)).mul(unit < 1 ? 0.5 : 1)).mul(own));
+            open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15)).mul(unit < 1 ? 0.5 : 1)).mul(clamp(fine.mul(2.4).add(0.95), 0.35, 1.7)).mul(own));
             gloom.assign(own.mul(0.85));
             // (its rim too lies in the shade of a storm that stands far higher than what is drawn of it)
             bulk.assign(smoothstep(200, 1700, inner).mul(460).add(170).mul(smoothstep(-300 * unit, 900 * unit, slot).mul(0.55).add(0.45)).mul(here).mul(unit));

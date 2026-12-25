@@ -6,7 +6,8 @@
 view ray knows the distance to their surface. Small ones, old ones and thin rims are
 torn into shreds by dry air. Edges are clean without dither, and no frame holds
 anything of the frames before it. Where a ray passes from one bulge into the next, each has its
-own light. Light passes through all of the
+own light, and what lies between two samples is summed up exactly, so no lines run through a cloud like the
+heights on a map. Light passes through all of the
 cloud on its way, so bases are dark, rims glow toward a low sun, and a closed deck
 is lit from above instead of being one grey tone. The clear sky is deeper blue
 overhead and air takes contrast, blue first, from the first metre on.
@@ -55,6 +56,10 @@ and dust, each with its piece of the map, it throws its shadow through that dust
 core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
 one, which marched forty steps through a cloud for every pixel. While it is up, pieces of it burn up on the shield:
 a trail, a flash, a front of cells that runs outward, and a wound that closes cell by cell.
+
+For hosts: `makeRingworld()` takes `settlementLights` (0 turns the towns off, also later), `climates` and `footVeil`, and no
+longer `glbBytes`, `rainWall`, `litBand`, `parallax` or the shore and night tints. The red giant tells where its light comes
+from as it sets (`rg.direction`, `rg.lightHeight(up)`) and how bright the hits on the shield flash (`rg.flash`).
 
 **Work saved.** A ray crosses clear air in as many metres as are known to be free.
 A small pass finds that distance first for blocks of pixels, so rays start close to
