@@ -37,7 +37,10 @@ test('land, rims, halo and far clouds: no read before a write, and textures to s
 
 test('a ring without a sky, a tile, panels or relief still has shaders', async () => {
     const w = await makeWorld('ringworld'), {tile, panels, ...bare} = textures(), ring = await ringIn(null, {geometryRelief:false, waves:false, footVeil:false, inscatterEnabled:false}, bare);
-    const shaders = Object.fromEntries(Object.entries(meshes(ring)).map(([name, mesh]) => [name, shaderOf(w, mesh)]));
+    assert.equal(meshes(ring).farRims, undefined, 'a camera outside of the air sees the whole wall, no strips');
+    ring.walls.geometry.computeBoundingBox();
+    assert.ok(ring.walls.geometry.boundingBox.max.y > 4900, 'the wall goes all the way round');
+    const shaders = Object.fromEntries(Object.entries(meshes(ring)).filter(([, mesh]) => mesh).map(([name, mesh]) => [name, shaderOf(w, mesh)]));
     assert.deepEqual(faults(shaders), []);
     w.dispose();
 });
