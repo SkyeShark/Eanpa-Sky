@@ -292,8 +292,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         })();
         // Up the arc a rim is a line a few pixels wide. Drawn as triangles it would flicker with every turn of
         // the head, so from there on it is a flat strip that covers each pixel as much as it really does. The
-        // strip begins a little earlier and grows out of the wall: one sees no place where they change.
-        const REACH = 0.95, FADE = [0.86, 0.93], TOP = 31;      // the wall's end and the strip's begin, as angles from the viewer's foot, and how high the walk lies
+        // strip begins a little earlier and grows out of the wall: one sees no place where they change. (A camera
+        // outside of the ring's air sees the wall from its side: there it goes all the way round.)
+        const whole = opts.inscatterEnabled === false, REACH = whole ? Math.PI : 0.95, FADE = [0.86, 0.93], TOP = 31;      // the wall's end and the strip's begin, as angles from the viewer's foot, and how high the walk lies
         const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: PANELS, reach: REACH }), wallMat);
         walls.name = 'ring_rims';
         /** two strips along the rims, `from` .. `to` metres outward and `high` above the sea, up the arc from an angle on; uv: turns from the viewer, across */
@@ -319,9 +320,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 const slant = abs(view.x).div(max(dot(view, up).negate(), 0.02)).toVar();
                 const from = slant.mul(-TOP).sub(0.9).toVar(), turn = slant.mul(21 - TOP).add(2.5), to = slant.mul(28 - TOP).add(23);
                 const covers = (a, b) => clamp(out.sub(a).div(pixel).add(0.5), 0, 1).mul(clamp(b.sub(out).div(pixel).add(0.5), 0, 1));
-                const whole = covers(from, to).toVar(), begins = smoothstep(...FADE, min(uv().x, uv().x.oneMinus()).mul(Math.PI * 2)), glass = clamp(covers(from, turn).div(max(whole, 0.001)), 0, 1).toVar();
+                const wide = covers(from, to).toVar(), begins = smoothstep(...FADE, min(uv().x, uv().x.oneMinus()).mul(Math.PI * 2)), glass = clamp(covers(from, turn).div(max(wide, 0.001)), 0, 1).toVar();
                 const normal = normalize(mix(up, up.mul(0.16).sub(vec3(T3.sign(p.x), 0, 0).mul(0.99)), glass));
-                return vec4(rimLight(P, normal, mix(METAL.mul(0.97), vec3(0.072, 0.119, 0.177), glass), glass, glass.mul(-0.32).add(1), uv().x.sub(0.25)), whole.mul(begins));
+                return vec4(rimLight(P, normal, mix(METAL.mul(0.97), vec3(0.072, 0.119, 0.177), glass), glass, glass.mul(-0.32).add(1), uv().x.sub(0.25)), wide.mul(begins));
             })();
             lineMat.colorNode = line.rgb;
             lineMat.opacityNode = line.a;
@@ -339,7 +340,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         })();
         const halo = new T3.Mesh(strips(21, 116, 30, 0), haloMat);
         halo.name = 'ring_halo';
-        for (const m of [farRims, halo]) { m.userData.noSupportCheck = true; m.userData.noWet = true; walls.add(m); }
+        for (const m of whole ? [halo] : [farRims, halo]) { m.userData.noSupportCheck = true; m.userData.noWet = true; walls.add(m); }
 
         // ---- the far clouds ----
         const cloudGeo = new T3.CylinderGeometry(SHEET, SHEET, 940, 256, 1, true);
