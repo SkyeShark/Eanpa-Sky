@@ -159,8 +159,8 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const L0 = a.add(b.mul(0.34)).add(c.mul(0.20)).add(e.mul(0.12)).add(g.mul(0.08)).add(A.a.sub(0.5).mul(0.25)).toVar();
         const L1 = A.g.add(c.mul(0.34)).add(e.mul(0.22)).add(g.mul(0.12)).add(C.a.sub(0.5).mul(0.25)).toVar();
         const L2 = A.b.add(e.mul(0.32)).add(g.mul(0.22)).add(h.mul(0.12)).toVar();
-        const heat = float(1.06).mul(L0.mul(-0.46).add(1.12)).mul(L1.mul(-0.18).add(1.08)).mul(L2.mul(-0.14).add(1.06))
-            .mul(lane(0.58, 0.92, L0, 0.50)).mul(lane(0.60, 0.95, L1, 0.38)).mul(lane(0.60, 0.95, L2, 0.28))
+        const heat = float(1.10).mul(L0.mul(-0.46).add(1.12)).mul(L1.mul(-0.18).add(1.08)).mul(L2.mul(-0.14).add(1.06))
+            .mul(lane(0.51, 0.82, L0, 0.58)).mul(lane(0.60, 0.95, L1, 0.38)).mul(lane(0.60, 0.95, L2, 0.28))
             .mul(low.x.mul(0.34).add(1)).mul(low.y.mul(0.34).add(1)).mul(low.z.mul(0.28).add(1))
             .mul(smoothstep(0.12, 0.42, L0).oneMinus().mul(0.30).add(1)).toVar();
         // Where there are pixels for it, one size of granules more. It lives in the bright cells and dies out in the lanes.
@@ -360,7 +360,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.25).add(0.55);          // (before the star itself the lattice steps back)
         const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.15, 0.58, 0.26).mul(uStarTint).toVar();
         return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lattice.mul(calm).mul(open).add(film)).add(gold.mul(pane).mul(1.3)).mul(uPress.w)
-            .add(mix(colour, vec3(1.15), white).mul(struck).mul(uPress.w.mul(0.82).add(0.68))).mul(air);
+            .add(mix(colour, vec3(1.15), white).mul(struck).mul(uPress.w.add(0.47))).mul(air);
     };
 
     /**

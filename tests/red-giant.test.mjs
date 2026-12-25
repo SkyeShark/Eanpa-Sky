@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {THREE as T, makeWorld, shaderOf, parts, faults} from './fixtures/real-shaders.mjs';
+import {makeShieldworld} from '../src/shieldworld.js';
 
 // The red giant and its shield. What they do is a calendar worked out from the time alone, so
 // that every picture of one moment is the same; what they cost is counted in the real shaders.
@@ -97,6 +98,35 @@ test('a wide star lights the land until the last of it has set, from the middle 
     // the picture of the star stays where the star is, whatever the sky's sun does
     const own = new T.Vector3(0.3, -0.1, 0.8); rg.update(3, own);
     assert.ok(rg.uniforms.starDir.value.distanceTo(own.normalize()) < 1e-9);
+});
+
+test('Shieldworld is lit by what is left of its star, which itself stands where the clock says', async () => {
+    const kept = {fetch:globalThis.fetch, moon:globalThis.makeShatteredMoon, load:globalThis.loadImageTexture, log:console.log}, uniforms = {sunDir:{value:new T.Vector3()}, sunCol:{value:new T.Color()}, gain:{value:0}};
+    const picture = () => Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1), {needsUpdate:true});
+    globalThis.fetch = async () => ({arrayBuffer:async () => new ArrayBuffer(8)}); globalThis.loadImageTexture = async () => picture(); console.log = () => {};
+    globalThis.makeShatteredMoon = async () => ({group:new T.Group(), dust:null, uniforms, update() {}});
+    const loader = T.TextureLoader.prototype.loadAsync; T.TextureLoader.prototype.loadAsync = async () => picture();
+    let world = null;
+    try {
+        const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 16 / 9, 0.18, 60000), sun = new T.DirectionalLight(), hemi = new T.HemisphereLight();
+        scene.fog = new T.FogExp2(0xffffff, 1e-4); globalThis._asteroidMoon = null;
+        world = await makeShieldworld({THREE:T, scene, camera, sun, hemi, loadEngine:async () => {}, quality:{skySamples:64, weather:{}}, hours:15});
+        const {sky} = world, star = () => sky._celestialModule.uniforms.starDir.value, deg = v => Math.asin(v.y) * 180 / Math.PI, day = [];
+        const at = hour => { world.setTime(hour); world.update(10); return {star:deg(star()), light:deg(sky.sunDir), sun:sun.intensity, exposure:sky.exposure}; };
+        assert.ok(Math.abs(at(12).star - 62) < 0.01 && Math.abs(at(12).light - 62) < 0.01, 'at noon both are one');
+        const half = at(18);
+        assert.ok(Math.abs(half.star) < 0.01 && Math.abs(half.light - 6.8) < 0.1, 'half set, its light comes from 7 degrees');
+        assert.ok(half.sun > at(19).sun && at(18.9).light > 0 && at(19.2).light < 0, 'and lasts until the last of it is down');
+        assert.ok(uniforms.sunDir.value.distanceTo(star()) < 1e-9, 'the moon is lit by the star itself');
+        // somebody else sets the sky's clock, as a change of colours does
+        at(17.6); sky.setColors({cloud:[1, 0.9, 0.8]}); world.update(11);
+        assert.ok(deg(star()) < deg(sky.sunDir) - 1 && Math.abs(deg(sky.sunDir) - at(17.6).light) < 1e-6);
+        for (let hour = 0; hour < 24; hour += 0.25) day.push(at(hour));
+        assert.ok(day.flatMap(Object.values).every(Number.isFinite));
+    } finally {
+        console.log = kept.log; world?.dispose(); T.TextureLoader.prototype.loadAsync = loader;
+        globalThis.fetch = kept.fetch; globalThis.makeShatteredMoon = kept.moon; globalThis.loadImageTexture = kept.load;
+    }
 });
 
 test('the star and the shield can be recoloured, and a host may bring its own calendar or none', async () => {
