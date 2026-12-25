@@ -533,7 +533,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const tall = Math.min(0.24, Math.max(step * 1.6, size.y * 0.06)), sprays = leaves.filter((mesh) => isSprays(T, mesh));
             bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length });
             yield;
-            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh)));
+            // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
+            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh), sprays.includes(mesh) ? 0.30 : 0.50));
             if (pillows && bed) {
                 const bodies = bed.index.length ? [bed] : [];
                 for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
@@ -574,7 +575,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     }
 
     /** White on the leaves themselves: flecks where they see the sky, most of them near the middle and the foot, never a coat. */
-    const powder = (mesh, middles, bed, toPlant) => {
+    const powder = (mesh, middles, bed, toPlant, most) => {
         const g = mesh.geometry, m = materialOf(mesh), many = mesh.isInstancedMesh ? mesh.instanceMatrix.count : g.attributes.position.count;
         if (!m || g.attributes.snowOpen || (mesh.isInstancedMesh && !middles)) return;
         const open = new Float32Array(many), v = new T.Vector3();
@@ -592,7 +593,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))).div(0.42) : T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
         // (one number for the whole picture would draw its outline in white)
         const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
-        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(0.50)).mul(inside).mul(thrown.oneMinus()).mul(stays);
+        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(most)).mul(inside).mul(thrown.oneMinus()).mul(stays);
         const flecks = smoothstep(grain.sub(0.1), grain.add(0.1), share), mine = vec4(mix(base.rgb, white(float(0.03)), flecks.mul(0.85)), alpha);
         m.colorNode = mine; m.needsUpdate = true;
         // Somebody may have wrapped the leaf anew since then: then the snow on it is only switched off.

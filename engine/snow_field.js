@@ -563,7 +563,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                     .mul(smoothstep(0.002, 0.014, d)).mul(smoothstep(0.19, 0.29, d).oneMinus()).mul(smoothstep(0.05, 0.16, u.depth)));
             });
             // the wall stands crisp on some sides and has crumbled on others
-            const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(into.texel.mul(0.9), 0.006).add(loose.mul(0.026)).toVar();
+            // (Two texels wide where there is room: one alone would lie across the picture's grid in even steps, and the
+            // rut look like a ribbed hose.)
+            const loose = smoothstep(0.52, 0.9, noise(8, 9).mul(0.5).add(0.5)).toVar(), wall = max(max(into.texel.mul(0.9), min(into.texel.mul(2.1), hw.mul(0.55))), 0.006).add(loose.mul(0.026)).toVar();
             const inside = smoothstep(wall.negate(), wall.mul(0.6), d.add(crumbs.mul(loose.mul(0.010).add(0.002)))).oneMinus().mul(ends).toVar();
             const press = max(s.z.mul(harder).mul(inside).sub(fell.mul(0.7)), 0);
             const rim = max(pushed.mul(ends), stands.mul(inside)).mul(exp(fell.mul(-30)));

@@ -198,7 +198,7 @@ export function makeCloudVolume(T, {
         const sag = macro.g.sub(0.5).mul(u.rollK.mul(-0.25).add(1)).sub(rolls.mul(0.9)).mul(u.relief).mul(unit).toVar();
         const dying = float(0).toVar(), hang = u.scudK.toVar(), ahead = float(1e6).toVar(), soft = u.foldK.toVar(), thin = float(0).toVar(), coming = float(0).toVar(), gloom = float(0).toVar(), open = float(0).toVar(), layered = float(0).toVar(), shaded = vec2(0).toVar();
         // metres inside the rim of a tornado's storm and outside its clear slot, and how flat its base is
-        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar(), veil = float(0).toVar();
+        const rim = float(1e5).toVar(), slot = float(1e5).toVar(), level = float(1).toVar(), bulk = float(0).toVar(), lowest = float(-1e5).toVar(), veil = float(0).toVar(), ragged = float(0).toVar();
         If(stormy(), () => {
             ahead.assign(lineAhead(pIn));
             // air sinks in front of a storm: the small clouds there die out
@@ -237,6 +237,8 @@ export function makeCloudVolume(T, {
             slot.assign(max(wide.add(290).sub(off), dry).add(f.wall.oneMinus().mul(1300)).mul(unit));
             // (what remains in it is thin torn cloud, pale against the base, with only a few gaps right through)
             veil.assign(smoothstep(0.26, 0.60, rag.r).mul(430).add(rag.a.sub(0.42).mul(500)).max(0).mul(here).mul(unit));
+            // Dry air eats into both from outside: the rim's bays are broad, their edges hang in rags.
+            ragged.assign(max(smoothstep(-600, -60, inner).mul(smoothstep(240, 850, inner).oneMinus()), smoothstep(-80 * unit, 280 * unit, slot).oneMinus()).mul(here).mul(f.ragged));
             // The light comes in level from the sky around: it reaches the rim and the wall cloud's sides.
             const facing = dot(q, f.glow).div(length(q).max(1)).mul(0.5).add(0.5);
             open.assign(max(exp(max(inner, 0).div(-900)).mul(0.6), side.mul(facing.mul(0.9).add(0.15)).mul(unit < 1 ? 0.5 : 1)).mul(own));
@@ -259,7 +261,7 @@ export function makeCloudVolume(T, {
         // (A deep deck has steep sides. Counted straight up they would stay smooth walls:
         // the lumps stand out sideways too.)
         const over = inside.sub(max(up, 0)).toVar(), s = min(depth.sub(max(up, 0)).div(sides()), rim.mul(2).sub(max(up, 0)).mul(0.447)).toVar(), deep = max(inside, 0).toVar(), above = max(over, 0).toVar();
-        const age = float(0.35).toVar(), shrink = float(0).toVar(), torn = float(0).toVar();
+        const age = float(0.35).toVar(), shrink = float(0).toVar(), torn = ragged.toVar();
         // ---- or separate cumulus
         // (none are left near a storm's line, once the sinking air there has done its work)
         If(u.cellK.greaterThan(0.001).and(ahead.greaterThan(1400 * unit).or(u.frontCalm.lessThan(0.98))), () => {
