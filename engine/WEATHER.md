@@ -38,6 +38,19 @@ renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
 and the dust wall stand on it. Without it they use y = 0.
 
+Wetness, snow, mist and cloud shadow add six pictures to a material (`material.userData.noPuddles` and
+`noSnow` save one each). A browser gives a page 16 a shader unless it asks for more, and rich bark or
+skin goes past that. So ask when you make the renderer:
+
+```js
+const adapter = await navigator.gpu.requestAdapter();
+const renderer = new THREE.WebGPURenderer({ requiredLimits: {
+    maxSampledTexturesPerShaderStage: Math.min(32, adapter.limits.maxSampledTexturesPerShaderStage) } });
+```
+
+On a card that has no more than 16, set `mesh.userData.noWet = true` before `wrapScene()`: that mesh keeps
+its material as it is.
+
 `stars` is a map of the whole sky with right ascension 0 in its middle, growing to the left, north
 above; `moon` a map of its face. Load them like any other picture. The stars turn with
 `sky.setTime(hours)` as on a night in late December. A host that knows its place and date says so:
