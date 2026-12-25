@@ -188,9 +188,10 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     /** a row of random heights along a line, smoothly joined */
     const h11 = (n) => { const v = fract(n.mul(0.1031)).toVar(); v.mulAssign(v.add(33.33)); v.mulAssign(v.add(v)); return fract(v); };
     const row = (x) => { const i = floor(x).toVar(), f = fract(x).toVar(); return mix(h11(i), h11(i.add(1)), f.mul(f).mul(f.mul(-2).add(3))); };
-    // Three fans of threads share their feet and lean apart: [width, height, lean, shift, share, threads].
-    // One strong arc carries each fan, finer threads lie inside it.
-    const FANS = [[1.0, 1.0, -0.10, 0, 1.0, 9], [0.74, 0.72, 0.36, 0.10, 0.9, 7], [0.60, 0.88, -0.42, -0.10, 0.85, 7]];
+    // An arc of fire is a bundle: threads that share their feet, each with a span, a height, a lean and a brightness of
+    // its own. Most are faint and a few shine; the wider one is, the higher it stands.
+    const THREADS = 26, TWINE = Array.from({ length: THREADS }, (_, k) => { const r = (n) => chance(k + 3, n * 7 + 1), wide = (k + 0.3 + 0.6 * r(1)) / THREADS; return [0.26 + 0.78 * wide, (0.30 + 0.72 * wide) * (0.86 + 0.28 * r(2)), (r(3) - 0.5) * 0.70, (r(4) - 0.5) * 0.36 * (1.2 - wide), 0.16 + 1.7 * r(5) ** 2.6, 0.7 + 1.1 * r(5) ** 2 + 0.5 * r(6)]; });
+    const twine = T3.uniformArray(TWINE.map(([wide, high, lean, shift]) => new T3.Vector4(wide, high, lean, shift)), 'vec4'), shine = T3.uniformArray(TWINE.map(([, , , , bright, thick]) => new T3.Vector2(bright, thick)), 'vec2');
     const TALLEST = 1 + 1.75 * Math.max(0.2, ...FLARES.map((f) => f.high ?? 0.2));       // no arc reaches farther from the middle of the star
     /** Arcs of fire near a place: x their threads, y the glow around them, z the heat of their feet. Far from all of them this costs a few lines. */
     const arcsAt = (face, rho, pixel) => {
@@ -198,16 +199,21 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         Loop({ start: 0, end: uArcCount, type: 'int' }, ({ i }) => {
             const a = uArcs.element(i.mul(3)).toVar(), b = uArcs.element(i.mul(3).add(1)).toVar(), c = uArcs.element(i.mul(3).add(2)).toVar();
             const p = face.sub(a.xy).toVar(), v = mix(dot(p, b.zw), rho.sub(0.985), c.y).toVar(), rise = tmax(v, 0).toVar(), u = dot(p, b.xy).sub(c.z.mul(rise)).toVar(), W = a.z, H = a.w;
-            If(abs(u).lessThan(W.mul(1.7)).and(v.greaterThan(-0.1)).and(v.lessThan(H.mul(1.4))).and(dot(p, p).lessThan(1)), () => {
+            If(abs(u).lessThan(W.mul(1.4).add(H.mul(0.42))).and(v.greaterThan(-0.1)).and(v.lessThan(H.mul(1.4))).and(dot(p, p).lessThan(1)), () => {
                 const n = small.sample(vec3(u.mul(1.1).add(c.w), v.mul(1.1).add(0.3), c.w.add(uBoil.y))).level(0).toVar(), bend = smoothstep(0, 0.15, rise).mul(0.05).toVar();
                 const x = u.add(n.r.sub(0.5).mul(bend)).toVar(), y = rise.add(n.a.sub(0.5).mul(bend)).toVar(), threads = float(0).toVar();
-                for (const [wide, high, lean, shift, share, many] of FANS) {
-                    const span = W.mul(wide).toVar(), U = x.sub(y.mul(lean)).sub(W.mul(shift)).div(span), V = y.div(H.mul(high)).toVar(), e = length(vec2(U, V)).toVar(), way = V.div(tmax(e, 1e-3)).oneMinus().toVar();      // 0 at the top, 1 at the feet
-                    const s = e.mul(many).add(c.w.mul(50)).add(shift * 9).toVar(), thread = mix(float(0.5), row(s), seen(span.div(many), pixel)).mul(0.55).add(mix(float(0.5), row(s.mul(2.7).add(11)), seen(span.div(many * 2.7), pixel)).mul(0.45)).toVar();
-                    const fine = smoothstep(0.22, 0.85, thread).toVar(), flow = row(way.mul(4).sub(uStarT.mul(0.35)).add(floor(s).mul(3.7))).mul(0.9).add(0.55);      // (matter runs down both legs)
-                    const thick = tmax(pixel.div(span).mul(0.9), 0.085).toVar(), main = bell(e.sub(0.97).div(thick)).mul(0.085).div(thick), inner = smoothstep(0.35, 0.85, e).mul(smoothstep(0.95, 1.12, e).oneMinus());
-                    threads.addAssign(main.mul(thread.mul(0.75).add(0.45)).add(inner.mul(fine.mul(fine).mul(flow).mul(0.95).add(0.07))).mul(way.mul(way).mul(1.15).add(0.36)).mul(share));
-                }
+                Loop({ start: 0, end: THREADS, type: 'int', name: 'thread' }, ({ thread }) => {
+                    const k = twine.element(thread).toVar(), l = shine.element(thread).toVar(), span = W.mul(k.x).toVar(), tall = H.mul(k.y).toVar();
+                    const q = vec2(x.sub(y.mul(k.z)).sub(W.mul(k.w)).div(span), y.div(tall)).toVar(), e = length(q).max(1e-3).toVar();
+                    // (how far away in truth: a thread is as thick at its top as on its legs, or a little thicker)
+                    const far = e.sub(1).mul(e).div(length(q.div(vec2(span, tall)))).toVar(), way = q.y.div(e).oneMinus().toVar();                        // way: 0 at the top, 1 at the feet
+                    const thin = W.mul(l.y).mul(way.mul(-0.4).add(1)).mul(0.020).toVar(), thick = tmax(pixel.mul(0.75), thin).toVar();
+                    If(abs(far).lessThan(thick.mul(7)), () => {
+                        // matter runs down both legs in clots, and no thread keeps its brightness
+                        const id = float(thread).mul(3.7).add(c.w.mul(90)), flow = row(way.mul(3.5).sub(uStarT.mul(0.22)).add(id)).mul(0.9).add(0.35), breath = row(uStarT.mul(0.09).add(id.mul(1.7))).mul(1.2).add(0.25);
+                        threads.addAssign(bell(far.div(thick)).add(bell(far.div(thick.mul(3.4))).mul(0.20)).mul(thin).div(thick).mul(l.x).mul(flow).mul(breath).mul(way.mul(way).mul(1.5).add(0.55)));
+                    });
+                });
                 const foot = (side) => bell(u.sub(W.mul(side)).div(W.mul(0.30))).mul(bell(v.div(0.035)));
                 sum.addAssign(vec3(threads.mul(smoothstep(-0.02, 0.015, v)), smoothstep(0.3, 1.35, length(vec2(x.div(W), y.div(H)))).oneMinus().mul(smoothstep(-0.02, 0.05, v)), foot(-0.8).add(foot(0.8)).mul(c.y.mul(0.8).add(0.2))).mul(c.x));      // (over spots they stand in the dark)
             });
