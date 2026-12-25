@@ -171,12 +171,12 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             const F = small.sample(p.mul(SMALL * 2.9).add(C.rgb.sub(0.5).mul(0.1)).add(vec3(0.7, 0.2, uBoil.y.mul(3)))).level(0).toVar();
             heat.mulAssign(float(0.5).sub(F.g).mul(0.40).add(float(0.5).sub(F.b).mul(0.34)).sub(smoothstep(0.6, 0.9, F.g).mul(0.10)).mul(grain).mul(smoothstep(0.25, 0.8, heat)).add(1));
         });
-        // spots: the streaks grow darker toward a frayed, dark middle; beyond them stand bright threads
+        // spots: a dark, frayed middle in a ring of fine threads that run in to it; beyond them stand bright ones
         If(depth.greaterThan(-0.9), () => {
-            const streak = low.z.mul(0.50).add(low.y.mul(0.60)).add(low.x.mul(0.35)).toVar();
-            const half = smoothstep(-0.30, 0.42, depth.sub(streak.mul(0.5))), core = smoothstep(0.34, 0.60, depth.sub(streak.mul(0.75)).add(b.mul(0.4)));
-            heat.mulAssign(mix(float(1), streak.mul(0.75).add(0.62), half));
-            heat.assign(mix(heat, streak.mul(0.16).add(0.24), core));
+            const streak = low.z.mul(0.80).add(low.y.mul(0.45)).toVar(), level = depth.add(b.mul(0.26)).toVar();
+            const ring = smoothstep(-0.34, 0.14, level.sub(streak.mul(0.45))), core = smoothstep(0.38, 0.68, level.sub(streak.mul(0.19)));
+            heat.assign(mix(heat, streak.mul(0.75).add(0.64).mul(heat.mul(0.35).add(0.65)), ring));
+            heat.assign(mix(heat, streak.mul(0.10).add(0.09), core));
         });
         heat.mulAssign(smoothstep(0.25, 0.62, C.g.mul(0.6).add(C.b.mul(0.4))).oneMinus().mul(smoothstep(-0.25, 0.05, depth).oneMinus()).mul(plage).mul(0.45).add(1));
         // (where lane crosses lane it still glows)
