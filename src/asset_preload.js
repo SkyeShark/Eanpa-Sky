@@ -15,11 +15,3 @@ export function preloadTasks(tasks, concurrency = 4) {
     pending.catch(() => {});
     return pending;
 }
-
-export async function loadOptionalGLTF(loader, url, {request = fetch, baseURL = globalThis.location?.href} = {}) {
-    const response = await request(url);
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`Model ${url}: HTTP ${response.status}`);
-    const path = new URL('.', new URL(url, baseURL)).href;
-    return loader.parseAsync(await response.arrayBuffer(), path);
-}

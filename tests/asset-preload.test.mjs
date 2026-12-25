@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preloadTasks, loadOptionalGLTF} from '../src/asset_preload.js';
+import {preloadTasks} from '../src/asset_preload.js';
 
 test('preload bounds concurrency and preserves asset ordering', async () => {
     let active = 0, peak = 0;
@@ -23,16 +23,4 @@ test('preload failures stop queued work and remain observable by a later consume
     await new Promise(resolve => setTimeout(resolve, 0));
     await assert.rejects(pending, /unavailable/);
     assert.equal(queuedRan, false);
-});
-
-test('optional GLB uses one GET, keeps external resource base, and only tolerates missing files', async () => {
-    const calls = [], data = new ArrayBuffer(4);
-    const loader = {async parseAsync(bytes, path) {assert.equal(bytes, data); return path}};
-    const options = {baseURL: 'https://example.com/demo/', request: async url => {
-        calls.push(url); return {ok: true, status: 200, arrayBuffer: async () => data};
-    }};
-    assert.equal(await loadOptionalGLTF(loader, './assets/tree.glb', options), 'https://example.com/demo/assets/');
-    assert.deepEqual(calls, ['./assets/tree.glb']);
-    assert.equal(await loadOptionalGLTF(loader, './missing.glb', {...options, request: async () => ({status: 404})}), null);
-    await assert.rejects(loadOptionalGLTF(loader, './broken.glb', {...options, request: async () => ({status: 500})}), /HTTP 500/);
 });

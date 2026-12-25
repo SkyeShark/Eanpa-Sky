@@ -37,7 +37,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         material=new T.MeshBasicNodeMaterial({side:source.side,fog:false,toneMapped:false});
         material.name='reflection-geometry:'+source.name;
         for(const k of ['positionNode','vertexNode','displacementMap','displacementScale','displacementBias',
-            'alphaTest','alphaTestNode','alphaMap','clippingPlanes','clipIntersection'])if(source[k]!==undefined)material[k]=source[k];
+            'alphaTest','alphaTestNode','alphaMap','maskNode','clippingPlanes','clipIntersection'])if(source[k]!==undefined)material[k]=source[k];
         if(source.alphaTest>0||source.alphaTestNode){material.map=source.map;material.opacityNode=source.opacityNode;}
         material.mrtNode=mrt;
         const release=()=>{material.dispose();materials.delete(source);versions.delete(source);releases.delete(source);source.removeEventListener('dispose',release);};

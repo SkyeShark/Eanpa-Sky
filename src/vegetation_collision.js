@@ -24,28 +24,7 @@ export const VEGETATION_COLLISION_CONFIG = Object.freeze({
 // Capsule endpoints are in authored plant-local metres. A vertical capsule
 // represents the trunk; sloped capsules retain the solid cores of the major
 // arms while leaving foliage/card silhouettes non-solid.
-const COLLISION_TEMPLATES = Object.freeze({
-    saguaro: Object.freeze([
-        // Main column.
-        Object.freeze([0.00, 0.02, 0.00, 0.02, 8.25, 0.02, 0.34, 'trunk']),
-        // Two authored upward arms: a compact rear-left arm and the long
-        // forward-right arm visible in the repaired SeedThree silhouette.
-        Object.freeze([-0.03, 2.90, -0.02, -0.64, 3.72, -0.78, 0.25, 'arm-left-lower']),
-        Object.freeze([-0.64, 3.72, -0.78, -0.49, 5.62, -0.55, 0.23, 'arm-left-upper']),
-        Object.freeze([0.05, 3.15, 0.04, 1.08, 4.48, 1.20, 0.26, 'arm-right-lower']),
-        Object.freeze([1.08, 4.48, 1.20, 1.38, 8.18, 1.54, 0.23, 'arm-right-upper']),
-    ]),
-    joshua: Object.freeze([
-        // The woody trunk narrows rapidly below the skirt.
-        Object.freeze([0.00, 0.02, 0.00, 0.04, 3.18, 0.02, 0.32, 'trunk']),
-        // Four conservative cores follow the hand-authored crown spread. They
-        // intentionally stop inside the leaf rosettes so cards never become
-        // invisible walls.
-        Object.freeze([-0.02, 2.02, 0.00, -2.38, 3.48, -0.34, 0.24, 'branch-west']),
-        Object.freeze([0.03, 2.16, 0.03, 2.52, 3.70, 0.32, 0.24, 'branch-east']),
-        Object.freeze([0.02, 2.30, 0.03, 0.42, 3.62, 2.05, 0.23, 'branch-south']),
-        Object.freeze([-0.02, 2.24, -0.03, -0.72, 3.52, -1.92, 0.23, 'branch-north']),
-    ]),
+const COLLISION_TEMPLATES = {
     // Mojave flora (desert_dressing/mojave_flora shrub fields). Trunk-scale
     // cores only: each capsule covers the multi-stem root crown, never the
     // spray-card canopy, so foliage always stays passable. These templates are
@@ -65,7 +44,51 @@ const COLLISION_TEMPLATES = Object.freeze({
         // Thatch column + the stiff lower skirt core; bayonet leaves passable.
         Object.freeze([0.00, 0.00, 0.00, 0.00, 0.55, 0.00, 0.16, 'trunk']),
     ]),
-});
+};
+
+/** Capsules for a kind of plant that brings its own shape: [x, y, z, x, y, z, radius, name] each, in the plant's metres. */
+export function setCollisionTemplate(species, capsules) {
+    COLLISION_TEMPLATES[species] = Object.freeze(capsules.map((capsule) => Object.freeze([...capsule])));
+}
+
+/**
+ * What stops the player: the stem and every limb he can walk into, as capsules between cuts through the wood of a
+ * coarse level. [x, y, z, x, y, z, radius, name] each, in the plant's own metres.
+ */
+export function stemsOf(T, level, toPlant, { upTo = 2.4, every = 0.4, gap = 0.3 } = {}) {
+    const cuts = Array.from({ length: Math.round(upTo / every) + 1 }, () => []), v = [0, 1, 2].map(() => new T.Vector3()), heightOfCut = (i) => i * every + 0.05;
+    level.traverse((mesh) => {
+        if (!mesh.isMesh || mesh.userData.snowSoft === true || mesh.material.alphaTest > 0 || mesh.material.isMeshSSSNodeMaterial || /fruit/.test(mesh.material.name)) return;
+        const { position } = mesh.geometry.attributes, { index } = mesh.geometry, matrix = toPlant.clone().multiply(mesh.matrixWorld);
+        for (let i = 0, n = index ? index.count : position.count; i + 2 < n; i += 3) {
+            for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(position, index ? index.getX(i + k) : i + k).applyMatrix4(matrix);
+            const low = Math.min(v[0].y, v[1].y, v[2].y), high = Math.max(v[0].y, v[1].y, v[2].y);
+            for (let c = Math.max(0, Math.ceil((low - 0.05) / every)); c < cuts.length && heightOfCut(c) <= high; c++) {
+                const y = heightOfCut(c);
+                for (let k = 0; k < 3; k++) { const a = v[k], b = v[(k + 1) % 3]; if ((a.y - y) * (b.y - y) < 0) { const s = (y - a.y) / (b.y - a.y); cuts[c].push([a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s]); } }
+            }
+        }
+    });
+    // points nearer to each other than a hand and a half belong to one stem
+    const rings = cuts.map((points) => {
+        const stems = [];
+        for (const p of points) {
+            const near = stems.filter((s) => s.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < gap)), joined = [...near.flat(), p];
+            for (const s of near) stems.splice(stems.indexOf(s), 1);
+            stems.push(joined);
+        }
+        return stems.map((s) => {
+            const x = s.reduce((sum, p) => sum + p[0], 0) / s.length, z = s.reduce((sum, p) => sum + p[1], 0) / s.length, away = s.map((p) => Math.hypot(p[0] - x, p[1] - z)).sort((a, b) => a - b);
+            return { x, z, r: Math.min(0.6, Math.max(0.06, away[Math.floor(away.length * 0.8)])) };
+        });
+    });
+    const out = [], apart = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+    rings.forEach((ring, i) => { if (i) for (const top of ring) {
+        const below = rings[i - 1].reduce((best, s) => (!best || apart(s, top) < apart(best, top) ? s : best), null), foot = below && apart(below, top) < 0.8 ? below : top;
+        out.push([foot.x, heightOfCut(i - 1), foot.z, top.x, heightOfCut(i), top.z, (foot.r + top.r) / 2, i < 3 ? 'stem' : 'limb']);
+    } });
+    return out;
+}
 
 // ---- baked convex hulls (tools/build-collision-hulls.py) -----------------
 // CoACD approximate convex decomposition of the ACTUAL render meshes, so

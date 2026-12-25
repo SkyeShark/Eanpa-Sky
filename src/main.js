@@ -14,7 +14,7 @@ import { fxaa as requiredFxaaFactory } from 'three/addons/tsl/display/FXAANode.j
 import { makeAudioSystem } from './audio_system.js';
 import { makeSnowSteps } from './snow_steps.js';
 import { fetchAssetBlob } from './asset_blob.js';
-import { preloadTasks, loadOptionalGLTF } from './asset_preload.js';
+import { preloadTasks } from './asset_preload.js';
 import { FrameMetrics } from './frame_metrics.js';
 import { installShadowMaterialCache } from './shadow_material_cache.js';
 import { makeShadowRefreshPolicy } from './shadow_refresh.js';
@@ -970,8 +970,7 @@ const sceneAssetLoads = preloadTasks([
     () => architectureLoader.loadAsync(perimeterRoot + 'scifi_perimeter_wall_middle_geometry.glb'),
     () => architectureLoader.loadAsync(perimeterRoot + 'scifi_perimeter_wall_pillar_geometry.glb'),
     () => architectureLoader.loadAsync(perimeterRoot + 'scifi_perimeter_watchtower_geometry.glb'),
-    () => new GLTFLoader().loadAsync('./assets/vegetation/saguaro_seed555.glb'),
-    () => loadOptionalGLTF(new GLTFLoader(), './assets/vegetation/joshuaTree_seed555.glb'),
+    async () => (await import('./vegetation.js')).loadPlants(new GLTFLoader()),
 ]);
 document.getElementById('boot').textContent = 'building the alluvial valley…';
 const terrain = await makeTerrain(THREE, renderer, {
@@ -987,7 +986,7 @@ const [templeAlbedo, templeNormal, templeRoughness, templeAo, templeDisplacement
     carnelianAlbedo, carnelianNormal, carnelianRoughness, carnelianHeight,
     fixtureMetalAlbedo, fixtureMetalNormal, fixtureMetalRoughness, fixtureMetalMetalness,
     panelFastenerDecal,
-    inannaGltf, zigguratGltf, gateGltf, wallGltf, pillarGltf, watchtowerGltf, saguaroGltf, joshuaGltf] = await sceneAssetLoads;
+    inannaGltf, zigguratGltf, gateGltf, wallGltf, pillarGltf, watchtowerGltf, desertPlants] = await sceneAssetLoads;
 for (const texture of [
     templeAlbedo, templeNormal, templeRoughness, templeAo, templeDisplacement,
     lapisAlbedo, lapisNormal, lapisRoughness, lapisHeight,
@@ -1056,15 +1055,7 @@ scene.add(dressing.group);
 globalThis._desertDressing = dressing;
 
 document.getElementById('boot').textContent = 'planting SeedThree desert LODs…';
-const vegetation = await makeVegetationScene(THREE, {
-    terrain,
-    saguaroGltf,
-    joshuaGltf,
-    sunLight: sun,
-    // Keep the complete instanced population and its long LOD distances in
-    // every sky mode. The Quality selector only budgets sky and weather work.
-    quality: 'balanced',
-});
+const vegetation = await makeVegetationScene(THREE, { terrain, plants: desertPlants });
 scene.add(vegetation.group);
 vegetation.update(camera, 0, true);
 globalThis._vegetation = vegetation;

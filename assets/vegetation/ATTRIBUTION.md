@@ -1,21 +1,15 @@
 # Vegetation asset attribution
 
-`saguaro_seed555.glb` and `joshuaTree_seed555.glb` were generated from the
-seed-555 Saguaro and Joshua Tree presets with
-[SeedThree](https://github.com/SkyeShark/SeedThree), then exported through its
-production Three.js GLTF pipeline. Export hashes and authored LOD statistics
-are recorded in `seed555-exports.json`.
+`saguaro.glb` and `joshua_tree.glb` were grown and exported with
+[SeedThree](https://github.com/SkyeShark/SeedThree). Each holds a grown plant in
+bloom and a young one, with three levels of detail, a far picture taken from 256
+directions, and the places where snow comes to rest on them. The scene reads them
+with SeedThree's own loader, `src/vendor/seedthree/impostor-loader.js`.
 
-The runtime `saguaro_seed555.glb` is the exact original SeedThree export; its
-size and SHA-256 are recorded in `seed555-exports.json`. A rejected Eanpa-only
-topology experiment is retained under `artifacts/saguaro-topology-repair/` for
-diagnostic provenance, but it is not loaded by the scene and no SeedThree
-source file was modified.
+`desert_vegetation_layout_v1.json` says where they stand.
 
-The supplemental files in `materials/` are exact copies of the corresponding
-SeedThree source PBR maps. They restore shader-driven data that glTF cannot
-encode directly: the Joshua tree's dry and driest frond stages, and the
-saguaro's clean skin used by its healthy/scarred world-space blend.
+The files named `*_seed555*` and those in `materials/` belong to the plants that
+stood here before. The scene does not load them any more.
 
 SeedThree is distributed under the MIT License:
 
