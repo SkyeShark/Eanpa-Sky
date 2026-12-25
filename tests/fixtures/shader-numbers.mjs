@@ -92,15 +92,17 @@ const wrap = (x) => x instanceof Any ? x : typeof x === 'boolean' ? new Bool(x) 
 class UNum extends Num { get value() { return this.v; } set value(x) { this.v = x; } }
 class UVec extends Vec {
     constructor(value) { super(null); this.value = value; }
-    get d() { const v = this.value; return v.isColor ? [v.r, v.g, v.b] : v.isMatrix4 ? v.elements : v.isVector4 ? [v.x, v.y, v.z, v.w] : v.isVector3 ? [v.x, v.y, v.z] : [v.x, v.y]; }
+    get d() { const v = this.value; return v.isColor ? [v.r, v.g, v.b] : v.isMatrix4 || v.isMatrix3 ? v.elements : v.isVector4 ? [v.x, v.y, v.z, v.w] : v.isVector3 ? [v.x, v.y, v.z] : [v.x, v.y]; }
     set d(_) { }
     mul(b) {
+        if (this.value.isMatrix3) { const m = this.value.elements, [x, y, z] = b.d; return new Vec([0, 1, 2].map((r) => m[r] * x + m[r + 3] * y + m[r + 6] * z)); }
         if (!this.value.isMatrix4) return op2(F2.mul, this, b);
         const m = this.value.elements, [x, y, z, w] = b.d;
         return new Vec([0, 1, 2, 3].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12] * w));
     }
 }
 export const uniform = (value) => typeof value === 'number' ? new UNum(value) : new UVec(value);
+const uniformArray = (array) => ({ array, element: (i) => { const v = array[Math.trunc(val(i))]; return typeof v === 'number' ? new Num(v) : new Vec(v.toArray()); }, setGroup() { return this; } });
 
 const vec = (n) => (...args) => {
     if (args.length === 0) return new Vec(new Array(n).fill(0));
@@ -128,9 +130,9 @@ const OPEN = { ElseIf(c, f) { return If(c, f); }, Else(f) { f(); return DONE; } 
 const BREAK = { leave: true };
 const Break = () => { throw BREAK; };
 export const count = { loops: 0 };
-const Loop = ({ start = 0, end }, body) => {
+const Loop = ({ start = 0, end, name = 'i' }, body) => {
     const from = val(start), to = val(end);
-    for (let i = from; i < to; i++) { try { body({ i: new Num(i) }); } catch (e) { if (e === BREAK) break; throw e; } }
+    for (let i = from; i < to; i++) { try { body({ [name]: new Num(i) }); } catch (e) { if (e === BREAK) break; throw e; } }
 };
 const Fn = (f) => { const call = (...args) => f(args); call.setLayout = () => call; return call; };
 
@@ -185,7 +187,7 @@ const getViewPosition = (uv, depth, inverse) => { const [x, y] = uv.d, clip = ne
 const f1 = Object.fromEntries(Object.entries(F1).map(([k, f]) => [k, (a) => op1(f, a)]));
 export const T = {
     ...WebGPU, ...WebGPU.TSL, ...f1,
-    uniform, float, int: (x) => new Num(Math.trunc(val(x))), uint: (x) => new Num(Math.trunc(val(x))), vec2: vec(2), vec3: vec(3), vec4: vec(4), Fn, If, Loop, Break,
+    uniform, uniformArray, float, int: (x) => new Num(Math.trunc(val(x))), uint: (x) => new Num(Math.trunc(val(x))), vec2: vec(2), vec3: vec(3), vec4: vec(4), Fn, If, Loop, Break,
     add: (a, b) => op2(F2.add, a, b), sub: (a, b) => op2(F2.sub, a, b), mul: (a, b) => op2(F2.mul, a, b), div: (a, b) => op2(F2.div, a, b), mod: (a, b) => op2(F2.mod, a, b),
     max: (a, b) => op2(F2.max, a, b), min: (a, b) => op2(F2.min, a, b), pow: (a, b) => op2(F2.pow, a, b), clamp, smoothstep, mix, dot,
     length: (a) => a.length(), normalize: (a) => a.normalize(), distance: (a, b) => a.sub(b).length(),
