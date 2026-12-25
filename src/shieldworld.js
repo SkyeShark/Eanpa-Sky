@@ -105,10 +105,11 @@ export async function makeShieldworld({
     };
     // By night the brightest thing above the clouds is the shield. Its light lies on their tops; under a
     // closed deck it is all there is, and more of it is let through, or a storm at night would be black.
+    const closed = () => 1 - Math.max(0, Math.min(1, sky.uniforms.celestialVisibility.value));
     const lightClouds = () => {
-        const light = sky.uniforms.cloudAmbSky.value, closed = 1 - Math.max(0, Math.min(1, sky.uniforms.celestialVisibility.value));
+        const light = sky.uniforms.cloudAmbSky.value;
         if (!light.equals(lit)) skylight.copy(light);          // (the sky has set it anew)
-        lit.copy(light.copy(skylight).addScaledVector(rg._uShieldColor.value, night() * (0.030 + 0.10 * closed)));
+        lit.copy(light.copy(skylight).addScaledVector(rg._uShieldColor.value, night() * (0.030 + 0.24 * closed())));
     };
     rgSys = rg.attach({ scene, sky });
     placeStar();
@@ -180,7 +181,7 @@ export async function makeShieldworld({
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.20 * nightK);
             // (a hit on the shield lights the land for a blink)
-            nightAmbient.intensity = 0.38 * nightK * (1 + 0.5 * rg.flash);
+            nightAmbient.intensity = 0.38 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
             moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base
