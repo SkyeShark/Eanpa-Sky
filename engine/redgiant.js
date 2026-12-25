@@ -30,7 +30,7 @@ import { cloudShapeTextures } from './cloud_shapes.js';
 globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     const T3 = THREE;
     const {
-        vec2, vec3, vec4, float, uniform, mix, clamp, smoothstep, dot, pow, cross, If, Loop,
+        vec2, vec3, vec4, float, uniform, mix, smoothstep, dot, pow, cross, If, Loop,
         max: tmax, fract, floor, sin, exp, abs, length, normalize, sqrt, step,
     } = T3;
 
@@ -241,10 +241,15 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     };
 
     const REACH = Math.cos(Math.min(1.45, STAR_R * 3.5));
-    const celestial=(dir,col)=>T3.Fn(()=>{
-        const result=vec3(col).toVar();
+    // ---- the celestial node: pass to makeSkySystem opts.celestial ----
+    const celestial = (dir, col) => T3.Fn((builder) => {
+        const result = vec3(col).toVar();
         // Nothing of the star reaches the rest of the sky.
-        T3.If(dot(dir,uStarDir).greaterThan(REACH),()=>{result.assign(shadeStar(dir,vec3(result).toVar()));});
+        If(dot(dir, uStarDir).greaterThan(REACH), () => { result.assign(shadeStar(dir, vec3(result).toVar())); });
+        // The shield that is seen is a mesh of its own, before the moon. In mirrors and in the light on
+        // the land it is this: its glow and its waves, without cells, which a mirror would only blur.
+        if (shield && builder.material !== sys._sky?.domes?.[0]?.material)
+            If(dir.y.greaterThan(0.015).and(uShown.greaterThan(0)), () => { result.addAssign(shieldLight(dir, sys._uShieldColor, false)); });
         return result;
     })();
 
@@ -265,6 +270,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
     const HEXSCALE = opts.hexScale ?? 22;
     const HITS = 6, hitData = vectors(HITS * 2), uHits = T3.uniformArray(hitData, 'vec4'), uHitCount = uniform(0, 'int');   // (x, z on the plane, age in seconds, strength), (how far its ring runs, how much of its afterglow is left)
     const uPress = uniform(new T3.Vector4(0, 0, 1, 1));          // where the star presses on the shield (x, z), how much of it does, strength of the whole lattice
+    const uShown = uniform(1);                                   // 0 where the weather leaves nothing of the sky: then the shield costs nothing
     const SHELL = 1.05;                                          // radius of the shield in radii of the planet: how long it still sees the star after nightfall
     let shield = null;
     // Live tint over the star's authored ember ramp. [1,1,1] = the dialed-in
@@ -281,64 +287,74 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
      * that it must read FLAT from the ground, as the atmosphere does. Constant-size cells
      * overhead, honest perspective toward the horizon. Every line is as wide as a pixel at the
      * least and as much dimmer as it is wider than it should be; where a pixel covers a good
-     * part of a cell, only the mean of the pattern is left: an even film.
+     * part of a cell, only the mean of the pattern is left, an even film, and no cell is looked at.
+     * cells: false for the film alone everywhere.
      */
-    const shieldLight = (dir, colour) => {
-        const up = tmax(dir.y, 0.05).toVar(), p = dir.xz.div(up).mul(HEXSCALE).toVar();
-        const r = vec2(1, 1.7320508), hh = r.mul(0.5), a = T3.mod(p, r).sub(hh).toVar(), b = T3.mod(p.sub(hh), r).sub(hh).toVar();
-        const cell = mix(b, a, step(dot(a, a), dot(b, b))).toVar(), id = floor(p.sub(cell).mul(vec2(2, 2 / 1.7320508)).add(0.5)).toVar(), middle = id.mul(vec2(0.5, 1.7320508 / 2)).toVar();
-        const half = abs(cell).toVar(), slant = dot(half, vec2(0.5, 0.8660254)).toVar(), x = float(0.5).sub(tmax(slant, half.x)).toVar();      // x: 0 on a line, 0.5 in the middle of a cell
-
-        // How much of the pattern one pixel covers, across the nearest line and at the most.
-        const pixel = uTanHalfFov.mul(2 * HEXSCALE).div(T3.screenSize.y).div(up).toVar(), most = pixel.div(up).toVar();
-        const out = dir.xz.div(tmax(length(dir.xz), 1e-4)).toVar(), across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar();
-        const foot = pixel.mul(length(vec2(across.x.mul(out.y).sub(across.y.mul(out.x)), dot(across, out).div(up)))).toVar(), even = smoothstep(0.2, 0.7, most).toVar();
-        const LINE = 0.014, SOFT = 0.06, wide = sqrt(foot.mul(foot).mul(0.6).add(LINE * LINE)).toVar(), softer = foot.mul(0.8).add(SOFT).toVar();
-        const core = bell(x.div(wide)).mul(LINE).div(wide).toVar(), soft = exp(x.div(softer).negate()).mul(SOFT).div(softer).toVar();
-        const NODE = 0.045, corner = tmax(length(half.sub(vec2(0, 0.57735))).min(length(half.sub(vec2(0.5, 0.288675)))), 0), knot = sqrt(most.mul(most).mul(0.45).add(NODE * NODE)).toVar();
-        const node = bell(corner.div(knot)).mul(NODE * NODE).div(knot.mul(knot)).toVar();       // where three lines meet
+    const shieldLight = (dir, colour, cells = true) => {
+        const up = tmax(dir.y, 0.05).toVar(), p = dir.xz.mul(float(HEXSCALE).div(up)).toVar();
+        // how many cells one pixel covers, across the view and along it
+        const pixel = uTanHalfFov.mul(2 * HEXSCALE).div(T3.screenSize.y.mul(up)).toVar(), most = pixel.div(up).toVar(), even = cells ? smoothstep(0.2, 0.7, most).toVar() : float(0.4);
 
         // Weather of the field: broad patches, and waves that run outward from where the star presses.
-        const n = broad.sample(vec3(p.mul(0.0105).add(vec2(0.3, 0.7)), uBoil.z)).level(0).toVar(), dist = length(p.sub(uPress.xy)).toVar();
-        const crest = sin(dist.mul(0.28).sub(uStarT.mul(0.9)).add(n.a.sub(0.5).mul(10))).mul(0.5).add(0.5).toVar(), wave = crest.mul(crest).mul(crest).toVar(), patch = smoothstep(0.30, 0.85, n.a).toVar();
+        const n = broad.sample(vec3(p.mul(0.0105).add(vec2(0.3, 0.7)), uBoil.z)).level(0).toVar(), dist = length(p.sub(uPress.xy)).toVar(), patch = smoothstep(0.30, 0.85, n.a).toVar();
+        const crest = sin(dist.mul(0.28).sub(uStarT.mul(0.9)).add(n.a.mul(10))).mul(0.5).add(0.5).toVar(), wave = crest.mul(crest).mul(crest).toVar();
         const press = exp(dist.mul(-0.05)).mul(uPress.z).toVar(), fine = even.mul(-0.9).add(1).toVar();
-        const calm = fine.mul(patch.mul(0.95).add(wave.mul(wave).mul(1.9).mul(press.add(0.45))).sub(0.40)).add(press.mul(0.75)).add(0.55).toVar();
-        // Every line has a strength of its own, and now and then a pulse runs through it.
-        const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
-        const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar(), pulse = hard.mul(hard).mul(hard).mul(hard).mul(hard);
-        const alive = force.mul(force).mul(0.75).add(0.55).add(pulse.mul(1.5).mul(patch.add(0.25)));
-        const lines = mix(core.add(soft.mul(0.20)).mul(alive).add(node.mul(0.55).mul(patch.add(0.4))), float(0.086), even).mul(calm);
+        const calm = patch.mul(0.95).add(wave.mul(wave).mul(press.mul(1.9).add(0.85))).sub(0.40).mul(fine).add(press.mul(0.75)).add(0.55);
 
         // High as it hangs, the shield still sees the star long after it has set down here.
-        const mu = dot(dir, uStarDir).toVar(), way = sqrt(dir.y.mul(dir.y).add(SHELL * SHELL - 1)).sub(dir.y), lit = smoothstep(-0.55, -0.03, uStarDir.y.add(way.mul(mu)).div(SHELL)).toVar();
-        const apart = sqrt(tmax(mu.oneMinus().mul(2), 0)).toVar(), toward = exp(apart.mul(-1.6)).mul(lit).toVar();
-        // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
-        const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar(), turn = own.mul(Math.PI * 2);
-        const slantOf = own.mul(own).mul(1.1).add(sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06)).add(0.15);
-        const pane = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
-        const glint = bell(apart.sub(slantOf).div(0.09)).mul(lit).mul(other.mul(0.75).add(0.25)).mul(pane).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09));
+        const mu = dot(dir, uStarDir).toVar(), way = sqrt(dir.y.mul(dir.y).add(SHELL * SHELL - 1)).sub(dir.y), lit = smoothstep(-0.55, -0.03, way.mul(mu).add(uStarDir.y).div(SHELL)).toVar();
+        const apart = sqrt(mu.mul(-2).add(2).max(0)).toVar(), toward = exp(apart.mul(-1.6)).mul(lit).toVar();
 
-        // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
-        const front = float(0).toVar(), after = float(0).toVar();
-        Loop({ start: 0, end: uHitCount, type: 'int' }, ({ i }) => {
-            const h = uHits.element(i.mul(2)).toVar(), k = uHits.element(i.mul(2).add(1)).toVar(), far = length(middle.sub(h.xy)).div(k.x).toVar();
-            If(far.lessThan(0.985), () => {
-                const since = T3.log(far.oneMinus()).mul(1.7).add(h.z).sub(own.mul(0.12)).toVar();
-                If(since.greaterThan(0), () => {
-                    const less = pow(far.oneMinus(), 0.7).mul(h.w).toVar();
-                    front.addAssign(less.mul(exp(since.mul(-4.5))).mul(own.mul(0.9).add(0.55)));
-                    after.addAssign(less.mul(k.y).mul(exp(since.mul(-0.67))).mul(smoothstep(0.2, 0.9, sin(uStarT.mul(other.mul(4).add(2)).add(own.mul(60))).mul(0.5).add(0.5)).mul(0.75).add(0.25)));
+        // what the cells add to the film: the light of the lattice, of panes in the star's light, of hits, and how white these are
+        const lattice = float(0.086).toVar(), pane = toward.mul(0.012).toVar(), struck = float(0).toVar(), white = float(0).toVar();
+        if (cells) If(even.lessThan(1), () => {
+            const r = vec2(1, 1.7320508), hh = r.mul(0.5), a = T3.mod(p, r).sub(hh).toVar(), b = T3.mod(p.sub(hh), r).sub(hh).toVar();
+            const cell = mix(b, a, step(dot(a, a), dot(b, b))).toVar(), id = floor(p.sub(cell).mul(vec2(2, 2 / 1.7320508)).add(0.5)).toVar(), middle = id.mul(vec2(0.5, 1.7320508 / 2)).toVar();
+            const half = abs(cell).toVar(), slant = dot(half, vec2(0.5, 0.8660254)).toVar();
+            const x = float(0.5).sub(tmax(slant, half.x)).toVar(), y = float(0.5).sub(tmax(slant.min(half.x), abs(slant.sub(half.x)))).toVar();      // how far the nearest line is and the next one: 0 on them, both 0 where three meet
+            const across = mix(vec2(1, 0), vec2(0.5, 0.8660254).mul(T3.sign(cell)), step(half.x, slant)).toVar(), steep = dot(across, p).div(HEXSCALE).toVar();
+            const LINE = 0.014, SOFT = 0.06, NODE = 0.05, foot2 = steep.mul(steep).add(1).mul(pixel.mul(pixel)).toVar();                              // square of what the pixel covers across the line
+            const wide2 = foot2.mul(0.6).add(LINE * LINE).toVar(), softer = float(1).div(sqrt(foot2).mul(0.8).add(SOFT)).toVar(), knot = float(NODE).div(most.mul(0.6).add(NODE)).toVar();
+            const core = exp(x.mul(x).div(wide2).negate()).mul(LINE).div(sqrt(wide2)).toVar(), soft = exp(x.mul(softer).negate()).mul(softer).mul(SOFT).toVar(), node = bell(x.add(y).mul(knot).div(NODE)).mul(knot).mul(knot).toVar();
+            // Every line has a strength of its own, and now and then a pulse runs through it.
+            const side = floor(middle.add(across.mul(0.5)).mul(vec2(4, 4 / 1.7320508)).add(0.5)), force = h11(side.x.add(side.y.mul(57)).add(4111)).toVar();
+            const beat = tmax(sin(uStarT.mul(fract(force.mul(91.7)).mul(0.8).add(0.5)).add(force.mul(70))), 0).toVar(), hard = beat.mul(beat).toVar();
+            const alive = force.mul(force).mul(0.75).add(0.55).add(hard.mul(hard).mul(hard).mul(hard).mul(hard).mul(patch.mul(1.5).add(0.38)));
+            lattice.assign(mix(soft.mul(0.20).add(core).mul(alive).add(patch.add(0.4).mul(0.55).mul(node)), lattice, even));
+
+            // Every cell is a pane with a slant of its own: some catch the star, near it many, far from it few.
+            const own = h11(id.x.add(id.y.mul(57)).add(1013)).toVar(), other = fract(own.mul(57.31)).toVar();
+            const off = apart.sub(own.mul(own).mul(1.1)).sub(0.15).toVar();
+            If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28), () => {
+                const turn = own.mul(Math.PI * 2).toVar(), sways = sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06);
+                const face = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
+                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(other.mul(0.75).add(0.25)).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, even));
+            });
+
+            // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
+            const front = float(0).toVar(), after = float(0).toVar();
+            Loop({ start: 0, end: uHitCount, type: 'int' }, ({ i }) => {
+                const h = uHits.element(i.mul(2)).toVar(), k = uHits.element(i.mul(2).add(1)).toVar(), far = length(middle.sub(h.xy)).div(k.x).toVar();
+                If(far.lessThan(0.985), () => {
+                    const since = T3.log(far.oneMinus()).mul(1.7).add(h.z).sub(own.mul(0.12)).toVar();
+                    If(since.greaterThan(0), () => {
+                        const less = pow(far.oneMinus(), 0.7).mul(h.w).toVar();
+                        front.addAssign(less.mul(exp(since.mul(-4.5))).mul(own.mul(0.9).add(0.55)));
+                        after.addAssign(less.mul(k.y).mul(exp(since.mul(-0.67))).mul(smoothstep(-0.6, 0.8, sin(uStarT.mul(other.mul(4).add(2)).add(own.mul(60)))).mul(0.75).add(0.25)));
+                    });
                 });
+            });
+            If(front.add(after).greaterThan(0), () => {
+                struck.assign(front.mul(soft.mul(1.05).add(core.mul(1.5)).add(0.085)).add(after.mul(soft.mul(0.30).add(core.mul(0.75)).add(node.mul(0.4)).add(0.03))));
+                white.assign(front.mul(0.5).min(0.5));
             });
         });
 
         const air = smoothstep(0.01, 0.42, dir.y), film = n.r.sub(0.5).mul(0.002).mul(fine).add(0.0028).div(tmax(dir.y, 0.12)).mul(toward.mul(2.2).add(1));
-        const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.45).add(1);
-        const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.15, 0.58, 0.26).mul(uStarTint);
-        const struck = front.mul(soft.mul(0.77).add(core.mul(1.3)).add(0.16)).add(after.mul(soft.mul(0.30).add(core.mul(0.75)).add(node.mul(0.4)).add(0.03)));
-        return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lines.mul(0.55).mul(open).add(film)).mul(uPress.w)
-            .add(gold.mul(mix(glint, lit.mul(exp(apart.negate())).mul(0.014), even)).mul(uPress.w).mul(1.3))
-            .add(mix(colour, vec3(1.15), front.mul(0.7).min(0.7)).mul(struck).mul(uPress.w.mul(0.55).add(0.45)).mul(1.5)).mul(air);
+        const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.25).add(0.55);          // (before the star itself the lattice steps back)
+        const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.15, 0.58, 0.26).mul(uStarTint).toVar();
+        return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lattice.mul(calm).mul(open).add(film)).add(gold.mul(pane).mul(1.3)).mul(uPress.w)
+            .add(mix(colour, vec3(1.15), white).mul(struck).mul(uPress.w.mul(0.82).add(0.68))).mul(air);
     };
 
     /**
@@ -411,11 +427,11 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             // eye, so it would leave dark patches beside the clouds.)
             shieldMat.colorNode = T3.Fn(() => {
                 const dir = normalize(T3.positionWorld).toVar(), light = vec3(0).toVar();
-                If(dir.y.greaterThan(0.015), () => { light.assign(shieldLight(dir, uShieldColor)); });
+                If(dir.y.greaterThan(0.015).and(uShown.greaterThan(0)), () => { light.assign(shieldLight(dir, uShieldColor).mul(uShown)); });
                 return light;
             })();
             shieldMat.opacityNode = float(1);
-            shield = new T3.Mesh(new T3.SphereGeometry(opts.shieldRadius ?? 21000, 64, 32), shieldMat);
+            shield = new T3.Mesh(new T3.SphereGeometry(opts.shieldRadius ?? 21000, 64, 16, 0, Math.PI * 2, 0, Math.PI / 2), shieldMat);      // (nothing of it is seen under the horizon)
             shield.name = 'planet_shield';
             shield.renderOrder = -99;   // Order: the shield is
             // the outermost skin — which on screen means BOTH cloud layers
@@ -457,6 +473,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
                 sky.uniforms.sunDiscI.value = 0;
                 if (sky.uniforms.sunGlowI) sky.uniforms.sunGlowI.value = 0;
                 if (sky.uniforms.tanHalfFov) uTanHalfFov.value = sky.uniforms.tanHalfFov.value;
+                uShown.value = Math.min(1, (sky.uniforms.celestialVisibility?.value ?? 1) / 0.06);
             }
             uBurstK.value = FLARES.reduce((most, f) => Math.max(most, flareEnv(f, t)), 0);
             moveStar(t);
