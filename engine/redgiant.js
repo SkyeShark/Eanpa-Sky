@@ -244,7 +244,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
         });
         // (under the horizon lies the planet: by night no light map may hold a star below the ground)
         const above = smoothstep(-0.12, -0.01, dir.y).toVar();
-        return col.mul(mix(vec3(1), vec3(0.45, 0.30, 0.16), edge.mul(above))).add(light.mul(uStarTint).mul(throughAir(dir)).mul(above));
+        return col.mul(mix(vec3(1), vec3(0.36, 0.22, 0.11), edge.mul(above))).add(light.mul(uStarTint).mul(throughAir(dir)).mul(above));
     };
 
     const REACH = Math.cos(Math.min(1.45, STAR_R * 3.5));
@@ -335,7 +335,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
             If(abs(off).mul(lit.oneMinus().mul(9).add(1)).lessThan(0.28), () => {
                 const turn = own.mul(Math.PI * 2).toVar(), sways = sin(uStarT.mul(other.mul(0.3).add(0.2)).add(own.mul(40))).mul(0.06);
                 const face = smoothstep(-0.5, 0.5, cell.x.mul(T3.cos(turn)).add(cell.y.mul(sin(turn)))).mul(1.1).add(0.35);
-                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(other.mul(0.75).add(0.25)).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, even));
+                pane.assign(mix(bell(off.sub(sways).div(0.09)).mul(lit).mul(smoothstep(0.2, 1, other)).mul(1.15).mul(face).mul(soft.mul(0.16).add(core.mul(0.30)).add(0.09)), pane, even));
             });
 
             // Hits: a front of whole cells runs outward and slows down; what it has passed glows on for a while.
@@ -359,7 +359,7 @@ globalThis.makeRedGiant = async function ({ opts = {} } = {}) {
 
         const air = smoothstep(0.01, 0.42, dir.y), film = n.r.sub(0.5).mul(0.002).mul(fine).add(0.0028).div(tmax(dir.y, 0.12)).mul(toward.mul(2.2).add(1));
         const open = smoothstep(Math.cos(STAR_R * 1.04), Math.cos(STAR_R * 0.96), mu).mul(-0.25).add(0.55);          // (before the star itself the lattice steps back)
-        const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.15, 0.58, 0.26).mul(uStarTint).toVar();
+        const hue = mix(colour, colour.mul(vec3(1.9, 0.62, 1.05)), smoothstep(0.45, 0.9, n.g).mul(0.6)), gold = vec3(1.25, 0.57, 0.20).mul(uStarTint).toVar();
         return mix(hue, gold, toward.mul(0.8).min(0.6)).mul(lattice.mul(calm).mul(open).add(film)).add(gold.mul(pane).mul(1.3)).mul(uPress.w)
             .add(mix(colour, vec3(1.15), white).mul(struck).mul(uPress.w.add(0.47))).mul(air);
     };
