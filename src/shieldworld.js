@@ -180,6 +180,11 @@ export async function makeShieldworld({
             const nightK = night();
             hemi.color.lerp(hemiCyan, nightK * 0.8);
             hemi.intensity = Math.max(hemi.intensity, 0.75 * nightK);      // (the shield hangs above: most of its light comes from there)
+            // The air before far land carries the shield's light too, or hills would stand black before lit clouds.
+            if (scene.fog?.color) {
+                const { r, g, b } = scene.fog.color, k = nightK * (0.010 + 0.045 * closed() * (sky.farShare ?? 1));
+                scene.fog.color.setRGB(r + 0.70 * k, g + 0.95 * k, b + 1.05 * k);
+            }
             // (a hit on the shield lights the land for a blink)
             nightAmbient.intensity = 0.32 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
