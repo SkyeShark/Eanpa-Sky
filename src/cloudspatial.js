@@ -17,8 +17,9 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     let divisor = Math.max(1, Math.round(div));
     const width = () => Math.max(1, Math.ceil(innerWidth / divisor));
     const height = () => Math.max(1, Math.ceil(innerHeight / divisor));
-    const makeTarget = (name) => {
-        const result = new T3.RenderTarget(width(), height(), {
+    const full = () => [Math.max(1, Math.ceil(innerWidth)), Math.max(1, Math.ceil(innerHeight))];
+    const makeTarget = (name, size = [width(), height()]) => {
+        const result = new T3.RenderTarget(...size, {
             depthBuffer: false,
             type: T3.HalfFloatType,
             minFilter: T3.LinearFilter,
@@ -29,7 +30,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         result.texture.generateMipmaps = false;
         return result;
     };
-    const backgroundTarget = makeTarget('eanpa_current_spatial_background');
+    // (stars, moon and sun are fine and cost next to nothing: only the clouds are drawn smaller)
+    const backgroundTarget = makeTarget('eanpa_current_spatial_background', full());
     const cloudTarget = makeTarget('eanpa_current_spatial_clouds');
 
     const backgroundScene = new T3.Scene();
@@ -282,7 +284,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         },
         resize() {
             if (!disposed) {
-                backgroundTarget.setSize(width(), height());
+                backgroundTarget.setSize(...full());
                 cloudTarget.setSize(width(), height());
                 clearTarget?.setSize(...clearSize());
                 targetSize.value.set(width(), height());
@@ -294,7 +296,6 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             const resolved = Math.max(1, Math.round(next));
             if (resolved === divisor) return false;
             divisor = resolved;
-            backgroundTarget.setSize(width(), height());
             cloudTarget.setSize(width(), height());
             clearTarget?.setSize(...clearSize());
             targetSize.value.set(width(), height());
