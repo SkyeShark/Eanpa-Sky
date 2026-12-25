@@ -28,6 +28,13 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   was its own: a scene compiled the same large programs once for each group of
   rocks or plants, and once more when they were drawn after a warm-up. Covered by
   `tests/instanced-programs.test.mjs`.
+- Such instanced meshes also share the finished shader itself (`instancesShareShader`,
+  `ofObject`): it is written once for a material and a layout of geometry, and the
+  matrices and colors of the mesh at hand are asked for as it is drawn.
+- A shader is remembered by the format of its target and its outputs
+  (`RenderContext.shaderKey`), not by the context's id. The id also counts how deep
+  the renderer is nested, so everything that `compileAsync()` had written for a pass
+  was written again when a pipeline first drew that pass.
 - `TextureNode.clone()` preserves the explicit `updateMatrix` policy. Screen
   buffers and PMREM samples must not regain per-object UV matrices through
   sample/LOD chains. Covered by `tests/texture-node-policy.test.mjs`.

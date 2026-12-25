@@ -18863,13 +18863,104 @@ const _previousInstanceMatrices = /*@__PURE__*/ new WeakMap();
  */
 function instancesAsVertexData( builder, instanceMatrix ) {
 
-	if ( Math.max( instanceMatrix.count, 1 ) * 16 * 4 > builder.getUniformBufferLimit() ) return true;
+	return instancesFitVertexData( instanceMatrix, builder.geometry, builder.object?.instanceColor, builder.needsPreviousData(), builder.getUniformBufferLimit() );
 
-	const attributes = Object.values( builder.geometry?.attributes ?? {} );
+}
+
+function instancesFitVertexData( instanceMatrix, geometry, instanceColor, previous, limit ) {
+
+	if ( Math.max( instanceMatrix.count, 1 ) * 16 * 4 > limit ) return true;
+
+	const attributes = Object.values( geometry?.attributes ?? {} );
 	const buffers = new Set( attributes.map( ( attribute ) => attribute.isInterleavedBufferAttribute === true ? attribute.data : attribute ) );
-	const matrices = builder.needsPreviousData() ? 2 : 1, colors = builder.object?.instanceColor ? 1 : 0;
+	const matrices = previous ? 2 : 1, colors = instanceColor ? 1 : 0;
 
 	return buffers.size + matrices + colors <= 8 && attributes.length + matrices * 4 + colors <= 16;
+
+}
+
+/**
+ * EANPA: whether an instanced mesh takes the finished shader of any other one with the same material and the same
+ * layout of its geometry. Then the shader is written once for all of them, and what belongs to the mesh alone,
+ * its matrices and colors, is asked for as it is drawn (`ofObject`).
+ *
+ * @param {Object3D} object - The 3D object.
+ * @param {BufferGeometry} geometry - Its geometry.
+ * @param {Renderer} renderer - The renderer.
+ * @returns {boolean} Whether it does.
+ */
+function instancesShareShader( object, geometry, renderer ) {
+
+	if ( object.isInstancedMesh !== true || object.isSkinnedMesh === true || object.morphTexture || Array.isArray( object.morphTargetInfluences ) ) return false;
+	if ( object.instanceMatrix.isStorageInstancedBufferAttribute === true || object.instanceColor?.isStorageInstancedBufferAttribute === true ) return false;
+
+	const mrt = renderer.getMRT();
+	if ( ( mrt !== null && mrt.has( 'velocity' ) ) || getDataFromObject( object ).useVelocity === true ) return false;
+
+	const limit = renderer.backend.capabilities?.getUniformBufferLimit?.();
+	return limit !== undefined && instancesFitVertexData( object.instanceMatrix, geometry, object.instanceColor, false, limit );
+
+}
+
+/** EANPA: the buffer that holds the matrices of these instances, and its four columns as attributes. */
+function matrixBufferOf( instanceMatrix ) {
+
+	let interleaved = _matrixBuffers.get( instanceMatrix );
+
+	if ( ! interleaved ) {
+
+		interleaved = new InstancedInterleavedBuffer( instanceMatrix.array, 16, 1 );
+		interleaved.setUsage( instanceMatrix.usage );
+		interleaved.version = instanceMatrix.version;
+		_matrixBuffers.set( instanceMatrix, interleaved );
+
+	}
+
+	return interleaved;
+
+}
+
+function matrixColumnsOf( instanceMatrix ) {
+
+	const interleaved = matrixBufferOf( instanceMatrix );
+
+	return interleaved.columns ??= [ 0, 4, 8, 12 ].map( ( offset ) => {
+
+		const attribute = new InterleavedBufferAttribute( interleaved, 4, offset );
+		attribute.isInstancedBufferAttribute = true;
+		return attribute;
+
+	} );
+
+}
+
+function colorBufferOf( instanceColor ) {
+
+	let bufferAttribute = _colorBuffers.get( instanceColor );
+
+	if ( ! bufferAttribute ) {
+
+		bufferAttribute = new InstancedBufferAttribute( instanceColor.array, 3 );
+		bufferAttribute.setUsage( instanceColor.usage );
+		bufferAttribute.version = instanceColor.version;
+		_colorBuffers.set( instanceColor, bufferAttribute );
+
+	}
+
+	return bufferAttribute;
+
+}
+
+/** EANPA: hands on what has changed in the matrices or colors to the buffers made from them. */
+function syncInstances( source, buffer ) {
+
+	if ( buffer === undefined || buffer.version === source.version ) return;
+
+	buffer.clearUpdateRanges();
+	buffer.updateRanges.push( ...source.updateRanges );
+	source.clearUpdateRanges(); // the source is never uploaded directly. clear to avoid update range accumulation
+
+	buffer.version = source.version;
 
 }
 
@@ -18900,14 +18991,7 @@ function createInstanceMatrixNode( builder, instanceMatrix ) {
 
 		} else {
 
-			let interleaved = _matrixBuffers.get( instanceMatrix );
-
-			if ( ! interleaved ) {
-
-				interleaved = new InstancedInterleavedBuffer( instanceMatrix.array, 16, 1 );
-				_matrixBuffers.set( instanceMatrix, interleaved );
-
-			}
+			const interleaved = matrixBufferOf( instanceMatrix );
 
 			const bufferFn = instanceMatrix.usage === DynamicDrawUsage ? instancedDynamicBufferAttribute : instancedBufferAttribute;
 
@@ -18917,6 +19001,12 @@ function createInstanceMatrixNode( builder, instanceMatrix ) {
 				bufferFn( interleaved, 'vec4', 16, 8 ),
 				bufferFn( interleaved, 'vec4', 16, 12 )
 			];
+
+			if ( builder.object?.instanceMatrix === instanceMatrix && instancesShareShader( builder.object, builder.geometry, builder.renderer ) ) {
+
+				instanceBuffers.forEach( ( node, column ) => { node.ofObject = ( object ) => matrixColumnsOf( object.instanceMatrix )[ column ]; } );
+
+			}
 
 			instanceMatrixNode = mat4( ...instanceBuffers );
 
@@ -18980,6 +19070,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 	const isStorageColor = colors && colors.isStorageInstancedBufferAttribute === true;
 
 	const instanceMatrixNode = createInstanceMatrixNode( builder, matrices );
+	const shared = builder.object?.instanceMatrix === matrices && instancesShareShader( builder.object, builder.geometry, builder.renderer );
 
 	// interleaved buffer tracking for matrix
 	let interleavedMatrix = null;
@@ -19001,20 +19092,16 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 
 		} else {
 
-			let bufferAttribute = _colorBuffers.get( colors );
-
-			if ( ! bufferAttribute ) {
-
-				bufferAttribute = new InstancedBufferAttribute( colors.array, 3 );
-				_colorBuffers.set( colors, bufferAttribute );
-
-			}
+			const bufferAttribute = colorBufferOf( colors );
 
 			interleavedColor = bufferAttribute;
 
 			const bufferFn = colors.usage === DynamicDrawUsage ? instancedDynamicBufferAttribute : instancedBufferAttribute;
 
-			instanceColorNode = vec3( bufferFn( bufferAttribute, 'vec3', 3, 0 ) );
+			const colorNode = bufferFn( bufferAttribute, 'vec3', 3, 0 );
+			if ( shared ) colorNode.ofObject = ( object ) => colorBufferOf( object.instanceColor );
+
+			instanceColorNode = vec3( colorNode );
 
 		}
 
@@ -19025,27 +19112,13 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 	// frame (camera, reflection, shadow); once a frame, all views after the first would draw the first one's.
 	if ( interleavedMatrix !== null || interleavedColor !== null ) {
 
-		OnBeforeObjectUpdate( () => {
+		OnBeforeObjectUpdate( ( { object } ) => {
 
-			if ( interleavedMatrix !== null && interleavedMatrix.version !== matrices.version ) {
+			// (one shader for many: then it is the object at hand that counts, not the one it was written for)
+			const ownMatrices = shared ? object.instanceMatrix : matrices, ownColors = shared ? object.instanceColor : colors;
 
-				interleavedMatrix.clearUpdateRanges();
-				interleavedMatrix.updateRanges.push( ...matrices.updateRanges );
-				matrices.clearUpdateRanges(); // "matrices" as the source is never uploaded directly. clear to avoid update range accumulation
-
-				interleavedMatrix.version = matrices.version;
-
-			}
-
-			if ( colors && interleavedColor !== null && interleavedColor.version !== colors.version ) {
-
-				interleavedColor.clearUpdateRanges();
-				interleavedColor.updateRanges.push( ...colors.updateRanges );
-				colors.clearUpdateRanges();
-
-				interleavedColor.version = colors.version;
-
-			}
+			if ( interleavedMatrix !== null ) syncInstances( ownMatrices, _matrixBuffers.get( ownMatrices ) );
+			if ( ownColors && interleavedColor !== null ) syncInstances( ownColors, _colorBuffers.get( ownColors ) );
 
 		} );
 
@@ -31034,8 +31107,8 @@ class RenderObject {
 
 			if ( nodeAttribute.node && nodeAttribute.node.attribute ) {
 
-				// node attribute
-				attribute = nodeAttribute.node.attribute;
+				// node attribute (EANPA: or the one of this object, where several share a shader)
+				attribute = nodeAttribute.node.ofObject ? nodeAttribute.node.ofObject( this.object ) : nodeAttribute.node.attribute;
 
 			} else {
 
@@ -31340,11 +31413,12 @@ class RenderObject {
 
 			// TODO: https://github.com/mrdoob/three.js/pull/29066#issuecomment-2269400850
 
-			cacheKey += object.uuid + ',';
+			// EANPA: instances that arrive as vertex data share the shader of their material and geometry
+			cacheKey += ( instancesShareShader( object, this.geometry, renderer ) ? `instances:${ object.instanceMatrix.usage }:${ object.instanceColor ? object.instanceColor.usage : '-' }` : object.uuid ) + ',';
 
 		}
 
-		cacheKey += this.context.id + ',';
+		cacheKey += ( this.context.shaderKey ?? this.context.id ) + ',';
 
 		cacheKey += object.receiveShadow + ',';
 
@@ -35016,6 +35090,10 @@ class RenderContexts {
 
 			renderState = new RenderContext();
 			renderState.mrt = mrt;
+
+			// EANPA: all of a context that a shader's text depends on. How deep the renderer is nested is no part of it:
+			// a pass that is compiled by itself and later drawn inside a pipeline would be written anew.
+			renderState.shaderKey = attachmentState + '-' + mrtState;
 
 			this._renderContexts[ renderStateKey ] = renderState;
 

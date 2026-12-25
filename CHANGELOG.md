@@ -63,8 +63,11 @@ several frames. Performance still shows a panorama, and draws the clouds live on
 while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
-out the colour of wet ground. Groups of rocks and plants that share a material share its shader now, too: each
-group used to compile its own, and again when it was first drawn.
+out the colour of wet ground.
+
+**A shorter start.** Groups of rocks and plants that share a material share its shader now: each group used to
+write and compile its own. And what the loading screen has prepared is no longer written a second time for the
+first frame. The sample scene compiles 12 million characters of shader where it used to compile 32 million.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
