@@ -57,7 +57,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     /** 1 in the light, 0 in the shadow that the body throws behind itself */
     const behind = (p, from, to) => {
         const along = dot(p, sun).toVar(), off = sqrt(max(dot(p, p).sub(along.mul(along)), 0));
-        return max(smoothstep(from, to, off), step(0, along));
+        return max(smoothstep(from, to, off), smoothstep(-0.38, 0.22, along));          // (it begins softly, or a straight edge would cross the dust before the break)
     };
     /** the glow of something hot: the hotter, the yellower */
     const hot = (heat) => vec3(4.2, 1.7, 0.62).mul(vec3(heat, heat.mul(sqrt(heat)), heat.mul(heat))).mul(uniforms.ember);

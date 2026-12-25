@@ -15,6 +15,7 @@ import { sharedGroundMist } from '../engine/ground_mist.js';
 import { ditherToScreen } from '../src/screen_dither.js';
 import { makeReflectionEnvironment } from '../src/reflection_environment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeSkyGeometryLayer } from '../src/sky_geometry_layer.js';
 import { readsBeforeWrites } from './shader-assignments.mjs';
 import { makeTrees, makeYard } from './yard.mjs';
 
@@ -261,7 +262,11 @@ const bakeLight = async () => {
 // the 256 steps of a screen as rings.
 const pipeline = new T.RenderPipeline(renderer);
 pipeline.outputColorTransform = false;
-pipeline.outputNode = ditherToScreen(T, T.renderOutput(T.pass(scene, camera, { samples: lean ? 0 : 4 })));
+const scenePass = T.pass(scene, camera, { samples: lean ? 0 : 4 });
+// A ring's band, a broken moon: solid things far out have a layer and depths of their own, behind shield and clouds, as in the demo.
+const layers = (sky.depthLayers ?? []).map((options) => makeSkyGeometryLayer(T, renderer, scene, camera, options));
+if (layers.length) scenePass.setMRT(T.mrt({ output: T.output, normal: T.vec4(0), metalrough: T.vec4(0), emissive: T.vec4(0) }));
+pipeline.outputNode = ditherToScreen(T, T.renderOutput(scenePass));
 
 let time = 0;
 const frame = async (t) => {
@@ -279,7 +284,9 @@ const frame = async (t) => {
     await weather.prepareFrame(renderer, camera);
     if (!lightless) await sky.prepareCloudShadows(renderer, camera);
     await spatial.render();
+    for (const layer of layers) await layer.render();
     pipeline.render();
+    for (const layer of layers) layer.restoreVisibility();
 };
 
 const timePasses = async (frames, dt) => {
