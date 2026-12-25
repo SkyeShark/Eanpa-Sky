@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "width": 2048,
+  "height": 192,
+  "heightMeters": 85.0,
+  "seaFloorMeters": 2,
+  "tileMeters": 10471.975511965977,
+  "widthMeters": 966.0,
+  "repeat": 3,
+  "heightFormat": "r16float",
+  "sha256": "c900e6e1cfb026f64ce212a2127615e5222a51bbdb5d3a8d33c9acfe4abee9b1",
+  "picture": [
+    8192,
+    768
+  ],
+  "shore": 0.35,
+  "topMeters": 72.0,
+  "peakMeters": 59.607696533203125,
+  "landShare": 0.4017847379048665
+}

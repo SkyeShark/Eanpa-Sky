@@ -1,59 +1,97 @@
-const MAGIC = 0x464c5245; // ERLF, little endian
+// Loads the ringworld's land (qa/bake-ring-land.py makes it) and makes the tile of its waves and clouds.
+const MAGIC = 0x48474e52; // "RNGH", little endian
 
-export function decodeRingRelief(buffer) {
-    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) throw new Error('Truncated ring relief header');
+/** The land's heights for its triangles: half floats, rows from the rim at -x to the one at +x. */
+export function decodeRingHeights(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) throw new Error('Truncated ring heights header');
     const header = new DataView(buffer);
     const width = header.getUint32(8, true), height = header.getUint32(12, true);
-    if (header.getUint32(0, true) !== MAGIC || header.getUint32(4, true) !== 1) {
-        throw new Error('Unsupported ring relief format');
+    if (header.getUint32(0, true) !== MAGIC || header.getUint32(4, true) !== 1) throw new Error('Unsupported ring heights format');
+    if (!width || !height || width > 8192 || height > 8192 || buffer.byteLength !== 16 + width * height * 2) {
+        throw new Error('Invalid ring heights dimensions or payload length');
     }
-    if (!width || !height || width > 8192 || height > 8192 || buffer.byteLength !== 16 + width * height * 6) {
-        throw new Error('Invalid ring relief dimensions or payload length');
-    }
-    return { width, height, heightData: new Uint16Array(buffer, 16, width * height),
-        normalAoData: new Uint8Array(buffer, 16 + width * height * 2, width * height * 4) };
+    return { width, height, data: new Uint16Array(buffer, 16, width * height) };
 }
 
-// Immutable source textures survive sky/quality rebuilds just like the shared
-// image cache. Float height values bypass the canvas's 8-bit color conversion.
+/**
+ * A small tile that joins on all sides: r, g slopes of waves, b gusts that roughen the sea, a the
+ * billows of far clouds. Every wave fits the tile a whole number of times.
+ */
+export function makeRingTile(size = 256) {
+    const random = (() => { let s = 20231; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+    const waves = [], gusts = [];
+    while (waves.length < 18) {
+        const long = 3 + 34 * random() ** 1.6, turn = 0.5 + (random() - 0.5) * 2.1, kx = Math.round(long * Math.cos(turn)), ky = Math.round(long * Math.sin(turn));
+        if (kx || ky) waves.push([kx, ky, random(), 0.5 / Math.sqrt(waves.length + 2)]);
+    }
+    while (gusts.length < 10) {
+        const kx = Math.round((random() * 2 - 1) * 5), ky = Math.round((random() * 2 - 1) * 5), long = Math.hypot(kx, ky);
+        if (long > 0.9 && long < 5.2) gusts.push([kx, ky, random(), 1 / long ** 0.8]);
+    }
+    const sine = Float32Array.from({ length: 4096 }, (_, i) => Math.sin(i / 4096 * Math.PI * 2));
+    const wave = (kx, ky, phase, x, y) => sine[(((kx * x + ky * y) / size + phase) * 4096 | 0) & 4095];
+    // Billows are heaps of balls, each on the shoulders of a larger one: distances to scattered points, at four sizes.
+    const grids = [4, 7, 14, 29].map((n) => ({ n, points: Float32Array.from({ length: n * n * 2 }, random) }));
+    const ball = ({ n, points }, x, y) => {
+        const gx = x / size * n, gy = y / size * n, ix = Math.floor(gx), iy = Math.floor(gy); let near = 9;
+        for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) {
+            const k = (((iy + j + n) % n) * n + (ix + i + n) % n) * 2, dx = ix + i + points[k] - gx, dy = iy + j + points[k + 1] - gy;
+            near = Math.min(near, dx * dx + dy * dy);
+        }
+        return 1 - Math.sqrt(near);
+    };
+    const data = new Uint8Array(size * size * 4), byte = (v) => Math.max(0, Math.min(255, Math.round((v * 0.5 + 0.5) * 255)));
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        let a = 0, b = 0, c = 0, d = 0;
+        for (const [kx, ky, phase, high] of waves) { const s = wave(kx, ky, phase, x, y) * high / Math.hypot(kx, ky); a += s * kx; b += s * ky; }
+        for (const [kx, ky, phase, high] of gusts) c += wave(kx, ky, phase, x + a * 3, y + b * 3) * high;
+        grids.forEach((grid, i) => { d += ball(grid, x + c * 2.6, y - c * 2) * 0.55 ** i; });
+        data.set([byte(a * 0.55), byte(b * 0.55), byte(c * 0.32), byte((d - 1.05) * 1.35)], (y * size + x) * 4);
+    }
+    return { data, width: size, height: size };
+}
+
+const at = (name) => new URL(`../assets/ringworld/${name}`, import.meta.url);
+const fetched = async (name) => {
+    const response = await fetch(at(name));
+    if (!response.ok) throw new Error(`${name} fetch failed: ${response.status}`);
+    return response;
+};
+const picture = async (name) => {
+    // (numbers, not colours: nobody may correct them)
+    const bitmap = await createImageBitmap(await (await fetched(name)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0); bitmap.close();
+    return context.getImageData(0, 0, canvas.width, canvas.height);
+};
+
+// The textures outlive sky and quality rebuilds, like the shared image cache.
 let pendingTextures = null;
 export function loadRingRelief(THREE) {
     if (!pendingTextures) pendingTextures = (async () => {
-        const response = await fetch(new URL('../assets/ringworld/ring_relief_v4.bin.gz', import.meta.url));
-        if (!response.ok) throw new Error(`Ring relief fetch failed: ${response.status}`);
-        const compressed = await response.arrayBuffer();
-        const bytes = new Uint8Array(compressed);
-        const buffer = bytes[0] === 0x1f && bytes[1] === 0x8b
-            ? await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-            : compressed;
-        const { width, height, heightData, normalAoData } = decodeRingRelief(buffer);
-        // Complete fallible I/O before allocating owned GPU textures.
-        const bandColor = await globalThis.loadImageTexture('./assets/ringworld/ring_albedo_v4.png', {srgb:true,mipmaps:true});
-        const legacyResponse=await fetch(new URL('../assets/ringworld/ring_relief_v3.bin.gz',import.meta.url));
-        if(!legacyResponse.ok)throw new Error(`Water-wave source fetch failed: ${legacyResponse.status}`);
-        const legacyBytes=await legacyResponse.arrayBuffer();
-        const legacyBuffer=new Uint8Array(legacyBytes)[0]===0x1f
-            ?await new Response(new Blob([legacyBytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():legacyBytes;
-        const legacy=decodeRingRelief(legacyBuffer);
-        const bandHeight = new THREE.DataTexture(heightData, width, height, THREE.RedFormat, THREE.HalfFloatType);
-        const bandNormal = new THREE.DataTexture(normalAoData, width, height, THREE.RGBAFormat);
-        for (const texture of [bandHeight, bandNormal]) {
-            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-            texture.colorSpace = THREE.NoColorSpace;
-            texture.minFilter = THREE.LinearMipmapLinearFilter;
-            texture.magFilter = THREE.LinearFilter;
-            texture.generateMipmaps = true;
-            texture.needsUpdate = true;
-        }
-        bandHeight.name = 'ring_relief_v4_height';
-        bandNormal.name = 'ring_relief_v4_normal_ao';
-        bandColor.wrapS = bandColor.wrapT = THREE.RepeatWrapping;
-        // Preserve the existing water-wave signal independently of land relief.
-        const waterWaveNormal=new THREE.DataTexture(legacy.normalAoData,legacy.width,legacy.height,THREE.RGBAFormat);
-        waterWaveNormal.minFilter=waterWaveNormal.magFilter=THREE.LinearFilter;
-        waterWaveNormal.wrapS=waterWaveNormal.wrapT=THREE.RepeatWrapping;
-        waterWaveNormal.needsUpdate=true;
-        return { bandHeight, bandNormal, bandAO: bandNormal, bandColor, waterWaveNormal };
-    })().catch(error => { pendingTextures = null; throw error; });
+        const [heights, ground, height8, relief, waters] = await Promise.all([
+            fetched('ring_heights.bin.gz').then((r) => r.arrayBuffer()), picture('ring_ground.jpg'), picture('ring_height.jpg'), picture('ring_relief.jpg'), picture('ring_waters.png'),
+        ]);
+        const packed = new Uint8Array(heights);
+        const plain = packed[0] === 0x1f && packed[1] === 0x8b
+            ? await new Response(new Blob([heights]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : heights;
+        const decoded = decodeRingHeights(plain), { width, height } = ground;
+        for (const other of [height8, relief, waters]) if (other.width !== width || other.height !== height) throw new Error('The pictures of the ring differ in size');
+        // Two textures of four channels: plants, tone, height, cover of water; slopes, openness, settlements.
+        const a = new Uint8Array(ground.data.buffer), b = new Uint8Array(relief.data.buffer), c = waters.data, h = height8.data;
+        for (let i = 0; i < a.length; i += 4) { a[i + 2] = h[i]; a[i + 3] = c[i]; b[i + 3] = c[i + 1]; }
+        const texture = (name, data, w, h, options = {}) => Object.assign(new THREE.DataTexture(data, w, h, options.format ?? THREE.RGBAFormat, options.type ?? THREE.UnsignedByteType), {
+            name, colorSpace: THREE.NoColorSpace, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter,
+            // The band is seen from tens of times its width away and at flat angles.
+            minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 8, needsUpdate: true }, options.set);
+        const tile = makeRingTile();
+        return {
+            repeat: 3,
+            ground: texture('ring_ground', a, width, height, { set: { wrapT: THREE.ClampToEdgeWrapping } }),
+            relief: texture('ring_relief', b, width, height, { set: { wrapT: THREE.ClampToEdgeWrapping } }),
+            tile: texture('ring_tile', tile.data, tile.width, tile.height),
+            heights: texture('ring_heights', decoded.data, decoded.width, decoded.height, { format: THREE.RedFormat, type: THREE.HalfFloatType }),
+        };
+    })().catch((error) => { pendingTextures = null; throw error; });
     return pendingTextures;
 }
