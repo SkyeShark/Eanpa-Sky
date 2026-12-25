@@ -56,7 +56,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         const uArcLight = uniform(0);                           // light of the ring's day side on its night side
         const uHaze = uniform(new T3.Color(0.55, 0.62, 0.72));  // the viewer's horizon, for the veil around the scene
         const uClear = uniform(1);                              // how clear the air of the scene is, as far as the edge of its land
-        const uUnder = uniform(new T3.Vector2(1, 1));           // what the weather leaves of sun and skylight around the viewer
+        const uUnder = uniform(V(1, 1, 1));                     // what the weather leaves around the viewer: of the sun, of skylight, of open sky
         const uLamps = uniform(1);                              // lights of the settlements
         const uNight = uniform(0);                              // 1 while the viewer has night
         const uClock = uniform(0);
@@ -139,7 +139,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             return sheet.mul(mix(local, float(1), smoothstep(2500, 5000, far)));
         };
         /** Under a closed deck the land around the viewer has less light, the far arc keeps its own. */
-        const weatherAt = (far) => mix(uUnder, vec2(1, 1), smoothstep(2500, 6500, far));
+        const weatherAt = (far) => mix(uUnder, vec3(1), smoothstep(2500, 6500, far));
+        /** What the weather makes of the light of the sky, and of its mirror image in the sea: less, and as grey as the clouds that hide it. */
+        const weathered = (light, weather) => mix(vec3(0.96, 1.0, 1.06).mul(dot(light, vec3(0.2126, 0.7152, 0.0722))), light, weather.z).mul(weather.y);
 
         // ---- land and water ----
         const repeat = Number(textures.repeat ?? 3), relief = Number(opts.bandNormalScale ?? 1), blend = opts.localReliefBlend ?? [0, 0];
@@ -201,7 +203,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // ---- its light
             const weather = weatherAt(far).toVar(), eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter });
             const shadow = belowClouds(P, far, place.x.sub(0.25)).mul(eclipse).toVar(), sunlight = sun.light.mul(shadow).mul(weather.x).toVar();
-            const skylight = skyOver(sun).mul(shadow.mul(0.4).add(0.6)).mul(weather.y).toVar();
+            const skylight = weathered(skyOver(sun), weather).mul(shadow.mul(0.4).add(0.6)).toVar();
             // A low sun does not reach into the valleys.
             const lit = max(dot(normal, uSunDir), 0).mul(smoothstep(0, 1, high.mul(2.6).add(open.mul(1.5)).sub(0.55))).mul(smoothstep(0.35, 1, open).mul(0.45).add(0.55));
             const light = land.mul(sunlight.mul(lit).add(skylight.add(nightLight(p, up, normal, day)).mul(open))).toVar();
@@ -224,7 +226,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             // (what it mirrors is its own sky: by day blue with a pale foot, by night nearly dark)
             const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
             const water = body.mul(sunlight.mul(max(high, 0)).add(skylight).add(nightLight(p, up, up, day)))
-                .add(mirrored.mul(mirror).mul(weather.y))
+                .add(weathered(mirrored, weather).mul(mirror))
                 .add(sunlight.mul(glint(surface, view, uSunDir, rough)).mul(0.78))
                 .add(uPlanetLight.mul(vec3(0.42, 0.36, 0.29)).mul(day.oneMinus()).mul(glint(surface, view, uPlanetDir, rough.add(0.13))));
             light.assign(mix(light, water, cover));
@@ -234,7 +236,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             light.addAssign(mix(vec3(1.0, 0.50, 0.17), vec3(1.0, 0.72, 0.42), shape.a).mul(towns).mul(1.7));
             // Along the rims one looks through more of the band's own air, which the sun lights up.
             const side = smoothstep(0, 0.085, min(place.y, place.y.oneMinus())).oneMinus();
-            light.addAssign(vec3(0.036, 0.075, 0.150).mul(side.mul(side)).mul(day).mul(shadow.mul(0.5).add(0.5)).mul(weather.y));
+            light.addAssign(weathered(vec3(0.036, 0.075, 0.150), weather).mul(side.mul(side)).mul(day).mul(shadow.mul(0.5).add(0.5)));
             return air.before(light);
         })();
         const band = new T3.Mesh(geometry, bandMat);
@@ -271,11 +273,11 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
         /** Light of a face of the rims. `glass`: share of solar panels in it, `open`: how much of the sky it sees, `turn`: its place for the clouds above. */
         const rimLight = (P, normal, colour, glass, open, turn) => {
             const p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar(), air = airBefore(P), { view, far } = air, sun = sunOver(up), weather = weatherAt(far).toVar();
-            const sunlight = sun.light.mul(belowClouds(P, far, turn)).mul(ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter })).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
+            const sunlight = sun.light.mul(belowClouds(P, far, turn)).mul(ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter })).mul(weather.x).toVar(), skylight = weathered(skyOver(sun), weather);
             const half = normalize(uSunDir.sub(view)), faces = dot(normal, uSunDir).toVar();
             const shine = pow(max(dot(normal, half), 0), mix(float(26), float(90), glass)).mul(mix(float(1.5), float(2.4), glass)).mul(smoothstep(0, 0.1, faces));
             const above = smoothstep(-0.25, 0.45, dot(reflect(view, normal), up));
-            const mirrored = mix(vec3(0.05, 0.05, 0.045), vec3(0.20, 0.32, 0.52), above).mul(sun.day).mul(mix(float(0.22), float(0.12), glass)).mul(open).mul(weather.y);
+            const mirrored = weathered(mix(vec3(0.05, 0.05, 0.045), vec3(0.20, 0.32, 0.52), above), weather).mul(sun.day).mul(mix(float(0.22), float(0.12), glass)).mul(open);
             return air.before(colour.mul(sunlight.mul(max(faces, 0)).add(skylight.add(nightLight(p, up, normal, sun.day)).mul(open))).add(sunlight.mul(shine)).add(mirrored));
         };
         const METAL = vec3(0.47, 0.475, 0.48);
@@ -441,7 +443,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                     const def = wx.state.def, k = wx.state.k ?? 1, less = (v) => 1 - (1 - (v ?? 1)) * k;
                     cu.grey.value = (def.grey ?? 0) * k;
                     uClear.value = less(Math.exp(-4900 / (def.visibility ?? Infinity))) ** 2;
-                    uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under));
+                    uUnder.value.set(less(def.sunDim), less(def.hemiDim ?? 0.5 + (def.sunDim ?? 1) * 0.5) * less(def.under), less(def.celestialVisibility));
                 }
                 // The far clouds take cover and density from the numbers of the volumetric ones.
                 const U = sk?.uniforms;
