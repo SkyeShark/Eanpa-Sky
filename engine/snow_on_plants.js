@@ -207,6 +207,8 @@ function* pillowsOf(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 2
         const i = C[a] % nx, j = (C[a] / nx) | 0;
         px[a] = x0 + (i + 0.5 + (scatter(i, j, 3) - 0.5) * 0.5) * cell; pz[a] = z0 + (j + 0.5 + (scatter(i, j, 5) - 0.5) * 0.5) * cell;
         lump[a] = lumps(px[a] / 0.46, y[a] / 0.5, pz[a] / 0.46) * 0.62 + lumps(px[a] / 0.19 + 9, y[a] / 0.25, pz[a] / 0.19) * 0.38;
+        // (Fine sheets lie lumpy and lopsided, or a head of spikes would wear a bathing cap.)
+        if (cell < 0.06) lump[a] = Math.max(0, Math.min(1.15, 0.5 + (lump[a] - 0.5) * 2.1 + (lumps(px[a] / 0.10 + 4, y[a] / 0.11, pz[a] / 0.10) - 0.5) * 1.1));
         kept[a] = Math.min(1.1, w[a] / usual) * 0.7 + (lump[a] - 0.5) * 1.1 + holds[a] * 0.35 > 0.6 && holds[a] > 0.06 && sky[a] > 0.13 ? 1 : 0;
     }
     const inner = new Float32Array(count).fill(9);

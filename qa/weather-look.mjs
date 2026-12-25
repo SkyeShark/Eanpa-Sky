@@ -180,13 +180,14 @@ if (search.has('things')) {
 }
 // With &yard=1 a yard to the left ahead: shed, car, wall, steps, fence, stones. With &yard=/trees also three
 // trees beside it, from SeedThree in a folder that the runner mounts there (a view's "mount"); &bare=1: no
-// leaves; &wood=1 to 3: so many rows of a wood behind them, eleven trees each, which take minutes to load.
+// leaves; &wood=1 to 3: so many rows of a wood behind them, eleven trees each, which take minutes to load;
+// &tree=joshuaTree: that species in place of the oak, nearer.
 const trees = [];
 if (search.has('yard')) {
     scene.add(makeYard(T, { heightAt: groundHeight, lean, at: [-14, -13] }).group);
     if (search.get('yard').startsWith('/')) {
         const bare = search.has('bare') ? { leavesPerBranch: 0 } : {}, list = [
-            { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
+            search.has('tree') ? { species: search.get('tree'), x: -3, z: -9, height: Number(search.get('tall') ?? 5.5) } : { species: 'whiteOak', x: 1.5, z: -19, height: 10, controls: bare }, { species: 'paperBirch', x: -27.5, z: -15, height: 9, controls: bare }, { species: 'douglasFir', x: -30, z: -27, height: 14 }];
         for (let row = 0; row < Math.min(3, Number(search.get('wood') ?? 0)); row++) for (let i = 0; i < 11; i++) {
             const pick = hash(i * 3.1 + 5, row * 7.7), a = hash(i + 0.5, row + 11), b = hash(i + 9.5, row + 3), level = row ? 'LOD2' : 'LOD1';
             list.push({ x: -66 + i * 9.4 + a * 5, z: -36 - row * 10 - b * 6, turn: a * 6.28, level, ...(pick < 0.55 ? { species: 'douglasFir', height: b < 0.5 ? 15 : 19 }

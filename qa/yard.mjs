@@ -66,12 +66,13 @@ export function makeYard(T, { heightAt: height, lean = false, straight = false, 
 export async function makeTrees(T, { base = '/trees', heightAt, list, told = () => {} }) {
     const generator = await import(base + '/src/api/seedthree.js'), loader = new T.TextureLoader(), kinds = new Map(), trees = [];
     const loadTexture = async (url, { srgb = false } = {}) => { const t = await loader.loadAsync(url); t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; return t; };
+    const loadModel = (url) => new globalThis.GLTFLoader().loadAsync(url);          // (fruit and the like)
     for (const { species, x, z, height = 10, seed = 7, level = 'LOD0', controls = {}, turn = 0, name = species } of list) {
         try {
             const kind = JSON.stringify([species, height, seed, level, controls]);
             let first = kinds.get(kind), object;
             if (first) object = first.clone();
-            else { object = (await generator.createTree({ species, seed, controls: { height, ...controls }, level, loadTexture, assetsDir: base + '/assets' })).object; kinds.set(kind, object); told(`tree ${name}`); }
+            else { object = (await generator.createTree({ species, seed, controls: { height, ...controls }, level, loadTexture, loadModel, assetsDir: base + '/assets' })).object; kinds.set(kind, object); told(`tree ${name}`); }
             object.position.set(x, heightAt(x, z) - 0.04, z); object.rotation.y = turn; object.name = 'tree ' + name; object.visible = true;
             // (leaves hold no pools: their shader can do without them)
             object.traverse((o) => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true; for (const m of [o.material].flat()) m.userData.noPuddles = true; });
