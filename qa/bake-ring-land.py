@@ -311,7 +311,7 @@ def maps(b):
     plants = np.clip(.60 + .30 * (np.clip(rain, 0, 1.6) - .8) + .50 * np.clip(near_water * 2.4, 0, .8) + .26 * n1 + .08 * n2 + .06 * n3 - .95 * soft(.32, .74, high) - .28 * soft(.42, .72, steep), 0, 1)
     plants *= 1 + .15 * n4 * soft(.25, .7, plants)
     mouths = blur(draw_rivers(area, ground.to, wet, cell, 9e3, 3.) * soft(40, 6, distance(sea, cell)), 9); plume = np.clip(blur(mouths * 9, 14) + mouths * 5, 0, 1) * soft(150, 10, off)
-    plants = np.where(sea, .10 + .55 * plume + .13 * soft(120, 0, off) + .10 * noise(97, 700, 60, 1.9), plants)
+    plants = np.where(sea, .10 + .55 * plume + .13 * soft(120, 0, off) + .15 * noise(97, 900, 60, 2.0), plants)
     # ---- tone of the ground: old and young rock, layers in the slopes, dark valleys, pale sand; of the sea floor: weed or sand
     drain = np.clip(np.log(np.maximum(area.reshape(H, W), 1) / 120) / 6, 0, 1)
     tone = .5 + .17 * noise(95, 900, 60, 1.9) + .09 * n2 + .07 * n3 + .05 * n4 + .12 * np.sin(g * 1.7 + 2.2 * n2) * soft(.18, .5, steep) - .16 * drain * soft(.02, .2, steep)

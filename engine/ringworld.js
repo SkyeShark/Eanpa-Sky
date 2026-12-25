@@ -219,7 +219,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 surface = normalize(up.sub(around.mul(lean.x)).sub(vec3(lean.y, 0, 0))).toVar();
                 wind = texture(waves, at.mul(vec2(7, 0.65)).sub(vec2(uClock.mul(0.0008), uClock.mul(0.0004)))).b;
             }
-            const rough = clamp(tone.sub(0.5).mul(0.10).add(wind.mul(0.09)).add(0.075), 0.05, 0.3).toVar();
+            const rough = clamp(tone.sub(0.5).mul(0.035).add(wind.mul(0.08)).add(0.078), 0.05, 0.3).toVar();
             const facing = dot(surface, view).add(1).clamp(0, 1), mirror = pow(facing, 5).mul(0.98).add(0.02);
             // (what it mirrors is its own sky: by day blue with a pale foot, by night nearly dark)
             const mirrored = mix(vec3(0.075, 0.175, 0.420), vec3(0.42, 0.55, 0.70), square(facing)).mul(day).mul(0.6).add(vec3(0.010, 0.015, 0.030));
@@ -403,7 +403,7 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
                 uSunLight.value.set(star[0], star[1], star[2] * 0.96).multiplyScalar(shown);
                 uLamps.value = lamps * (1 - 0.72 * Math.max(0, Math.min(1, (s.y + 0.10) / 0.25)));       // (by day the sky outshines them)
                 uPlanetLight.value.set(...planetColor).multiplyScalar(Number(opts.bandShineIntensity ?? 0.55) / Math.PI);
-                uArcLight.value = Number(opts.nightLevel ?? 1) * 0.11 * flat;
+                uArcLight.value = Number(opts.nightLevel ?? 1) * 0.15 * flat;
                 // The haze around the scene follows the weathered sky, not the clean palette of the hour. (Under a closed
                 // deck the air has less light than its horizon: `under` of the weather.)
                 const haze = uHaze.value, hz = sk?.uniforms?.horizon?.value, pal = sk?.state?.palette;

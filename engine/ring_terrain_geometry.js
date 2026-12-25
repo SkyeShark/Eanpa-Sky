@@ -90,7 +90,7 @@ export function makeRingTerrainGeometry(T, source, heightTexture, {
 
 /**
  * The rims: on each side a wall that leans outward, a walk on its top that catches the sun, and
- * the outer face, with buttresses at even steps. `ringPart` tells the material how much of a
+ * the outer face, with buttresses at even steps near the viewer. `ringPart` tells the material how much of a
  * face is solar panels (x) and how open it lies to the sky (y).
  */
 export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,buttresses=512,tile=60}={}) {
@@ -121,8 +121,11 @@ export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,butt
             }
         }
         for(let i=0;i<buttresses;i++){
-            const mid=(i+.5)/buttresses*Math.PI*2,half=1.7/radius,a=mid-half,b=mid+half,cos=Math.cos(mid),sin=Math.sin(mid),flat=[[0,0],[.1,0],[.1,.4],[0,.4]];
-            const foot=[-3.6,-4],head=[.2,22.5],back0=[1,-4],back1=[5,26];
+            // Up the arc they are finer than a pixel and would only flicker: they shrink into the wall and end.
+            const mid=(i+.5)/buttresses*Math.PI*2,way=Math.min(1,Math.max(0,(Math.abs(mid-Math.PI)-.55)/.45)),grown=1-way*way*(3-2*way);
+            if(grown<.02)continue;
+            const half=1.7*grown/radius,a=mid-half,b=mid+half,cos=Math.cos(mid),sin=Math.sin(mid),flat=[[0,0],[.1,0],[.1,.4],[0,.4]];
+            const foot=[-1.2-2.4*grown,-4],head=[2.2-2*grown,22.5],back0=[1,-4],back1=[5,26];
             const p=(t,[out,high])=>ring(t,out,high,side);
             const long=Math.hypot(head[0]-foot[0],head[1]-foot[1]),nOut=-(head[1]-foot[1])/long,nUp=(head[0]-foot[0])/long;
             quad([p(a,foot),p(b,foot),p(b,head),p(a,head)],[side*nOut,-nUp*cos,-nUp*sin],flat,.55,[.6,.6,1,1]);
