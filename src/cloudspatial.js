@@ -12,6 +12,36 @@ import { makeCachedCloudDisplay } from '../engine/cached_cloud_display.js';
 // remain between them (Ringworld background -100, structure -99, cloud -98,
 // curved high cloud -97) instead of being flattened into the wrong order.
 
+const LUMINANCE = [0.2126, 0.7152, 0.0722];
+
+/**
+ * A texel of the clouds without what is chance in it. Between two bulges of a cloud the light changes faster than a ray's few
+ * looks for it can follow, and single texels stand out there, or frayed lines. What no slope beside it explains is such a
+ * texel, and it takes the light of its neighbours. (A real peak goes on falling farther out.) Its cover stays, and so do outlines
+ * and shapes.
+ * texel(x, y): the premultiplied picture so many texels to the right and below.
+ */
+export const evenLight = (T, texel) => T.Fn(() => {
+    const own = texel(0, 0).toVar();
+    T.If(own.a.greaterThan(0.01), () => {
+        const weigh = T.vec3(...LUMINANCE), mine = own.rgb.div(own.a).toVar(), sum = T.vec3(0).toVar(), all = T.float(0).toVar();
+        const look = (x, y, share) => {
+            const t = texel(x, y).toVar(), light = t.rgb.div(t.a.max(1e-3)).toVar(), alike = T.min(t.a.div(own.a), 1).toVar(), w = alike.mul(alike).mul(share).toVar();
+            sum.addAssign(light.mul(w)); all.addAssign(w);
+            return T.dot(light, weigh);
+        };
+        const [right, left, below, above] = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => look(x, y, 1).toVar());
+        const slope = T.max(T.abs(right.sub(left)), T.abs(below.sub(above))).mul(0.25).toVar(), ring = right.add(left).add(below).add(above).mul(0.25).toVar();
+        const wide = [[2, 0], [-2, 0], [0, 2], [0, -2]].map(([x, y]) => look(x, y, 0)).reduce((a, b) => a.add(b)).mul(0.25);
+        for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) look(x, y, 0.5);
+        const mean = sum.div(all.max(1e-3)).toVar(), bright = T.dot(mine, weigh).toVar(), out = bright.sub(T.dot(mean, weigh)).toVar();
+        const goesOn = T.max(ring.sub(wide).mul(out.lessThan(0).select(T.float(-1), T.float(1))), 0);
+        const odd = T.abs(out).div(slope.add(goesOn.mul(0.6)).add(bright.mul(0.006)).add(1e-4));
+        own.assign(T.vec4(T.mix(mine, mean, T.smoothstep(1.4, 2.6, odd).mul(all.min(1)).mul(0.85)).mul(own.a), own.a));
+    });
+    return own;
+})();
+
 export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) {
     const T3 = THREE;
     let divisor = Math.max(1, Math.round(div));
@@ -32,7 +62,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     };
     // (stars, moon and sun are fine and cost next to nothing: only the clouds are drawn smaller)
     const backgroundTarget = makeTarget('eanpa_current_spatial_background', full());
-    const cloudTarget = makeTarget('eanpa_current_spatial_clouds');
+    const cloudTarget = makeTarget('eanpa_current_spatial_clouds'), evenTarget = makeTarget('eanpa_even_clouds');
 
     const backgroundScene = new T3.Scene();
     const cloudScene = new T3.Scene();
@@ -67,10 +97,10 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     // It is enlarged as the eye will see it, not as light: a rim lit by the sun can be fifty times brighter than the
     // cloud beside it. Blended as light its texel would outshine all of the way to the next one, and the rim
     // stand there as a row of squares. So bright light is squeezed while it lies in the small picture.
-    const LUMA = T3.vec3(0.2126, 0.7152, 0.0722);
+    const LUMA = T3.vec3(...LUMINANCE);
     const squeeze = (rgb) => T3.vec3(rgb).div(T3.dot(rgb, LUMA).max(0).add(1)), release = (rgb) => rgb.div(T3.dot(rgb, LUMA).min(0.996).oneMinus());
     proxyMaterial.toneMapped = true;
-    const source = T3.texture(cloudTarget.texture);
+    const source = T3.texture(evenTarget.texture);
     const targetSize = T3.uniform(new T3.Vector2(width(), height()));
     const reduced = T3.uniform(divisor > 1 ? 1 : 0);
     const livePicture = T3.Fn(() => {
@@ -94,6 +124,14 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         });
         return T3.vec4(release(value.rgb), value.a);
     });
+    const evenQuad = new T3.QuadMesh(new T3.NodeMaterial());
+    evenQuad.name = 'single_texels_out_of_line'; evenQuad.material.name = 'clouds without single odd texels';
+    evenQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
+    {
+        const here = T3.screenCoordinate.xy.floor(), last = targetSize.sub(1);
+        evenQuad.material.fragmentNode = evenLight(T3, (x, y) => T3.textureLoad(cloudTarget.texture, T3.ivec2(T3.clamp(here.add(T3.vec2(x, y)), T3.vec2(0), last))));
+    }
+    const drawEven = () => { renderer.setRenderTarget(evenTarget); renderer.render(evenQuad, evenQuad.camera); };
     const current = livePicture().toVar();
     proxyMaterial.colorNode = current.rgb;
     proxyMaterial.opacityNode = current.a;
@@ -154,6 +192,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             if (clearQuad) { renderer.setRenderTarget(clearTarget); building.push(renderer.compileAsync(clearQuad, clearQuad.camera)); }
             renderer.setRenderTarget(cloudTarget);
             building.push(renderer.compileAsync(cloudScene, camera));
+            renderer.setRenderTarget(evenTarget);
+            building.push(renderer.compileAsync(evenQuad, evenQuad.camera));
             dome.visible = visible; T3.RendererUtils.restoreRendererState(renderer, state);
             await Promise.all(building);
             liveReady = !disposed;
@@ -253,7 +293,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 // context variant in the pinned renderer. Submit this exact
                 // transparent pass and finish its GPU work before revealing
                 // the scene, including when the initial preset is clear.
-                await renderer.renderAsync(cloudScene,camera);}
+                await renderer.renderAsync(cloudScene,camera);
+                drawEven();}
                 await renderer.backend.device.queue.onSubmittedWorkDone();
             }finally{cloudDome.visible=visible;T3.RendererUtils.restoreRendererState(renderer,state);}
         },
@@ -276,7 +317,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 if(drawLive){if(clearQuad&&cloudDome.visible)drawClearWay();
                 renderer.setRenderTarget(cloudTarget);
                 renderer.setClearColor(0x000000, 0);
-                await renderer.renderAsync(cloudScene, camera);}
+                await renderer.renderAsync(cloudScene, camera);
+                drawEven();}
             } finally {
                 renderer.setRenderTarget(previousTarget);
                 renderer.setClearColor(savedClearColor, previousAlpha);
@@ -285,7 +327,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         resize() {
             if (!disposed) {
                 backgroundTarget.setSize(...full());
-                cloudTarget.setSize(width(), height());
+                cloudTarget.setSize(width(), height()); evenTarget.setSize(width(), height());
                 clearTarget?.setSize(...clearSize());
                 targetSize.value.set(width(), height());
             }
@@ -296,7 +338,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             const resolved = Math.max(1, Math.round(next));
             if (resolved === divisor) return false;
             divisor = resolved;
-            cloudTarget.setSize(width(), height());
+            cloudTarget.setSize(width(), height()); evenTarget.setSize(width(), height());
             clearTarget?.setSize(...clearSize());
             targetSize.value.set(width(), height());
             reduced.value = divisor > 1 ? 1 : 0;
@@ -333,6 +375,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             const release = () => {
                 backgroundTarget.dispose();
                 cloudTarget.dispose();
+                evenTarget.dispose();
+                evenQuad.material.dispose();
                 way?.dispose();
                 quad?.material.dispose();
                 proxyGeometry.dispose();

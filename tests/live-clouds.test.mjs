@@ -53,7 +53,7 @@ test('a storm is drawn live once its shader is built, and the panorama goes on f
     const w = world(); await w.start(); await w.go(5);
     w.sky.needsLiveClouds = true;
     const waiting = await w.go(30);
-    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_clear_way', 'eanpa_current_spatial_clouds']);
+    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']);
     await w.finish();
     const fading = await w.go(16);
     assert.equal(fading.live, 16); assert.equal(fading.clear, 16);
@@ -104,7 +104,21 @@ test('if the live clouds cannot be built the panorama goes on', async () => {
 test('Balanced looks up the clear way before every picture of the clouds, and never when they are hidden', async () => {
     const w = world({capture:null}); await w.start();
     const frames = await w.go(3);
-    assert.deepEqual(frames.order, Array(3).fill(['eanpa_current_spatial_background', 'eanpa_clear_way', 'eanpa_current_spatial_clouds']).flat());
+    assert.deepEqual(frames.order, Array(3).fill(['eanpa_current_spatial_background', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']).flat());
     w.sky.domes[1].visible = false; assert.equal((await w.go(3)).clear, 0);
     w.pass.dispose();
+});
+
+test('a texel that no slope explains takes the light of its neighbours; slopes, edges, small lumps and every cover stay', async () => {
+    const {T:N, Vec} = await import('./fixtures/shader-numbers.mjs'), {evenLight} = await import('../src/cloudspatial.js');
+    // a small picture of light and cover, and what becomes of it
+    const of = (light, cover = () => 1) => { const at = (x, y) => { const c = cover(x, y), l = light(x, y); return new Vec([l * c, l * c, l * c, c]); }; return (x, y) => { const o = evenLight(N, (i, j) => at(x + i, y + j)).d; return [o[0] / Math.max(o[3], 1e-6), o[3]]; }; };
+    const flat = (x, y) => 0.5 + 0.004 * x, near = (a, b, d) => assert.ok(Math.abs(a - b) < d, `${a} instead of ${b}`);
+    near(of((x, y) => flat(x, y) + (x === 0 && y === 0 ? 0.3 : 0))(0, 0)[0], 0.5, 0.05);                 // one texel
+    near(of((x, y) => (x + y) % 2 ? 0.35 : 0.55)(0, 0)[0], 0.417, 0.03);                                 // a hatching: the four beside it are all of the other kind
+    assert.ok(of((x, y) => flat(x, y) + (y === 0 ? 0.3 : 0))(0, 0)[0] < 0.5 + 0.3 * 0.55, 'a line one texel wide loses half of itself');
+    for (const [name, shape] of Object.entries({slope:x => 0.3 + 0.06 * x, edge:x => x < 0 ? 0.2 : 0.9, lump:(x, y) => 0.4 + 0.5 * Math.exp(-(x * x + y * y) / 6)}))
+        for (const [x, y] of [[-1, 0], [0, 0], [1, 0], [2, 1]]) near(of(shape)(x, y)[0], shape(x, y), 0.045 * (name === 'slope' ? 0.1 : 1));
+    // at the rim: the sky beside it lends it nothing, and it is covered as before
+    const rim = of(() => 0.8, (x) => Math.max(0, Math.min(1, 0.5 - 0.4 * x))); for (const x of [-1, 0, 1]) { near(rim(x, 0)[0], 0.8, 1e-6); near(rim(x, 0)[1], Math.max(0, Math.min(1, 0.5 - 0.4 * x)), 1e-9); }
 });

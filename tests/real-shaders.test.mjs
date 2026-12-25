@@ -27,7 +27,7 @@ test('Performance shows two panoramas, the live clouds and the ice in one shader
     assert.equal(pass.attach(w.scene, w.sky), true);
     const display = shaderOf(w, pass.proxy);
     assert.deepEqual(faults({display}), []);
-    for (const name of ['eanpa-cloud-panorama-0', 'eanpa-cloud-panorama-1', 'eanpa-cloud-distance-0', 'eanpa-cloud-distance-1', 'eanpa_current_spatial_clouds'])
+    for (const name of ['eanpa-cloud-panorama-0', 'eanpa-cloud-panorama-1', 'eanpa-cloud-distance-0', 'eanpa-cloud-distance-1', 'eanpa_even_clouds'])
         assert.ok(display.textures.includes(name), `${name} is missing`);
     pass.dispose(); w.dispose();
 });
