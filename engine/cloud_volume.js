@@ -409,12 +409,12 @@ export function makeCloudVolume(T, {
             s.addAssign(small.mul(frayed.mul(heaped(body).mul(0.8).sub(1.8)).add(1)).mul(u.fineK).mul(body.soft.mul(body.layered.oneMinus()).mul(0.9).add(1)));
             // Of a cumulus the frayed parts only grow thinner in places and keep their shape: a
             // shape as rugged as this could not be walked.
-            const threads = float(0.163).sub(abs(grain.a.sub(0.5))).mul(210).mul(seen(26, flat)).mul(max(torn, low.mul(0.5)));
+            const threads = float(0.163).sub(abs(grain.a.sub(0.5))).mul(84).mul(seen(26, flat)).mul(max(torn, low.mul(0.5)));
             // (the shape is a little wider than the cloud, so that loose scraps can lie outside its rim)
             // (it ends softly, near and far: a step in the shape shows as crumbs)
             const halo = frayed.mul(heaped(body)).mul(14).mul(seen(26, flat)).mul(smoothstep(70, 105, abs(s)).oneMinus()).toVar();
             s.addAssign(halo);
-            lace.addAssign(threads.sub(small.mul(frayed).mul(1.8)).mul(heaped(body)).sub(halo));
+            lace.addAssign(threads.sub(small.mul(frayed).mul(0.72)).mul(heaped(body)).sub(halo));
             crease.addAssign(d.mul(0.45).add(e.mul(0.35)).add(g.mul(0.20)).sub(0.51).mul(0.5).mul(frayed.mul(-0.45).add(1)).mul(heaped(body)));
         });
         s.mulAssign(unit);
@@ -647,7 +647,7 @@ export function makeCloudVolume(T, {
      * part: 'sky' the clouds, with a funnel's upper part; 'ground' only the funnel
      * below the cloud base and its debris; 'all' everything, for captures.
      * Returns { radiance (premultiplied), transmittance, distance and gloom (both
-     * weighted by opacity; gloom: how much of it belongs to a coming storm) }.
+     * weighted by opacity; gloom: how much of it belongs to a coming storm), taken: steps it took }.
      * start: where to begin, if it is known that nothing comes before (see clearWay).
      *
      * The way to the sun costs more than everything else, and a graphics card runs
@@ -659,7 +659,7 @@ export function makeCloudVolume(T, {
         const clouds = part !== 'ground', land = part !== 'sky';
         const radiance = vec3(0).toVar(), through = float(1).toVar(), distance = float(0).toVar(), gloom = float(0).toVar(), dark = float(0).toVar();
         const t = float(start ?? t0).toVar(), before = t.toVar();
-        const sBefore = float(-1).toVar(), extBefore = float(0).toVar(), run = float(0).toVar();
+        const sBefore = float(-1).toVar(), extBefore = float(0).toVar(), run = float(0).toVar(), deeper = float(0).toVar();
         const steep = float(1.25).toVar(), beyond = float(-1).toVar(), sBeyond = float(0).toVar(), tries = float(0).toVar(), sLast = float(0).toVar(), tLast = float(-1).toVar();
         const hurry = float(0).toVar();
         const taken = float(0).toVar();                     // steps so far
@@ -694,7 +694,7 @@ export function makeCloudVolume(T, {
             const p = org.add(dir.mul(t)).toVar(), px = max(t.mul(pixel), hurry.mul(0.30)).toVar();
             const rate = float(1).toVar();
             const grade = float(1).toVar();
-            const s = float(-1e4).toVar(), ext = float(0).toVar(), crease = float(0.5).toVar(), slack = float(0).toVar(), close = float(0).toVar(), cut = float(0).toVar(), stands = float(0).toVar(), waves = float(0).toVar();
+            const s = float(-1e4).toVar(), ext = float(0).toVar(), crease = float(0.5).toVar(), slack = float(0).toVar(), close = float(0).toVar(), cut = float(0).toVar(), stands = float(0).toVar(), waves = float(0).toVar(), tatters = float(0).toVar();
             const body = clouds ? dome(p) : null;
             if (clouds) {
                 slack.assign(reachOf(body));
@@ -706,17 +706,22 @@ export function makeCloudVolume(T, {
                     crease.assign(it.crease);
                     stands.assign(it.push);
                     waves.assign(it.waves);
+                    tatters.assign(it.torn);
                     grade.assign(haste(body));
                     // (never quite nothing: a shape without density would hold the ray up)
                     If(s.greaterThan(0), () => { ext.assign(max(extinction(p, s.add(it.lace), body, px, it.torn), heaped(body).mul(2e-5))); });
                     // A ray that skims the clouds until its steps run out ends in them;
                     // the bright sky behind would shine through as a dot. (One that is still
-                    // well away from them, or where a ring's clouds thin out, does not.)
-                    If(taken.greaterThan(steps - 1.5).and(s.greaterThan(max(px.mul(8), 30 * unit).negate())), () => {
-                        s.assign(max(s, 1));
-                        ext.assign(containment(p).pow(2).mul(1e3));
-                        cut.assign(1);
+                    // well away from them, or where a ring's clouds thin out, does not. How far that
+                    // is counts in real pixels: `px` has been stretched for a ray in a hurry.)
+                    const brink = max(t.mul(pixel).mul(8), 30 * unit).toVar();
+                    If(taken.greaterThan(steps - 1.5).and(s.greaterThan(brink.negate())), () => {
                         before.assign(min(before, t.sub(1)));
+                        // (evenly: what lies at the brink is seen through, what touches the cloud is closed)
+                        const closed = smoothstep(-1, -0.2, s.div(brink)).mul(containment(p).pow(2));
+                        ext.assign(max(ext, T.log(closed.mul(-0.999).add(1)).mul(-2).div(t.sub(before))));
+                        s.assign(max(s, 1));
+                        cut.assign(1);
                         tries.assign(100);
                     });
                 });
@@ -814,7 +819,11 @@ export function makeCloudVolume(T, {
                     last.assign(now);
                     if (!clouds) earlier.assign(source);
                     run.addAssign(1);
-                    next.assign(t.add(min(fine.mul(run.mul(run.mul(0.12).add(0.26)).add(1)), limit)));
+                    // Strides grow the deeper a ray is in a cloud. Around a torn one lies a wide rim with hardly any water, and
+                    // shreds a few steps thick follow. Long strides would leap over those, one ray meet a shred and its
+                    // neighbour miss it, and the edge look cut out: there they hardly grow.
+                    deeper.addAssign(smoothstep(0.1, 0.4, tatters).mul(-0.8).add(1));
+                    next.assign(t.add(min(fine.mul(deeper.mul(deeper.mul(0.12).add(0.26)).add(1)), limit)));
                     // What is still to come lies in the same dark inside: it counts as cloud.
                     If(through.lessThan(0.035).and(s.greaterThan(fine.mul(3))), () => {
                         if (clouds) weigh(now, through); else radiance.addAssign(source.mul(through));
@@ -832,10 +841,13 @@ export function makeCloudVolume(T, {
                     add(extBefore.mul(0.5), min(max(exit.sub(before), 0), max(limit, fine)), before);
                 });
                 run.assign(0);
+                deeper.assign(0);
                 // With its lumps known, s itself is the way that is free; without them,
                 // lumps may begin `slack` metres sooner. (They hardly ever reach that far: a
                 // third of it is safe, and keeps a ray that skims past from creeping.)
-                const go = (clouds ? close.greaterThan(0.5).select(s.negate().div(steep.mul(grade)), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit).toVar();
+                // (Never less than nothing: in the shreds of a torn cloud a ray may stand inside the shape where no cloud is
+                // left. Sent back from there it would come again, until its steps run out.)
+                const go = max(clouds ? close.greaterThan(0.5).select(s.negate().div(steep.mul(grade)), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit, 0).toVar();
                 If(leap.greaterThan(free.add(go).add(fine)), () => {
                     // The last stride was longer than what is clear at both of its ends: go
                     // back and take only what is safe.
@@ -905,7 +917,7 @@ export function makeCloudVolume(T, {
             now.assign(NOTES);
             last.assign(NOTES);
         });
-        return { radiance, transmittance: through, distance, gloom };
+        return { radiance, transmittance: through, distance, gloom, taken };
     };
 
     /**
