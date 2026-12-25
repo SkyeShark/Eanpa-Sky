@@ -31,6 +31,7 @@ const ENOUGH = 110;                             // optical depth at which hardly
 const EVEN = [14, 26];                          // optical depth from which a deck lies in even light
 const DRAWN = 620;                              // depth of the cumulus layer the bodies were made for
 const NOTES = 4;                                // light looks a view ray may put off until its walk is over
+const DECK_SHARE = 0.5;                         // of the picture, for a look into a closed deck, whose light changes slowly
 
 export function makeCloudVolume(T, {
     u, weatherMap, altitude, thickness, shear, soften = 0,
@@ -700,6 +701,7 @@ export function makeCloudVolume(T, {
         // notes than these. (One through many shreds may: it looks up what it has and walks on.)
         const notes = Array.from({ length: clouds ? NOTES : 0 }, () => ({ where: vec4(0).toVar(), what: vec4(0).toVar(), weight: float(0).toVar() }));
         const noted = float(0).toVar(), full = float(0).toVar();
+        const portion = float(1 / NOTES).toVar();           // the share of a note
         const room = float(0).toVar();                      // how much more the latest note may light
         const hung = float(0).toVar();                      // how much it lights by now
         const whereBefore = vec4(0).toVar(), whatBefore = vec4(0).toVar();      // both for the sample before
@@ -709,7 +711,7 @@ export function makeCloudVolume(T, {
         const begin = (where, what, gain) => {
             noted.addAssign(1);
             hung.assign(gain);
-            room.assign(float(1 / NOTES).sub(gain));
+            room.assign(portion.sub(gain));
             latest((note) => { note.weight.assign(gain); note.where.assign(where); note.what.assign(what); });
         };
         /** Light for a stretch from the sample before to `where`, `what`. `gain`: how much of the picture it covers, `middle`: where in it that lies, 0..1. */
@@ -855,6 +857,7 @@ export function makeCloudVolume(T, {
                         const middle = cloud.mul(part.y).mul(rich).div(water.max(1e-9)).add(cut.greaterThan(0.5).select(other, strange.mul(0.5))).div(mean).clamp(0, 1).toVar();
                         If(run.equal(0).and(room.greaterThan(0)), () => { latest((note) => { note.where.assign(whereBefore); note.what.assign(whatBefore); }); });
                         dark.assign(max(body.gloom, body.coming.mul(0.82)));
+                        portion.assign(mix(float(DECK_SHARE), float(1 / NOTES), max(heaped(body), body.coming)));
                         light(add(mean, span, before.add(span.mul(middle))), middle, where, what);
                         whereBefore.assign(where); whatBefore.assign(what);
                         wetBefore.assign(wet); softBefore.assign(soft); richBefore.assign(rich); strangeBefore.assign(strange);
