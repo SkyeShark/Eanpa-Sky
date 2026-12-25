@@ -19,7 +19,8 @@
 //
 // BROWSER_PATH and BROWSER_FLAGS: another browser, or switches that a machine needs (a rented one without a screen).
 // --pipelines: also writes pipelines.txt, every drawing program the page asked the card for: when, at once
-// ("now": the page waits for it) or ahead of time ("ahead", and how long that took), how long its text is, its name.
+// ("now": the page waits for it) or ahead of time ("ahead", and how long that took), how long its text is, its name,
+// and marks of its vertex and fragment text, its state and its layout; pipelines-differ.txt says where two of one name differ.
 // --soft: on the processor, without a graphics card. The look page starts there in
 // half a minute, the full demo in some seven minutes; both draw every material.
 import { spawn } from 'node:child_process';
@@ -126,11 +127,19 @@ try {
     if (tracing) {
         await send('Page.enable');
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
-            const device = globalThis.GPUDevice?.prototype, log = globalThis.__pipelines = [], began = performance.now(), size = new WeakMap(), now = () => Math.round(performance.now() - began);
+            const device = globalThis.GPUDevice?.prototype, log = globalThis.__pipelines = [], began = performance.now(), code = new WeakMap(), plan = new WeakMap(), now = () => Math.round(performance.now() - began);
             if (!device) return;
-            const module = device.createShaderModule;
-            device.createShaderModule = function (d) { const m = module.call(this, d); size.set(m, d.code.length); return m; };
-            const row = (kind, d, more) => { const s = [d.vertex, d.fragment, d.compute].map((x) => size.get(x?.module) ?? 0); return [now(), kind, s[0] + s[1] + s[2], d.label ?? '', more ?? '']; };
+            const mark = (text) => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+            // (what a program is made of, kept so that two of one name can be compared)
+            const parts = globalThis.__parts = new Map(), keep = (label, part, text) => { const k = mark(text), at = `${label}|${part}`; if (!parts.has(at)) parts.set(at, new Map()); if (parts.get(at).size < 6) parts.get(at).set(k, text); return k; };
+            for (const [name, of] of [['createShaderModule', (d) => d.code], ['createBindGroupLayout', (d) => JSON.stringify(d.entries)], ['createPipelineLayout', (d) => JSON.stringify([...d.bindGroupLayouts].map((l) => plan.get(l) ?? ''))]]) {
+                const f = device[name]; device[name] = function (d) { const made = f.call(this, d); (name === 'createShaderModule' ? code : plan).set(made, of(d)); return made; };
+            }
+            const row = (kind, d, more) => {
+                const v = code.get(d.vertex?.module ?? d.compute?.module) ?? '', f = code.get(d.fragment?.module) ?? '', label = d.label ?? '';
+                const state = JSON.stringify([d.primitive, d.depthStencil, d.multisample, d.fragment?.targets, d.vertex?.buffers].map((x) => x ?? 0), (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(Object.assign({}, x)).sort()) : x));
+                return [now(), kind, v.length + f.length, label, more ?? '', keep(label, 'vertex', v), keep(label, 'fragment', f), keep(label, 'state', state), keep(label, 'layout', plan.get(d.layout) ?? String(d.layout))];
+            };
             for (const k of ['createRenderPipeline', 'createComputePipeline']) {
                 const f = device[k], later = device[k + 'Async'];
                 device[k] = function (d) { log.push(row('now', d, k === 'createComputePipeline' ? 'compute' : '')); return f.call(this, d); };
@@ -163,7 +172,11 @@ try {
             await ready(patience);
         }
     };
-    const traced = async () => { if (tracing) await writeFile(resolve(out, 'pipelines.txt'), (await evaluate('__pipelines')).map((r) => r.join('\t')).join('\n') + '\n'); };
+    const traced = async () => { if (tracing) await writeFile(resolve(out, 'pipelines.txt'), (await evaluate('__pipelines')).map((r) => r.join('\t')).join('\n') + '\n');
+        // where two programs of one name differ, the first place they do
+        if (tracing) await writeFile(resolve(out, 'pipelines-differ.txt'), (await evaluate(`[...__parts].filter(([, m]) => m.size > 1).map(([at, m]) => {
+            const [[ka, a], [kb, b]] = [...m]; let i = 0; while (i < a.length && a[i] === b[i]) i++; const from = Math.max(0, i - 160);
+            return at + '  ' + m.size + ' kinds, first difference at ' + i + ' of ' + a.length + ' / ' + b.length + '\\n    ' + ka + ': ' + a.slice(from, i + 160).replaceAll('\\n', ' ') + '\\n    ' + kb + ': ' + b.slice(from, i + 160).replaceAll('\\n', ' '); }).join('\\n\\n')`)) + '\n'); };
     // So many whole frames from now, then a halt, so that the picture is not taken from the middle of one.
     const drawFrames = async (count) => {
         const goal = await evaluate('_eanpaTest.paused = false, _eanpaTest.completedFrames') + count;
