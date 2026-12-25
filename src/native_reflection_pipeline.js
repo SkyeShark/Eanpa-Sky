@@ -3,6 +3,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { createConvexReceiverIds } from './reflection_receiver_id.js';
 import { makeScreenSpaceTrace } from './screen_space_trace.js';
 import { makeLocalReflectionProbe } from './local_reflection_probe.js';
+import { makeMirrorProbes } from './mirror_probes.js';
+import { makeSceneCapture } from './scene_capture.js';
 import { makeSkyGeometryLayer } from './sky_geometry_layer.js';
 import { makeReflectionGeometry } from './reflection_geometry.js';
 import { hasVisibleEmission } from './visible_emission.js';
@@ -14,7 +16,9 @@ import { ditherToScreen } from './screen_dither.js';
 // Fresnel, clearcoat, anisotropy and iridescence remain native Three lighting.
 export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, quality, fxaaFactory) {
     const skyLayers = (sky.depthLayers ?? []).map(options => makeSkyGeometryLayer(T,renderer,scene,camera,options));
-    const localProbe = makeLocalReflectionProbe(T,renderer,scene,camera);
+    const capture = makeSceneCapture(T,renderer,scene);
+    const mirrors = makeMirrorProbes(T,renderer,scene,camera,capture,{paintSky:sky.bakeView?(target,view)=>sky.bakeView(renderer,target,view):null});
+    const localProbe = makeLocalReflectionProbe(T,renderer,scene,camera,{capture,hasMirror:mirrors.has});
     const receiverIds = createConvexReceiverIds();
     const geometry = makeReflectionGeometry(T,renderer,scene,camera,receiverIds);
     const ambientOcclusion = makeAmbientOcclusion(T,renderer,scene,camera,geometry);
@@ -72,9 +76,10 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
     const ssrWeight = shared(1), skyWeight = shared(1), probeWeight = shared(1);
     const installed = new Map();
     let environmentTexture = null;
-    const registerObject = root => { localProbe.registerObject(root); root.traverse(object => {
+    const registerObject = root => { capture.registerObject(root); mirrors.registerObject(root); localProbe.registerObject(root); root.traverse(object => {
         for(const material of (Array.isArray(object.material) ? object.material : [object.material])) {
-            if(!material || installed.has(material) || material.userData?.noSSR || material.userData?.noSkyReflection) continue;
+            // (a mirror ball has its surroundings in its own environment: nothing to trace)
+            if(!material || installed.has(material) || mirrors.owns(material) || material.userData?.noSSR || material.userData?.noSkyReflection) continue;
             if(!(material.isMeshStandardMaterial || material.isMeshStandardNodeMaterial || material.isMeshPhysicalMaterial || material.isMeshPhysicalNodeMaterial)) continue;
             if(!material.envMap && !material.envNode && environmentTexture) material.envMap=environmentTexture;
             const own = Object.hasOwn(material, 'setupEnvironment');
@@ -189,7 +194,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         hasHistory = true; historyValid.value = 1;
     };
     prepareHistory();
-    return {supported:true, mode:'native-pbr-screen-space-radiance', pipeline, scenePass, history, trace, geometry, localProbe, ambientOcclusion, skyLayers, registerObject, invalidateHistory,
+    return {supported:true, mode:'native-pbr-screen-space-radiance', pipeline, scenePass, history, trace, geometry, localProbe, mirrors, ambientOcclusion, skyLayers, registerObject, invalidateHistory,
         ssrImplementation:'current-geometry-motion-reprojected-radiance', ssrNode:params,
         ssrMaterialResponse:'native-three-base-clearcoat-anisotropy-iridescence-specular-ior',
         nativeEnvironmentPbr:true, get sceneColorAttachments(){return scenePass.renderTarget.textures.length;}, aoAvailable:true, aoQuality:'Medium',
@@ -199,7 +204,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         setBloomEnabled(value){bloomEnabled=!!value;return bloomEnabled;},
         setAuditContributions({ssr=true,sky=true,probe=true}={}){ssrWeight.value=ssr?1:0;skyWeight.value=sky?1:0;probeWeight.value=probe?1:0;auditing=!ssr||!sky||!probe;},
         setSsrParams(values={}){for(const k of ['maxDistance','thickness','quality','coarseDepthGate'])if(values[k]!==undefined)params[k].value=values[k];},
-        setEnvironment(texture){environmentTexture=texture;invalidateHistory();localProbe.setEnvironment(texture);
+        setEnvironment(texture){environmentTexture=texture;invalidateHistory();localProbe.setEnvironment(texture);mirrors.setEnvironment(texture);
             for(const material of installed.keys())if(material.envMap!==texture){material.envMap=texture;material.needsUpdate=true;}
             texture.userData.eanpaReflectionMaterialCount=installed.size;return texture;},
         update(){}, resize(w,h){scenePass.setSize(w,h);ambientOcclusion.resize(w,h);invalidateHistory();},
@@ -215,17 +220,18 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                 await geometry.compileAsync();
                 onProgress?.('preparing surface lighting and weather…');
                 await scenePass.compileAsync(renderer);
+                mirrors.captureAll();
                 return true;
             }
             finally {for(const layer of skyLayers)layer.restoreVisibility();renderer.contextNode=savedContext;renderer.setRenderTarget(savedTarget);renderer.setMRT(savedMrt);}
         },
         async render(){if(!disposed){try{prepareHistory();for(const layer of skyLayers)await layer.render();
-            if(!auditing)localProbe.update();await geometry.render();ambientOcclusion.render();
+            if(!auditing)mirrors.update(localProbe.update());await geometry.render();ambientOcclusion.render();
             emissionPresent=hasVisibleEmission(scene,camera);
             bloomWeight.value=bloomEnabled && emissionPresent ? 1 : 0;
             pipeline.render();if(!auditing)captureHistory();
         }finally{for(const layer of skyLayers)layer.restoreVisibility();}}},
-        dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
+        dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();mirrors.dispose();capture.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
             display._quadMesh?.material?.dispose();display.renderTarget?.dispose();display.dispose();
             for(const [material,state]of installed){state.release();material.needsUpdate=true;}
             installed.clear();},

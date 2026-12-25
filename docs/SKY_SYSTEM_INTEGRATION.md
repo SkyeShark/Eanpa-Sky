@@ -114,6 +114,14 @@ Ringworld near plane is 20 metres, keeping metre-scale shoreline depth distinct
 ten kilometres away. The first-person camera remains at 0.18 metres; framing,
 zoom, and the local reflection depth convention are unchanged.
 
+## Mirrors and the light of the sky
+
+`await sky.bakeEnv(renderer, { width, height })` draws the whole sky with its clouds as a panorama, for the light on the
+land. It is a few hundred pixels wide: right for rough things, too soft for a mirror. A mirror wants a cube of what stands
+around it. `sky.bakeView(renderer, target, camera)` puts the sky into one side of it, sharp, for a camera of 90 degrees and
+a square target of half floats without depth; copy that into the cube and draw the scene over it. `bakeEnv` must have run
+once, its pipeline is used again. `src/mirror_probes.js` does all of this for a scene.
+
 ## Performance cloud display
 
 The existing three presets remain. Performance uses a periodically captured

@@ -2183,11 +2183,13 @@ function weatherMapValues() {
                 // graph and synchronously compiled it again during play.
                 // cloudBody already skips its volume at zero density.
                 const cloudsOn = bopts.includeClouds !== false;
-                const bakeKey = `${W}x${H}|c${cloudsOn ? 1 : 0}|cached${!!sys.cachedCloudDisplay}`;
+                const bakeKey = `c${cloudsOn ? 1 : 0}|cached${!!sys.cachedCloudDisplay}`;
                 let bake = sys._envBake;
                 if (!bake || bake.key !== bakeKey || bake.rw !== (rw ?? null)) {
                     bake?.dispose();
                     const bakeMat = new T3.NodeMaterial();
+                    // (the size of a pixel, and the axes of a square picture; ahead.w: 1 for such a picture, 0 for the panorama)
+                    const pixel = uniform(Math.PI / H), right = uniform(new T3.Vector3(1, 0, 0)), up = uniform(new T3.Vector3(0, 1, 0)), ahead = uniform(new T3.Vector4(0, 0, -1, 0));
                     bakeMat.fragmentNode = Fn(() => {
                         const suv = T3.uv();
                         const lon = suv.x.sub(0.5).mul(Math.PI * 2);
@@ -2198,7 +2200,9 @@ function weatherMapValues() {
                         // transformed reflected directions as (x,y,z)->(z,-y,x):
                         // the sun/ring were quarter-turned and vertically inverted
                         // on metals while the live reflection hook stayed correct.
-                        const dir = normalize(vec3(cl.mul(cos(lon)), sin(lat), cl.mul(sin(lon))));
+                        const around = vec3(cl.mul(cos(lon)), sin(lat), cl.mul(sin(lon)));
+                        const square = ahead.xyz.add(right.mul(suv.x.mul(2).sub(1))).add(up.mul(suv.y.mul(2).sub(1)));
+                        const dir = normalize(mix(around, square, ahead.w)).toVar();
                         // (the sky over the viewer, not over the middle of the world: a storm may stand over one of them only)
                         const org = u.camWorld.mul(vec4(0, 0, 0, 1)).xyz.toVar();
                         let bg = bgBody(dir).rgb;
@@ -2217,7 +2221,7 @@ function weatherMapValues() {
                             // cloud layer and bounded scene PointLight still flash;
                             // the persistent environment contains storm ambient.
                             : cloudBody(dir, org, {
-                                pixel: float(Math.PI / H), flash: float(0), steps: 64, part: 'all',      // (fewer run out in front of a coming storm)
+                                pixel, flash: float(0), steps: 64, part: 'all',      // (fewer run out in front of a coming storm)
                             });
                         const cld = underMist(cloud, dir, org).toVar();
                         // premultiplied cloud over sky; below the horizon fade to a
@@ -2240,6 +2244,16 @@ function weatherMapValues() {
                         rw: rw ?? null,
                         scene: bakeScene,
                         camera: bakeCam,
+                        /** The panorama, `height` pixels high; or the square picture that `view` sees, `side` pixels wide. */
+                        aim({ height = 1, view = null, side = 1 }) {
+                            ahead.value.w = view ? 1 : 0;
+                            pixel.value = view ? 2 * Math.tan(view.fov * Math.PI / 360) / side : Math.PI / height;
+                            if (!view) return;
+                            const m = view.matrixWorld.elements, wide = Math.tan(view.fov * Math.PI / 360);
+                            right.value.set(m[0], m[1], m[2]).multiplyScalar(wide);
+                            up.value.set(m[4], m[5], m[6]).multiplyScalar(wide);
+                            ahead.value.set(-m[8], -m[9], -m[10], 1);
+                        },
                         dispose() {
                             bakeMat.dispose();
                             bakeGeo.dispose();
@@ -2248,6 +2262,7 @@ function weatherMapValues() {
                     sys._envBake = bake;
                 }
                 const prev = renderer.getRenderTarget?.();
+                bake.aim({ height: H });
                 try {
                     renderer.setRenderTarget(target);
                     if (renderer.renderAsync) await renderer.renderAsync(bake.scene, bake.camera);
@@ -2276,6 +2291,26 @@ function weatherMapValues() {
                     console.log(`[sky] env bake ${W}x${H} ready for per-material reflection assignment`);
                 }
                 return target.texture;
+            },
+            /**
+             * The light of bakeEnv through a camera with a square picture, one side of a cube for example: the crisp sky
+             * behind a mirror's own surroundings. target: square, half floats, without depth; so it draws with the
+             * pipeline that bakeEnv has built. Returns false while there has been no bakeEnv yet.
+             */
+            bakeView(renderer, target, camera) {
+                const bake = sys._envBake;
+                if (!bake) return false;
+                const before = renderer.getRenderTarget?.() ?? null, face = renderer.getActiveCubeFace?.() ?? 0, mrt = renderer.getMRT?.() ?? null;
+                bake.aim({ view: camera, side: target.width });
+                try {
+                    renderer.setMRT?.(null);
+                    renderer.setRenderTarget(target);
+                    renderer.render(bake.scene, bake.camera);
+                } finally {
+                    renderer.setMRT?.(mrt);
+                    renderer.setRenderTarget(before, face);
+                }
+                return true;
             },
             /** Lowest and highest point any low cloud reaches now. The weather calls it again once it has moved a storm line or a tornado. */
             fitLayer() {

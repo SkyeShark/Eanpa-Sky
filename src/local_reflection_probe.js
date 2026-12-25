@@ -1,8 +1,11 @@
+import { makeSceneCapture } from './scene_capture.js';
+
 // A nearby, parallax-corrected radiance capture fills the geometry hidden from
 // SSR. Six faces refresh over six frames; only a completed cube is prefiltered
 // and published. The visible frame never reads a partially updated probe.
+// Mirror balls have pictures of their own (mirror_probes.js); hasMirror tells which.
 export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size = 128, refreshSeconds = 3,
-    blendSeconds=.45,now=()=>performance.now()} = {}) {
+    blendSeconds=.45,now=()=>performance.now(),capture=makeSceneCapture(T,renderer,scene),hasMirror=()=>false} = {}) {
     const cube = new T.CubeRenderTarget(size, {type:T.HalfFloatType, generateMipmaps:false});
     cube.texture.name = 'output';
     const camera = new T.CubeCamera(.15, viewCamera.far, cube);
@@ -22,23 +25,18 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
     const center = shared(new T.Vector3()), boxMin = shared(new T.Vector3()), boxMax = shared(new T.Vector3());
     const oldCenter=shared(new T.Vector3()),oldMin=shared(new T.Vector3()),oldMax=shared(new T.Vector3()),blend=shared(1);
     const ready = shared(0);
-    const excluded = new Set(), lights = new Set(), convex = new Set();
-    const sourceContext = T.context({eanpaReflectionSurfacePass:false});
-    const captureMrt = T.mrt({output:T.output});
+    const heroes = new Set(), convex = new Set();
     const point = new T.Vector3(), desired = new T.Vector3(), pending = new T.Vector3();
     let environment = null, sampleGroundHeight = null, face = -1, deadline = 0, dirty = true, disposed = false,blendStart=-Infinity;
     const stats = {captures:0, faces:0, lastCaptureMs:0, lastCenter:[0,0,0],blend:1};
 
     const registerObject = root => root.traverse(object => {
-        if (object.isLight && object.shadow) lights.add(object);
-        if (object.name === 'first_person_viewmodel_motion' || object.userData?.noSSRSource) excluded.add(object);
-        if (!object.material) return;
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
         // A convex receiver cannot reflect itself. Excluding these few hero
         // objects from the coarse capture also prevents their self-occlusion
         // from being baked into every surrounding material's fallback.
-        if (object.userData?.ssrConvexGroup) { excluded.add(object); convex.add(object); }
-        if (materials.every(material => material.depthWrite === false)) excluded.add(object);
+        if (!object.material || !object.userData?.ssrConvexGroup) return;
+        heroes.add(object);
+        if (!hasMirror(object)) convex.add(object);
     });
     registerObject(scene);
     const chooseCenter = () => {
@@ -58,33 +56,7 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         }
         if (weight) desired.divideScalar(weight); else desired.copy(viewCamera.position);
     };
-    const withCaptureState = asyncCallback => {
-        const state = T.RendererUtils.saveRendererState(renderer);
-        const background = scene.background, context = renderer.contextNode;
-        const hidden = [], shadows = [];
-        for (const object of excluded) if (object.visible) { hidden.push(object); object.visible=false; }
-        for (const light of lights) {
-            const shadow = light.shadow;
-            shadows.push([shadow,shadow.autoUpdate,shadow.needsUpdate]);
-            shadow.autoUpdate=false; shadow.needsUpdate=false;
-        }
-        scene.background = environment;
-        renderer.contextNode = sourceContext;
-        renderer.setMRT(captureMrt);
-        renderer.toneMapping = T.NoToneMapping;
-        renderer.outputColorSpace = T.LinearSRGBColorSpace;
-        const restore = () => {
-            for (const object of hidden) object.visible=true;
-            for (const [shadow,auto,needs] of shadows) { shadow.autoUpdate=auto; shadow.needsUpdate=needs; }
-            scene.background=background; renderer.contextNode=context;
-            T.RendererUtils.restoreRendererState(renderer,state);
-        };
-        try {
-            const result = asyncCallback();
-            if (result?.then) return result.finally(restore);
-            restore(); return result;
-        } catch (error) { restore(); throw error; }
-    };
+    const withCaptureState = draw => capture.run(draw,{background:environment,hide:heroes});
     const beginCapture = () => {
         chooseCenter(); pending.copy(desired); camera.position.copy(pending); camera.updateMatrixWorld(true);
         face=0; dirty=false;
@@ -158,20 +130,22 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
             // six faces. Compilation prepares the variant; presentation need
             // not wait for the capture or its PMREM filtering.
         },
+        // Returns true in a frame in which it has drawn the scene.
         update() {
-            if (!environment || disposed) return;
+            if (!environment || disposed) return false;
             const progress=Math.max(0,Math.min(1,(now()-blendStart)/(Math.max(.001,blendSeconds)*1000)));
             blend.value=progress*progress*(3-2*progress);stats.blend=blend.value;
             if (face<0) {
                 chooseCenter();
-                if (blend.value<1 || (!dirty && now()<deadline && desired.distanceToSquared(center.value)<36)) return;
+                if (blend.value<1 || (!dirty && now()<deadline && desired.distanceToSquared(center.value)<36)) return false;
                 beginCapture();
             }
             const started=performance.now();
             captureFace();
             if(face===6) finishCapture();
             stats.lastCaptureMs=performance.now()-started;
+            return true;
         },
-        dispose() { if(disposed)return;disposed=true;cube.dispose();filtered.dispose();back.dispose();generator.dispose();excluded.clear();lights.clear();convex.clear(); },
+        dispose() { if(disposed)return;disposed=true;cube.dispose();filtered.dispose();back.dispose();generator.dispose();heroes.clear();convex.clear(); },
     };
 }

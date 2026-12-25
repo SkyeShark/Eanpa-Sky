@@ -1,6 +1,7 @@
 // Own the filtered environment explicitly. Three's automatic equirectangular
 // cache keeps its generated render target outside the source texture's disposal.
 // One generator and one output target serve every material and sky rebuild.
+// The source is the sky as a panorama or, for a mirror, a cube of its surroundings.
 //
 // A refresh can also be filtered in slices: begin(source) then step() once a
 // frame. The slices are the same passes fromEquirectangular() makes in one go
@@ -24,7 +25,7 @@ export function makeReflectionEnvironment(THREE, renderer) {
         .every((name) => typeof generator[name] === 'function')
         && typeof renderer.copyTextureToTexture === 'function';
     const sizeOf = (source) => {
-        const width = Number(source?.image?.width);
+        const width = Number(source?.isCubeTexture ? source.image?.[0]?.width * 4 : source?.image?.width);
         if (!Number.isFinite(width) || width < 4) throw new Error('Reflection source has an invalid image width');
         // The native generator sizes its cube faces from equirect width.
         return 2 ** Math.floor(Math.log2(width / 4));
@@ -66,7 +67,8 @@ export function makeReflectionEnvironment(THREE, renderer) {
             const state = THREE.RendererUtils.saveRendererState(renderer);
             try {
                 renderer.setMRT(null);
-                const next = generator.fromEquirectangular(source, nextSize === cubeSize ? target : null);
+                const into = nextSize === cubeSize ? target : null;
+                const next = source.isCubeTexture ? generator.fromCubemap(source, into) : generator.fromEquirectangular(source, into);
                 if (target && next !== target) {
                     target.dispose(); stats.replacements++;
                 }

@@ -19,6 +19,7 @@ import { makeTrees, makeYard } from './yard.mjs';
 // (An older version of the engine, laid over this one to compare them, does not have these.)
 const { sharedGroundMist } = await import('../engine/ground_mist.js').catch(() => ({}));
 const { ditherToScreen = (T, picture) => picture } = await import('../src/screen_dither.js').catch(() => ({}));
+const { makeMirrorProbes } = await import('../src/mirror_probes.js').catch(() => ({})), { makeSceneCapture } = await import('../src/scene_capture.js').catch(() => ({}));
 
 const T = globalThis.THREE = { ...GPU, ...TSL };
 globalThis.GLTFLoader = GLTFLoader;       // the ring's parts are models
@@ -174,8 +175,8 @@ if (search.has('things')) {
     add(new T.BoxGeometry(7, 0.2, 90), asphalt, -10, -0.02, 0).name = 'asphalt';
     for (const side of [-1, 1]) add(new T.BoxGeometry(0.4, 0.3, 90), concrete, -10 + side * 3.7, 0.03, 0);
     add(new T.BoxGeometry(5, 0.24, 5), concrete, -3, -0.02, -9).name = 'slab';
-    add(new T.SphereGeometry(0.6, 48, 32), chrome, -4, 0.75, -8.4).userData.noWet = true;
-    add(new T.SphereGeometry(0.6, 48, 32), steel, -2.2, 0.75, -9.4);
+    Object.assign(add(new T.SphereGeometry(0.6, 64, 48), chrome, -4, 0.75, -8.4).userData, { noWet: true, ssrConvexGroup: 'chrome' });
+    Object.assign(add(new T.SphereGeometry(0.6, 64, 48), steel, -2.2, 0.75, -9.4).userData, { ssrConvexGroup: 'steel' });
     add(new T.CylinderGeometry(2.4, 2.4, 0.16, 48), water, 3.4, 0, -10).userData.noWet = true;
     add(new T.BoxGeometry(4, 2.6, 3), planks, -18, 1.3, -13, 0.5);
     add(new T.BoxGeometry(3.9, 1, 1), planks, -18, 2.6, -13, 0.5, Math.PI / 4);
@@ -256,10 +257,16 @@ spatial.attach(scene, sky);
 const environment = makeReflectionEnvironment(T, renderer);
 const lit = new Set();
 scene.traverse((o) => { for (const m of [o.material].flat()) if (m?.isMeshStandardNodeMaterial && !m.transparent) lit.add(m); });
+// (The two balls mirror the land and the things around them, as in the demo.)
+const mirrors = makeMirrorProbes && search.has('things') && !lightless ? makeMirrorProbes(T, renderer, scene, camera, makeSceneCapture(T, renderer, scene),
+    { paintSky: sky.bakeView ? (target, view) => sky.bakeView(renderer, target, view) : null }) : null;
 const bakeLight = async () => {
     if (lightless) return;
     const map = environment.update(await sky.bakeEnv(renderer, { ...quality.reflectionBake, assign: false }));
-    for (const m of lit) if (m.envMap !== map) { m.envMap = map; m.needsUpdate = true; }
+    for (const m of lit) if (!mirrors?.owns(m) && m.envMap !== map) { m.envMap = map; m.needsUpdate = true; }
+    if (!mirrors) return;
+    mirrors.setEnvironment(map);
+    mirrors.captureAll();
 };
 
 // Tone mapping, then half a step of noise: smooth fog and night skies would show
@@ -531,6 +538,7 @@ const warm = active.weatherWarmupObjects(), visible = warm.map((o) => o.visible)
 warm.forEach((o) => { o.visible = true; });
 active.update(0);
 await spatial.compileAsync();
+if (!lightless) await sky.prepareCloudShadows(renderer, camera, true);      // (before anything reads them, or the first capture holds on to an empty picture)
 await bakeLight();
 await renderer.compileAsync(scene, camera);
 warm.forEach((o, i) => { o.visible = visible[i]; });

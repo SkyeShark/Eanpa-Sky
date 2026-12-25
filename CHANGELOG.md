@@ -89,6 +89,11 @@ a level and shrink as they dry; snow lights walls from below. Reflections flow i
 instead of jumping. A gale drives sand, loose snow and spray along the ground.
 `opts.dustDevils` lets one rise on hot, still days.
 
+**Mirrors.** A mirror ball shows the land around it from any distance, with the clouds as crisp as they are in the sky,
+and without the noise of rays traced on the screen. Each has a picture of its own, renewed one side a frame
+(`src/mirror_probes.js`, for whatever is marked with `userData.ssrConvexGroup`). `sky.bakeView(renderer, target, camera)`
+draws the sky for such a side of a cube.
+
 **For hosts of 0.2.1.** Give `scene.fogNode` the weather's mist, or land stands out of fog and
 rain. Multiply `scene.fog.color` by `weather.hemiDim()` in every frame, or far land shines under a
 dark storm. Take `skySamples` from `skyQualityPresets()`: 160 to 200, where 44 to 64 were right

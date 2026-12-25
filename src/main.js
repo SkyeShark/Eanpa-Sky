@@ -1103,6 +1103,7 @@ probePedestal.name = 'reflection_probe_pedestal';
 probePedestal.position.set(20, probeGroundY + 0.625, 14);
 ball.position.set(20, probeGroundY + 1.25 + ballRadius + 0.06, 14);
 ball.userData.noWet = true;
+ball.userData.ssrConvexGroup = ball.name;       // a mirror: it gets a picture of its own surroundings
 ball.visible = showReflectionProbe;
 probePedestal.visible = showReflectionProbe;
 scene.add(probePedestal, ball);
@@ -1894,6 +1895,7 @@ async function tick(now, dt) {
     } else if (reflectionDirty && performance.now() - reflectionLastBake >= (eclipseChanged||jumped?150:1500)) {
         globalThis._frameStage = 'reflection-bake';
         await rebakeReflections(false, jumped ? 8 : eclipseChanged ? 12 : 90);     // an eclipse is quicker than clouds
+        if (jumped || eclipseChanged) reflectionPipeline?.mirrors?.invalidate();
     }
     if (spatialClouds) {
         globalThis._frameStage = 'spatial-clouds';
