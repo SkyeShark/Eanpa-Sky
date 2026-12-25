@@ -268,28 +268,64 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
 
         // ---- the rims: a wall with a walk on top that keeps the air in ----
         const PANELS = opts.panelTile ?? 60;                    // metres that one picture of panels covers
-        const wallMat = new T3.MeshBasicNodeMaterial({ fog: false });
-        wallMat.name = 'ring rims';
-        wallMat.colorNode = Fn(() => {
-            const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar();
-            const air = airBefore(P), { view, far } = air, sun = sunOver(up), normal = normalize(normalWorld).toVar(), place = uv();
-            const part = T3.attribute('ringPart', 'vec2'), glass = part.x, open = part.y;
-            const cells = textures.panels ? texture(textures.panels, place).rgb : vec3(0.03, 0.10, 0.16);
-            // Plates of slightly different age, and weather on them.
-            const plate = fract(T3.sin(T3.floor(place.x.mul(0.978)).mul(12.9898)).mul(43758.5453)), worn = tile ? texture(tile, vec2(place.x.mul(0.31), place.y.mul(0.9))).b : float(0.5);
-            const colour = mix(vec3(0.47, 0.475, 0.48).mul(plate.mul(0.16).add(worn.mul(0.30)).add(0.74)), cells, glass);
-            const eclipse = ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }), weather = weatherAt(far).toVar();
-            const sunlight = sun.light.mul(belowClouds(P, far, place.x.mul(-PANELS / (Math.PI * 2 * RADIUS)).add(0.25))).mul(eclipse).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
+        /** Light of a face of the rims. `glass`: share of solar panels in it, `open`: how much of the sky it sees, `turn`: its place for the clouds above. */
+        const rimLight = (P, normal, colour, glass, open, turn) => {
+            const p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar(), air = airBefore(P), { view, far } = air, sun = sunOver(up), weather = weatherAt(far).toVar();
+            const sunlight = sun.light.mul(belowClouds(P, far, turn)).mul(ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter })).mul(weather.x).toVar(), skylight = skyOver(sun).mul(weather.y);
             const half = normalize(uSunDir.sub(view)), faces = dot(normal, uSunDir).toVar();
             const shine = pow(max(dot(normal, half), 0), mix(float(26), float(90), glass)).mul(mix(float(1.5), float(2.4), glass)).mul(smoothstep(0, 0.1, faces));
             const above = smoothstep(-0.25, 0.45, dot(reflect(view, normal), up));
             const mirrored = mix(vec3(0.05, 0.05, 0.045), vec3(0.20, 0.32, 0.52), above).mul(sun.day).mul(mix(float(0.22), float(0.12), glass)).mul(open).mul(weather.y);
-            const light = colour.mul(sunlight.mul(max(faces, 0)).add(skylight.add(nightLight(p, up, normal, sun.day)).mul(open)))
-                .add(sunlight.mul(shine)).add(mirrored);
-            return air.before(light);
+            return air.before(colour.mul(sunlight.mul(max(faces, 0)).add(skylight.add(nightLight(p, up, normal, sun.day)).mul(open))).add(sunlight.mul(shine)).add(mirrored));
+        };
+        const METAL = vec3(0.47, 0.475, 0.48);
+        const wallMat = new T3.MeshBasicNodeMaterial({ fog: false });
+        wallMat.name = 'ring rims';
+        wallMat.colorNode = Fn(() => {
+            const place = uv(), part = T3.attribute('ringPart', 'vec2'), cells = textures.panels ? texture(textures.panels, place).rgb : vec3(0.03, 0.10, 0.16);
+            // Plates of slightly different age, and weather on them.
+            const plate = fract(T3.sin(T3.floor(place.x.mul(0.978)).mul(12.9898)).mul(43758.5453)), worn = tile ? texture(tile, vec2(place.x.mul(0.31), place.y.mul(0.9))).b : float(0.5);
+            const colour = mix(METAL.mul(plate.mul(0.16).add(worn.mul(0.30)).add(0.74)), cells, part.x);
+            return rimLight(positionWorld.toVar(), normalize(normalWorld).toVar(), colour, part.x, part.y, place.x.mul(-PANELS / (Math.PI * 2 * RADIUS)).add(0.25));
         })();
-        const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: PANELS }), wallMat);
+        // Up the arc a rim is a line a few pixels wide. Drawn as triangles it would flicker with every turn of
+        // the head, so from there on it is a flat strip that covers each pixel as much as it really does. The
+        // strip begins a little earlier and grows out of the wall: one sees no place where they change.
+        const REACH = 0.95, FADE = [0.86, 0.93], TOP = 31;      // the wall's end and the strip's begin, as angles from the viewer's foot, and how high the walk lies
+        const walls = new T3.Mesh(makeRingRimGeometry(T3, { radius: RADIUS, halfWidth: HALF, tile: PANELS, reach: REACH }), wallMat);
         walls.name = 'ring_rims';
+        /** two strips along the rims, `from` .. `to` metres outward and `high` above the sea, up the arc from an angle on; uv: turns from the viewer, across */
+        const strips = (from, to, high, reach) => {
+            const n = 256, position = [], place = [], index = [];
+            for (const side of [-1, 1]) for (let i = 0; i <= n; i++) for (const across of [0, 1]) {
+                const a = reach + i / n * (Math.PI - reach) * 2, r = RADIUS - high;
+                position.push(side * (HALF + from + across * (to - from)), -r * Math.cos(a), r * Math.sin(a)); place.push(a / (Math.PI * 2), across);
+                if (i < n && !across) { const k = position.length / 3 - 1; index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+            }
+            const strip = new T3.BufferGeometry();
+            strip.setAttribute('position', new T3.Float32BufferAttribute(position, 3)); strip.setAttribute('uv', new T3.Float32BufferAttribute(place, 2)); strip.setIndex(index);
+            return strip;
+        };
+        const lineMat = new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide });
+        lineMat.name = 'ring far rims';
+        {
+            const line = Fn(() => {
+                const P = positionWorld.toVar(), p = P.sub(uCenter).toVar(), up = normalize(vec3(0, p.y.negate(), p.z.negate())).toVar(), view = normalize(P.sub(cameraPosition));
+                const out = abs(p.x).sub(HALF).toVar(), pixel = max(length(vec2(T3.dFdx(out), T3.dFdy(out))), 0.0001).toVar();
+                // Metres outward that a ray gains for each metre it sinks. So the panels, which reach from the
+                // sea up to 21 m, show below the walk the wider the flatter one looks at them.
+                const slant = abs(view.x).div(max(dot(view, up).negate(), 0.02)).toVar();
+                const from = slant.mul(-TOP).sub(0.9).toVar(), turn = slant.mul(21 - TOP).add(2.5), to = slant.mul(28 - TOP).add(23);
+                const covers = (a, b) => clamp(out.sub(a).div(pixel).add(0.5), 0, 1).mul(clamp(b.sub(out).div(pixel).add(0.5), 0, 1));
+                const whole = covers(from, to).toVar(), begins = smoothstep(...FADE, min(uv().x, uv().x.oneMinus()).mul(Math.PI * 2)), glass = clamp(covers(from, turn).div(max(whole, 0.001)), 0, 1).toVar();
+                const normal = normalize(mix(up, up.mul(0.16).sub(vec3(T3.sign(p.x), 0, 0).mul(0.99)), glass));
+                return vec4(rimLight(P, normal, mix(METAL.mul(0.97), vec3(0.072, 0.119, 0.177), glass), glass, glass.mul(-0.32).add(1), uv().x.sub(0.25)), whole.mul(begins));
+            })();
+            lineMat.colorNode = line.rgb;
+            lineMat.opacityNode = line.a;
+        }
+        const farRims = new T3.Mesh(strips(-20, 40, TOP, FADE[0]), lineMat);
+        farRims.name = 'ring_far_rims';
 
         // By night the sunlit arc is far brighter than the sky beside it, so a soft light stands along its edges.
         const haloMat = new T3.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: T3.DoubleSide,
@@ -299,20 +335,9 @@ import { ringSolarVisibility, ringSolarVisibilityNode } from './ring_eclipse.js'
             const P = positionWorld.toVar(), p = P.sub(uCenter), sun = sunOver(normalize(vec3(0, p.y.negate(), p.z.negate()))), out = uv().y.oneMinus();
             return vec3(0.030, 0.052, 0.088).mul(square(out).mul(out)).mul(smoothstep(-0.05, 0.45, sun.high)).mul(uNight).mul(ringSolarVisibilityNode(T3, P, uSunDir, { center: uCenter }));
         })();
-        const halo = new T3.Mesh(new T3.BufferGeometry(), haloMat);
+        const halo = new T3.Mesh(strips(21, 116, 30, 0), haloMat);
         halo.name = 'ring_halo';
-        {
-            const n = 256, position = [], place = [], index = [];
-            for (const side of [-1, 1]) for (let i = 0; i <= n; i++) for (const out of [0, 1]) {
-                const a = i / n * Math.PI * 2, r = RADIUS - 30;
-                position.push(side * (HALF + 21 + out * 95), r * Math.cos(a), r * Math.sin(a)); place.push(i / n, out);
-                if (i < n && !out) { const k = position.length / 3 - 1; index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
-            }
-            halo.geometry.setAttribute('position', new T3.Float32BufferAttribute(position, 3)); halo.geometry.setAttribute('uv', new T3.Float32BufferAttribute(place, 2));
-            halo.geometry.setIndex(index);
-        }
-        halo.userData.noSupportCheck = true; halo.userData.noWet = true;
-        walls.add(halo);
+        for (const m of [farRims, halo]) { m.userData.noSupportCheck = true; m.userData.noWet = true; walls.add(m); }
 
         // ---- the far clouds ----
         const cloudGeo = new T3.CylinderGeometry(SHEET, SHEET, 940, 256, 1, true);

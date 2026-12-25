@@ -91,9 +91,10 @@ export function makeRingTerrainGeometry(T, source, heightTexture, {
 /**
  * The rims: on each side a wall that leans outward, a walk on its top that catches the sun, and
  * the outer face, with buttresses at even steps near the viewer. `ringPart` tells the material how much of a
- * face is solar panels (x) and how open it lies to the sky (y).
+ * face is solar panels (x) and how open it lies to the sky (y). `reach`: how far up the arc they are built, as
+ * an angle around the axis from the viewer's place, pi for the whole ring.
  */
-export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,buttresses=512,tile=60}={}) {
+export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,buttresses=512,tile=60,reach=Math.PI}={}) {
     // metres outward from the band's edge, metres above its sea, share of panels, openness at the lower and the upper end
     const faces=[
         [-1.5,-4, 2.5,21, 1,.45,.9], [2.5,21, 6,26.5, 0,.9,1], [6,26.5, 6,29, 0,.7,.9], [6,29, 8,31, 0,1,1],
@@ -114,6 +115,7 @@ export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,butt
             // seen along the ring: a face from (out0, high0) to (out1, high1) looks to its left, toward the axis and the land
             const long=Math.hypot(out1-out0,high1-high0),nOut=-(high1-high0)/long,nUp=(out1-out0)/long;
             for(let i=0;i<around;i++){
+                if(Math.abs((i+.5)/around*2-1)*Math.PI>reach)continue;
                 const a=i/around*Math.PI*2,b=(i+1)/around*Math.PI*2,n=[a,b].map(t=>[side*nOut,-nUp*Math.cos(t),-nUp*Math.sin(t)]);
                 const u0=i/around*Math.PI*2*radius/tile,u1=(i+1)/around*Math.PI*2*radius/tile,v0=high0/tile,v1=v0+long/tile;
                 quad([ring(a,out0,high0,side),ring(b,out0,high0,side),ring(b,out1,high1,side),ring(a,out1,high1,side)],[n[0],n[1],n[1],n[0]],
@@ -123,7 +125,7 @@ export function makeRingRimGeometry(T,{radius=5000,halfWidth=483,around=512,butt
         for(let i=0;i<buttresses;i++){
             // Up the arc they are finer than a pixel and would only flicker: they shrink into the wall and end.
             const mid=(i+.5)/buttresses*Math.PI*2,way=Math.min(1,Math.max(0,(Math.abs(mid-Math.PI)-.55)/.45)),grown=1-way*way*(3-2*way);
-            if(grown<.02)continue;
+            if(grown<.02||Math.abs(mid-Math.PI)>reach)continue;
             const half=1.7*grown/radius,a=mid-half,b=mid+half,cos=Math.cos(mid),sin=Math.sin(mid),flat=[[0,0],[.1,0],[.1,.4],[0,.4]];
             const foot=[-1.2-2.4*grown,-4],head=[2.2-2*grown,22.5],back0=[1,-4],back1=[5,26];
             const p=(t,[out,high])=>ring(t,out,high,side);

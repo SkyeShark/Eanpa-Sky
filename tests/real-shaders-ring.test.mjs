@@ -22,7 +22,7 @@ const ringIn = async (w, opts = {}, given = textures()) => {
     ring.group.position.set(0, 4940, 0); ring.bindWeather(null, w?.sky ?? null); w?.scene.add(ring.group); ring.group.updateMatrixWorld(true); ring.update(1);
     return ring;
 };
-const meshes = ring => ({land:ring.band, rims:ring.walls, halo:ring.walls.children[0], clouds:ring.clouds.children[0]});
+const meshes = ring => ({land:ring.band, rims:ring.walls, farRims:ring.walls.getObjectByName('ring_far_rims'), halo:ring.walls.getObjectByName('ring_halo'), clouds:ring.clouds.children[0]});
 
 test('land, rims, halo and far clouds: no read before a write, and textures to spare on every graphics card', async () => {
     const w = await makeWorld('ringworld'), ring = await ringIn(w);
@@ -43,7 +43,7 @@ test('a ring without a sky, a tile, panels or relief still has shaders', async (
 });
 
 test('the ring follows the sky: its noon lies opposite the sun, towns light up at night and can be turned off', async () => {
-    const w = await makeWorld('ringworld'), ring = await ringIn(w), halo = ring.walls.children[0], center = ring.arcLight.center.value;
+    const w = await makeWorld('ringworld'), ring = await ringIn(w), halo = ring.walls.getObjectByName('ring_halo'), center = ring.arcLight.center.value;
     assert.ok(Math.abs(center.y - 4921.660888671875) < 0.01 && Math.abs(center.z + 0.458740234375) < 0.01, 'the axis stays where local eclipses expect it');
     w.sky.setTime(12); ring.update(2); assert.equal(halo.visible, false, 'nothing glows beside the arc by day');
     assert.ok(ring.eclipseK(w.sky.sunDir, 2) <= 1);

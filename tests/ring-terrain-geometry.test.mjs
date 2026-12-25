@@ -81,4 +81,7 @@ test('the rims stand outside the land on both sides, close around the ring and t
     }
     assert.equal(angles.size,64,'no gap around the ring');
     geometry.dispose();
+    const near=makeRingRimGeometry(T,{around:128,buttresses:64,reach:1}),q=near.getAttribute('position');
+    for(let i=0;i<q.count;i++)assert.ok(Math.abs(Math.atan2(q.getZ(i),-q.getY(i)))<1.03,'only as far up the arc as asked for');
+    assert.ok(q.count>p.count*.2&&q.count<p.count*.6);near.dispose();
 });
