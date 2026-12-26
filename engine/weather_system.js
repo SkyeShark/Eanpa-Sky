@@ -2213,7 +2213,8 @@ import { makeSnowPaint } from './snow_paint.js';
                                 lightningEventIndex + 1, cadenceKey, lightningLevel,
                                 lightningGapScale,
                             );
-                            nextLightningEventAt = finiteT + firstGap;
+                            // (a strike asked for together with the weather does not wait for the weather's own first one)
+                            nextLightningEventAt = finiteT + (debugForcedStrikePending ? Math.min(0.6, firstGap) : firstGap);
                             diagnostics.lightning.lastEventGapSeconds = firstGap;
                         }
                         lastLightningScheduleT = finiteT;

@@ -101,7 +101,8 @@ test('without a painter of the sky its light stands behind the things; a switche
     notes.length = 0;
     renderer.onDraw = () => { assert.equal(scene.background.name, 'sky'); assert.equal(renderer.autoClearColor, true); };
     mirrors.captureAll();
-    assert.deepEqual(notes, ['side 0', 'side 1', 'side 2', 'side 3', 'side 4', 'side 5', 'filter']);
+    // (and the crossfade is built here, behind the loading screen, not with the first refresh)
+    assert.deepEqual(notes, ['side 0', 'side 1', 'side 2', 'side 3', 'side 4', 'side 5', 'filter', 'flow']);
     const off = fixture(); off.ball.visible = false;
     for (let i = 0; i < 10; i++) off.mirrors.update();
     assert.equal(off.mirrors.stats.faces, 0);

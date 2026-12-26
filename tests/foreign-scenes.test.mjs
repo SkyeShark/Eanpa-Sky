@@ -118,14 +118,15 @@ test('copies that a host packs anew for every view do not make the snow look aga
     batch.geometry.setAttribute('tint', new T.InstancedBufferAttribute(new Float32Array(64 * 3), 3)); await frames(60); at[6].setPosition(-6, 0.2, 5); assert.equal(await frames(60), 1); snow.dispose();
 });
 
-test('the first flake and the first step build no shader that could have been built behind the loading screen', async () => {
+test('the first flake, the first step and the first thing that moves build no shader that could have been built behind the loading screen', async () => {
     const gpu = pretendGPU(), built = []; for (const k of ['createRenderPipeline', 'createRenderPipelineAsync']) { const make = gpu.device[k]; gpu.device[k] = d => { built.push(d.label); return make(d); }; }
-    const renderer = await gpu.renderer(T), w = await makeWorld('earth'), {scene, camera, weather, sky} = w; scene.add(land()); let t = 10;
+    const renderer = await gpu.renderer(T), w = await makeWorld('earth'), {scene, camera, weather, sky} = w, cart = new T.Mesh(new T.BoxGeometry(2, 1, 1), new T.MeshStandardNodeMaterial()); cart.position.set(3, 0.5, 0); scene.add(land(), cart); let t = 10;
     camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); await quietly(() => weather.wrapScene({budget:Infinity})); weather.setWeather('clear', 1);
     const frame = async (more = {}) => { t += 1 / 60; await quietly(() => { sky.update(t, camera); weather.update(t, camera); }); const n = built.length; await weather.prepareFrame(renderer, camera, more); return built.slice(n).filter(name => !/rain|receiver|accumulation/i.test(name)); };
     await frame({force:true}); const n = built.length; await weather.snow.warm(renderer, camera); assert.ok(built.length > n + 10); assert.equal(weather.snow.depth, 0); assert.equal(weather.snow.field.stats.active, false, 'none lies, and its pictures take no memory');
     weather.setWeather('snow', 1); for (let i = 0; i < 5; i++) assert.deepEqual(await frame(), [], `frame ${i + 1} of the snowfall`);
-    weather.snow.set(0.2); await frame(); weather.snow.step({x:0, z:-1}); weather.snow.depthAt(0, 0); for (let i = 0; i < 3; i++) assert.deepEqual(await frame(), [], 'the first step'); w.dispose();
+    weather.snow.set(0.2); await frame(); weather.snow.step({x:0, z:-1}); weather.snow.depthAt(0, 0); for (let i = 0; i < 3; i++) assert.deepEqual(await frame(), [], 'the first step');
+    cart.position.x = 5; cart.updateMatrixWorld(true); const looks = weather.snow.field.stats.heightPictures; for (let i = 0; i < 60; i++) assert.deepEqual(await frame(), [], 'a cart that rolls on'); assert.ok(weather.snow.field.stats.heightPictures > looks); w.dispose();
 });
 
 test('while snow only lies the scene is not drawn over and over to see what the sky sees', async () => {

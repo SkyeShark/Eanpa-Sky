@@ -144,7 +144,9 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             if (disposed || !enabled || pictured || depth > 0) return;
             const { x, z } = camera.getWorldPosition(new T.Vector3());
             field.set(0.01); field.step({ x, z }); field.depthAt(x, z);
-            await field.prepare(renderer, camera, clock); field.clear();
+            await field.prepare(renderer, camera, clock);
+            // (the second look at the land is another one: it compares with the first what has moved)
+            field.lookAgain(); await field.prepare(renderer, camera, clock + 1); field.clear();
         },
         async prepare(renderer, camera) {
             if (disposed || !enabled) return false;

@@ -101,7 +101,7 @@ export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size
                 if (!place(mirror)) continue;
                 begin(mirror);
                 while (face < 6) drawFace();
-                mirror.filter.update(cube.texture); done();
+                mirror.filter.update(cube.texture); mirror.filter.prepare(); done();
             }
         },
         /** One small step a frame. `busy`: another capture has drawn in this frame, so no side now. */

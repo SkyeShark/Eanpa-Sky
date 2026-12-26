@@ -275,3 +275,12 @@ test('whoever asks finds the storm where it is drawn: its base, its shade, and i
         assert.ok(seen); w.end();
     }
 });
+
+test('a strike asked for comes within a second, also if its weather has only just been chosen', async () => {
+    for (const before of [0, .1, 30]) {
+        const w = await world(); w.run(.1); w.weather.setWeather('darkstorm', 1); w.run(before);
+        const {localImpact} = w.weather.diagnostics.lightning, had = localImpact.strikes; assert.equal(w.weather.debugForceLocalStrike(), true);
+        let waited = 0; while (localImpact.strikes === had && waited < 12) { w.step(); waited += 1 / 60; }
+        assert.ok(waited < 1, `${before} s after the weather was chosen it took ${waited.toFixed(1)} s`); w.end();
+    }
+});

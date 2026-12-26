@@ -30,6 +30,13 @@ export function makeReflectionEnvironment(THREE, renderer) {
         // The native generator sizes its cube faces from equirect width.
         return 2 ** Math.floor(Math.log2(width / 4));
     };
+    /** what a refresh is filtered in, of the size of what is published */
+    const openStaging = () => {
+        if (staging) return;
+        staging = generator._allocateTarget();
+        staging.texture.name = 'eanpa-owned-sky-pmrem-staging';
+        renderer.initRenderTarget(staging);
+    };
     // Lays the finished filter over the published one, texel on texel; `amount` is
     // how much of it. 1/n, 1/(n-1) ... 1 makes an even change over n frames.
     const flowIn = (amount) => {
@@ -82,6 +89,13 @@ export function makeReflectionEnvironment(THREE, renderer) {
                 return target.texture;
             } finally { THREE.RendererUtils.restoreRendererState(renderer, state); }
         },
+        /** For the time behind a loading screen: builds the crossfade, or the first refresh would while the picture runs. Changes nothing in the filter. */
+        prepare() {
+            if (disposed || !sliceable || !target || blend) return;
+            openStaging();
+            const state = THREE.RendererUtils.saveRendererState(renderer);
+            try { renderer.setMRT(null); flowIn(0); } finally { THREE.RendererUtils.restoreRendererState(renderer, state); }
+        },
         /**
          * Starts filtering `source` in slices into the current target; false when update() must do it instead.
          * fade: frames over which the finished filter replaces the old one (0: at once)
@@ -90,11 +104,7 @@ export function makeReflectionEnvironment(THREE, renderer) {
             if (disposed) throw new Error('Reflection environment has been disposed');
             if (!sliceable || !target || next >= 0 || sizeOf(source) !== cubeSize) return false;
             generator._setSizeFromTexture(source);
-            if (!staging) {
-                staging = generator._allocateTarget();
-                staging.texture.name = 'eanpa-owned-sky-pmrem-staging';
-                renderer.initRenderTarget(staging);
-            }
+            openStaging();
             generator._init(staging);
             const levels = generator._lodMeshes.length;
             steps = [() => generator._textureToCubeUV(source, staging)];

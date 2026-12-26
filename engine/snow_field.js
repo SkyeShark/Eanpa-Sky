@@ -779,6 +779,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         },
         addPresser(object) { pressers.add(object); looked = pressed = null; },
         removePresser(object) { pressers.delete(object); looked = pressed = null; },
+        /** The land is looked at from above once more with the next picture, as if something on it had moved. */
+        lookAgain() { looked = null; lastHeights = -Infinity; },
         /** An even cover of so many metres, at once. Prints stay as long as there is snow. */
         set(metres) {
             u.depth.value = Math.max(0, metres); most = u.depth.value * 2; grow = melt = 0; renew = listed = true;

@@ -91,6 +91,19 @@ test('a sliced refresh runs the generator stages one per step into staging and p
     assert.equal(owner.busy,false);assert.equal(owner.step(),null);
     owner.dispose();
 });
+test('the crossfade is built when it is asked for, not with the first refresh, and leaves the filter as it is',()=>{
+    let made=0;const shares=[],built=[],out={width:3,height:4,texture:{pmremVersion:0},viewport:{set(){}},dispose(){}};
+    const renderer={autoClear:true,mrt:'scene',setMRT(v){this.mrt=v;},setRenderTarget(t){this.target=t;},initRenderTarget(){made++;},copyTextureToTexture(){}};
+    class Generator{constructor(){this._lodMeshes=[0,1];}_setSizeFromTexture(){}fromEquirectangular(){return out;}_allocateTarget(){return{texture:{},dispose(){}};}_init(){}_textureToCubeUV(){}_applyGGXFilter(){}dispose(){}}
+    const T={PMREMGenerator:Generator,RendererUtils:{saveRendererState:r=>({mrt:r.mrt,autoClear:r.autoClear,target:r.target}),restoreRendererState:(r,s)=>Object.assign(r,s)},
+        QuadMesh:class{constructor(m){this.material=m;}render(){assert.equal(renderer.mrt,null);assert.equal(renderer.target,out);shares.push(this.material.fragmentNode.value);}},
+        NodeMaterial:class{constructor(){built.push(this);}dispose(){}},NormalBlending:1,uniform:value=>({value}),textureLoad:()=>({rgb:0}),ivec2:()=>0,screenCoordinate:{},vec4:(rgb,share)=>({get value(){return share.value;}})};
+    const owner=makeReflectionEnvironment(T,renderer);owner.prepare();assert.equal(built.length,0);          // nothing to prepare for yet
+    const texture=owner.update({image:{width:384}}),version=texture.pmremVersion;owner.prepare();owner.prepare();
+    assert.deepEqual(shares,[0]);assert.equal(texture.pmremVersion,version);assert.equal(owner.busy,false);assert.equal(renderer.mrt,'scene');assert.equal(renderer.autoClear,true);assert.equal(renderer.target,undefined);
+    assert.equal(owner.begin({image:{width:384}},{fade:3}),true);while(owner.busy)owner.step();
+    assert.equal(built.length,1);assert.equal(made,1);assert.deepEqual(shares,[0,1/3,1/2]);owner.dispose();
+});
 test('after a change of quality a refresh of another size is filtered in a target of that size',()=>{
     let size=0;const made=[],copies=[],gone=[];
     const target=name=>({width:size*3,height:size*4,texture:{name,pmremVersion:0},viewport:{set(){}},dispose(){gone.push(name+' '+size);}});
