@@ -1502,8 +1502,10 @@ import { makeSnowPaint } from './snow_paint.js';
                         result.addAssign(delta.div(radius).mul(cos(wave.mul(210))).mul(envelope).mul(0.09));
                     }
                     // Existing puddles can remain after a cloud passes, but new
-                    // impacts stop with its rain supply, just like airborne drops.
-                    if (sky) result.mulAssign(rainWhere(positionWorld, accumulation.supply(positionWorld)));
+                    // impacts stop with its rain supply, just like airborne drops. (It was worked out
+                    // from the same decks and showers, and the material has it at hand: asking the sky
+                    // again would cost another texture, and a browser gives a material sixteen.)
+                    if (sky) result.mulAssign(accumulation.supply(positionWorld));
                 });
                 return result;
             })(positionWorld.xz).mul(float(1).sub(smoothstep(6, 20, viewDistance())));
