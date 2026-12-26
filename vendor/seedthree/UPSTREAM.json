@@ -1,5 +1,6 @@
 {
   "repository": "https://github.com/SkyeShark/SeedThree",
+  "version": "0.2.0-alpha",
   "commit": "78521db16c5bbcf37843c64a9655c75fa07d5705",
   "licence": "MIT",
   "files": {
@@ -20,6 +21,35 @@
       },
       "assets/vegetation/joshua_tree.glb": {
         "sha256": "511a4b115f7bc76f39849fd1e6227100b3ca17383c10c8ea12ec279a2322296e"
+      }
+    },
+    "made": {
+      "how": "SeedThree's exportEnginePack({ renderer, group, assets, name }) (src/core/engine-pack.js, in a browser with WebGPU) for each plant below, then the grown and the young one of a kind joined in one file, pictures as WebP. Settings that are not named stay at the default of the species. The far pictures are drawn by the graphics card, so a file made anew can differ in its last bits.",
+      "saguaro_grown": {
+        "species": "saguaro",
+        "seed": 3
+      },
+      "saguaro_young": {
+        "species": "saguaro",
+        "seed": 7,
+        "forkGenerations": 3,
+        "trunkHeight": 1.1,
+        "branchiness": 0,
+        "trunkThickness": 0.85,
+        "blooms": "none",
+        "holes": 0
+      },
+      "joshua_tree_grown": {
+        "species": "joshuaTree",
+        "seed": 555
+      },
+      "joshua_tree_young": {
+        "species": "joshuaTree",
+        "seed": 14,
+        "forkGenerations": 4,
+        "trunkHeight": 1.4,
+        "armLength": 0.75,
+        "blooms": "none"
       }
     }
   }
