@@ -56,12 +56,10 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [ ] Rain seen from afar and the rainbow are missing on the ring.
 
 **Speed and compatibility**
-- [ ] A scene that combines reflections, contact shadows and weather needs 17 textures in one material. A browser allows 16 unless more are requested, so a host that does not ask for more may fail to start. (The sample scene asks.)
-- [ ] Overcast, rain and storm cost more graphics time than on `main`, and so does the Performance setting. Fair skies and the High setting cost less.
-- [ ] The first start compiles many shaders and takes one to two minutes.
+- [ ] Closed skies cost more graphics time than on `main`: overcast, rain and storms 1.6 to 2.1 times as much, about 2.2 ms a frame at 1080p on the test machine. The Performance setting costs 1.4 to 1.7 times as much (0.4 to 0.7 ms). Fair skies cost 15 to 20 % less, and the High setting up to 60 % less.
+- [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere, and so does every change of the quality.
 
 **Checks and housekeeping**
-- [ ] 22 of the 29 checks that run in a browser (`qa/run-contracts.mjs`) fail. 15 share one page that does not start, for the reason above; at least one other is out of date and sees no rain where rain is falling; the rest are still to be looked into. The tests that run without a browser (`node --test tests/*.test.mjs`) pass.
 - [ ] The tornado, the dust storm and snow have no sounds of their own.
 
 Older limits that also hold here are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).

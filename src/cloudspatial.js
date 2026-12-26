@@ -277,22 +277,36 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         async compileAsync() {
             if(disposed||!sky)return;
             const state=T3.RendererUtils.saveRendererState(renderer),visible=cloudDome.visible;
+            // The driver works on all of these shaders side by side. Where a host has more of them on their way already
+            // (renderer.overlapCompilations), this only asks for its own; called again once all are ready, it draws.
+            const inside=renderer.compilationsOverlap===true,ready=inside?null:renderer.overlapCompilations?.();
             try{
                 // A clear initial sky hides this mesh. It must nevertheless
                 // compile before play, or the first cloudy preset pays for
                 // the entire volume shader on the interaction thread.
-                if(cachedClouds)await cachedClouds.ensureReady();
                 cloudDome.visible=true;renderer.setMRT(null);
+                try{
+                    if(cachedClouds)await cachedClouds.compileAsync();
+                    else{
+                        renderer.setRenderTarget(cloudTarget);
+                        await renderer.compileAsync(cloudScene,camera);
+                        if(clearQuad){renderer.setRenderTarget(clearTarget);await renderer.compileAsync(clearQuad,clearQuad.camera);}
+                        renderer.setRenderTarget(evenTarget);
+                        await renderer.compileAsync(evenQuad,evenQuad.camera);
+                    }
+                    renderer.setRenderTarget(backgroundTarget);
+                    await renderer.compileAsync(backgroundScene,camera);
+                }finally{await ready?.();}
+                if(inside)return;
+                if(cachedClouds)await cachedClouds.ensureReady();
                 renderer.setRenderTarget(backgroundTarget);
-                await renderer.compileAsync(backgroundScene,camera);
                 await renderer.renderAsync(backgroundScene,camera);
-                if(!cachedClouds){if(clearQuad)drawClearWay();
-                renderer.setRenderTarget(cloudTarget);
-                await renderer.compileAsync(cloudScene,camera);
                 // compileAsync alone does not exercise every final render
                 // context variant in the pinned renderer. Submit this exact
                 // transparent pass and finish its GPU work before revealing
                 // the scene, including when the initial preset is clear.
+                if(!cachedClouds){if(clearQuad)drawClearWay();
+                renderer.setRenderTarget(cloudTarget);
                 await renderer.renderAsync(cloudScene,camera);
                 drawEven();}
                 await renderer.backend.device.queue.onSubmittedWorkDone();

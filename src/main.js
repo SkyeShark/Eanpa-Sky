@@ -1245,6 +1245,26 @@ function stepReflectionFilter() {
     if (filteredEnvironment.step()) reflectionFilterOwner = null;
 }
 
+// Keep clouds inside Three's native PMREM/IBL path. That path
+// evaluates each material's resolved normal, base/specular color,
+// metalness, roughness, Fresnel, multiscattering and IBL AO. The
+// former full-screen live delta blurred neighbouring receiver
+// pixels instead of angular sky radiance, producing oil-like
+// colour bands and visibly incorrect roughness response.
+const reflectionBakeOptions = () => ({
+    ...(QUALITY[document.getElementById('quality').value] ?? QUALITY.balanced).reflectionBake,
+    ...(active.reflectionBake ?? {}),
+    includeClouds: true,
+});
+
+/** The light of the sky on every material before its picture is drawn: they are built with the empty one while the
+ *  driver works on the shader that fills it. Afterwards rebakeReflections(true) draws into the same texture. */
+async function openReflections() {
+    const sky = active?.sky;
+    if (!sky?.prepareBake || !renderer.compilationsOverlap) return rebakeReflections(true);
+    assignReflectionEnvironment(filteredEnvironment.update(await sky.prepareBake(renderer, reflectionBakeOptions())));
+}
+
 async function rebakeReflections(force = false, fade = 90) {
     if (!force && !reflectionDirty && !skyStrips) return;
     if (force || skyStrips?.owner !== active) skyStrips = null;
@@ -1257,15 +1277,7 @@ async function rebakeReflections(force = false, fade = 90) {
         const q = QUALITY[document.getElementById('quality').value] ?? QUALITY.balanced;
         const owner = active;
         const env = await sky.bakeEnv(renderer, {
-            ...q.reflectionBake,
-            ...(active.reflectionBake ?? {}),
-            // Keep clouds inside Three's native PMREM/IBL path. That path
-            // evaluates each material's resolved normal, base/specular color,
-            // metalness, roughness, Fresnel, multiscattering and IBL AO. The
-            // former full-screen live delta blurred neighbouring receiver
-            // pixels instead of angular sky radiance, producing oil-like
-            // colour bands and visibly incorrect roughness response.
-            includeClouds: true,
+            ...reflectionBakeOptions(),
             ...(skyStrips && { strip: [skyStrips.next, SKY_STRIPS] }),
         });
         if (active !== owner) return;
@@ -1399,6 +1411,9 @@ async function buildSkybox() {
     // Kept outside the try so a preset that rejects before attachment cannot
     // strand its two offscreen render targets/materials/geometries.
     let spatialCandidate = null;
+    // From the first large shader of the sky on, all of them are asked for one after the other while the driver
+    // works; this waits for the last one.
+    let shadersReady = null;
     // never dispose the scene while a frame is mid-flight on the device —
     // that's a renderAsync hang (Chrome freeze on settings change)
     while (inFlight) await new Promise((r) => setTimeout(r, 16));
@@ -1507,7 +1522,8 @@ async function buildSkybox() {
         reflectionDirty = true;
         reflectionBakedHours = null;
         document.getElementById('boot').textContent = 'preparing sky reflections…';
-        await rebakeReflections(true);
+        shadersReady = renderer.overlapCompilations?.() ?? null;
+        await openReflections();
         // The browser owns one explicit scene MRT in reflection_pipeline.js;
         // remove legacy partial MRT stamps while preserving complete material
         // overrides that merge intentional receiver weights into this contract.
@@ -1589,6 +1605,12 @@ async function buildSkybox() {
                         console.warn('[boot] exact MRT async compile failed', error);
                     }
                 }
+                if (shadersReady) {
+                    document.getElementById('boot').textContent = 'waiting for the graphics driver…';
+                    await shadersReady();
+                    await rebakeReflections(true);
+                    await spatialClouds?.compileAsync?.();          // (all of it is there: now it draws)
+                }
                 const finalGraphStarted = performance.now();
                 try {
                     document.getElementById('boot').textContent = 'finishing lighting and the first frame…';
@@ -1603,6 +1625,7 @@ async function buildSkybox() {
             } catch (error) {
                 console.warn('[boot] curtain frame failed', error);
             } finally {
+                await shadersReady?.().catch(() => {});
                 warmupObjects.forEach((object, index) => {
                     object.visible = savedVisibility[index];
                 });
@@ -1631,6 +1654,7 @@ async function buildSkybox() {
         document.getElementById('boot').style.display = 'none';
     } catch (e) {
         clearWeatherReflectionTimers();
+        await shadersReady?.().catch(() => {});          // (nothing may go while the driver works on it)
         // Roll back every stage that successfully committed before the
         // failure. Each cleanup is isolated so one disposal error cannot
         // prevent the remaining GPU resources from being retired.

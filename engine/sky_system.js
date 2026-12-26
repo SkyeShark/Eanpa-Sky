@@ -2146,8 +2146,66 @@ function weatherMapValues() {
             // bopts.strip = [i, n] draws only the i-th of n strips, so that a sharp panorama costs no frame much;
             // it is whole after the last one.
             async bakeEnv(renderer, bopts = {}) {
-                const W = bopts.width ?? 512, H = bopts.height ?? 256, [strip, strips] = bopts.strip ?? [0, 1];
+                const [strip, strips] = bopts.strip ?? [0, 1];
                 if (sys.cachedCloudDisplay) await sys.cachedCloudDisplay.ensureReady();
+                const { bake, target, W, H } = sys._openBake(renderer, bopts);
+                const prev = renderer.getRenderTarget?.();
+                bake.aim({ height: H });
+                const clears = renderer.autoClear, from = Math.round(H * strip / strips);
+                if (strips > 1) { target.scissorTest = true; target.scissor.set(0, from, W, Math.round(H * (strip + 1) / strips) - from); renderer.autoClear = false; }
+                try {
+                    renderer.setRenderTarget(target);
+                    if (renderer.renderAsync) await renderer.renderAsync(bake.scene, bake.camera);
+                    else renderer.render(bake.scene, bake.camera);
+                } finally {
+                    renderer.setRenderTarget(prev ?? null);
+                    renderer.autoClear = clears;
+                    if (strips > 1) { target.scissorTest = false; target.scissor.set(0, 0, W, H); }
+                }
+                target.texture.userData = target.texture.userData || {};
+                target.texture.userData._pmremPreInit = true;
+                // Reused render-target textures need an explicit PMREM version
+                // bump or rough materials keep sampling the first bake forever.
+                target.texture.needsPMREMUpdate = true;
+                // hand the now-rendered bake to the reflection hook's
+                // below-horizon fallback (it boots on a 1x1 placeholder)
+                if (sys._envFbNode) sys._envFbNode.value = target.texture;
+                // The realtime browser must not receive a global environment by
+                // default: Chrome suppresses Basic-family sky domes once
+                // scene.environment is set. Consumers that explicitly own a
+                // scene-level environment can opt in with bopts.assign=true;
+                // bopts.ifAbsent then respects an HDRI the scene already set.
+                const assignEnv = bopts.assign ?? false;
+                if (assignEnv && !(bopts.ifAbsent && scene.environment)) {
+                    scene.environment = target.texture;
+                    console.log(`[sky] env bake ${W}x${H} -> scene.environment (clouds reach reflections via env-IBL)`);
+                } else {
+                    console.log(`[sky] env bake ${W}x${H} ready for per-material reflection assignment`);
+                }
+                return target.texture;
+            },
+            /**
+             * What bakeEnv needs before it draws for the first time: its picture, still empty, and its shader, the largest of
+             * the sky. The driver may work on that while other shaders are written (renderer.overlapCompilations) and materials
+             * are built with the empty picture. Returns the picture; bakeEnv with the same options fills it.
+             */
+            async prepareBake(renderer, bopts = {}) {
+                await sys.cachedCloudDisplay?.compileAsync?.();
+                const { bake, target } = sys._openBake(renderer, bopts), before = renderer.getRenderTarget?.() ?? null, mrt = renderer.getMRT?.() ?? null;
+                try {
+                    renderer.setMRT?.(null);
+                    renderer.initRenderTarget?.(target);
+                    renderer.setRenderTarget(target);
+                    await renderer.compileAsync(bake.scene, bake.camera);
+                } finally {
+                    renderer.setMRT?.(mrt);
+                    renderer.setRenderTarget(before);
+                }
+                return target.texture;
+            },
+            /** the picture and the material of bakeEnv, for the size and the kind of sky that are asked for */
+            _openBake(renderer, bopts) {
+                const W = bopts.width ?? 512, H = bopts.height ?? 256;
                 // three's WebGPU backend redundantly re-creates RT textures that
                 // a later pass samples ("Texture already initialized" throw) —
                 // same idempotency patch the engine's env fallback installs
@@ -2277,40 +2335,7 @@ function weatherMapValues() {
                     };
                     sys._envBake = bake;
                 }
-                const prev = renderer.getRenderTarget?.();
-                bake.aim({ height: H });
-                const clears = renderer.autoClear, from = Math.round(H * strip / strips);
-                if (strips > 1) { target.scissorTest = true; target.scissor.set(0, from, W, Math.round(H * (strip + 1) / strips) - from); renderer.autoClear = false; }
-                try {
-                    renderer.setRenderTarget(target);
-                    if (renderer.renderAsync) await renderer.renderAsync(bake.scene, bake.camera);
-                    else renderer.render(bake.scene, bake.camera);
-                } finally {
-                    renderer.setRenderTarget(prev ?? null);
-                    renderer.autoClear = clears;
-                    if (strips > 1) { target.scissorTest = false; target.scissor.set(0, 0, W, H); }
-                }
-                target.texture.userData = target.texture.userData || {};
-                target.texture.userData._pmremPreInit = true;
-                // Reused render-target textures need an explicit PMREM version
-                // bump or rough materials keep sampling the first bake forever.
-                target.texture.needsPMREMUpdate = true;
-                // hand the now-rendered bake to the reflection hook's
-                // below-horizon fallback (it boots on a 1x1 placeholder)
-                if (sys._envFbNode) sys._envFbNode.value = target.texture;
-                // The realtime browser must not receive a global environment by
-                // default: Chrome suppresses Basic-family sky domes once
-                // scene.environment is set. Consumers that explicitly own a
-                // scene-level environment can opt in with bopts.assign=true;
-                // bopts.ifAbsent then respects an HDRI the scene already set.
-                const assignEnv = bopts.assign ?? false;
-                if (assignEnv && !(bopts.ifAbsent && scene.environment)) {
-                    scene.environment = target.texture;
-                    console.log(`[sky] env bake ${W}x${H} -> scene.environment (clouds reach reflections via env-IBL)`);
-                } else {
-                    console.log(`[sky] env bake ${W}x${H} ready for per-material reflection assignment`);
-                }
-                return target.texture;
+                return { bake, target, W, H };
             },
             /**
              * The light of bakeEnv through a camera with a square picture, one side of a cube for example: the crisp sky

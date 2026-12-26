@@ -455,20 +455,22 @@ export async function makeTempleScene(THREE, {
             const mappedWorld = T3.normalize(
                 worldX.mul(weights.x).add(worldY.mul(weights.y)).add(worldZ.mul(weights.z)),
             );
+            // (as values, not as numbers in the text: so all three share one shader)
+            const own = (v) => T3.uniform(v.length === 3 ? new T3.Vector3(...v) : v);
             for (const material of mappedFixtureMetals) {
                 const calibration = material.userData.metalCalibration;
                 material.colorNode = baseSample
-                    .mul(T3.vec3(...calibration.tint))
+                    .mul(own(calibration.tint))
                     .add(T3.vec3(0.009, 0.011, 0.013));
                 material.roughnessNode = roughSample
-                    .mul(calibration.roughScale).add(calibration.roughBias)
-                    .clamp(...calibration.roughRange);
+                    .mul(own(calibration.roughScale)).add(own(calibration.roughBias))
+                    .clamp(...calibration.roughRange.map(own));
                 material.metalnessNode = metalSample
-                    .mul(calibration.metalScale).add(calibration.metalBias)
-                    .clamp(...calibration.metalRange);
+                    .mul(own(calibration.metalScale)).add(own(calibration.metalBias))
+                    .clamp(...calibration.metalRange.map(own));
                 material.normalNode = T3.normalize(
                     T3.cameraViewMatrix.transformDirection(
-                        T3.mix(T3.normalWorld, mappedWorld, calibration.normalMix),
+                        T3.mix(T3.normalWorld, mappedWorld, own(calibration.normalMix)),
                     ),
                 );
             }

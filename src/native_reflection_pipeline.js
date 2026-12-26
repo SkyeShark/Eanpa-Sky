@@ -219,15 +219,20 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
             // The pinned PassNode uses the same merged context for compilation
             // and rendering, so the warmed native-PBR variant is reusable.
             const savedContext=renderer.contextNode, savedTarget=renderer.getRenderTarget(), savedMrt=renderer.getMRT();
+            // One pass is written while the driver works on the ones before. Inside a host's own overlap this only asks
+            // for the shaders; once they and the sky are ready the host has the mirrors drawn.
+            const inside=renderer.compilationsOverlap===true, ready=inside ? null : renderer.overlapCompilations?.();
             try {
-                onProgress?.('preparing distant sky geometry…');
-                for(const layer of skyLayers)await layer.compileAsync();
-                onProgress?.('preparing local reflections…');
-                await localProbe.compileAsync();
-                await geometry.compileAsync();
-                onProgress?.('preparing surface lighting and weather…');
-                await scenePass.compileAsync(renderer);
-                mirrors.captureAll();
+                try {
+                    onProgress?.('preparing distant sky geometry…');
+                    for(const layer of skyLayers)await layer.compileAsync();
+                    onProgress?.('preparing surface lighting and weather…');
+                    await scenePass.compileAsync(renderer);
+                    onProgress?.('preparing local reflections…');
+                    await localProbe.compileAsync();
+                    await geometry.compileAsync();
+                } finally { await ready?.(); }
+                if(!inside)mirrors.captureAll();
                 return true;
             }
             finally {for(const layer of skyLayers)layer.restoreVisibility();renderer.contextNode=savedContext;renderer.setRenderTarget(savedTarget);renderer.setMRT(savedMrt);}

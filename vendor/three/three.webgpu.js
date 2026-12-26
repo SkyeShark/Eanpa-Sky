@@ -61878,6 +61878,15 @@ const _vector4 = /*@__PURE__*/ new Vector4();
 
 const _shadowSide = { [ FrontSide ]: BackSide, [ BackSide ]: FrontSide, [ DoubleSide ]: DoubleSide };
 
+// EANPA: what is left to do once the driver has a pipeline ready that compileAsync() has asked for
+function finishCompiled( renderer, item ) {
+
+	renderer._isPreCompiling = true;
+	try { renderer._nodes.updateAfter( item.renderObject ); }
+	finally { renderer._isPreCompiling = false; }
+
+}
+
 /**
  * Base class for renderers.
  */
@@ -62887,8 +62896,10 @@ class Renderer {
 		// EANPA: a queue that slides. As soon as one object is ready the next takes its place, or a single
 		// slow shader would leave the driver's other workers idle. Half of the processor's threads, four at
 		// least (also on lower-memory devices), eight at most.
-		const pendingPipelines = new Set();
-		const mostPipelines = Math.max( 4, Math.min( 8, ( globalThis.navigator?.hardwareConcurrency ?? 8 ) >> 1 ) );
+		// Inside overlapCompilations() the queue belongs to all compilations, and none of them waits for its last ones.
+		const overlapped = this._overlappedPipelines ?? null;
+		const pendingPipelines = overlapped ?? new Set();
+		const mostPipelines = Math.max( 4, Math.min( 16, ( globalThis.navigator?.hardwareConcurrency ?? 8 ) >> 1 ) );
 		const total = compilationPromises.length;
 		let loaded = 0, failure = null;
 		let nextYield = performance.now() + 8;
@@ -62899,9 +62910,7 @@ class Renderer {
 				const { item, problem } = await Promise.race( Array.from( pendingPipelines, pending => pending.ready ) );
 				pendingPipelines.delete( item );
 				if ( problem ) { failure ??= problem; continue; }
-				this._isPreCompiling = true;
-				try { this._nodes.updateAfter( item.renderObject ); }
-				finally { this._isPreCompiling = false; }
+				finishCompiled( this, item );
 				loaded ++;
 				if ( onProgress !== null ) onProgress( new ProgressEvent( 'progress', { lengthComputable: true, loaded, total } ) );
 
@@ -62963,11 +62972,57 @@ class Renderer {
 		} finally {
 
 			// Do not return (or dispose a failed scene) with unfinished pipelines.
-			await finishPipelines( 0 );
+			if ( overlapped === null ) await finishPipelines( 0 );
 
 		}
 
 		if ( failure ) throw failure;
+
+	}
+
+	/**
+	 * EANPA: Whether an overlap is open: `compileAsync()` then only asks for its pipelines.
+	 *
+	 * @type {boolean}
+	 */
+	get compilationsOverlap() {
+
+		return ( this._overlappedPipelines ?? null ) !== null;
+
+	}
+
+	/**
+	 * EANPA: Lets the compilations that follow overlap. Every `compileAsync()` returns as soon as the driver has been
+	 * asked for its last pipeline, and the next one is written while the driver works on these. The function that comes
+	 * back waits for all of them and ends the overlap; until then nothing may be drawn that needs them. It has to be
+	 * called in any case, also after an error, before anything is disposed of. Opened twice, the first one counts.
+	 *
+	 * @return {function(): Promise} Resolves once every pipeline is ready, rejects if one of them has failed.
+	 */
+	overlapCompilations() {
+
+		if ( this.compilationsOverlap ) return async () => {};
+
+		const pending = this._overlappedPipelines = new Set();
+		let end = null;
+
+		return () => end ??= ( async () => {
+
+			let failure = null;
+
+			while ( pending.size > 0 ) {
+
+				const [ first ] = pending;
+				const { item, problem } = await first.ready;
+				pending.delete( item );
+				if ( problem ) failure ??= problem; else finishCompiled( this, item );
+
+			}
+
+			this._overlappedPipelines = null;
+			if ( failure ) throw failure;
+
+		} )();
 
 	}
 

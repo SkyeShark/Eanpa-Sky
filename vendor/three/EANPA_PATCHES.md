@@ -50,12 +50,17 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   size retains the normal update cadence. Covered by the shadow-filter unit
   test and `qa/shadow-uniform-validation.mjs` GPU readbacks.
 - `Renderer.compileAsync()` builds node graphs sequentially and prepares four to
-  eight driver pipelines concurrently (half of the processor's threads), in a queue
+  sixteen driver pipelines concurrently (half of the processor's threads), in a queue
   that slides: one slow shader does not hold up the others. It drains outstanding work on success or
   failure, restores precompile flags across exceptions, yields cached work on an
   8 ms CPU budget, and visits visible objects outside the current frustum.
   Offscreen depth/stencil settings match the actual target. The r186 progress
   callback is retained.
+- `Renderer.overlapCompilations()` is new: until the function it returns is called,
+  `compileAsync()` comes back as soon as the driver has been asked for its last
+  pipeline, so one pass is written while the driver works on the ones before. That
+  function waits for all of them and reports a failure. `compilationsOverlap` says
+  whether one is open. Covered by `tests/async-compilation.test.mjs`.
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.

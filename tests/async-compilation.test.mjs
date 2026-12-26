@@ -59,18 +59,48 @@ function compilerFixture({ count = 9, fail = -1, slow = -1 } = {}) {
     return {renderer, scene, camera, stats};
 }
 
-const most = Math.max(4, Math.min(8, (globalThis.navigator?.hardwareConcurrency ?? 8) >> 1)), inOrder = list => [...list].sort((a, b) => a - b);
+const most = Math.max(4, Math.min(16, (globalThis.navigator?.hardwareConcurrency ?? 8) >> 1)), inOrder = list => [...list].sort((a, b) => a - b);
 
 test('GPU compilation overlaps within a bounded queue and completes before returning', async () => {
-    const f = compilerFixture({count: 13});
+    const f = compilerFixture({count: 37});
     await WebGPURenderer.prototype.compileAsync.call(f.renderer, f.scene, f.camera);
     assert.equal(f.stats.peak, most);
     assert.equal(f.stats.active, 0);
-    assert.deepEqual(inOrder(f.stats.after), [...Array(13).keys()]);
+    assert.deepEqual(inOrder(f.stats.after), [...Array(37).keys()]);
     assert.equal(f.renderer._isPreCompiling, false);
     assert.equal(f.renderer._currentRenderContext, 'original-context');
     assert.equal(f.renderer._handleObjectFunction, 'original-handler');
     assert.equal(f.renderer._nodes.nodeFrame.renderId, 7);
+});
+
+// Two passes of one renderer, with the overlap that a loading screen opens for them.
+function overlapFixture(first, second) {
+    const a = compilerFixture(first), b = compilerFixture(second), {renderer} = a, own = Object.getPrototypeOf(WebGPURenderer.prototype);
+    Object.defineProperty(renderer, 'compilationsOverlap', Object.getOwnPropertyDescriptor(own, 'compilationsOverlap'));
+    renderer.overlapCompilations = own.overlapCompilations;
+    // (both write into the notes of the first)
+    const compile = async (f) => { f.scene.children.forEach((mesh, i) => { mesh.userData.index = i + (f === b ? 100 : 0); }); await WebGPURenderer.prototype.compileAsync.call(renderer, f.scene, f.camera); };
+    return {renderer, stats: a.stats, first: () => compile(a), second: () => compile(b)};
+}
+
+test('inside an overlap a second pass is written while the driver still works on the first, and the end waits for both', async () => {
+    const f = overlapFixture({count: 3, slow: 1}, {count: 3}), {renderer, stats} = f;
+    assert.equal(renderer.compilationsOverlap, false);
+    const ready = renderer.overlapCompilations(); assert.equal(renderer.compilationsOverlap, true);
+    await f.first(); assert.ok(stats.active > 0, 'it does not wait for its last pipelines');
+    await f.second(); assert.deepEqual(stats.submitted, [0, 1, 2, 100, 101, 102]); assert.ok(!stats.completed.includes(1), 'the slow one is still on its way');
+    // whoever opens it once more inside waits for nothing and ends nothing
+    await renderer.overlapCompilations()(); assert.equal(renderer.compilationsOverlap, true); assert.ok(stats.active > 0);
+    await ready(); assert.equal(stats.active, 0); assert.deepEqual(inOrder(stats.after), [0, 1, 2, 100, 101, 102]);
+    assert.equal(renderer.compilationsOverlap, false); assert.equal(renderer._isPreCompiling, false); await ready();
+    await f.first(); assert.equal(stats.active, 0, 'afterwards every pass waits for itself again');
+});
+
+test('a pipeline that fails inside an overlap is reported at its end, once all others are through', async () => {
+    const f = overlapFixture({count: 4, fail: 2}, {count: 3, slow: 101}), ready = f.renderer.overlapCompilations();
+    await f.first(); await f.second(); await assert.rejects(ready(), /Compilation failed/);
+    assert.equal(f.stats.active, 0); assert.deepEqual(inOrder(f.stats.after), [0, 1, 3, 100, 101, 102]);
+    assert.equal(f.renderer.compilationsOverlap, false); await assert.rejects(ready(), /Compilation failed/);
 });
 
 test('a failed compilation drains outstanding driver work and restores the renderer', async () => {

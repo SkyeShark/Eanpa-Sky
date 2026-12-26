@@ -45,7 +45,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
     capture.material.vertexNode = T.vec4(T.positionGeometry,1);
     let ready = false, disposed = false, released = false, band = -1, publishedAt = 0;
     let lastUpdateTime = null, bandSeconds = .5, catching = false;
-    let initialization = null, updating = null;
+    let initialization = null, updating = null, compiling = false;
     let savedState;
     const observer = new T.Vector3();
     const observerNode = shared(new T.Vector3());
@@ -131,7 +131,7 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
         stats.publishedTime = current.time;
     };
     const release = () => {
-        if(!disposed || released || initialization || updating)return;
+        if(!disposed || released || initialization || updating || compiling)return;
         released=true;
         for(const record of records)record.target.dispose();
         capture.material.dispose();capture.snapshot.dispose();
@@ -188,6 +188,21 @@ export function makeCachedCloudDisplay(T, renderer, sky, camera, options = {}) {
                     .mul(reach).mul(.5).mul(rgba.a));      // (half of it stays in the creases and inside the cloud)
             }
             return T.vec4(radiance.mul(u.solarSkyVisibility),rgba.a);
+        },
+        /** Asks for the panorama's shader ahead of ensureReady(), so that the driver may work on it beside others (renderer.overlapCompilations). */
+        async compileAsync() {
+            if(disposed || ready || compiling || initialization)return;
+            compiling = true;
+            const state = T.RendererUtils.saveRendererState(renderer), xr = renderer.xr.enabled;
+            try {
+                for(const record of records)renderer.initRenderTarget(record.target);
+                renderer.xr.enabled = false;renderer.setMRT(null);renderer.setRenderObjectFunction(null);
+                renderer.setRenderTarget(staging.target);
+                await renderer.compileAsync(quad,quad.camera);
+            } finally {
+                renderer.xr.enabled = xr;T.RendererUtils.restoreRendererState(renderer,state);
+                compiling = false;release();
+            }
         },
         async ensureReady() {
             if(disposed)return false;

@@ -1157,6 +1157,10 @@ export async function createFloraField(opts = {}) {
     const uBase = uniform(spec.wind.base * (opts.wind ?? 1));
     const uGust = uniform(spec.wind.gust * (opts.wind ?? 1));
     const uGustFreq = uniform(spec.wind.gustFreq);
+    // What differs from species to species is a value, never a number in the shader's text: written into it, each
+    // species would have a shader of its own (150 000 characters) for the driver to compile.
+    const own = (v) => uniform(Array.isArray(v) ? new T3.Vector3(...v) : v);
+    const uFlutter = own(0.1 * spec.wind.flutter), uPush = own(1.35 * (spec.pushScale ?? 1.0));
     const uSunDir = uniform(new T3.Vector3(...sunDir).normalize());
     const pushArr = uniformArray([new T3.Vector4(0, 0, 0, 0), new T3.Vector4(0, 0, 0, 0),
         new T3.Vector4(0, 0, 0, 0), new T3.Vector4(0, 0, 0, 0)]);
@@ -1189,14 +1193,13 @@ export async function createFloraField(opts = {}) {
         const gustSway = uWindDir.mul(sin(gustPhase)).mul(uGust).mul(env).toVar();
         // layer 3 — per-instance flutter
         const tPhase = uT.mul(3.0).add(aPh.x);
-        const turb = vec2(sin(tPhase), cos(tPhase.mul(0.7))).mul(0.1 * spec.wind.flutter).toVar();
+        const turb = vec2(sin(tPhase), cos(tPhase.mul(0.7))).mul(uFlutter).toVar();
 
         const windXZ = gSway.add(gustSway).add(turb).mul(h2).toVar();
 
         // pushers — quadratic falloff ×h² (CK42BB layout), evaluated PER
         // INSTANCE from the plant's root so the whole plant leans coherently
         // away, with a species stiffness and a SOFT lean ceiling
-        const pushK = spec.pushScale ?? 1.0;
         const push = vec2(0, 0).toVar();
         for (let i = 0; i < 4; i++) {
             const P = pushArr.element(i);
@@ -1209,7 +1212,7 @@ export async function createFloraField(opts = {}) {
             const d = tmax(dTrue, 0.3);
             const live = step(0.001, P.w);                  // 0 when this pusher slot is off
             const s = float(1).sub(smoothstep(0.0, tmax(P.w, 0.001), dTrue)).toVar();
-            push.addAssign(delta.div(d).mul(s.mul(s)).mul(1.35 * pushK).mul(live));
+            push.addAssign(delta.div(d).mul(s.mul(s)).mul(uPush).mul(live));
         }
         // soft saturation: tanh approaches the 0.6 lean ceiling asymptotically.
         // A hard min() would park every close plant AT the cap, so walking by
@@ -1243,15 +1246,15 @@ export async function createFloraField(opts = {}) {
     // colour: sheet albedo × per-instance shade
     const shade = float(1.0).add(aSV.w.sub(0.5).mul(0.15));
     let albRGB = texNode(maps.albedo).rgb;
-    if (spec.leafTint) albRGB = albRGB.mul(vec3(...spec.leafTint));
+    if (spec.leafTint) albRGB = albRGB.mul(own(spec.leafTint));
     // recolor mode: hue from the target, detail from the atlas luminance —
     // the atlas's own hue is fully discarded (multiply can't unmake green)
-    if (spec.leafRecolor) albRGB = luminance(albRGB).mul(vec3(...spec.leafRecolor));
+    if (spec.leafRecolor) albRGB = luminance(albRGB).mul(own(spec.leafRecolor));
     mat.colorNode = albRGB.mul(shade);
     mat.opacityNode = texNode(maps.albedo).a;
     // (never smooth: blades have their normals straight up and shrubs are round as a whole, so a low sun
     // would mirror in every leaf at once and burn a white spot into them)
-    mat.roughnessNode = texNode(maps.rough).r.mul(spec.rough).max(isBlades ? 0.7 : 0.6);
+    mat.roughnessNode = texNode(maps.rough).r.mul(own(spec.rough)).max(isBlades ? 0.7 : 0.6);
     // Straw stands out of the snow. (Lit like level ground, a blade would be taken for it and painted white.)
     if (isBlades) mat.userData.noSnow = true;
 
@@ -1260,7 +1263,7 @@ export async function createFloraField(opts = {}) {
     // SeedThree's tuned foliage values verbatim
     const sssAmt = (opts.sss ?? 1) * spec.sss;
     // (light that comes through a blade has the blade's colour, brighter)
-    const through = texNode(maps.transl).r.mul(float(sssAmt * 2.2));
+    const through = texNode(maps.transl).r.mul(own(sssAmt * 2.2));
     mat.thicknessColorNode = isBlades ? through.mul(albRGB.div(tmax(luminance(albRGB), 0.02))) : through;
     mat.thicknessDistortionNode = float(0.3);
     mat.thicknessAmbientNode = float(0.0);
@@ -1285,7 +1288,7 @@ export async function createFloraField(opts = {}) {
         });
         smat.envMapIntensity = 0.34;
         const tint = spec.stemTint ?? [1, 1, 1];
-        smat.colorNode = texNode(stemMaps.albedo).rgb.mul(vec3(...tint)).mul(shade);
+        smat.colorNode = texNode(stemMaps.albedo).rgb.mul(own(tint)).mul(shade);
         smat.roughnessNode = texNode(stemMaps.rough).r.mul(0.95);
         smat.positionNode = mat.positionNode;           // same instance transform + wind
         smat.normalNode = mat.normalNode;               // same rotated lighting

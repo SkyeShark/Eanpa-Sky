@@ -75,11 +75,17 @@ several frames. Performance still shows a panorama, and draws the clouds live on
 while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
-out the colour of wet ground.
+out the colour of wet ground. Under a closed deck, where the light is even, one look at it answers for a whole ray.
 
 **A shorter start.** Groups of rocks and plants that share a material share its shader now: each group used to
 write and compile its own. And what the loading screen has prepared is no longer written a second time for the
-first frame. The sample scene compiles 12 million characters of shader where it used to compile 32 million.
+first frame. The sample scene compiles 9 million characters of shader where it used to compile 32 million.
+
+It no longer waits in turns either. The graphics driver is asked for one shader after the other while the next is
+being written, up to sixteen at a time (`renderer.overlapCompilations()`, a small addition to the vendored three), and
+materials are built with the still empty picture of the sky, which is drawn once its own large shader is ready
+(`sky.prepareBake()`). Plants and metals that differed only by a number in their shader's text share one now. Together
+this takes another third off the start: 19.5 seconds instead of 28.8 on the test machine.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
