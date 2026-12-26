@@ -37,7 +37,7 @@ const NOTES = 4;                                // light looks a view ray may pu
 const NEAR = 3;                                 // so many of its shortest strides behind the surface a ray may be when it notices a cloud
 const CRUMB = 0.001;                            // of the picture: too little for a look of its own
 const SPREAD = 2.2;                             // times how widely spread it is what a light look stands for: finer lumps than that shade it by their mean
-const DECK_SHARE = 0.5;                         // of the picture, for a look into a closed deck, whose light changes slowly
+const DECK_SHARE = 0.5;                         // of the picture, for a look into a closed deck, whose light changes slowly (all of it where the light is even)
 
 export function makeCloudVolume(T, {
     u, weatherMap, altitude, thickness, shear, soften = 0,
@@ -711,6 +711,7 @@ export function makeCloudVolume(T, {
         const notes = Array.from({ length: clouds ? NOTES : 0 }, () => ({ where: vec4(0).toVar(), what: vec4(0).toVar(), weight: float(0).toVar() }));
         const noted = float(0).toVar(), full = float(0).toVar();
         const portion = float(1 / NOTES).toVar();           // the share of a note
+        const calm = float(0).toVar();                      // 1 where so much of a deck lies above that its light is even (as in depthToLight)
         const room = float(0).toVar(), held = float(0).toVar();     // how much more the latest note may light (less than nothing: it took more than its share), and how much it does
         // the latest note: where it stands (m along the ray), the densest it has met, and how many metres of hardly anything lie behind that
         const post = float(0).toVar(), densest = float(0).toVar(), hollow = float(0).toVar(), until = float(0).toVar();     // (until: where the last stretch of cloud ended)
@@ -872,7 +873,10 @@ export function makeCloudVolume(T, {
                         const middle = seenAt(cloud.mul(part.y).mul(rich).div(water.max(1e-9)).add(cut.greaterThan(0.5).select(other, strange.mul(0.5))).div(mean).clamp(0, 1).toVar(), mean.mul(span));
                         // Less than half as dense as before is a hollow, clear air is one altogether. (Counted in strides; in a closed deck the light changes slowly.)
                         const sparse = clamp(mean.div(densest.mul(0.5).max(1e-6)), 0, 1).oneMinus().mul(span).add(max(before.sub(until), 0).mul(run.equal(0).select(1, 0))).div(max(fine, 12 * unit).mul(deck.mul(3).add(1))).toVar();
-                        portion.assign(mix(float(1 / NOTES), float(DECK_SHARE), deck));
+                        calm.assign(smoothstep(EVEN[0], EVEN[1], max(body.inside.sub(max(body.up, 0)), 0).add(body.bulk).div(max(u.cloudLightDir.y, 0.06)).mul(u.finalMul).mul(density()).mul(0.92)).mul(deck));
+                        portion.assign(mix(float(1 / NOTES), calm.mul(1 - DECK_SHARE).add(DECK_SHARE), deck));
+                        // (a look that began under thick cloud ends where the deck grows thin: there, most of all at the rim of a gap, the light changes fast)
+                        room.assign(min(room, portion.sub(held)));
                         hollow.addAssign(noted.greaterThan(0).select(sparse, float(0)));
                         outOfNotes(through.mul(exp(mean.mul(span).negate()).oneMinus()).toVar());
                         beyond.assign(-1);
@@ -910,7 +914,7 @@ export function makeCloudVolume(T, {
                     next.assign(t.add(tread));
                     // What is still to come lies in the same dark inside: it counts as cloud, and lies where one more step would have
                     // found it. (Counted at the step before, it would shine brighter or darker than for the ray beside this one, which takes that step.)
-                    If(through.lessThan(0.012).and(s.greaterThan(fine.mul(3))), () => {
+                    If(through.lessThan(calm.mul(0.038).add(0.012)).and(s.greaterThan(fine.mul(3))), () => {
                         const rest = add(float(1e3), float(1), t);
                         if (clouds) {
                             const ahead = rate.lessThan(0).select(min(tread, s.div(rate.negate().max(1e-3))), tread).toVar();      // (no farther than to where the cloud ends)
