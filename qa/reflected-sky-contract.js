@@ -6,13 +6,15 @@
     const { makeReflectionEnvironment } = await import('/src/reflection_environment.js');
     const list = makeList(), { T, renderer, sky, camera } = look, bake = { width: 384, height: 192, assign: false }, environment = makeReflectionEnvironment(T, renderer);
     const painter = makePainter(look, 48, 27), quad = new T.QuadMesh(), rays = T.uniform(new T.Matrix4()), world = T.uniform(new T.Matrix4());
-    let material = null;
+    let material = null; const quiet = [];
     /** mean of blocks of 6 x 3 pixels, bright parts held at 1.5 so that the sun's disc does not decide */
     const coarse = (data) => { const out = []; for (let y = 0; y < 27; y += 3) for (let x = 0; x < 48; x += 6) { const sum = [0, 0, 0, 0]; for (let j = 0; j < 3; j++) for (let i = 0; i < 6; i++) for (let c = 0; c < 4; c++) sum[c] += Math.min(1.5, data[((y + j) * 48 + x + i) * 4 + c]) / 18; out.push(...sum); } return out; };
     const { x, y, z } = camera.position;
     try {
         for (const weather of ['fair', 'storm', 'fog']) {
             await look.apply({ weather, tod: 15, yaw: 90, pitch: 20 });
+            // (lightning lights the clouds for a blink; it is kept out of what is reflected on purpose, or it would stay there for seconds)
+            const def = look.weather.state.def, { lightning } = def; quiet.push(() => { def.lightning = lightning; }); def.lightning = 0; await look.step(0, 2);
             const map = environment.update(await sky.bakeEnv(renderer, bake));
             if (!material) {
                 material = new T.NodeMaterial(); material.depthTest = material.depthWrite = material.toneMapped = false;
@@ -36,5 +38,5 @@
             list.add(`${weather}: only finite light`, mirrored.every(Number.isFinite) && seen.every(Number.isFinite));
         }
         return list.result;
-    } finally { material?.dispose(); environment.dispose(); painter.dispose(); }
+    } finally { for (const back of quiet) back(); material?.dispose(); environment.dispose(); painter.dispose(); }
 })()
