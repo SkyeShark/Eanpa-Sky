@@ -39,6 +39,11 @@ ridges on what is built narrow: a fence, a railing, a bench. A plant can say its
 (`userData.snowSeats`), a smooth cactus wears caps from afar (`userData.snowCaps`), and a staircase that knows its
 steps becomes a slope from any distance (`userData.snowFloor`).
 
+**The desert's plants.** The sample scene's saguaros and Joshua trees are SeedThree's new ones (0.2.0-alpha): a grown one in
+bloom and a young one of each, with three levels of detail and a far picture taken from every side, for about a tenth of the
+triangles. They wear caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
+`node qa/update-seedthree.mjs` takes a newer one.
+
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
 scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun
 shadow no longer falls on the shield as dark patches beside them.

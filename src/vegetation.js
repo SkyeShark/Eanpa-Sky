@@ -1,7 +1,7 @@
 // The saguaros and Joshua trees of the desert, grown in SeedThree (assets/vegetation/ATTRIBUTION.md). Each kind has two
 // individuals, a grown one in bloom and a young one, with three levels of detail and a far picture taken from every side.
 // An individual stands many times over, in its own size and turn: every level is one instanced mesh for each of its materials.
-import { impostorForest, impostorPlugin, impostorSnow } from './vendor/seedthree/impostor-loader.js';
+import { impostorForest, impostorPlugin, impostorSnow } from '../vendor/seedthree/impostor-loader.js';
 import { createVegetationCollisionStreamer, setCollisionTemplate, setConvexHullLibrary, stemsOf } from './vegetation_collision.js';
 
 const FOLDER = './assets/vegetation/', LAYOUT = FOLDER + 'desert_vegetation_layout_v1.json?v=c9c3e56c';

@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/SkyeShark/SeedThree",
+  "commit": "78521db16c5bbcf37843c64a9655c75fa07d5705",
+  "licence": "MIT",
+  "files": {
+    "vendor/seedthree/impostor-loader.js": {
+      "from": "src/api/impostor-loader.js",
+      "sha256": "753096ca83e198e78f6a6e50ad8008a12bfe9d2ce350845bfec5aaa6a8594db0"
+    },
+    "vendor/seedthree/LICENSE": {
+      "from": "LICENSE",
+      "sha256": "5a72dfb2ced9d5f11ef95116b8af4b7c191cfd6bb2c011c9c0c89770067b71bf"
+    }
+  },
+  "plants": {
+    "commit": "78521db16c5bbcf37843c64a9655c75fa07d5705",
+    "files": {
+      "assets/vegetation/saguaro.glb": {
+        "sha256": "cbf614958fe8f6e00d9b52358faa18c0ccd713f0c2a2be90d3efaea75e224cb3"
+      },
+      "assets/vegetation/joshua_tree.glb": {
+        "sha256": "511a4b115f7bc76f39849fd1e6227100b3ca17383c10c8ea12ec279a2322296e"
+      }
+    }
+  }
+}

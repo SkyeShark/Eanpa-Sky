@@ -4,7 +4,9 @@
 [SeedThree](https://github.com/SkyeShark/SeedThree). Each holds a grown plant in
 bloom and a young one, with three levels of detail, a far picture taken from 256
 directions, and the places where snow comes to rest on them. The scene reads them
-with SeedThree's own loader, `src/vendor/seedthree/impostor-loader.js`.
+with SeedThree's own loader, `vendor/seedthree/impostor-loader.js`. Which commit of
+SeedThree both come from, and their checksums, stand in `vendor/seedthree/UPSTREAM.json`;
+`node qa/update-seedthree.mjs` takes a newer one.
 
 `desert_vegetation_layout_v1.json` says where they stand.
 
