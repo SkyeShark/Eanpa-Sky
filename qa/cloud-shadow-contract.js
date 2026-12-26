@@ -11,17 +11,20 @@
     await look.apply({ weather: 'fair', tod: 16.5, yaw: 75, pitch: 14 });
     await compare('separate clouds, low sun', agrees);
     if (look.kind !== 'earth') return list.result;
-    // A storm line that has reached a part of the land around, and a tornado at its foot.
+    // A storm line that has reached a part of the land around ...
     await look.apply({ weather: 'stormfront', tod: 13, yaw: 75, pitch: 14 });
     weather.stormFront.clear(); weather.stormFront.start(camera, { distance: 2500 });
     u.front.value.w = u.frontCalm.value = 1;
+    await look.step(0.05, 2);
+    const line = await compare('the shadow of a storm line', (it) => it.meanDifference < 0.08 && it.clearlyWrong < 0.05, 160, 5600);        // (the map ends at 6 km)
+    list.add('the storm takes the light and the open sky keeps it', line.lightThroughShadowMap > 0.1 && line.lightThroughShadowMap < 0.95, { light: line.lightThroughShadowMap });
+    // ... and a tornado at its foot. (It hangs from a storm of its own, which shades the rest of that land.)
     const d = camera.getWorldDirection(new T.Vector3());
     weather.tornado.clear(); weather.tornado.spawn({ x: camera.position.x + d.x * 1600, z: camera.position.z + d.z * 1600, radius: 22, age: 60 });
     await look.step(0.05, 2);
     list.add('storm line and tornado stand together', weather.stormFront.active && weather.tornado.position?.strength > 0.5 && sky.needsLiveClouds,
         { line: weather.stormFront.distance, strength: weather.tornado.position?.strength });
-    const both = await compare('their shadows, with those of the small clouds', (it) => it.meanDifference < 0.08 && it.clearlyWrong < 0.05, 160, 5600);        // (the map ends at 6 km)
-    list.add('the storm takes the light and the open sky keeps it', both.lightThroughShadowMap > 0.1 && both.lightThroughShadowMap < 0.95, { light: both.lightThroughShadowMap });
+    await compare('their shadows, with those of the small clouds', (it) => it.meanDifference < 0.08 && it.clearlyWrong < 0.05, 160, 5600);
     // The map's own strength switch is what a host turns off; the clouds stay.
     const strength = u.cloudShadowStrength.value; u.cloudShadowStrength.value = 0;
     const off = await look.shadowCheck(32, 4096); u.cloudShadowStrength.value = strength;

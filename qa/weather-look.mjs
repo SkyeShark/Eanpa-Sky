@@ -472,15 +472,15 @@ const look = globalThis.look = {
     // the share of pixels that differ by more than a few of 255 steps.
     async fallCheck() {
         const canvas = new OffscreenCanvas(renderer.domElement.width, renderer.domElement.height), ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const { material } = weather.rain;
         const grab = async (shown) => {
-            weather.rain.visible = shown;
+            material.visible = shown;                      // (the weather itself decides about weather.rain.visible, in every frame)
             await frame(time);
             const bitmap = await createImageBitmap(renderer.domElement);
             ctx.drawImage(bitmap, 0, 0); bitmap.close();
             return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         };
-        const shown = weather.rain.visible, without = await grab(false), withIt = await grab(true);
-        weather.rain.visible = shown;
+        const without = await grab(false), withIt = await grab(true), shown = weather.rain.visible;
         let changed = 0, sum = 0;
         for (let i = 0; i < withIt.length; i += 4) { const d = Math.abs(withIt[i + 1] - without[i + 1]); if (d > 5) { changed++; sum += withIt[i + 1] - without[i + 1]; } }
         return { falling: shown, changedPixels: Math.round(changed / (withIt.length / 4) * 1e5) / 1e3 + ' %', meanChange: changed ? Math.round(sum / changed) : 0 };
@@ -490,13 +490,15 @@ const look = globalThis.look = {
     // stopped: the same moment must give the same picture. `next`: how much one
     // more frame changes, for judging flicker.
     async historyCheck(frames = 60, dt = 1 / 30) {
-        const { grab, compare } = pictures();
+        const { grab, compare } = pictures(), falling = [weather.rain, weather.splashes].filter(Boolean).map((o) => o.material);
+        for (const m of falling) m.visible = false;        // (drops are somewhere else in the next frame, as they should be: this asks about the clouds)
         for (let i = 0; i < frames; i++) await frame(time + dt);
         const moving = await grab(0), turn = camera.quaternion.clone();
         camera.rotateY(Math.PI / 2); camera.updateMatrixWorld();
         for (let i = 0; i < 4; i++) await frame(time);
         camera.quaternion.copy(turn); camera.updateMatrixWorld();
         const again = await grab(0), next = await grab(dt);
+        for (const m of falling) m.visible = true;
         return { sameMoment: compare(moving, again), next: compare(again, next) };
     },
     // The pass that looks how far the air is clear may only save time: the same moment
