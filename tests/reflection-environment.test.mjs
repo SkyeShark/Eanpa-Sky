@@ -91,3 +91,25 @@ test('a sliced refresh runs the generator stages one per step into staging and p
     assert.equal(owner.busy,false);assert.equal(owner.step(),null);
     owner.dispose();
 });
+test('after a change of quality a refresh of another size is filtered in a target of that size',()=>{
+    let size=0;const made=[],copies=[],gone=[];
+    const target=name=>({width:size*3,height:size*4,texture:{name,pmremVersion:0},viewport:{set(){}},dispose(){gone.push(name+' '+size);}});
+    const renderer={autoClear:true,setMRT(){},setRenderTarget(){},initRenderTarget(t){made.push(t.width);},
+        copyTextureToTexture(from,to){copies.push([from,to]);}};
+    class Generator {
+        constructor(){this._lodMeshes=[0,1,2];}
+        _setSizeFromTexture(s){size=2**Math.floor(Math.log2(s.image.width/4));}
+        fromEquirectangular(s,into){this._setSizeFromTexture(s);return into??target('out');}
+        _allocateTarget(){return target('staging');}
+        _init(){} _textureToCubeUV(){} _applyGGXFilter(){} dispose(){}
+    }
+    const T={PMREMGenerator:Generator,RendererUtils:{saveRendererState:()=>({}),restoreRendererState(){}},
+        QuadMesh:class{constructor(m){this.material=m;}render(){}},NodeMaterial:class{dispose(){gone.push('fade');}},NormalBlending:1,
+        uniform:value=>({value}),textureLoad:()=>({rgb:0}),ivec2:()=>0,screenCoordinate:{},vec4:()=>({})};
+    const owner=makeReflectionEnvironment(T,renderer),refresh=width=>{assert.equal(owner.begin({image:{width}},{fade:3}),true);while(owner.busy)owner.step();};
+    owner.update({image:{width:1024}});refresh(1024);refresh(1024);
+    owner.update({image:{width:512}});refresh(512);
+    assert.deepEqual(made,[768,384]);                      // one for each size, not one for ever
+    assert.equal(copies.length,3);assert.ok(gone.includes('fade'));
+    owner.dispose();
+});

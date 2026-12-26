@@ -72,6 +72,8 @@ export function makeReflectionEnvironment(THREE, renderer) {
                 if (target && next !== target) {
                     target.dispose(); stats.replacements++;
                 }
+                // (what a refresh is filtered in has the size of what it is published in: another quality has another one)
+                if (nextSize !== cubeSize) { staging?.dispose(); staging = null; blend?.material.dispose(); blend = null; }
                 target = next;
                 cubeSize = nextSize;
                 target.texture.name = 'eanpa-owned-sky-pmrem';
