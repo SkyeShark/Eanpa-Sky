@@ -67,7 +67,7 @@ active.update(0);sky.wrapCloudShadows(scene);
 const spatial=makeSpatialCloudPass(T,renderer,camera,{div:quality.cloudDiv});spatial.attach(scene,sky);
 const environment=makeReflectionEnvironment(T,renderer);
 const baked=await sky.bakeEnv(renderer,{...quality.reflectionBake,assign:false});
-const initialEnvironment=environment.update(baked);
+const initialEnvironment=environment.update(baked);environment.prepare();
 const pipelineFactory=search.has('legacy_reflections')?makeReflectionPipeline:makeNativeReflectionPipeline;
 const pipeline=pipelineFactory(T,renderer,scene,camera,sky,quality,fxaa,initialEnvironment);
 pipeline.setEnvironment(initialEnvironment);pipeline.localProbe?.configure({sampleGroundHeight:()=>0});
@@ -76,6 +76,7 @@ const state=globalThis._eanpaTest={paused:true,pauseAfterFrame:false,completedFr
 const fixture=globalThis.__skyFixture={renderer,scene,camera,host,sky,weather,pipeline,spatial,active,errors,
     kind,tier,quality,ready:false,time:0,mode:'effects',animateCamera:false,cameraMotionStartTime:0,moving,impacts,
     environmentStats:environment.stats,nextEnvironmentAt:quality.cloudReflectionRefreshSeconds,
+    get refreshing(){return environment.busy;},
     async frame(time=this.time+1/60){
         globalThis._frameStage='sky-update';
         this.time=time;active.update(time,1/60);
@@ -117,6 +118,7 @@ const fixture=globalThis.__skyFixture={renderer,scene,camera,host,sky,weather,pi
 };
 document.getElementById('progress').textContent='Compiling sky, weather and reflection passes…';
 const warm=active.weatherWarmupObjects(),visibility=warm.map(o=>o.visible);warm.forEach(o=>o.visible=true);
+await weather.snow?.warm?.(renderer,camera);pipeline.mirrors?.captureAll();          // (as the demo does behind its curtain)
 await spatial.compileAsync();await pipeline.compileAsync();
 // Submit the final post-processing graph while pooled weather effects are
 // still visible, as the standalone boot does. frame() updates weather first

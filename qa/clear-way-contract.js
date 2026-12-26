@@ -1,5 +1,7 @@
 // A small pass looks ahead how far the air is clear, and every ray starts there. That may
-// only save time: the same moment with it and without it has to give the same picture.
+// only save time: the same moment with it and without it has to give the same picture to the eye.
+// (Not to the bit: a ray that starts elsewhere looks at other points of the same cloud, and
+// fine edges fall a little differently. A start behind a cloud's front would take a piece of it away.)
 (async () => {
     const { makeList } = await import('/qa/contract-tools.mjs'), list = makeList(), u = look.sky.uniforms;
     const views = look.kind === 'earth' ? [
@@ -14,8 +16,9 @@
         }
         if (view.weather === 'tornado') { const d = look.camera.getWorldDirection(new look.T.Vector3()); look.weather.tornado.clear(); look.weather.tornado.spawn({ x: look.camera.position.x + d.x * 1200, z: look.camera.position.z + d.z * 1200, age: 60 }); await look.step(0.05, 2); }
         const it = await look.clearWayCheck();
-        // Both walks close in on a surface to a pixel, not to a hair: single dots at an edge may differ.
-        list.add(`${view.weather} at ${view.tod} h`, it !== 'not in use' && it.mean < 0.08 && it.thousandth <= 3, it === 'not in use' ? { answer: it } : it);
+        // No brighter and no darker on the whole, and few pixels plainly different. (Rays that start a tenth too late fail this by far;
+        // three per cent too late do no harm, a ray that finds itself in a cloud steps back.)
+        list.add(`${view.weather} at ${view.tod} h`, it !== 'not in use' && Math.abs(it.brighter) < 0.03 && it.plain < 1.5, it === 'not in use' ? { answer: it } : it);
     }
     return list.result;
 })()

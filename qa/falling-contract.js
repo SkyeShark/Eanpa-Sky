@@ -6,6 +6,7 @@
     const least = { rain: 0.1, storm: 0.2, cyclone: 0.2, darkstorm: 0.2, snow: 0.02, blizzard: 0.02, sandstorm: 0.02 };
     for (const [weather, share] of Object.entries(least)) {
         await look.apply({ weather, tod: 11, yaw: 90, pitch: 6 });
+        if (weather === 'sandstorm') await look.step(0.5, look.lean ? 60 : 120);     // its wall has to arrive first
         const it = await look.fallCheck(), seen = Number.parseFloat(it.changedPixels);
         list.add(weather, it.falling && seen >= share, { ...it, atLeast: share });
     }

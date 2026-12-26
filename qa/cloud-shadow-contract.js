@@ -11,9 +11,9 @@
     await look.apply({ weather: 'fair', tod: 16.5, yaw: 75, pitch: 14 });
     await compare('separate clouds, low sun', agrees);
     if (look.kind !== 'earth') return list.result;
-    // A storm line that has reached a part of the land around ...
+    // A storm line whose shade has reached a part of the land around (its anvil hangs ten kilometres ahead of it) ...
     await look.apply({ weather: 'stormfront', tod: 13, yaw: 75, pitch: 14 });
-    weather.stormFront.clear(); weather.stormFront.start(camera, { distance: 2500 });
+    weather.stormFront.clear(); weather.stormFront.start(camera, { distance: 7000 });
     u.front.value.w = u.frontCalm.value = 1;
     await look.step(0.05, 2);
     const line = await compare('the shadow of a storm line', (it) => it.meanDifference < 0.08 && it.clearlyWrong < 0.05, 160, 5600);        // (the map ends at 6 km)

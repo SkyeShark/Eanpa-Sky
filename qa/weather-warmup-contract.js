@@ -11,6 +11,7 @@
  // (A refresh of the reflections has shaders of its own; it is not the weather's.)
  const refresh=f.nextEnvironmentAt;f.nextEnvironmentAt=Infinity;
  try{
+  for(let i=0;i<400&&f.refreshing;i++)await frames(1,.001);built=[];          // (one that has begun runs to its end first)
   for(const name of Object.keys(weather.WEATHER)){weather.setWeather(name);await frames(2,.05);check(name);}
   // The parts that come later in a weather: the storm's line overhead, a grown tornado, a strike close by.
   weather.setWeather('stormfront');weather.stormFront.clear();weather.stormFront.start(camera,{distance:300});sky.uniforms.front.value.w=1;await frames(2,.05);check('the storm line overhead');

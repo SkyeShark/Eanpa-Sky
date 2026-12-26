@@ -367,11 +367,12 @@ function pictures() {
             return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
         },
         compare(a, b) {
-            const steps = new Uint32Array(256); let sum = 0;
-            for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); steps[d]++; sum += d; }
-            const n = a.length / 4; let seen = 0, most = 0, high = null;
+            const steps = new Uint32Array(256); let sum = 0, more = 0;
+            for (let i = 0; i < a.length; i += 4) { more += a[i + 1] - b[i + 1]; const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); steps[d]++; sum += d; }
+            const n = a.length / 4, plain = steps.subarray(9).reduce((q, v) => q + v, 0); let seen = 0, most = 0, high = null;
             for (let d = 0; d < 256; d++) { seen += steps[d]; if (steps[d]) most = d; if (high === null && seen >= n * 0.999) high = d; }
-            return { mean: Math.round(sum / n * 1000) / 1000, most, thousandth: high, different: n - steps[0] };
+            // brighter: by how much the first picture is brighter on the whole; plain: per cent of the pixels that differ by more than 8 steps
+            return { mean: Math.round(sum / n * 1000) / 1000, most, thousandth: high, different: n - steps[0], brighter: Math.round(more / n * 1000) / 1000, plain: Math.round(plain / n * 1e5) / 1000 };
         },
     };
 }
