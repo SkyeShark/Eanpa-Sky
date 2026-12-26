@@ -51,6 +51,7 @@ export async function makeVegetationScene(T, { terrain, plants, snowOf = () => g
         mesh.count = 0; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         // (to the snow on the ground a stem is crown as well, no floor of its own)
         mesh.userData.snowSoft = source.userData.snowSoft ?? 'wood';
+        if (source.userData.snowSoft === true) source.material.userData.snowSoft = true;
         return mesh;
     };
     const settle = (name, root, places) => {

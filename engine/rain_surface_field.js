@@ -131,16 +131,13 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         material.colorNode = T3.normalWorld.mul(0.5).add(0.5);
         material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null;
         material.vertexNode = source.vertexNode ?? null;
-        material.displacementMap = source.displacementMap;
-        material.displacementScale = source.displacementScale;
-        material.displacementBias = source.displacementBias;
+        // (three's plain materials know no nodes: what a source does not have keeps its default)
+        const take = (...keys) => { for (const key of keys) if (source[key] !== undefined) material[key] = source[key]; };
+        take('displacementMap', 'displacementScale', 'displacementBias', 'maskNode');
         if (source.alphaTest > 0 || source.alphaTestNode) {
             // Retain cutout silhouettes, without evaluating a PBR light model
             // or the wet RGB graph while capturing the field itself.
-            material.map = source.map;
-            material.alphaMap = source.alphaMap;
-            material.alphaTest = source.alphaTest;
-            material.alphaTestNode = source.alphaTestNode;
+            take('map', 'alphaMap', 'alphaTest', 'alphaTestNode');
             material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
         }
         // (leaves are marked in the fourth channel)

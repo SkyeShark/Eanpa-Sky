@@ -197,3 +197,16 @@ test('a staircase can say how high its steps are, for the snow that lies beyond 
     assert.match(a.fragment, /900/); assert.ok(a.fragment.length - b.fragment.length < 400, 'a few sums, no more');
     w.weather.dispose(); w.sky.dispose();
 });
+
+test('rain and snow see the gaps between leaves, also those of a plain material or of one that is cut by a mask', async () => {
+    const gpu = pretendGPU(), make = gpu.device.createShaderModule, texts = {}, said = [], error = console.error; gpu.device.createShaderModule = d => { texts[d.label] = d.code; return make(d); };
+    const renderer = await quietly(() => gpu.renderer(T)), w = await makeWorld('earth'), {scene, camera, weather, sky} = w, picture = new T.DataTexture(new Uint8Array(64).fill(128), 4, 4);
+    const plain = new T.MeshStandardMaterial({name:'plain leaf', alphaTest:0.5, map:picture}), masked = new T.MeshStandardNodeMaterial({name:'masked leaf'}); masked.maskNode = T.uv().x.greaterThan(0.123); masked.userData.snowSoft = true;
+    [plain, masked].forEach((material, i) => { const crown = new T.Mesh(new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), material); crown.position.set(i * 3, 4, -3); scene.add(crown); }); scene.add(land(), new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial({name:'plain wood'})));
+    camera.position.set(0, 1.8, 0); camera.updateMatrixWorld(true); weather.setWeather('rain', 1); weather.snow.set(0.2); console.error = text => said.push(String(text));
+    try { for (let t = 10; t < 11; t += 1 / 30) { await quietly(() => { sky.update(t, camera); weather.update(t, camera); }); await weather.prepareFrame(renderer, camera); } } finally { console.error = error; }
+    assert.deepEqual(said, []); for (const pass of ['rain-occluder', 'snow-crowns']) for (const leaf of ['plain leaf', 'masked leaf']) {
+        const text = texts[`fragment_${pass}:${leaf}`]; assert.ok(text, `${pass} draws the ${leaf}`); assert.match(text, /discard/, `${pass} cuts the ${leaf} out`); if (/masked/.test(leaf)) assert.match(text, /0\.123/); else assert.doesNotMatch(text, /<= 0\.0 \)/);
+    }
+    w.dispose();
+});

@@ -606,6 +606,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const hidden = new T.MeshBasicNodeMaterial({ visible: false });
     const rises = T.positionWorld.y.sub(u.floorY);
     const soft = (material, object) => !!(material.alphaTest > 0 || material.alphaTestNode || material.userData?.snowSoft || object.userData.snowSoft);
+    // (three's plain materials know no nodes: what a source does not have keeps its default)
+    const take = (material, source, ...keys) => { for (const key of keys) if (source[key] !== undefined) material[key] = source[key]; };
     const solid = (source, object) => {
         if (!source || source.visible === false || soft(source, object) || (source.transparent && source.userData?.rainOccluder !== true)) return null;
         const known = solids.get(source);
@@ -616,7 +618,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         material.fragmentNode = vec4(rises, 0, 0, 1);
         material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null;
         material.vertexNode = source.vertexNode ?? null;
-        for (const key of ['displacementMap', 'displacementScale', 'displacementBias']) material[key] = source[key];
+        take(material, source, 'displacementMap', 'displacementScale', 'displacementBias');
         const release = () => { material.dispose(); solids.delete(source); source.removeEventListener('dispose', release); };
         solids.set(source, { material, version: source.version, release });
         source.addEventListener('dispose', release);
@@ -630,7 +632,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         known?.release();
         const roots = getMaterialRoots?.(source) ?? source, material = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
         material.name = `snow-crowns:${source.name || source.type}`;
-        for (const key of ['map', 'alphaMap', 'alphaTest', 'alphaTestNode', 'displacementMap', 'displacementScale', 'displacementBias']) material[key] = source[key];
+        take(material, source, 'map', 'alphaMap', 'alphaTest', 'alphaTestNode', 'maskNode', 'displacementMap', 'displacementScale', 'displacementBias');
         material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null; material.vertexNode = source.vertexNode ?? null;
         material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
         // grass and low bushes stand in the snow; only what is well above the ground shelters it
