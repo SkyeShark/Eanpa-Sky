@@ -38,7 +38,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 **Storms and dust**
 - [ ] The storm that rolls in brings no rain under its clouds.
 - [ ] Some changes of weather leave the tornado without the cloud above it, and it ends in the open sky.
-- [ ] The wall of the dust storm meets the ground in a hard line. No dust runs ahead of it over the land, and the land in front keeps the blue haze of clear air.
+- [ ] The land in front of the dust storm keeps the blue haze of clear air.
 - [ ] Dust devils show level stripes near the ground. In the sample scene they appear without being asked for; they need a setting of their own, off unless a scene has the ground for them.
 
 **Snow**

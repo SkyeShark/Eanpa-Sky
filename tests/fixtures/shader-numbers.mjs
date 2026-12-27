@@ -80,11 +80,22 @@ for (const [name, f] of Object.entries(F2)) {
 }
 for (const [name, f] of Object.entries(F1)) Vec.prototype[name] = function () { return op1(f, this); };
 for (const set of ['xyzw', 'rgba']) {
-    [...set].forEach((c, i) => Object.defineProperty(Vec.prototype, c, { get() { return new Num(this.d[i]); }, configurable: true }));
+    [...set].forEach((c, i) => Object.defineProperty(Vec.prototype, c, { get() { return new Part(this, i); }, configurable: true }));
     const pairs = [];
     for (const a of set) for (const b of set) if (a !== b) { pairs.push(a + b); for (const c of set) if (c !== a && c !== b) pairs.push(a + b + c); }
     pairs.push(set);
-    for (const name of pairs) { const at = [...name].map((c) => set.indexOf(c)); Object.defineProperty(Vec.prototype, name, { get() { const d = this.d; return new Vec(at.map((i) => d[i])); }, configurable: true }); }
+    for (const name of pairs) { const at = [...name].map((c) => set.indexOf(c)); Object.defineProperty(Vec.prototype, name, { get() { return new Parts(this, at); }, configurable: true }); }
+}
+
+/** a part of a vector: what is written to it goes into the vector */
+class Part extends Num {
+    constructor(of, i) { super(of.d[i]); this.of = of; this.i = i; }
+    assign(b) { this.of.d[this.i] = this.v = val(b); return this; }
+}
+for (const name of ['add', 'sub', 'mul', 'div']) Part.prototype[name + 'Assign'] = function (b) { return this.assign(this[name](b)); };
+class Parts extends Vec {
+    constructor(of, at) { super(at.map((i) => of.d[i])); this.of = of; this.at = at; }
+    assign(b) { super.assign(b); this.at.forEach((i, k) => { this.of.d[i] = this.d[k]; }); return this; }
 }
 
 const wrap = (x) => x instanceof Any ? x : typeof x === 'boolean' ? new Bool(x) : new Num(x);

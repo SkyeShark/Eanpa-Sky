@@ -300,7 +300,8 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             cover.assign(through.mul(haze.oneMinus()).oneMinus());
             // The mist takes over as the wall reaches the viewer: dust that is near lies in the mist's own light
             // by then, and the wall goes only when the mist has closed over the sky behind it.
-            radiance.assign(mix(mist.light(dir).mul(cover), radiance.mul(su.solarSkyVisibility), smoothstep(10, 220, away)));
+            // The low dust that runs ahead of the wall lies before it, too, and hides its foot.
+            radiance.assign(mix(mist.light(dir).mul(cover), radiance.mul(su.solarSkyVisibility), smoothstep(10, 220, away).mul(exp(mist.lead(org, dir, away).negate()))));
             out.assign(vec4(radiance, cover).mul(smoothstep(-20, 8, ahead)).mul(smoothstep(0, 0.6, u.strength)));
         });
         return out;

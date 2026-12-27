@@ -2555,6 +2555,12 @@ import { makeSnowPaint } from './snow_paint.js';
                     if (dustFront && camera && wall) {
                         const way = sandWay, foot = groundAt(camera.position.x, camera.position.z);
                         mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - wall.ahead, way.z, dusty ? 1 : 0);
+                        // The dust that runs ahead of it: none when the wall takes over the air, all of it 600 m further on.
+                        // It goes before a wall that is called off, and before the end of the change.
+                        if (dusty) wall.took ??= wall.ahead;
+                        const on = Math.max(0, Math.min(1, ((wall.took ?? wall.ahead) - wall.ahead) / 600));
+                        mist.uniforms.foot.value = foot;
+                        mist.uniforms.rise.value = on * on * (3 - 2 * on) * wall.strength * (wall.coming ? Math.min(1, (1 - sys._transS) * 10) : 1);
                         dustFront.uniforms.strength.value = wall.strength;
                         dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
                         dustFront.place(camera, way, wall.ahead, foot);

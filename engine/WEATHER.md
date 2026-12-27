@@ -209,7 +209,9 @@ r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps
   in front of the land; both share one density, so there is no edge between them.
 - **Ground mist** (`engine/ground_mist.js`): one formula for the sky and for your
   objects, so a hill fades into the grey that stands behind it. Its banks are plane
-  waves with a known mean along a ray: no steps, no noise.
+  waves with a known mean along a ray: no steps, no noise. Low dust runs ahead of the wall
+  of a sandstorm; `weather.mist.uniforms.lead` holds how thick it is as a share of the mist,
+  over how many metres it thins away from the wall and with height, and how torn its edge is.
 - **Rain and snow** are one mesh of soft strokes, each as long as a drop travels while
   a shutter is open; close ones are out of focus. `engine/ground_drift.js` adds what
   a gale drives along the ground.

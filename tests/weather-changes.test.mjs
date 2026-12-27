@@ -163,6 +163,17 @@ test('dust stays behind its wall when the sandstorm is called off, and older mis
     assert.ok(Math.abs(mist.thickness.value / thick - 1) < .05 && Math.abs(mist.color.value.z / blue - 1) < .05, 'the end of the change is no step'); w.end();
 });
 
+test('a sandstorm and the low dust before it stand on the land, and that dust never leaps, however the storm is asked for or called off', async () => {
+    const w = await world({weather:{strikeHeightAt:() => 800}}), {front, foot, rise} = w.weather.mist.uniforms; w.camera.position.y = 802;
+    for (const then of [[], [7, 'sandstorm'], [30, 'sandstorm'], [7, 'fair', 3, 'sandstorm'], [31, 'fair'], [25, 'fair', 3, 'sandstorm']]) {
+        let last = 0, most = 0; const evenly = () => { const now = front.value.w * rise.value; assert.ok(Math.abs(now - last) < .02, `${then}: from ${last} to ${now}`); last = now; most = Math.max(most, now); };
+        w.weather.setWeather('fair', 1); w.step(); w.weather.transitionTo('sandstorm', 1, 45);
+        for (let i = 0; i < then.length; i += 2) { w.run(then[i], evenly); w.weather.transitionTo(then[i + 1], 1, 45); }
+        w.run(20, evenly); assert.equal(w.weather.dustFront.uniforms.ground.value, 800); assert.equal(foot.value, 800); w.run(30, evenly); assert.ok(most > .99 && last < 1e-3, `${then}: ${most}, ${last}`);
+    }
+    w.end();
+});
+
 test('a scene with a mist of its own keeps its fog to itself, and a clear sky shows its haze', async () => {
     const {makeGroundMist} = await import('../engine/ground_mist.js');
     const a = await world({sky:{mist:makeGroundMist(THREE)}}), b = await world();

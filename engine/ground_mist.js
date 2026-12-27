@@ -1,7 +1,8 @@
 // The air near the ground: mist, rain haze, fog, blowing snow and dust. One
 // layer that thins with height, evaluated in closed form for any segment. The
 // sky and the scene use the same function, so a hill fades into exactly the
-// grey that stands on the horizon behind it.
+// grey that stands on the horizon behind it. A second, low layer runs ahead of
+// the wall of a sandstorm (`lead`).
 //
 //   const mist = makeGroundMist(THREE);
 //   scene.fogNode = mist.fogNode({ color, density });   // your own haze + mist
@@ -45,6 +46,11 @@ export function makeGroundMist(T) {
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
+        // Low dust that runs ahead of that plane. x: how thick, as a share of the mist, y: metres over which it thins out
+        // away from the wall, z: metres over which it thins with height, w: how torn its edge is
+        lead: shared(new T.Vector4(1.8, 200, 20, 0.4)),
+        foot: shared(0),                            // height of the land that dust runs over (m)
+        rise: shared(1),                            // how much of it there is by now: 0 when the front is switched on .. 1
     };
     /** the part of a segment that lies behind the front, 0..1 */
     const behind = (origin, dir, distance) => {
@@ -88,6 +94,38 @@ export function makeGroundMist(T) {
     const thinning = (x) => select(abs(x).lessThan(1e-3), float(1).sub(x.mul(0.5)),
         float(1).sub(exp(clamp(x, -80, 60).negate())).div(select(abs(x).lessThan(1e-3), float(1), x)));
 
+    // Low dust that runs ahead of the front in tongues. It is thickest some sixty metres before the wall and thins away from
+    // there, toward the wall twice as fast, and with height. Land, wall and sky all take it from here, so nothing jumps where
+    // one ends and the other begins. No steps along the ray: over level land the power of e by which it thins changes evenly
+    // on either side of the thickest place, so what it is there and at both ends says how much dust the ray meets.
+    // (Five kilometres are enough: whoever looks along the wall would see dust without end, but the wall bends back there.)
+    const lead = (origin, dir, distance) => {
+        const ahead = origin.x.mul(u.front.x).add(origin.z.mul(u.front.z)).sub(u.front.y).toVar(), b = dir.x.mul(u.front.x).add(dir.z.mul(u.front.z)).toVar(), end = min(distance, 5000).toVar();
+        // The tongues are those of the place where the ray ends or meets the plane (or the gaps between the wall's billows would
+        // show as seams). Far off and above the dust they fade to their mean, and also as the plane reaches the viewer.
+        const place = min(end, select(b.lessThan(-1e-3), ahead.div(max(b.negate(), 1e-3)), end)).toVar(), above = max(origin.y.add(dir.y.mul(place)).sub(u.foot), 0).div(u.lead.z);
+        const torn = smoothstep(1500, 5000, place).oneMinus().mul(smoothstep(1, 4, above).oneMinus()).mul(smoothstep(0, 100, ahead)).mul(u.lead.w).toVar();
+        const side = origin.z.add(dir.z.mul(place)).mul(u.front.x).sub(origin.x.add(dir.x.mul(place)).mul(u.front.z)).toVar();
+        const wave = T.sin(side.div(171).add(T.sin(side.div(437)).mul(1.3))).toVar(), small = T.sin(side.div(47).add(T.sin(side.div(83)).mul(1.9)).add(wave)).toVar();
+        const high = max(small.mul(0.35).add(wave.mul(0.25)).mul(torn).add(1), 0.3).mul(u.lead.z).toVar(), before = ahead.sub(wave.mul(55).add(small.mul(26)).mul(torn).add(60)).toVar();
+        const away = select(abs(b).lessThan(1e-4), float(1e-4), b).toVar(), middle = clamp(before.negate().div(away), 0, end).toVar();
+        const thins = (s) => {
+            const x = before.add(away.mul(s)).toVar();
+            return max(x, x.mul(-2)).div(u.lead.y).add(max(origin.y.add(dir.y.mul(s)).sub(u.foot), 0).div(high)).toVar();
+        };
+        const least = thins(middle), there = exp(least.negate()).toVar();
+        const stretch = (s, length) => {
+            const more = thins(s).sub(least).toVar(), even = abs(more).lessThan(1e-3);
+            return select(even, there, there.sub(exp(least.add(more).negate())).div(select(even, float(1), more))).mul(length);
+        };
+        return stretch(float(0), middle).add(stretch(end, end.sub(middle))).mul(u.thickness).mul(u.lead.x).mul(u.rise).mul(u.front.w);
+    };
+    /** `depth` and that dust, where there is a front. (Fog pays nothing for it.) */
+    const withLead = (depth, origin, dir, distance) => {
+        const all = depth.toVar();
+        T.If(u.front.w.greaterThan(0), () => { all.addAssign(lead(origin, dir, distance)); });
+        return all;
+    };
     /** Optical depth from `origin` along `dir` over `distance` metres. */
     const depth = (origin, dir, distance) => {
         const start = exp(max(origin.y.sub(u.ground), -40).div(u.top).negate());
@@ -132,11 +170,9 @@ export function makeGroundMist(T) {
         return vec4(light(dir).mul(first.oneMinus().mul(u.shadeLight).add(cover.sub(first.oneMinus()))), cover);
     };
     /** Mist in front of something at a distance: premultiplied colour and coverage. */
-    const veil = (origin, dir, distance) => lit(dir, depth(origin, dir, min(distance, u.shade)), depth(origin, dir, distance));
+    const veil = (origin, dir, distance) => Fn(() => lit(dir, depth(origin, dir, min(distance, u.shade)), withLead(depth(origin, dir, distance), origin, dir, distance)))();
     /** Mist over the sky: premultiplied colour and coverage, for a ray that never lands. */
-    const overSky = (origin, dir) => {
-        return lit(dir, depth(origin, dir, u.shade.div(max(dir.xz.length(), 0.05))), skyDepth(origin, dir)).mul(smoothstep(-0.02, 0.0, dir.y));
-    };
+    const overSky = (origin, dir) => Fn(() => lit(dir, depth(origin, dir, u.shade.div(max(dir.xz.length(), 0.05))), withLead(skyDepth(origin, dir), origin, dir, float(5000))).mul(smoothstep(-0.02, 0.0, dir.y)))();
     /**
      * Fog for ordinary materials: a host's own exponential-squared haze (colour
      * and density nodes or values) with the mist in front of and behind it.
@@ -151,7 +187,7 @@ export function makeGroundMist(T) {
             const veil = vec4(0).toVar();
             T.If(u.thickness.greaterThan(1e-9), () => {
                 const all = depth(T.cameraPosition, dir, distance).toVar();
-                veil.assign(lit(dir, all.mul(nearShare(dir, distance, min(distance, u.shade))), all));
+                veil.assign(lit(dir, all.mul(nearShare(dir, distance, min(distance, u.shade))), withLead(all, T.cameraPosition, dir, distance)));
             });
             const throughMist = veil.a.oneMinus().toVar();
             const both = throughHaze.mul(throughMist);
@@ -164,7 +200,7 @@ export function makeGroundMist(T) {
         return T.fog(amount.rgb, amount.a);
     };
     return {
-        uniforms: u, depth, skyDepth, light, veil, overSky, fogNode,
+        uniforms: u, lead, depth, skyDepth, light, veil, overSky, fogNode,
         /** visibility in metres (Infinity = none), top in metres, colour as [r, g, b] */
         set({ visibility, top, ground, color, glow, disc, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom, around } = {}) {
             if (visibility !== undefined) u.thickness.value = Number.isFinite(visibility) ? 3.912 / Math.max(1, visibility) : 0;
