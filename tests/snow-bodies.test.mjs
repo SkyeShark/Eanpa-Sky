@@ -81,6 +81,12 @@ test('among leaves lie single round lumps, the same ones at every distance, on a
     for (let f = 0; f < b.index.length; f += 3) { const p = [0, 1, 2].map(k => thin(b.index[f + k])), long = Math.max(...[0, 1, 2].map(k => Math.hypot(...p[k].map((v, c) => v - p[(k + 1) % 3][c])))); if (long < 0.02) continue; joints++; for (let k = 0; k < 3; k++) assert.ok(b.lie[b.index[f + k] * 4] * 0.15 < 0.004, 'what spans is not drawn'); } assert.ok(joints > 0);
 });
 
+test('no lump hangs in the air: what carries it is about as wide as itself, and beside wood there is only the loaf', () => {
+    // flat things of different width, sixteen of each, wherever the lattice falls
+    const lumpsUpon = (wide, more = {}) => { let n = 0; for (let i = 0; i < 16; i++) { const out = [], x0 = i * 1.37, z0 = i * 0.73; for (let x = -wide / 2; x <= wide / 2 + 1e-6; x += 0.012) for (let z = -wide / 2; z <= wide / 2 + 1e-6; z += 0.012) out.push(x0 + x, 2, z0 + z); n += all(lumpsOn(Float32Array.from(out), more)).length; } return n; };
+    assert.equal(lumpsUpon(0.02), 0, 'on the tip of a fruit'); assert.equal(lumpsUpon(0.05), 0, 'on a bud'); assert.ok(lumpsUpon(0.16) > 10, `${lumpsUpon(0.16)} on sixteen flower heads`); assert.ok(lumpsUpon(0.5) > 60); assert.equal(lumpsUpon(0.5, {wood:() => true}), 0);
+});
+
 test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {
     const kinds = await loadPlants(diskLoader()), snow = {uniforms:{depth:T.uniform(0.25)}, shading:snowShading(T)};
     for (const [kind, name, most] of [['joshua', 'joshua_tree_grown', [44000, 19000, 9500]], ['joshua', 'joshua_tree_young', [13000, 5500, 3000]], ['saguaro', 'saguaro_grown', [6500, 2800, 1000]], ['saguaro', 'saguaro_young', [1000, 400, 120]]]) {

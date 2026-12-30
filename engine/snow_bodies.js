@@ -3,11 +3,12 @@
 // So nothing of it can tear, and nobody looks into its hollow back from below.
 //
 //   const loaves = yield* loavesOf(points, { cell: 0.042, wall, open });       // on wood: they follow the bough. null without points
-//   const lies = yield* lumpsOn(points, { open, held });                      // among leaves: where single lumps lie, blades between them
+//   const lies = yield* lumpsOn(points, { open, held, wood });                // among leaves: where single lumps lie, blades between them
 //   const clumps = yield* clumpsOf(lies, { cell: 0.042, least: 0 });           // and their body; least: only the larger ones, 0..1
 //
 // cell: metres between the corners of the body. wall(x, y, z): is wood there? Where it stands upright a loaf runs into it at full height and does not end.
-// open(x, y, z): how much of the sky a place sees, 0..1. held(x, y, z): do blades stand there that could carry a lump?
+// open(x, y, z): how much of the sky a place sees, 0..1. held(x, y, z): do blades stand there that could carry a lump? wood(x, y, z): is there
+// wood within a hand's breadth? Then the loaf lies there, and no lump.
 // Both bodies are: rest (where a corner lies without snow), way (where it moves as the snow grows), normal, index, and
 // lie = [thickness of the body there, 0 at its lowest border .. 1, how open to the sky, chance].
 //
@@ -128,21 +129,28 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
     return yield* skinOf(sheets, p, { stride, melts: 0.1, edge: (h, a) => smooth(-0.55 * dip, 0.40 * (p.middle[a] + p.up[a] - Y[a]), h) });
 }
 
-export function* lumpsOn(points, { open = () => 1, held = () => true } = {}) {
+export function* lumpsOn(points, { open = () => 1, held = () => true, wood = () => false } = {}) {
     const lies = []; if (!points.length) return lies;
-    const { real, Y, C, lean, X, Z, at, nx } = yield* sheetsOf(points, { cell: 0.055 }), wide = 0.135, best = new Map();
+    const { real, Y, C, lean, X, Z } = yield* sheetsOf(points, { cell: 0.055 }), wide = 0.135, best = new Map();
+    // What there is to lie on around a place: how many of 36 squares of 2.75 cm hold a point at that height, and their middle.
+    const g = 0.0275, name = (i, h, k) => ((i + 4096) * 8192 + k + 4096) * 1024 + h + 512, there = new Set(); for (let i = 0; i < points.length; i += 3) { there.add(name(Math.floor(points[i] / g), Math.floor(points[i + 1] / 0.07), Math.floor(points[i + 2] / g))); if (i % 18000 === 17997) yield; }
+    const around = (x, y, z) => { const i = Math.round(x / g), k = Math.round(z / g), h = Math.floor(y / 0.07), m = { n: 0, x: 0, z: 0 }; for (let p = i - 3; p < i + 3; p++) for (let q = k - 3; q < k + 3; q++) if (there.has(name(p, h, q)) || there.has(name(p, h - 1, q)) || there.has(name(p, h + 1, q))) { m.n++; m.x += p; m.z += q; } return { n: m.n, x: (m.x / m.n + 0.5) * g, z: (m.z / m.n + 0.5) * g }; };
+    yield;
     // One in every square of a hand's breadth, somewhere in it, many small ones and few large.
     for (let a = 0; a < real; a++) {
         const x = X(C[a]) / wide, z = Z(C[a]) / wide, i = Math.floor(x), j = Math.floor(Y[a] / 0.34), k = Math.floor(z), key = ((i + 512) * 1024 + j + 512) * 1024 + k + 512, d = Math.hypot(x - i - 0.15 - 0.7 * scatter(i, j, k), z - k - 0.15 - 0.7 * scatter(i, j + 57, k)), was = best.get(key);
         if (!was || d < was.d) best.set(key, { a, d, i, j, k });
     }
-    yield;
+    yield; let done = 0;
     for (const { a, i, j, k } of best.values()) {
+        if (++done % 60 === 59) yield;
         const chance = (n) => scatter(i * 3 + n, j * 5 - n, k * 7 + 11), sky = open(X(C[a]), Y[a], Z(C[a])), size = chance(1); if (sky < 0.2 || chance(2) > 0.05 + 0.85 * sky) continue;
+        // (what carries it has to be about as wide as itself: on the tip of a fruit it would hang in the air)
+        const under = around(X(C[a]), Y[a], Z(C[a])); if (!under.n || around(under.x, Y[a], under.z).n < 12 || wood(X(C[a]), Y[a], Z(C[a]))) continue;
         // It lies along the blades that hold it, down the slope of what was named, and higher than that, if they reach up there.
         const dx = lean(a, 0), dz = lean(a, 2), steep = Math.hypot(dx, dz), turn = steep > 0.12 ? Math.atan2(-dz, -dx) + (chance(3) - 0.5) * 1.1 : chance(3) * 6.283, R = (0.038 + 0.036 * size * size) * (0.75 + 0.25 * sky), tall = R * (0.68 + 0.30 * chance(6)); let x = X(C[a]) + (chance(7) - 0.5) * 0.05, z = Z(C[a]) + (chance(9) - 0.5) * 0.05, y = Y[a] + 0.055 + 0.05 * chance(8);
         // (on something solid, a flower, it sits in the middle of what is there)
-        if (!held(x, y, z)) { let n = 0; x = z = 0; for (let p = -1; p <= 1; p++) for (let q = -1; q <= 1; q++) for (const b of at.get(C[a] + p + q * nx) ?? []) if (Math.abs(Y[b] - Y[a]) < 0.1) { x += X(C[b]); z += Z(C[b]); n++; } x /= n; z /= n; y = Y[a] + tall * 0.3; }
+        if (!held(x, y, z)) { ({ x, z } = under); y = Y[a] + tall * 0.3; }
         lies.push({ x, y, z, c: Math.cos(turn), s: Math.sin(turn), falls: Math.min(0.9, steep) * 0.8, R, long: R * (1.1 + 0.6 * chance(4)), broad: R * (0.85 + 0.30 * chance(5)), tall, sky, size });
     }
     return lies;
