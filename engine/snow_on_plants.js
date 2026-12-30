@@ -536,20 +536,22 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     const white = (d) => { const own = shade?.colour({ depth: d }) ?? vec3(0.93, 0.935, 0.94); return snow.echo ? own.mul(snow.echo) : own; };
 
     /** All kinds of bodies: `lies` metres of snow at a pixel, `edge` 0 at the rim .. 1. whole: a closed body, whose lower border frays out on the bark */
-    const snowMaterial = ({ lies, edge, open, position, whole = false }) => {
+    const snowMaterial = ({ lies, edge, open, position, whole = false, shape = T.positionGeometry }) => {
         // (only the side turned away from the light throws the shadow: the lit one would throw it on itself, as a pattern of dots)
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, shadowSide: T.BackSide, metalness: 0, roughness: 0.92 });
-        const at = varying(T.positionGeometry), xz = at.xz.add(at.y.mul(vec3(0.71, 0, 0.37).xz)), size = shade ? shade.pixel() : float(0.01);
+        // (Its relief is read off the full shape of the body, whatever has grown of it so far: off the place where it rests, a steep flank
+        // would show folds like a cloth. Each size looks along another way, or they would all run together there.)
+        const at = varying(shape), along = (x, z) => at.xz.add(at.y.mul(T.vec2(x, z))), xz = along(0.71, 0.37), size = shade ? shade.pixel() : float(0.01);
         // Clumps and grains from the noise alone. shade.relief is one shader function for all materials and reads uniforms by
         // the numbers of the first material that was built with it: in a second one these are other values, or do not compile.
-        const clumps = (metres, high, seed) => shade.noise(xz.div(metres), float(seed)).yz.mul(high / metres).mul(smoothstep(metres * 0.12, metres * 0.45, size).oneMinus());
-        const crumbs = shade ? shade.noise(xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(xz.div(0.014), float(23)).x.mul(0.4)) : float(0.5);
+        const clumps = (metres, high, seed, x, z) => shade.noise(along(x, z).div(metres), float(seed)).yz.mul(high / metres).mul(smoothstep(metres * 0.12, metres * 0.45, size).oneMinus());
+        const crumbs = shade ? shade.noise(xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(along(-0.62, 0.74).div(0.014), float(23)).x.mul(0.4)) : float(0.5);
         // The rim frays out between the needles instead of ending in a line.
         const there = lies.greaterThan(mix(float(0.004), float(0.016), crumbs)), lobes = whole && shade ? shade.noise(xz.div(0.075), float(25)).x : null;
         material.maskNode = lobes ? there.and(edge.greaterThan(lobes.mul(0.30).add(crumbs.mul(0.22)).add(HIDDEN))) : there;
         // (little snow lies flatter than much)
         const flat = laid.clamp(0.25, 1), up = whole ? T.normalize(T.normalWorldGeometry.mul(vec3(flat, 1, flat))) : T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, whole ? 0.08 : 0.18, 0)));
-        const slope = shade ? clumps(0.062, 0.011, 51).add(clumps(0.024, 0.0045, 52)).add(clumps(0.009, 0.0016, 53)) : T.vec2(0);
+        const slope = shade ? clumps(0.062, 0.011, 51, 0.71, 0.37).add(clumps(0.024, 0.0045, 52, -0.62, 0.74)).add(clumps(0.009, 0.0016, 53, 0.25, -0.93)) : T.vec2(0);
         material.normalNode = (shade ? shade.normal(slope, soft) : T.normalView).mul(T.faceDirection);
         // Below and at the rim light comes through snow or from under the bough: a little less of it, and bluer. Never grey: what one flake does
         // not send to the eye it sends to the next. (What stands around takes its light away in the scene's own ambient occlusion.)
@@ -598,7 +600,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     };
     const bodyMaterial = (place, whole = false) => skinOf(kindOf(whole ? 'whole ' : '', place), (off) => {
         const lie = attribute('snowLie', 'vec4'), stays = smoothstep(off.sub(0.02), off.add(0.02), lie.w);
-        return Object.assign(snowMaterial({ lies: lie.x.mul(laid).mul(stays).toVarying('snowRise'), edge: varying(lie.y), open: varying(lie.z), position: place.add(turned(attribute('snowWay', 'vec3').mul(laid).mul(stays))), whole }), { name: whole ? 'snow on boughs' : 'snow on leaves' });
+        return Object.assign(snowMaterial({ lies: lie.x.mul(laid).mul(stays).toVarying('snowRise'), edge: varying(lie.y), open: varying(lie.z), position: place.add(turned(attribute('snowWay', 'vec3').mul(laid).mul(stays))), whole, shape: T.positionGeometry.add(attribute('snowWay', 'vec3')) }), { name: whole ? 'snow on boughs' : 'snow on leaves' });
     });
     /** Wood that does not know its branches wears its own upper side, raised. (Of a round bough that is the back; not a stem that widens toward the ground:
      *  that would wear a hood all around.) */
@@ -638,11 +640,11 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         }
         if (onLeaves.length) for (const mesh of leaves) {
             const p = mesh.geometry.attributes.position, m = toPlant(mesh); if (mesh.isInstancedMesh || materialOf(mesh).side !== T.DoubleSide) continue;
-            for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); blades.add(key(v.x, v.y, v.z)); if (i % 12000 === 11999) yield; }
+            for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); blades.add(key(v.x, v.y, v.z)); if (i % 6000 === 5999) yield; }
         }
         // (a lump rests higher than what was named if there are blades on two sides of it)
         const held = (x, y, z) => { let n = 0; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (blades.has(key(x + a * 0.06, y, z + b * 0.06)) || blades.has(key(x + a * 0.06, y + 0.06, z + b * 0.06))) n++; return n > 1; };
-        return Object.assign(said, { onWood, onLeaves, near, open, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held }) });
+        return Object.assign(said, { onWood, onLeaves, near, open, openAt: shade.openAt, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held }) });
     }
 
     /** Snow for one level of detail: `coarse` 1 near, more for farther ones */
@@ -664,7 +666,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                 report.pillows += body.index.length / 3; yield;
             }
         }
-        if (leaves.length) {
+        if (said.points.length) { if (dust) for (const mesh of leaves) yield* powder(mesh, null, said, toPlant(mesh)); } else if (leaves.length) {
             const box = new T.Box3(); for (const o of leaves) { o.isInstancedMesh ? o.computeBoundingBox() : o.geometry.computeBoundingBox(); box.union((o.boundingBox ?? o.geometry.boundingBox).clone().applyMatrix4(toPlant(o))); }
             const size = box.getSize(new T.Vector3()), area = Math.max(0.01, size.x * size.z);
             const step = (cell ?? Math.max(0.02, Math.min(0.13, Math.sqrt(area / 9000)))) * coarse, parts = [];
@@ -672,10 +674,10 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const all = new Float32Array(parts.reduce((s, p) => s + p.points.length, 0)); let o = 0;
             for (const p of parts) { all.set(p.points, o); o += p.points.length; }
             const tall = Math.min(0.24, Math.max(step * 1.6, size.y * 0.06)), sprays = leaves.filter((mesh) => isSprays(T, mesh));
-            bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length && !said.points.length });
+            bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length });
             yield;
             // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
-            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh)));
+            if (dust && bed) for (const [i, mesh] of leaves.entries()) yield* powder(mesh, parts[i].middles, bed, toPlant(mesh));
             if (pillows && bed) {
                 const bodies = bed.index.length ? [bed] : [];
                 for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
@@ -750,12 +752,14 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         m.userData.snowDusted = { users: 1, restore: () => { stays.value = 0; delete m.userData.snowPaint; if (m.colorNode === mine) { m.colorNode = before; m.needsUpdate = true; } delete m.userData.snowDusted; } };
         undo.push(leave);
     };
-    const powder = (mesh, middles, bed, toPlant) => {
-        const g = mesh.geometry, to = g.attributes.snowOpen, v = new T.Vector3(); if (!to || (mesh.isInstancedMesh && !middles)) return;
-        if (mesh.isInstancedMesh) for (let i = 0; i < mesh.count; i++) to.array[i] = bed.openAt(middles[i * 3], middles[i * 3 + 1], middles[i * 3 + 2]);
-        else for (let i = 0; i < to.count; i++) { v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(toPlant); to.array[i] = bed.openAt(v.x, v.y, v.z); }
-        to.needsUpdate = true;
-    };
+    function* powder(mesh, middles, bed, toPlant) {
+        const g = mesh.geometry, to = g.attributes.snowOpen, v = new T.Vector3(), m = new T.Matrix4(), p = g.attributes.position, many = mesh.isInstancedMesh ? mesh.count : to?.count ?? 0;
+        for (let i = 0; i < many; i++) {
+            if (middles) v.fromArray(middles, i * 3); else (mesh.isInstancedMesh ? (mesh.getMatrixAt(i, m), v.setFromMatrixPosition(m)) : v.fromBufferAttribute(p, i)).applyMatrix4(toPlant);
+            to.array[i] = bed.openAt(v.x, v.y, v.z); if (i % 6000 === 5999) yield;
+        }
+        if (many) to.needsUpdate = true;
+    }
 
     /** The levels of the plant that carry snow: not its pictures for far away. */
     const levels = object.isLOD ? object.levels.map((l) => l.object).filter((l) => !l.userData.isBillboard && !l.userData.isImpostor) : [object];
