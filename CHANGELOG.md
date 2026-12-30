@@ -43,14 +43,15 @@ footprints and tyre tracks, lies on boughs, fills up while it snows and melts af
 or stays under a clear sky if you want it so (`snow.thaw = 0`; in the sample scene the menu
 "Snow on the ground" also lays it at once). Farther out tracks go on as paint, and whatever is lower than the snow is deep
 lies in it: from a distance, too, steps become a slope and a wall stands in the snow.
-`snow.dressPlant()` lays cushions along the twigs of a fir, caps on a yucca's heads, loaves on bare boughs, and
-ridges on what is built narrow: a fence, a railing, a bench. A plant can say itself where snow rests on it
+`snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
+heads, and ridges on what is built narrow: a fence, a railing, a bench. They are in the light of the sky like all else, and the first flake
+builds no shader for them. Around a stem lies a shallow well. A plant can say itself where snow rests on it
 (`userData.snowSeats`), a smooth cactus wears caps from afar (`userData.snowCaps`), and a staircase that knows its
 steps becomes a slope from any distance (`userData.snowFloor`).
 
 **The desert's plants.** The sample scene's saguaros and Joshua trees are SeedThree's new ones (0.2.0-alpha): a grown one in
 bloom and a young one of each, with three levels of detail and a far picture taken from every side, for about a tenth of the
-triangles. They wear caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
+triangles. They wear loaves, lumps and caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
 `node qa/update-seedthree.mjs` takes a newer one.
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own

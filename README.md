@@ -16,9 +16,11 @@ running at high frame rates with a complete playable scene underneath.
 
 ## New on this branch
 
-- **A storm that rolls in** from the horizon, with towers, an anvil and a shelf cloud, and turns into a thunderstorm overhead
+- **A storm that rolls in** from the horizon, with towers, an anvil, a shelf cloud and curtains of rain, and turns into a thunderstorm overhead
 - **A tornado** in five kinds of funnel, each grown out of its own storm cloud
-- **A dust storm** that arrives as a wall
+- **A dust storm** that arrives as a wall and drives dust ahead of it over the land; dust devils on hot days, if you want them
+- **One wind** for clouds, rain, snow, dust, storms and grass, with a slider for where it comes from
+- **Voices of storms**: wind that howls in gusts, sand that hisses, a tornado's rumble from where it stands, steps that crunch in snow
 - **Snow with thickness**: light snow, snow and blizzard lay it on ground, roofs and plants; it takes footprints and tyre tracks and melts again
 - **Fog**, and a rainbow in sunshowers
 - **New clouds, light and night sky** in every weather, without blending between frames
@@ -30,33 +32,26 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 
 ## Still to fix
 
-**Clouds and sky**
-- [ ] Clouds stand still. They should drift with the wind.
-- [ ] Straight lines run together in a point overhead, with a short seam below it. They show in several weathers, most of all in Dark Storm.
-- [ ] There is no option for the direction of the wind. Clouds, rain, snow, dust, storms and plants should all follow it.
+**Repaired, and still to be looked at in the running scene**
+- [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
+- [x] No straight lines run together overhead any more, in any weather.
+- [x] The storm that rolls in brings its rain, and the tornado keeps its cloud as long as it can be seen.
+- [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
+- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, and its first patches are as fine as salt.
+- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on.
 
-**Storms and dust**
-- [ ] The storm that rolls in brings no rain under its clouds.
-- [ ] Some changes of weather leave the tornado without the cloud above it, and it ends in the open sky.
-- [ ] The wall of the dust storm meets the ground in a hard line. No dust runs ahead of it over the land, and the land in front keeps the blue haze of clear air.
-- [ ] Dust devils show level stripes near the ground. In the sample scene they appear without being asked for; they need a setting of their own, off unless a scene has the ground for them.
+**Snow and moon**
+- [ ] The pictures on the pieces of the broken moon are of uneven sharpness: large plates are coarser than the body beside them, and coarser at their rims than in their middle.
+- [ ] A small gap shows in the snow at the front corner of each terrace of the temple.
 
-**Snow**
-- [ ] On walls and narrow ledges snow tears into spikes and ragged triangles.
-- [ ] On stairs the thick snow ends in a saw-tooth edge.
-- [ ] On branches it can lie as a flat slab with torn edges. Snow in the shade is too dark there, and a hard cone stands around the foot of some trunks.
-- [ ] The first patches of a new snowfall look coarse.
-- [ ] A thin ring shows in the snow at a fixed distance around the player.
-
-**Ringworld and Shieldworld**
+**Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.
 - [ ] Around islands the swell can show fine arcs in the glare of noon.
-- [ ] When a passing storm clears, the clouds over the ring brighten too suddenly.
-- [ ] Rain seen from afar and the rainbow are missing on the ring.
+- [ ] Rain seen from afar shows on the ring only below a storm that rolls in, and the rainbow is missing there.
 
 **Speed and compatibility**
 - [ ] Closed skies cost more graphics time than on `main`: overcast, rain and storms 1.6 to 2.1 times as much, about 2.2 ms a frame at 1080p on the test machine. The Performance setting costs 1.4 to 1.7 times as much (0.4 to 0.7 ms). Fair skies cost 15 to 20 % less, and the High setting up to 60 % less.
-- [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere, and so does every change of the quality.
+- [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere. Another quality or world compiles only the shaders of the sky and the weather again, no longer those of the land.
 
 Older limits that also hold here are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 

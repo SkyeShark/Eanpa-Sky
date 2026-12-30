@@ -9,8 +9,10 @@ import {snowShading} from '../engine/snow_shading.js';
 const all = work => { let r; do r = work.next(); while (!r.done); return r.value; };
 const corner = (b, i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c]);
 /** Edges that do not lie between two faces, above the border that frays out on the bark: somebody could look in there. */
-const holes = ({index, lie}) => {
-    const faces = new Map(); for (let f = 0; f < index.length; f += 3) for (let k = 0; k < 3; k++) { const a = index[f + k], b = index[f + (k + 1) % 3], key = Math.min(a, b) * 1e6 + Math.max(a, b); faces.set(key, (faces.get(key) ?? 0) + 1); }
+const holes = ({index, lie, rest, way}) => {
+    // (corners in one place are one: what joins two lumps has some of its own)
+    const places = new Map(), one = i => { const key = [0, 1, 2].map(c => Math.round((rest[i * 3 + c] + way[i * 3 + c]) * 1e5)).join(); if (!places.has(key)) places.set(key, i); return places.get(key); };
+    const faces = new Map(); for (let f = 0; f < index.length; f += 3) for (let k = 0; k < 3; k++) { const a = one(index[f + k]), b = one(index[f + (k + 1) % 3]), key = Math.min(a, b) * 1e6 + Math.max(a, b); faces.set(key, (faces.get(key) ?? 0) + 1); }
     let n = 0; for (const [key, many] of faces) if (many % 2 && Math.min(lie[Math.floor(key / 1e6) * 4 + 1], lie[key % 1e6 * 4 + 1]) > HIDDEN) n++; return n;
 };
 /** The upper side of round boughs, as points: each from a to b, r thick. */
@@ -32,12 +34,28 @@ test('a loaf follows its bough: closed, as wide as what carries it, half as high
     }
 });
 
-test('a loaf is round: no two of its faces above the border meet in a sharp edge', () => {
-    const b = all(loavesOf(boughs([[[-1, 2, 0], [1, 2.6, 0.2], 0.11]]))), of = new Map(), normal = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).normalize(); };
-    for (let f = 0; f < b.index.length; f += 3) for (let k = 0; k < 3; k++) { const i = b.index[f + k], j = b.index[f + (k + 1) % 3], key = Math.min(i, j) * 1e6 + Math.max(i, j); (of.get(key) ?? of.set(key, []).get(key)).push(f); }
-    const size = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).length() / 2; };
-    const turns = []; let sharp = 0; for (const [key, pair] of of) { if (pair.length !== 2 || Math.min(b.lie[Math.floor(key / 1e6) * 4 + 1], b.lie[key % 1e6 * 4 + 1]) < 0.8) continue; const turn = normal(pair[0]).angleTo(normal(pair[1])) * 180 / Math.PI; turns.push(turn); if (turn > 60 && Math.min(size(pair[0]), size(pair[1])) > 2e-4) sharp++; }
-    turns.sort((p, q) => p - q); assert.ok(turns.length > 500); assert.ok(turns[Math.floor(turns.length * 0.95)] < 36, `19 of 20 edges turn less than ${turns[Math.floor(turns.length * 0.95)].toFixed(0)} degrees`); assert.equal(sharp, 0, 'between faces that one could see');
+test('a loaf is round: hardly two of its faces above the border meet in a sharp edge, wherever the lattice falls', () => {
+    const turns = []; for (const by of [0, 0.01, 0.02, 0.03]) {
+        const b = all(loavesOf(boughs([[[-1 + by, 2, by], [1 + by, 2.6, 0.2 + by], 0.11]]))), of = new Map(), normal = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).normalize(); };
+        for (let f = 0; f < b.index.length; f += 3) for (let k = 0; k < 3; k++) { const i = b.index[f + k], j = b.index[f + (k + 1) % 3], key = Math.min(i, j) * 1e6 + Math.max(i, j); (of.get(key) ?? of.set(key, []).get(key)).push(f); }
+        for (const [key, pair] of of) if (pair.length === 2 && Math.min(b.lie[Math.floor(key / 1e6) * 4 + 1], b.lie[key % 1e6 * 4 + 1]) >= 0.8) turns.push(normal(pair[0]).angleTo(normal(pair[1])) * 180 / Math.PI);
+    }
+    turns.sort((p, q) => p - q); assert.ok(turns.length > 4000); assert.ok(turns[Math.floor(turns.length * 0.95)] < 34, `19 of 20 edges turn less than ${turns[Math.floor(turns.length * 0.95)].toFixed(0)} degrees`);
+    assert.ok(turns.filter(v => v > 50).length < turns.length * 0.01, `${turns.filter(v => v > 50).length} of ${turns.length} turn by more than 50 degrees`); assert.ok(turns[turns.length - 1] < 80, `${turns[turns.length - 1].toFixed(0)} degrees`);
+});
+
+test('a twig three centimetres thick carries a loaf too, wherever the lattice falls, and a lower one than a bough does', () => {
+    for (const [z, turn] of [[0, 0.2], [0.02, 0.2], [0.01, 1.2]]) {
+        const of = r => { const b = all(loavesOf(boughs([[[-1, 2, z], [1, 2.3, z + turn], r]]))), along = new Set(); let high = 0; for (const i of new Set(b?.index)) { const [x, y] = corner(b, i); along.add(Math.round(x / 0.05)); high = Math.max(high, y - 2.15 - x * 0.15 - r); } return [along.size * 0.05, high]; }, [twig, low] = of(0.015), [bough, high] = of(0.1);
+        assert.ok(twig > 1.4, `${twig.toFixed(2)} m of 2 m`); assert.ok(low > 0.03 && low < high * 0.75, `${low.toFixed(3)} m high, on a bough ${high.toFixed(3)}`); assert.ok(bough > 1.9);
+    }
+});
+
+test('in a fork nothing looks out below the loaf: no tongue down the flank, where the band of one limb begins under that of the other', () => {
+    // the second limb begins inside of the first, 20 cm below its back and a little to its side
+    const points = boughs([[[0.05, 2.05, 0], [1.2, 2.65, 0], 0.14], [[0.35, 1.98, -0.1], [-0.7, 2.6, -0.1], 0.12]]), b = all(loavesOf(points)); assert.equal(holes(b), 0); let low = 0;
+    for (const i of new Set(b.index)) { if (b.lie[i * 4 + 1] < 0.5) continue; const [x, y, z] = corner(b, i); for (let k = 0; k < points.length; k += 3) if (Math.hypot(points[k] - x, points[k + 2] - z) < 0.025) low = Math.max(low, points[k + 1] - y); }
+    assert.ok(low < 0.2, `snow ${(low * 100).toFixed(0)} cm below the back of a bough`);
 });
 
 test('snow in a fork is one body and runs into the limb that stands upright there', () => {
@@ -58,7 +76,15 @@ test('among leaves lie single round lumps, the same ones at every distance, on a
     const points = Float32Array.from(dome), lies = all(lumpsOn(points)), low = all(lumpsOn(points, {held:() => false})); assert.ok(lies.length > 6 && lies.length < 26, `${lies.length} lumps on a head`); assert.equal(low.length, lies.length);
     lies.forEach((o, i) => assert.ok(o.y > low[i].y + 0.02, 'blades carry it higher than a flower does')); for (const o of low) assert.ok(o.y - o.tall < 3, 'it touches what it lies on');
     for (const [cell, least, most] of [[0.042, 0, 3200], [0.07, 0.2, 1400], [0.082, 0.5, 900]]) { const b = all(clumpsOf(lies, {cell, least})); assert.equal(holes(b), 0); assert.ok(b.index.length / 3 < most, `${b.index.length / 3} triangles`); for (let i = 1; i < b.lie.length; i += 4) assert.ok(b.lie[i] > 0.6, 'whole below as well'); }
-    const shrinks = all(clumpsOf(lies)); for (let i = 0; i < shrinks.rest.length / 3; i++) assert.ok(Math.hypot(...[0, 1, 2].map(c => shrinks.way[i * 3 + c])) < 0.2);
+    // with little snow every lump is a small one in its own place, and nothing spans from one to the next
+    const b = all(clumpsOf(lies)), thin = (i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c] * 0.15); let joints = 0;
+    for (let f = 0; f < b.index.length; f += 3) { const p = [0, 1, 2].map(k => thin(b.index[f + k])), long = Math.max(...[0, 1, 2].map(k => Math.hypot(...p[k].map((v, c) => v - p[(k + 1) % 3][c])))); if (long < 0.02) continue; joints++; for (let k = 0; k < 3; k++) assert.ok(b.lie[b.index[f + k] * 4] * 0.15 < 0.004, 'what spans is not drawn'); } assert.ok(joints > 0);
+});
+
+test('no lump hangs in the air: what carries it is about as wide as itself, and beside wood there is only the loaf', () => {
+    // flat things of different width, sixteen of each, wherever the lattice falls
+    const lumpsUpon = (wide, more = {}) => { let n = 0; for (let i = 0; i < 16; i++) { const out = [], x0 = i * 1.37, z0 = i * 0.73; for (let x = -wide / 2; x <= wide / 2 + 1e-6; x += 0.012) for (let z = -wide / 2; z <= wide / 2 + 1e-6; z += 0.012) out.push(x0 + x, 2, z0 + z); n += all(lumpsOn(Float32Array.from(out), more)).length; } return n; };
+    assert.equal(lumpsUpon(0.02), 0, 'on the tip of a fruit'); assert.equal(lumpsUpon(0.05), 0, 'on a bud'); assert.ok(lumpsUpon(0.16) > 10, `${lumpsUpon(0.16)} on sixteen flower heads`); assert.ok(lumpsUpon(0.5) > 60); assert.equal(lumpsUpon(0.5, {wood:() => true}), 0);
 });
 
 test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {

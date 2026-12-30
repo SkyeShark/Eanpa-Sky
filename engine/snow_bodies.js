@@ -3,12 +3,13 @@
 // So nothing of it can tear, and nobody looks into its hollow back from below.
 //
 //   const loaves = yield* loavesOf(points, { cell: 0.042, wall, open });       // on wood: they follow the bough. null without points
-//   const lies = yield* lumpsOn(points, { open, held });                      // among leaves: where single lumps lie, blades between them
+//   const lies = yield* lumpsOn(points, { open, held, wood });                // among leaves: where single lumps lie, blades between them
 //   const clumps = yield* clumpsOf(lies, { cell: 0.042, least: 0 });           // and their body; least: only the larger ones, 0..1
 //
-// cell: metres between the corners of the body. wall(x, y, z): is that inside of wood? There a loaf runs into it at full height and does not end.
-// open(x, y, z): how much of the sky a place sees, 0..1. held(x, y, z): do blades stand there that could carry a lump?
-// Both bodies are:  rest (where a corner lies without snow), way (where it moves as the snow grows), index, and
+// cell: metres between the corners of the body. wall(x, y, z): is wood there? Where it stands upright a loaf runs into it at full height and does not end.
+// open(x, y, z): how much of the sky a place sees, 0..1. held(x, y, z): do blades stand there that could carry a lump? wood(x, y, z): is there
+// wood within a hand's breadth? Then the loaf lies there, and no lump.
+// Both bodies are: rest (where a corner lies without snow), way (where it moves as the snow grows), normal, index, and
 // lie = [thickness of the body there, 0 at its lowest border .. 1, how open to the sky, chance].
 //
 // How: the points of an upright column become layers, layers side by side become sheets. A loaf knows for each place how far inside of its sheet
@@ -28,8 +29,20 @@ export const lumps = (x, y, z) => {
     return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), u), mix(at(0, 1, 0), at(1, 1, 0), u), v),
         mix(mix(at(0, 0, 1), at(1, 0, 1), u), mix(at(0, 1, 1), at(1, 1, 1), u), v), w);
 };
+/** Normals of a body at full thickness. */
+export function normalsOf(rest, way, index) {
+    const N = new Float32Array(rest.length), P = new Float32Array(rest.length); for (let i = 0; i < P.length; i++) P[i] = rest[i] + way[i];
+    for (let f = 0; f < index.length; f += 3) {
+        const i = index[f] * 3, j = index[f + 1] * 3, k = index[f + 2] * 3, ax = P[j] - P[i], ay = P[j + 1] - P[i + 1], az = P[j + 2] - P[i + 2], bx = P[k] - P[i], by = P[k + 1] - P[i + 1], bz = P[k + 2] - P[i + 2];
+        const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const o of [i, j, k]) { N[o] += x; N[o + 1] += y; N[o + 2] += z; }
+    }
+    for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+    return N;
+}
+
 /** Below this share of `lie[1]` nothing of a loaf is made: whoever draws it must let its border end above. */
 export const HIDDEN = 0.12;
+const JOINT = 0.024;          // metres of thickness of what joins two lumps
 
 /** The layers of points in upright columns, and which lie side by side. */
 function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
@@ -69,7 +82,7 @@ function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
 
 export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip = 0.04, soft = 0.048, wall = null, open = () => 1 } = {}) {
     if (!points.length) return null;
-    const sheets = yield* sheetsOf(points, { cell }), { real, Y, C, W, spans, put, to, steps, nearest, lean, X, Z } = sheets, usual = W.slice().sort((a, b) => a - b)[real >> 1];
+    const sheets = yield* sheetsOf(points, { cell }), { real, Y, C, W, spans, at, put, to, steps, nearest, lean, X, Z } = sheets, usual = W.slice().sort((a, b) => a - b)[real >> 1];
     // It slides off what is steep: full up to some 48 degrees, gone at 66. (Steeper still, neighbours lose sight of each other: there the height
     // that one column spans tells it.)
     const holds = []; for (let a = 0; a < real; a++) holds.push((1 - smooth(1.1, 2.25, Math.hypot(lean(a, 0), lean(a, 2)))) * (1 - smooth(2.6, 3.4, spans[a] / cell)));
@@ -90,14 +103,19 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
     }
     // ---- how far inside of its sheet a place lies: 0 on the outline, 1 a hand's breadth and more within, below 0 outside
     const count = Y.length; let inside = new Float32Array(count), near = new Float32Array(count);
+    // (in a fork the band of one limb begins below that of the other and looks out of its flank: nothing falls there)
+    const covered = (a) => { for (const b of at.get(C[a])) if (b < real && Y[b] > Y[a] + 0.04 && Y[b] < Y[a] + 0.3) return true; return false; };
     for (let a = 0; a < count; a++) {
-        const solid = wall && (a >= real || W[a] < usual) && wall(X(C[a]), Y[a] + 0.05, Z(C[a])); if (solid) near[a] = 1;
+        if (covered(a)) continue;
+        // (upright wood is still there higher up; the flank of a bough is not)
+        const solid = wall && (a >= real || W[a] < usual) && wall(X(C[a]), Y[a] + 0.05, Z(C[a])) && wall(X(C[a]), Y[a] + 0.14, Z(C[a])); if (solid) near[a] = 1;
         // (it reaches a little farther down than what was named, over the flank of the bough)
         inside[a] = solid ? smooth(0.1, 0.6, holds[a]) : (a < real ? Math.min(1, W[a] / Math.max(1, usual * 0.9)) : 0.2) * smooth(0.02, 0.3, holds[a]);
         if (a % 2500 === 2499) yield;
     }
     const blur = (v) => { const out = new Float32Array(count); for (let a = 0; a < count; a++) { let sum = v[a] * 4; for (let s = 0; s < 4; s++) { const b = to[s][a]; if (b >= 0) sum += v[b]; } out[a] = sum / 8; } return out; };
     for (let round = Math.max(1, Math.round(4 * (soft / cell) ** 2)); round > 0; round--) { inside = blur(inside); near = blur(near); }
+    yield;
     const under = Math.max(dip, cell * stride * 0.8), p = { middle: new Float32Array(count), up: new Float32Array(count), down: new Float32Array(count), floor: Y, inside, thick: new Float32Array(count), sky: new Float32Array(count) };
     for (let a = 0; a < count; a++) {
         const x = X(C[a]), y = Y[a], z = Z(C[a]), o = p.sky[a] = open(x, y, z), wave = lumps(x / 0.27, y / 0.3, z / 0.27) * 0.65 + lumps(x / 0.11 + 9, y / 0.13, z / 0.11) * 0.35;
@@ -111,20 +129,29 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
     return yield* skinOf(sheets, p, { stride, melts: 0.1, edge: (h, a) => smooth(-0.55 * dip, 0.40 * (p.middle[a] + p.up[a] - Y[a]), h) });
 }
 
-export function* lumpsOn(points, { open = () => 1, held = () => true } = {}) {
+export function* lumpsOn(points, { open = () => 1, held = () => true, wood = () => false } = {}) {
     const lies = []; if (!points.length) return lies;
     const { real, Y, C, lean, X, Z } = yield* sheetsOf(points, { cell: 0.055 }), wide = 0.135, best = new Map();
+    // What there is to lie on around a place: how many of 36 squares of 2.75 cm hold a point at that height, and their middle.
+    const g = 0.0275, name = (i, h, k) => ((i + 4096) * 8192 + k + 4096) * 1024 + h + 512, there = new Set(); for (let i = 0; i < points.length; i += 3) { there.add(name(Math.floor(points[i] / g), Math.floor(points[i + 1] / 0.07), Math.floor(points[i + 2] / g))); if (i % 18000 === 17997) yield; }
+    const around = (x, y, z) => { const i = Math.round(x / g), k = Math.round(z / g), h = Math.floor(y / 0.07), m = { n: 0, x: 0, z: 0 }; for (let p = i - 3; p < i + 3; p++) for (let q = k - 3; q < k + 3; q++) if (there.has(name(p, h, q)) || there.has(name(p, h - 1, q)) || there.has(name(p, h + 1, q))) { m.n++; m.x += p; m.z += q; } return { n: m.n, x: (m.x / m.n + 0.5) * g, z: (m.z / m.n + 0.5) * g }; };
+    yield;
     // One in every square of a hand's breadth, somewhere in it, many small ones and few large.
     for (let a = 0; a < real; a++) {
         const x = X(C[a]) / wide, z = Z(C[a]) / wide, i = Math.floor(x), j = Math.floor(Y[a] / 0.34), k = Math.floor(z), key = ((i + 512) * 1024 + j + 512) * 1024 + k + 512, d = Math.hypot(x - i - 0.15 - 0.7 * scatter(i, j, k), z - k - 0.15 - 0.7 * scatter(i, j + 57, k)), was = best.get(key);
         if (!was || d < was.d) best.set(key, { a, d, i, j, k });
     }
-    yield;
+    yield; let done = 0;
     for (const { a, i, j, k } of best.values()) {
+        if (++done % 60 === 59) yield;
         const chance = (n) => scatter(i * 3 + n, j * 5 - n, k * 7 + 11), sky = open(X(C[a]), Y[a], Z(C[a])), size = chance(1); if (sky < 0.2 || chance(2) > 0.05 + 0.85 * sky) continue;
+        // (what carries it has to be about as wide as itself: on the tip of a fruit it would hang in the air)
+        const under = around(X(C[a]), Y[a], Z(C[a])); if (!under.n || around(under.x, Y[a], under.z).n < 12 || wood(X(C[a]), Y[a], Z(C[a]))) continue;
         // It lies along the blades that hold it, down the slope of what was named, and higher than that, if they reach up there.
-        const dx = lean(a, 0), dz = lean(a, 2), steep = Math.hypot(dx, dz), turn = steep > 0.12 ? Math.atan2(-dz, -dx) + (chance(3) - 0.5) * 1.1 : chance(3) * 6.283, R = (0.038 + 0.036 * size * size) * (0.75 + 0.25 * sky), x = X(C[a]) + (chance(7) - 0.5) * 0.05, z = Z(C[a]) + (chance(9) - 0.5) * 0.05, tall = R * (0.68 + 0.30 * chance(6)), y = Y[a] + 0.055 + 0.05 * chance(8);
-        lies.push({ x, y: held(x, y, z) ? y : Y[a] + tall * 0.3, z, c: Math.cos(turn), s: Math.sin(turn), falls: Math.min(0.9, steep) * 0.8, R, long: R * (1.1 + 0.6 * chance(4)), broad: R * (0.85 + 0.30 * chance(5)), tall, sky, size });
+        const dx = lean(a, 0), dz = lean(a, 2), steep = Math.hypot(dx, dz), turn = steep > 0.12 ? Math.atan2(-dz, -dx) + (chance(3) - 0.5) * 1.1 : chance(3) * 6.283, R = (0.038 + 0.036 * size * size) * (0.75 + 0.25 * sky), tall = R * (0.68 + 0.30 * chance(6)); let x = X(C[a]) + (chance(7) - 0.5) * 0.05, z = Z(C[a]) + (chance(9) - 0.5) * 0.05, y = Y[a] + 0.055 + 0.05 * chance(8);
+        // (on something solid, a flower, it sits in the middle of what is there)
+        if (!held(x, y, z)) { ({ x, z } = under); y = Y[a] + tall * 0.3; }
+        lies.push({ x, y, z, c: Math.cos(turn), s: Math.sin(turn), falls: Math.min(0.9, steep) * 0.8, R, long: R * (1.1 + 0.6 * chance(4)), broad: R * (0.85 + 0.30 * chance(5)), tall, sky, size });
     }
     return lies;
 }
@@ -144,7 +171,7 @@ export function* clumpsOf(all, { cell = 0.042, least = 0 } = {}) {
         }
         if (++done % 60 === 59) yield;
     }
-    // (whole below as well, one looks up at it; it grows from its own middle, in breadth as in height)
+    // (whole below as well, one looks up at it; every lump grows out of a point, and what joins two of them comes last)
     return yield* skinOf({ i0, j0, nx, nz, cell, limit: 0.05, at }, p, { stride: 1, melts: 0.2, edge: (h, a) => 0.68 + 0.32 * smooth(0, 1.4 * p.up[a], h), core: (a) => lies[p.from[a]] });
 }
 
@@ -153,7 +180,7 @@ export function* clumpsOf(all, { cell = 0.042, least = 0 } = {}) {
  * is widest, and the floor it rests on. melts: how much the hollow is filled where two of them meet.
  */
 function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor, inside, thick, sky }, { stride, melts, edge, core = null }) {
-    const g = cell * stride, wide = Math.ceil(nx / stride) + 1, pieces = new Map(), rest = [], way = [], lie = [], index = [], none = []; let done = 0;
+    const g = cell * stride, wide = Math.ceil(nx / stride) + 1, pieces = new Map(), rest = [], way = [], lie = [], index = [], of = [], none = []; let done = 0;
     // ---- the lattice: for every column that has places the heights from its lowest to its highest snow, in pieces
     for (const [c, list] of at) {
         const i = c % nx, j = Math.floor(c / nx); if (i % stride || j % stride) continue;
@@ -185,10 +212,11 @@ function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor,
             let best = 0; for (let q = 0; q < 8; q++) { const o = (q & 3) * many + k + (q >> 2); v[q] = V[o]; w8[q] = V[o] > -1 ? who[o] : -1; if (v[q] > v[best]) best = q; }
             const main = w8[best]; let x = 0, y = 0, z = 0, n1 = 0;
             for (let e = 0; e < 12; e++) { const a = A[e], b = B[e], p = v[a], q = v[b]; if (p > 0 === q > 0) continue; const t = p / (p - q); x += (a & 1) + (e < 4 ? t : 0); z += (a >> 1 & 1) + (e > 3 && e < 8 ? t : 0); y += (a >> 2) + (e > 7 ? t : 0); n1++; }
-            let low1 = 0, body = 0, o = 0, w = 0, mx = 0, mz = 0;
-            for (let q = 0; q < 8; q++) { const a = w8[q]; if (a < 0 || Math.abs(floor[a] - floor[main]) > limit * 1.5 * stride) continue; low1 += floor[a]; if (thick[a] > body) body = thick[a]; o += sky[a]; if (core) { const m = core(a); mx += m.x; mz += m.z; } w++; }
-            const px = ((i + x / n1) * stride + i0 + 0.5) * cell, py = (first + k + y / n1) * g, pz = ((j + z / n1) * stride + j0 + 0.5) * cell, h = py - low1 / w, lifts = core ? h : Math.max(0, h), rx = core ? px * 0.35 + mx / w * 0.65 : px, rz = core ? pz * 0.35 + mz / w * 0.65 : pz;
-            id[k] = rest.length / 3; rest.push(rx, py - lifts, rz); way.push(px - rx, lifts, pz - rz); lie.push(body, edge(h, main), o / w, scatter(Math.floor(px / 0.5), Math.floor(py / 0.4), Math.floor(pz / 0.5)));
+            let low1 = 0, body = 0, o = 0, w = 0; const own = core?.(main);
+            for (let q = 0; q < 8; q++) { const a = w8[q]; if (a < 0 || Math.abs(floor[a] - floor[main]) > limit * 1.5 * stride) continue; low1 += floor[a]; if (thick[a] > body) body = thick[a]; o += sky[a]; w++; }
+            const px = ((i + x / n1) * stride + i0 + 0.5) * cell, py = (first + k + y / n1) * g, pz = ((j + z / n1) * stride + j0 + 0.5) * cell, h = py - low1 / w, lifts = Math.max(0, h);
+            id[k] = rest.length / 3; if (core) { rest.push(own.x, own.y - own.tall * 0.4, own.z); way.push(px - own.x, py - own.y + own.tall * 0.4, pz - own.z); } else { rest.push(px, py - lifts, pz); way.push(0, lifts, 0); }
+            if (core) of.push(own); lie.push(body, edge(h, main), o / w, scatter(Math.floor(px / 0.5), Math.floor(py / 0.4), Math.floor(pz / 0.5)));
         }
         skin.set(c, { first, id });
     };
@@ -217,5 +245,9 @@ function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor,
         }
         if (++done % 250 === 249) yield;
     }
-    return { rest, way, lie, index };
+    const normal = Array.from(normalsOf(rest, way, index)); yield;
+    // What joins two lumps gets corners of its own, with a thickness of its own: as long as little snow lies there is nothing between them.
+    if (core) { const twins = new Map(), twin = (i) => { let t = twins.get(i); if (t === undefined) { twins.set(i, t = rest.length / 3); for (const [from, each] of [[rest, 3], [way, 3], [normal, 3], [lie, 4]]) for (let k = 0; k < each; k++) from.push(from[i * each + k]); lie[t * 4] = JOINT; } return t; };
+        for (let f = 0; f < index.length; f += 3) { const [p, q, r] = [index[f], index[f + 1], index[f + 2]]; if (of[p] !== of[q] || of[p] !== of[r]) { index[f] = twin(p); index[f + 1] = twin(q); index[f + 2] = twin(r); } } }
+    return { rest, way, normal, lie, index };
 }
