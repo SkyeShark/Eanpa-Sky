@@ -222,7 +222,8 @@ export async function makeShieldworld({
             moonFade.value = visibility;
             moon.visible = visibility > 0.001;
             mu.gain.value = 2.0 * extEase;
-            if (moon.visible) moonSys.update(t, camera);
+            // (its pieces go on with the hours of the day too, counted from when it stands highest: so the day begins anew while it is down)
+            if (moon.visible) moonSys.update(t, camera, undefined, (curHours - 25.4 + 60) % 24 - 12);
             // Apply the live weather attenuation after the wrapper restores
             // red-giant/shield-specific lighting, so neither update silently
             // overwrites the other.

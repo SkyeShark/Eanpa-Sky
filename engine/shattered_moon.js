@@ -7,7 +7,12 @@
 //   const moon = await makeShatteredMoon(THREE, { base: './assets/moon/', loadTexture });
 //   scene.add(moon.group);                          // one unit is the moon's radius: scale and place it
 //   moon.uniforms.sunDir.value.copy(towardsTheStar);
-//   moon.update(seconds, camera);                   // turns it to the viewer, lets everything drift
+//   moon.update(seconds, camera, height, hours);    // turns it to the viewer, moves every piece to where it is then
+//
+// Everything in it is in orbit around the Earth, each loose piece on a path of its own (pathOf, Hill's equations),
+// so they swing, overtake each other, and some go round the body; and each turns and wobbles as a body of its shape
+// does. A moment is worked out directly from the seconds of the page and the hour of the day: nothing adds up, any
+// time can be shown at once, and the paths were chosen so that no piece ever touches another or the body.
 //
 // All of it was worked out beforehand (qa/bake-moon.py, from the relief of the real moon, NASA LOLA, and
 // the same picture of it that the sky of the Earth uses; every plate wears the piece it broke out of). Two maps
@@ -24,6 +29,43 @@ const direction = (u, v) => {
     let x = u * 2 - 1, y = v * 2 - 1; const z = 1 - Math.abs(x) - Math.abs(y);
     if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
     const l = Math.hypot(x, y, z); return [x / l, y / l, z / l];
+};
+
+// ---------------------------------------------------------------- how it moves
+/** An orbit in seconds of the page and in hours of the day; how many seconds of turning an hour of the day brings; after how many of them all turning begins anew. */
+export const PACE = { orbit: 420, orbitHours: 7, hour: 25, again: 7200 };
+const TAU = 2 * Math.PI, part = (x) => x - Math.floor(x);
+/** A moment for the shaders, all of it small numbers however long the page has been open: the orbit's cosine and sine, how much of
+ *  the `orbits` after which the paths repeat themselves is over, how much of the turning. hours: of the day, counted from any one. */
+export const momentOf = (seconds, hours, orbits) => {
+    const gone = seconds / PACE.orbit + hours / PACE.orbitHours;
+    return [Math.cos(TAU * gone), Math.sin(TAU * gone), part(gone / orbits), part((seconds + hours * PACE.hour) / PACE.again)];
+};
+/**
+ * Where a piece is, and how large (what drifts comes and goes at the ends of its way). Seen from the wreck, which goes round the
+ * Earth itself: q along its path (+ to the right, where it comes from), u towards the Earth, v over the plane of the orbit, o the orbit's phase:
+ *   q = q0 - 1.5 u0 o - 2 A sin(o + a)     u = u0 + A cos(o + a)     v = v0 + V cos(o + b)
+ * So what is nearer to the Earth runs ahead and what is farther falls behind. way: q0 (or where the way begins), u0, v0, the way's length;
+ * drift: how much of it was done at the start, laps in all; swing: A cos a, A sin a, V cos b, V sin b. Works on nodes and is tested on numbers.
+ */
+export const pathOf = (T, { way, drift, swing }, now, { bend, across, over }) => {
+    const { vec3, float, smoothstep, step, mix, sin, cos, sqrt } = T, s = drift.x.add(drift.y.mul(now.z)).fract().toVar(), moves = step(0.5, drift.y.abs());
+    const q = way.x.add(way.w.mul(s)).sub(swing.y.mul(now.x).add(swing.x.mul(now.y)).mul(2)).toVar(), a = q.div(bend);
+    const u = way.y.add(swing.x.mul(now.x)).sub(swing.y.mul(now.y)), v = way.z.add(swing.z.mul(now.x)).sub(swing.w.mul(now.y));
+    const middle = vec3(sin(a).mul(bend), cos(a).sub(1).mul(bend).add(q.mul(0.05)), q.mul(0.16).add(sqrt(q.mul(q).add(0.25)).sub(0.5).mul(0.06)));
+    return { at: middle.add(vec3(...across).mul(u)).add(vec3(...over).mul(v)), size: mix(float(1), smoothstep(0, 0.06, s).mul(smoothstep(0.90, 1, s).oneMinus()), moves) };
+};
+/** How a piece turns: about its own long axis, while that axis swings round a fixed direction, as every free body does that is no ball.
+ *  `slim`: how much harder it is to turn over than to roll. Whole numbers of turns until all turning begins anew. */
+export const turningOf = (i, { turned, plate, size, long, slim }) => {
+    const chance = (k) => part(Math.sin(i * 12.9898 + k * 78.233) * 43758.5453), [x, y, z, w] = turned, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const c = cross([x, y, z], long).map((v, k) => v + long[k] * w), d = cross([x, y, z], c), axis = long.map((v, k) => v + 2 * d[k]);          // (as it lies at the start)
+    const e = cross(axis, Math.abs(axis[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0]), l = Math.hypot(...e), f = cross(axis, e).map((v) => v / l), tilt = (plate ? 18 + 24 * chance(1) : 22 + 34 * chance(1)) * Math.PI / 180;
+    // (a plate turns over across our view, so that in time it shows its old face, its edge and its broken back)
+    const over = Math.asin(Math.max(-1, Math.min(1, -axis[2] / Math.tan(tilt) / f[2]))), about = plate ? chance(2) < 0.5 ? over : Math.PI - over : chance(2) * TAU, fixed = axis.map((v, k) => v * Math.cos(tilt) + (e[k] / l * Math.cos(about) + f[k] * Math.sin(about)) * Math.sin(tilt));
+    // plates take three to five minutes, boulders one to two and a half, grains less than one
+    const seconds = plate ? 170 + 110 * chance(3) : (26 + 130 * size ** 0.8) * (0.75 + 0.6 * chance(3)), both = PACE.again / seconds, swings = both / (1 + slim * Math.cos(tilt)) * (chance(4) < 0.5 ? 1 : -1);
+    return { fixed, swings: Math.round(swings) || 1, rolls: Math.round(swings * slim * Math.cos(tilt)) };
 };
 
 export async function makeShatteredMoon(T, { base = './assets/moon/', loadTexture, data = null } = {}) {
@@ -45,6 +87,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         shield: uniform(new T.Color(0.034, 0.078, 0.120)),              // the cool light on its night side
         ember: uniform(1),                                              // how hot the core still is
         time: uniform(0), pixel: uniform(1 / 120),                      // seconds; how much of its radius one pixel of the screen covers
+        now: uniform(new T.Vector4(1, 0, 0, 0)),                        // the moment of all paths: momentOf()
     };
     const sun = uniform(new T.Vector3(0, 0, 1)), star = uniforms.sunCol.mul(uniforms.gain).mul(2.1);         // (towards the star in the moon's own space)
     const group = new T.Group(); group.name = 'shattered moon';
@@ -113,17 +156,19 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     }
 
     // ---------------------------------------------------------------- what has broken off
-    const pieces = info.pieces, spokes = decode(info.spokes), per = info.pieceGrid, table = new T.DataTexture(spokes, per + 1, (per + 1) * pieces, T.RedFormat, T.FloatType);
-    table.needsUpdate = true; textures.push(table);
-    const { bend } = info.stream, path = (q) => { const a = q / bend; return [bend * Math.sin(a), -bend * (1 - Math.cos(a)) + 0.05 * q, (q > 0 ? 0.22 : 0.10) * q]; };
+    // the corners of every kind of piece, seen from its middle of mass, about which it turns (a plate is laid out as flat as it is)
+    const { pieces, kinds, pieceGrid: per } = info, spokes = decode(info.spokes), corners = new Float32Array(spokes.length * 4);
+    for (let i = 0; i < spokes.length; i++) {
+        const { flat: [a, b, c, f], middle } = kinds[Math.floor(i / (per + 1) ** 2)], k = i % (per + 1) ** 2, [x, y, z] = direction(k % (per + 1) / per, Math.floor(k / (per + 1)) / per), s = (x * a + y * b + z * c) * (f - 1), r = spokes[i];
+        corners.set([(x + a * s) * r - middle[0], (y + b * s) * r - middle[1], (z + c * s) * r - middle[2], 1], i * 4);
+    }
+    const table = new T.DataTexture(corners, per + 1, (per + 1) * pieces, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
     const places = decode(info.places), all = [];
     for (let i = 0; i < info.floating; i++) {
-        const [kind, x, y, z, size, a, b, c, d, plate] = places.subarray(i * info.stride, (i + 1) * info.stride), large = size > 0.24 || plate > 0;
-        // The large ones hang where they are; the small ones drift outwards along the stream, and new ones come after them.
-        const q = bend * Math.asin(Math.max(-0.99, Math.min(0.99, x / bend))), m = path(q);
-        all.push({ kind, size, plate, large, q, at: large ? [x, y, z] : [x - m[0], y - m[1], z - m[2]], turned: [a, b, c, d], chance: (i * 0.6180339887) % 1 });
+        const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4), { long, slim } = kinds[kind];
+        all.push({ kind, size, large: rank > 0, way: [q, u, v, length], drift: [done, laps], swing: rest.slice(0, 4), turned, long, ...turningOf(i, { turned, plate: rank > 1, size, long, slim }) });
     }
-    /** One shape for all: a net of `cells` x `cells` squares over the octahedron; how far each corner reaches stands in the table. */
+    /** One shape for all: a net of `cells` x `cells` squares over the octahedron; where each corner lies stands in the table. */
     const net = (cells, list) => {
         const row = cells + 1, position = new Float32Array(row * row * 3), cell = new Float32Array(row * row * 2), index = [], by = per / cells;
         for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) { position.set(direction(i / cells, j / cells), (j * row + i) * 3); cell.set([i * by, j * by], (j * row + i) * 2); }
@@ -132,35 +177,28 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             if ((i < cells / 2) === (j < cells / 2)) index.push(a, b, c, b, d, c); else index.push(a, b, d, a, d, c);
         }
         const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setAttribute('cell', new T.BufferAttribute(cell, 2)); g.setIndex(index);
-        const put = (name, size, of) => { const v = new Float32Array(list.length * size); list.forEach((p, i) => v.set(of(p), i * size)); g.setAttribute(name, new T.InstancedBufferAttribute(v, size)); };
-        put('piece', 4, (p) => [p.kind, p.size, p.chance, p.plate ? 2 : p.large ? 1 : 0]); put('floats', 4, (p) => [...p.at, p.q]); put('turned', 4, (p) => p.turned);
+        // (all that is said of a piece lies in one buffer: a browser gives a shader eight)
+        const said = { piece: (p) => [p.kind, p.size, ...p.drift], way: (p) => p.way, swing: (p) => p.swing, turned: (p) => p.turned, swung: (p) => [...p.fixed, p.swings], rolled: (p) => [...p.long, p.rolls] }, names = Object.keys(said), stride = names.length * 4;
+        const rows = new T.InstancedInterleavedBuffer(new Float32Array(list.length * stride), stride); list.forEach((p, i) => names.forEach((name, k) => rows.array.set(said[name](p), i * stride + k * 4)));
+        names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
         g.instanceCount = list.length; return g;
     };
     const quatTurn = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2));
     const quatTimes = (a, b) => vec4(a.xyz.mul(b.w).add(b.xyz.mul(a.w)).add(cross(a.xyz, b.xyz)), a.w.mul(b.w).sub(dot(a.xyz, b.xyz)));
-    /** where a piece is and how it is turned now. small: 1 for those of a pixel or less */
+    const quatAbout = (axis, turns) => vec4(axis.mul(sin(turns.mul(Math.PI))), cos(turns.mul(Math.PI)));
+    /** where a piece is and how it is turned now. tiny: for those of a pixel or less */
     const float_ = (tiny) => {
-        const piece = attribute('piece', 'vec4'), floats = attribute('floats', 'vec4'), chance = piece.z, t = uniforms.time, now = {};
+        const said = (name) => attribute(name, 'vec4'), now = {};
         now.position = Fn(() => {
-            const axis = normalize(vec3(sin(chance.mul(71)), cos(chance.mul(113)), sin(chance.mul(197).add(1)))).toVar(), fixed = step(0.5, piece.w), plate = step(1.5, piece.w);
-            // plates only rock, boulders tumble, the smaller the faster
-            const angle = mix(t.mul(float(0.010).div(piece.y.add(0.12))).mul(chance.sub(0.5).sign()), sin(t.mul(0.021).add(chance.mul(6.28))).mul(0.09), plate).mul(0.5);
-            const spin = quatTimes(vec4(axis.mul(sin(angle)), cos(angle)), attribute('turned', 'vec4')).toVar();
+            const piece = said('piece').toVar(), moment = uniforms.now, swung = said('swung'), rolled = said('rolled'), { at, size: whole } = pathOf(T, { way: said('way'), drift: piece.zw, swing: said('swing') }, moment, info.stream);
+            const spin = quatTimes(quatTimes(quatAbout(swung.xyz, swung.w.mul(moment.w)), said('turned')), quatAbout(rolled.xyz, rolled.w.mul(moment.w))).toVar(), size = piece.y.mul(whole).toVar();
             now.spin.assign(spin);
-            const right = step(0, floats.w), from = mix(float(-4.3), float(0.92), right), length = mix(float(3.35), float(4.9), right);
-            const drift = t.mul(chance.mul(0.0011).add(0.0007)), q = mix(mod(floats.w.sub(from).add(drift.mul(right.mul(2).sub(1))), length).add(from), floats.w, fixed).toVar();
-            const a = q.div(bend), middle = vec3(sin(a).mul(bend), cos(a).oneMinus().mul(-bend).add(q.mul(0.05)), q.mul(mix(float(0.10), float(0.22), right)));
-            const at = mix(middle.add(floats.xyz), floats.xyz.add(axis.mul(sin(t.mul(0.013).add(chance.mul(40))).mul(0.012))), fixed).toVar();
-            now.at.assign(at);
-            // (they come and go at the ends of the stream)
-            const s = q.sub(from).div(length), size = piece.y.mul(mix(smoothstep(0, 0.04, s).mul(smoothstep(0.90, 1, s).oneMinus()), float(1), fixed)).toVar();
-            const reach = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, piece.x.mul(per + 1))))).r;
             // What is smaller than a pixel is drawn as large as one and as much fainter: else it would flicker.
-            if (tiny) { const across = size.mul(0.8), least = uniforms.pixel.mul(1.6); now.faint.assign(min(across.mul(across).div(least.mul(least)), 1)); size.assign(max(across, least).div(0.8)); }
-            now.local.assign(T.positionGeometry);
-            return at.add(quatTurn(spin, T.positionGeometry.mul(reach)).mul(size));
+            if (tiny) { const across = size.mul(0.8), least = uniforms.pixel.mul(1.6); now.faint.assign(min(across.mul(across).div(least.mul(least)), 1)); size.assign(max(across, least).div(0.8)); now.local.assign(T.positionGeometry); }
+            const corner = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, piece.x.mul(per + 1))))).xyz, place = at.add(quatTurn(spin, corner).mul(size)).toVar();
+            now.place.assign(place); return place;
         });
-        for (const [name, type] of [['spin', 'vec4'], ['at', 'vec3'], ['local', 'vec3'], ['faint', 'float']]) now[name] = T.varyingProperty(type, 'moon' + name);
+        for (const [name, type] of [['spin', 'vec4'], ['place', 'vec3'], ...(tiny ? [['local', 'vec3'], ['faint', 'float']] : [])]) now[name] = T.varyingProperty(type, 'moon' + name);
         return now;
     };
     const big = all.filter((p) => p.large), middling = all.filter((p) => !p.large && p.size > 0.030), grains = all.filter((p) => !p.large && p.size <= 0.030);
@@ -170,16 +208,20 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         const tile = varying(vec2(mod(attribute('piece', 'vec4').x, 4), T.floor(attribute('piece', 'vec4').x.div(4)))), cell = varying(attribute('cell', 'vec2')).div(per);
         const flat = tile.add(cell.mul(244 / 256).add(6 / 256)).div(4), at = vec2(flat.x, flat.y.oneMinus());
         material.colorNode = Fn(() => {
-            const n = normalize(quatTurn(normalize(now.spin), texture(facets, at).rgb.mul(2).sub(1))).toVar(), p = T.positionLocal;
-            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(now.at, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
+            const n = normalize(quatTurn(normalize(now.spin), texture(facets, at).rgb.mul(2).sub(1))).toVar();
+            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(now.place, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
         })();
         add(net(24, big), material, 'plates and boulders'); add(net(8, middling), material, 'rubble');
     }
     {
         const now = float_(true), material = alone(own({ ...premultiplied }));
         material.positionNode = now.position();
-        const n = normalize(quatTurn(normalize(now.spin), now.local));
-        material.colorNode = vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(now.at, 0.90, 1.02))).add(uniforms.shield)).mul(now.faint); material.opacityNode = now.faint;
+        // (a grain has faces too: when one of them stands between the star and the eye it glints, for a second or two)
+        material.colorNode = Fn(() => {
+            const spin = normalize(now.spin).toVar(), n = normalize(quatTurn(spin, now.local)).toVar(), face = quatTurn(spin, vec3(0.36, 0.48, 0.80)), half_ = normalize(sun.add(vec3(0, 0, 1)));
+            const glint = abs(dot(face, half_)).pow(24).mul(1.6).add(0.92);
+            return vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(now.place, 0.90, 1.02))).mul(glint).add(uniforms.shield)).mul(now.faint);
+        })(); material.opacityNode = now.faint;
         add(net(2, grains), material, 'grains');
     }
 
@@ -187,10 +229,16 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     {
         const [x0, x1, y0, y1] = info.dust.box, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, depthTest: false, side: T.DoubleSide })), most = float(info.dust.most);
         material.colorNode = Fn(() => {
-            const flat = T.uv(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022), at = flat.add(slow).toVar();
-            const a = third(dust, at, 0).toVar(), b = third(dust, at, 1).toVar(), c = third(dust, at, 2).toVar(), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
+            const flat = T.uv(), wide = vec2(x1 - x0, y1 - y0), here = flat.mul(wide).add(vec2(x0, y0)).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
+            // It streams away from the break and along the old path. Two pictures of it are carried along, each fades while it goes back to where it
+            // began, and not everywhere at once. (Before the body nothing moves: where the body hides the dust, the picture has its outline.)
+            const from = here.sub(vec2(0.25, 0.02)).toVar(), far = from.length().toVar(), stream = vec2(1, here.x.div(-info.stream.bend).add(0.05)).mul(from.x.sign());
+            const flow = normalize(mix(from.div(max(far, 0.01)), stream, smoothstep(1.6, 3.2, far))).mul(smoothstep(1.02, 1.7, here.length())).mul(0.42).div(wide).toVar();
+            const phase = uniforms.now.z.mul(3 * info.stream.orbits).add(sin(here.x.mul(1.3).add(here.y.mul(0.7))).mul(0.35)).add(sin(here.y.mul(2.1).sub(here.x.mul(0.6))).mul(0.25)).fract().toVar(), other = phase.add(0.5).fract(), share = phase.mul(2).sub(1).abs();
+            const one = flat.add(slow).sub(flow.mul(phase.sub(0.5))).toVar(), two = flat.add(slow).sub(flow.mul(other.sub(0.5))).toVar(), both = (k) => mix(third(dust, one, k), third(dust, two, k), share).toVar();
+            const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
             const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(most);          // (dust before the star shines)
-            const p = vec3(flat.x.mul(x1 - x0).add(x0), flat.y.mul(y1 - y0).add(y0), 0).toVar(); p.z.assign(p.x.mul(0.2));
+            const p = vec3(here, here.x.mul(0.2)).toVar();
             const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember);
             return vec4(star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(p, 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(most).mul(0.15))).add(vec3(4.2, 1.1, 0.25).mul(core)), sq(c.r));
         })();
@@ -203,9 +251,9 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     let gone = false;
     return {
         group, uniforms, stats: { triangles: group.children.reduce((s, m) => s + m.geometry.index.count / 3 * (m.geometry.instanceCount ?? 1), 0), draws: group.children.length, pieces: all.length },
-        /** seconds since anything; the camera, or nothing if the group is turned by the host */
-        update(seconds, camera = null, height = globalThis.innerHeight || 1080) {
-            uniforms.time.value = seconds;
+        /** seconds since anything; the camera, or nothing if the group is turned by the host; hours of the day, counted from one at which nobody sees it start anew */
+        update(seconds, camera = null, height = globalThis.innerHeight || 1080, hours = 0) {
+            uniforms.time.value = seconds; uniforms.now.value.set(...momentOf(seconds, hours, info.stream.orbits));
             if (camera) {
                 camera.getWorldPosition(eye); group.updateWorldMatrix(true, false);
                 towards.copy(eye).sub(size && group.getWorldPosition(up)); const far = towards.length(); towards.divideScalar(far || 1);

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
-import {makeShatteredMoon} from '../engine/shattered_moon.js';
+import {makeShatteredMoon, momentOf, pathOf, turningOf, PACE} from '../engine/shattered_moon.js';
+import {T as N, Vec, num} from './fixtures/shader-numbers.mjs';
 
 const data = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
 const picture = async (name, {srgb} = {}) => {
@@ -13,17 +14,137 @@ const picture = async (name, {srgb} = {}) => {
 };
 const make = () => makeShatteredMoon(T, {data, loadTexture:picture});
 
-test('the pieces hang free: none in the body, none of the large ones in each other', async () => {
-    const at = name => new Float32Array(Uint8Array.from(atob(data[name]), c => c.charCodeAt(0)).buffer), places = at('places'), spokes = at('spokes'), row = (data.pieceGrid + 1) ** 2;
-    const far = Array.from({length:data.pieces}, (_, k) => Math.max(...spokes.subarray(k * row, (k + 1) * row))), large = [];
-    assert.equal(places.length, data.floating * data.stride);
-    for (let i = 0; i < data.floating; i++) {
-        const [kind, x, y, z, size, ...rest] = places.subarray(i * data.stride, (i + 1) * data.stride), along = x * data.breakTo[0] + y * data.breakTo[1] + z * data.breakTo[2];
-        assert.ok([kind, x, y, z, size, ...rest].every(Number.isFinite)); assert.ok(kind >= 0 && kind < data.pieces && size > 0);
-        assert.ok(Math.hypot(x, y, z) > 0.75 || along > 0.3, `piece ${i} lies in the body`);
-        if (size > 0.24 && !rest[4]) large.push([x, y, z, far[kind] * size]);
+// ---- the pieces, as the engine lays them out: their paths, and how far each reaches from the middle it turns about
+const numbers = name => new Float32Array(Uint8Array.from(atob(data[name]), c => c.charCodeAt(0)).buffer), {orbits, bend, across, over} = data.stream, TAU = 2 * Math.PI;
+const reach = (() => {
+    const spokes = numbers('spokes'), n = data.pieceGrid + 1, far = [];
+    for (const [k, {flat:[a, b, c, f], middle}] of data.kinds.entries()) { far[k] = 0;
+        for (let i = 0; i < n * n; i++) {
+            let x = i % n / (n - 1) * 2 - 1, y = Math.floor(i / n) / (n - 1) * 2 - 1; const z = 1 - Math.abs(x) - Math.abs(y);
+            if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
+            const l = Math.hypot(x, y, z), s = (x * a + y * b + z * c) * (f - 1), r = spokes[k * n * n + i];
+            far[k] = Math.max(far[k], Math.hypot((x / l + a * s / l) * r - middle[0], (y / l + b * s / l) * r - middle[1], (z / l + c * s / l) * r - middle[2]));
+        } }
+    return far;
+})();
+const loose = Array.from({length:data.floating}, (_, i) => {
+    const [kind, size, rank, q, u, v, length, done, laps, ...rest] = numbers('places').subarray(i * data.stride, (i + 1) * data.stride), swing = rest.slice(0, 4), {long, slim} = data.kinds[kind];
+    const A = Math.hypot(swing[0], swing[1]), V = Math.hypot(swing[2], swing[3]);
+    // (pace: no piece moves farther than that in one orbit)
+    return {i, kind, size, rank, q, u, v, length, done, laps, swing, turned:rest.slice(4), r:reach[kind] * size, A, V, pace:1.06 * (Math.abs(length * laps) / orbits + TAU * 2 * A) + TAU * Math.hypot(A, V), ...turningOf(i, {turned:rest.slice(4), plate:rank > 1, size, long, slim})};
+});
+/** the same sums as in the engine, on plain numbers: q, u, v and how large the piece is after so many orbits */
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const local = (p, gone) => {
+    const o = TAU * gone, c = Math.cos(o), s = Math.sin(o), [a, b, d, e] = p.swing; let q = p.q, size = 1;
+    if (p.laps) { let k = p.done + p.laps * gone / orbits; k -= Math.floor(k); q += p.length * k; size = smooth(0, 0.06, k) * (1 - smooth(0.9, 1, k)); }
+    return [q - 2 * (b * c + a * s), p.u + a * c - b * s, p.v + d * c - e * s, size];
+};
+const placed = (p, gone, out = []) => {
+    const [q, u, v, size] = local(p, gone), a = q / bend;
+    out[0] = Math.sin(a) * bend; out[1] = (Math.cos(a) - 1) * bend + 0.05 * q + across[1] * u + over[1] * v; out[2] = 0.16 * q + 0.06 * (Math.sqrt(q * q + 0.25) - 0.5) + across[2] * u + over[2] * v; out[3] = size * p.r; return out;
+};
+
+test('the shader puts every piece where these numbers say', () => {
+    for (let k = 0; k < 400; k++) {
+        const p = loose[(k * 37) % loose.length], seconds = k * 977.3 % 40000, hours = (k * 1.37) % 24 - 12, now = new Vec(momentOf(seconds, hours, orbits));
+        const {at, size} = pathOf(N, {way:new Vec([p.q, p.u, p.v, p.length]), drift:new Vec([p.done, p.laps]), swing:new Vec(p.swing)}, now, data.stream), [x, y, z, r] = placed(p, seconds / PACE.orbit + hours / PACE.orbitHours);
+        assert.ok(Math.hypot(at.d[0] - x, at.d[1] - y, at.d[2] - z) < 1e-6 && Math.abs(num(size) * p.r - r) < 1e-6, `piece ${p.i} after ${seconds} s, ${hours} h`);
     }
-    for (const [i, a] of large.entries()) for (const b of large.slice(i + 1)) assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > (a[3] + b[3]) * 0.6, 'two boulders in one place');
+});
+
+test('every loose piece is in an orbit of its own: Hill\'s equations hold for each', () => {
+    const h = 1e-3, step = h * TAU, wrong = []; let round = 0, swings = 0, drifts = 0;
+    for (const p of loose) {
+        assert.ok([p.q, p.u, p.v, p.length, ...p.swing, ...p.turned].every(Number.isFinite) && p.size > 0 && Number.isInteger(p.laps));
+        // (away from the Earth: x = -u; the way the wreck itself goes: y = -q, for it goes to the left)
+        let gone = 0.3; if (p.laps) { const k = p.done + p.laps * gone / orbits; if (k - Math.floor(k) < 0.02 || k - Math.floor(k) > 0.98) gone += 0.5; }
+        const at = t => { const [q, u, v] = local(p, t); return [-u, -q, v]; }, a = at(gone - h), b = at(gone), c = at(gone + h), speed = b.map((_, i) => (c[i] - a[i]) / (2 * step)), pull = b.map((_, i) => (c[i] - 2 * b[i] + a[i]) / step ** 2);
+        const still = p.laps ? 0 : -p.u, off = p.laps ? 0 : p.v;          // (what stays near the moon is held there)
+        if (Math.abs(pull[0] - 2 * speed[1] - 3 * (b[0] - still)) > 1e-3 || Math.abs(pull[1] + 2 * speed[0]) > 1e-3 || Math.abs(pull[2] + b[2] - off) > 1e-3) wrong.push(p.i);
+        if (p.laps) drifts++; else if (p.A > 1.1 && Math.abs(p.q) < 0.1) round++; else swings++;
+        if (p.laps) assert.ok(p.u * p.laps < 0, 'the nearer to the Earth runs ahead, to the left, the farther falls behind');
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(round > 20 && drifts > 600 && swings > 200, `${round} go round the body, ${drifts} drift, ${swings} swing in their places`);
+});
+
+test('nothing ever runs through anything: all pieces, as whole balls, through all the time there is', () => {
+    // After `orbits` orbits everything is where it was, so that much time is all time. A table holds where everything is at many moments of it;
+    // two pieces that are far apart cannot meet for as many moments as their greatest speeds need, and where they are near the time between is looked at closely.
+    const each = 128, moments = orbits * each, n = loose.length, at = new Float32Array(n * (moments + 1) * 4), p4 = [0, 0, 0, 0], a = [0, 0, 0, 0], b = [0, 0, 0, 0];
+    for (let i = 0; i < n; i++) for (let m = 0; m <= moments; m++) at.set(placed(loose[i], m / each, p4), (i * (moments + 1) + m) * 4);
+    /** the moment at which what drifts next begins its way anew: there, and only there, it is somewhere else at once */
+    const anew = (p, m) => { if (!p.laps) return Infinity; const k = p.done + p.laps * m / moments, left = p.laps > 0 ? 1 - k + Math.floor(k) : k - Math.floor(k); return m + Math.max(left, 1e-9) / Math.abs(p.laps) * moments; };
+    const common = (a, b) => { while (b) [a, b] = [b, a % b]; return a || orbits; };          // (two pieces find themselves as they were after so many orbits less)
+    let nearest = 9, looks = 0; const touching = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const p = loose[i], q = loose[j], oi = i * (moments + 1) * 4, oj = j * (moments + 1) * 4, [e, f, g, h] = p.swing.map((v, k) => v - q.swing[k]), far = Math.hypot(e, f);
+        // (no two of them change their distance faster than that between two moments; the last part: the path is bent)
+        const pace = (1.06 * (Math.abs(p.length * p.laps - q.length * q.laps) / orbits + TAU * 2 * far) + TAU * Math.hypot(far, Math.hypot(g, h)) + 0.12 * (p.pace + q.pace)) / each;
+        let wi = anew(p, 0), wj = anew(q, 0), m = 0; const end = moments / common(Math.abs(p.laps), Math.abs(q.laps)), free = m => { const x = oi + m * 4, y = oj + m * 4; return Math.sqrt((at[x] - at[y]) ** 2 + (at[x + 1] - at[y + 1]) ** 2 + (at[x + 2] - at[y + 2]) ** 2) - p.r - q.r; };
+        while (m < end) {
+            const room = free(m), soon = Math.min(wi, wj);
+            if (room > pace) {
+                if (soon > m + 1) { m = Math.min(m + Math.floor(room / pace), Math.floor(soon), end); continue; }
+                if (free(m + 1) > pace) { m++; if (m >= wi) wi = anew(p, m); if (m >= wj) wj = anew(q, m); continue; }
+            }
+            looks++;
+            for (let t = m; t < m + 1;) {
+                placed(p, t / each, a); placed(q, t / each, b); const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) - a[3] - b[3]; if (Math.min(a[3], b[3]) > 0) nearest = Math.min(nearest, d);
+                if (d < 0) { touching.push(`${i} and ${j} at ${(t / each).toFixed(3)}`); m = end; break; }
+                let to = t + Math.max(d / pace, 1e-3); if (wi > t && wi < to) to = wi + 1e-6; if (wj > t && wj < to) to = wj + 1e-6; t = to; if (t >= wi) wi = anew(p, t); if (t >= wj) wj = anew(q, t);
+            }
+            m++;
+        }
+    }
+    assert.deepEqual(touching, []); assert.ok(looks > 1000 && nearest > 0, `${looks} looks closer, the nearest two pass ${nearest.toFixed(4)} radii apart`);
+});
+
+test('and nothing runs through the body', () => {
+    // solid is what lies under the old surface and under the broken face, both of them maps
+    const all = numbers('bodies'), n = data.grid, B = data.breakTo, U = data.breakAcross, V = [U[1] * B[2] - U[2] * B[1], U[2] * B[0] - U[0] * B[2], U[0] * B[1] - U[1] * B[0]], dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    const tap = (half, s, t, of) => { const x = Math.max(0, Math.min(n - 1e-6, (s * 0.5 + 0.5) * n)), y = Math.max(0, Math.min(n - 1e-6, (t * 0.5 + 0.5) * n)), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, at = (i, j) => { const o = ((half * (n + 1) + j) * (n + 1) + i) * 3; return of([all[o], all[o + 1], all[o + 2]]); };
+        return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
+    const solid = p => { const l = Math.hypot(...p); if (l > 1.12) return false; if (l < 0.1) return true; const across_ = Math.hypot(p[0], p[1]), round = Math.atan2(across_, p[2]) / data.round, k = across_ > 1e-9 ? round / across_ : 0;
+        return l < (round < 1 ? tap(0, p[0] * k, p[1] * k, q => Math.hypot(...q)) : 1) && dot(p, B) < tap(1, dot(p, U) / data.span, dot(p, V) / data.span, q => dot(q, B)); };
+    assert.ok(solid([0, 0, 0.5]) && solid([-0.9, 0, 0]) && !solid([0.9, 0.2, 0.3]) && !solid([0, 0, 1.2]), 'the break is open');
+    const rays = Array.from({length:240}, (_, k) => { const z = 1 - (k + 0.5) / 120, r = Math.sqrt(1 - z * z), w = k * 2.39996; return [r * Math.cos(w), r * Math.sin(w), z]; }), wrong = []; let near = 0;
+    for (const p of loose) for (let m = 0, end = (p.laps ? orbits / Math.abs(p.laps) : 1) * 200; m < end; m++) {
+        const [x, y, z, r] = placed(p, m / 200); if (Math.hypot(x, y, z) > 1.12 + r || !r) continue;
+        near++; for (let k = 0; k < 240; k += p.rank ? 1 : 12) { const [a, b, c] = rays[k]; if (solid([x + a * r, y + b * r, z + c * r])) { wrong.push(p.i); break; } }
+    }
+    assert.deepEqual([...new Set(wrong)], []); assert.ok(near > 1000);
+});
+
+test('each turns as a free body does: grains in less than a minute, plates in some minutes, and those show every side', () => {
+    const times = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+    const about = (v, turns) => { const s = Math.sin(Math.PI * turns); return [v[0] * s, v[1] * s, v[2] * s, Math.cos(Math.PI * turns)]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const turn = (q, v) => { const a = cross(q, v).map((x, k) => x + v[k] * q[3]), b = cross(q, a); return v.map((x, k) => x + 2 * b[k]); };
+    /** how it lies after so many seconds, as in the shader */
+    const lies = (p, seconds) => { const w = momentOf(seconds, 0, orbits)[3]; return times(times(about(p.fixed, p.swings * w), p.turned), about(data.kinds[p.kind].long, p.rolls * w)); };
+    let plates = 0;
+    for (const p of loose) {
+        const {long, slim, flat} = data.kinds[p.kind], round = PACE.again / Math.abs(p.swings + p.rolls);
+        assert.ok(p.rank > 1 ? round > 150 && round < 300 : p.rank ? round > 40 && round < 170 : round > 14 && round < 100, `piece ${p.i} takes ${round.toFixed(0)} s`);
+        // its long axis goes round a fixed direction and keeps its distance from it; how fast it rolls beside that follows from its shape
+        const lean = [0, 40, 170].map(t => dot(turn(lies(p, t), long), p.fixed)); assert.ok(Math.max(...lean) - Math.min(...lean) < 1e-6 && lean[0] > 0.5 && lean[0] < 0.96); assert.ok(Math.abs(p.rolls - p.swings * slim * lean[0]) < 1.6);
+        if (p.rank < 2) continue;
+        const seen = Array.from({length:121}, (_, k) => turn(lies(p, k * 5), flat.slice(0, 3))[2]); plates++;          // (1: its old surface straight before us, -1: its back)
+        assert.ok(Math.max(...seen) > 0.85 && Math.min(...seen) < -0.7, `plate ${p.i} shows from ${Math.min(...seen).toFixed(2)} to ${Math.max(...seen).toFixed(2)}`);
+    }
+    assert.ok(plates >= 9);
+});
+
+test('it goes on with the clock and with the hours, without a jump, and however long the page is open', () => {
+    const near = (a, b) => Math.abs(a - b - Math.round(a - b)), gone = m => Math.atan2(m[1], m[0]) / TAU;
+    for (const start of [0, 3600, 360000]) { const a = momentOf(start, 1, orbits), b = momentOf(start + 1 / 60, 1, orbits); assert.ok(a.every(v => Math.abs(v) <= 1)); assert.ok(Math.abs(near(b[3], a[3]) * PACE.again - 1 / 60) < 1e-6 && Math.abs(near(gone(b), gone(a)) * PACE.orbit - 1 / 60) < 1e-6 && Math.abs(near(b[2], a[2]) * orbits * PACE.orbit - 1 / 60) < 1e-6); }
+    // while it stands in the sky, six hours, plates turn by a good part of a circle and nothing makes more than one orbit
+    const from = momentOf(0, -3.1, orbits), to = momentOf(0, 3.1, orbits), turned = near(to[3], from[3]);
+    for (const p of loose) if (p.rank > 1) { const circles = Math.abs(p.swings + p.rolls) * turned; assert.ok(circles > 0.45 && circles < 1.3, `plate ${p.i}: ${circles.toFixed(2)} of a circle`); }
+    assert.ok(6.2 / PACE.orbitHours > 0.6 && 6.2 / PACE.orbitHours < 1);
+    // and in a minute of standing still for an eye every large piece has moved and turned enough to be seen
+    const a = [], b = []; for (const p of loose) if (p.rank) { placed(p, 0.1, a); placed(p, 0.1 + 60 / PACE.orbit, b); const way = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), circles = 60 * Math.abs(p.swings + p.rolls) / PACE.again; assert.ok(circles > 0.18 && way + circles > 0.25, `piece ${p.i}: ${way.toFixed(2)} radii, ${circles.toFixed(2)} of a circle`); }
 });
 
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {

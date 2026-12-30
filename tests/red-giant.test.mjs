@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {THREE as T, makeWorld, shaderOf, parts, faults} from './fixtures/real-shaders.mjs';
 import {makeShieldworld} from '../src/shieldworld.js';
+import {PACE} from '../engine/shattered_moon.js';
 
 // The red giant and its shield. What they do is a calendar worked out from the time alone, so
 // that every picture of one moment is the same; what they cost is counted in the real shaders.
@@ -121,6 +122,10 @@ test('Shieldworld is lit by what is left of its star, which itself stands where 
         // pieces of it burn up on the shield, but only while it is up
         const falling = hour => { world.setTime(hour); world.update(10); world.update(10); return sky._celestialModule.debris; };
         assert.equal(falling(13), null); assert.ok(falling(1.4).angleTo(globalThis._asteroidMoon.position) < 1e-6);
+        // the pieces go on with the hours, evenly and over midnight too, for as long as the moon can be seen
+        const hands = hour => { world.setTime(hour % 24); world.update(10); assert.ok(globalThis._asteroidMoon.visible, `up at ${hour % 24}`); return globalThis._moonSys.uniforms.now.value.toArray(); }, further = (a, b) => (a - b + 1.5) % 1 - 0.5;
+        let last = hands(23.5); const {hour:turning, again, orbitHours} = PACE;
+        for (let hour = 23.55; hour < 27.3; hour += 0.05) { const now = hands(hour); assert.ok(Math.abs(further(now[3], last[3]) - 0.05 * turning / again) < 1e-9 && Math.abs(further(now[2], last[2]) - 0.05 / orbitHours / 12) < 1e-9, `a jump at ${hour}`); last = now; }
         // somebody else sets the sky's clock, as a change of colours does
         at(17.6); sky.setColors({cloud:[1, 0.9, 0.8]}); world.update(11);
         assert.ok(deg(star()) < deg(sky.sunDir) - 1 && Math.abs(deg(sky.sunDir) - at(17.6).light) < 1e-6);
