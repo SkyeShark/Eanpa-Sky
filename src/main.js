@@ -46,6 +46,14 @@ if(launchSettings.has('tod')){
     }
 }
 
+const windControl = document.getElementById('wind-from');
+if(launchSettings.has('wind')){
+    const from=Number(launchSettings.get('wind'));
+    if(launchSettings.get('wind')!==''&&Number.isFinite(from))windControl.value=String(Math.round(((from%360)+360)%360/10)*10%360);
+}
+/** degrees of the compass the wind is asked to come from, or null: as the weather has it (the far left of the slider) */
+const windAsked = () => Number(windControl.value) < 0 ? null : Number(windControl.value);
+
 // ---- on-page error console: WebGPU pipeline failures are SILENT no-draws,
 // so every error path gets surfaced visibly (no devtools needed) ----
 const errBox = document.createElement('div');
@@ -1461,7 +1469,7 @@ async function buildSkybox() {
             hours,
             cloudPreset,
             // hot still days raise a dust devil in this desert
-            weatherOptions: { dustDevils: true, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
+            weatherOptions: { windFrom: windAsked(), dustDevils: true, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);
@@ -1718,6 +1726,18 @@ function keepSnow() {
     if (system?.snow) snowDepthBefore = system.snow.depth;
 }
 document.getElementById('snow-lies')?.addEventListener('change', layChosenSnow);
+// The wind turns while the slider moves. Its arrow shows where it blows as the visitor looks now: up is away from them.
+const WIND_NAMES = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'], WIND_ARROWS = '↑↗→↘↓↙←↖';
+const windName = document.getElementById('wind-name');
+windControl.addEventListener('input', () => { const wind = globalThis._weather?.system?.wind; if (wind) wind.from = windAsked(); });
+function showWind() {
+    const wind = globalThis._weather?.system?.wind;
+    if (!wind || !windName) return;
+    const [x, z] = wind.way, s = Math.sin(look.yaw), c = Math.cos(look.yaw), from = windAsked();
+    const arrow = WIND_ARROWS[(Math.round(Math.atan2(x * c - z * s, -x * s - z * c) / (Math.PI / 4)) + 8) % 8];
+    const text = `${from === null ? 'as the weather has it' : 'from the ' + WIND_NAMES[Math.round(from / 45) % 8]} ${arrow}`;
+    if (windName.textContent !== text) windName.textContent = text;
+}
 document.getElementById('skybox').addEventListener('change', buildSkybox);
 document.getElementById('quality').addEventListener('change', buildSkybox);
 cloudTypeControl.addEventListener('change', () => {
@@ -1850,7 +1870,8 @@ async function tick(now, dt) {
     firstPersonViewmodel.update(dt, movementState);
     terrain.updateLods?.(camera);
     temple.update(t, camera, dt);
-    dressing.update?.(camera, t);
+    dressing.update?.(camera, t, false, globalThis._weather?.system?.wind);
+    showWind();
     vegetation.update(camera, t);
     if (document.getElementById('cycle').checked && active?.setTime) {
         const speed = Number(document.getElementById('cyclespeed').value);

@@ -15,11 +15,16 @@ overhead and air takes contrast, blue first, from the first metre on.
 **A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
 closer and becomes `storm`: a wall of towers under an anvil, a shelf cloud at its
 foot, then a gust and the rain. It grows tower by tower out of a flat base, and one that
-is called off breaks up into bright shreds. `sky.stormOver(x, z)` says how much of it stands
+is called off breaks up into bright shreds. Its rain comes along: a slate curtain with shafts and gaps, into which the
+land behind it fades (`engine/rain_curtain.js`). `sky.stormOver(x, z)` says how much of it stands
 over a place and how high its base hangs.
 
+**One wind.** `weather.wind.from` says where it comes from, in degrees of the compass, and clouds, rain, snow, dust,
+storms and the desert's grass turn there; in the sample scene a slider in the panel does. Clouds move at the pace of a
+fresh wind now, and their lumps climb faster.
+
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
-turning base and is drawn by the same walk and light. The part in front of the
+turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the

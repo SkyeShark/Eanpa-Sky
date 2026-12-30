@@ -10,6 +10,8 @@
 // `visibility` is the meteorological range: the distance at which a dark
 // object keeps 2 % of its contrast. Infinity switches the mist off.
 
+import { makeRainCurtain } from './rain_curtain.js';
+
 /**
  * The page's one mist, shared by the sky, the weather and the host's fog. A page with
  * two skies at a time gives each its own: makeSkySystem({ opts: { mist: makeGroundMist(THREE) } }).
@@ -45,6 +47,15 @@ export function makeGroundMist(T) {
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
+        // The rain of a storm that is on its way (rain_curtain.js): its line as in `front`, how bright the horizon is that
+        // lights it, the light of the shaded air before it, over how many metres that air turns pale, and the size of clouds here.
+        curtain: shared(new T.Vector4(1, 0, 0, 0)), curtainGrey: shared(0.5), curtainAir: shared(new T.Vector3(0.2, 0.2, 0.2)), curtainHaze: shared(34000), curtainUnit: shared(1), curtainTime: shared(0),
+    };
+    const curtain = makeRainCurtain(T, { front: u.curtain, unit: u.curtainUnit, time: u.curtainTime });
+    /** The rain of a coming storm before something at a distance: how much it covers, and its colour as it is seen through the air in front of it. */
+    const rainBefore = (origin, dir, distance) => {
+        const it = curtain.along(origin, dir, distance), clear = exp(vec3(0.62, 0.86, 1.40).mul(it.distance.div(u.curtainHaze)).negate()).toVar();
+        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainGrey).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
     };
     /** the part of a segment that lies behind the front, 0..1 */
     const behind = (origin, dir, distance) => {
@@ -61,13 +72,16 @@ export function makeGroundMist(T) {
     // they are plane waves, whose mean over a straight stretch is known exactly (the sine at
     // its middle, times sin x / x for half the phase it crosses). The mean goes into an
     // exponent, which makes clear gaps and thick banks of what would be even ripples.
+    // A real bank ends after a few of its own widths. A plane wave does not: whoever looks along its crests sees it
+    // undiminished, and every wave would draw one straight line through land and sky, all from one point overhead.
     const waves = (lengths, sizes, turn) => {
         const way = lengths.map((length, i) => [Math.cos(turn + i * 2.4) * 2 * Math.PI / length, Math.sin(turn + i * 2.4) * 2 * Math.PI / length]);
-        const kx = T.vec4(...way.map((w) => w[0])), kz = T.vec4(...way.map((w) => w[1])), size = T.vec4(...sizes), phase = T.vec4(0.4, 2.7, 4.9, 1.6);
+        const kx = T.vec4(...way.map((w) => w[0])), kz = T.vec4(...way.map((w) => w[1])), size = T.vec4(...sizes), phase = T.vec4(0.4, 2.7, 4.9, 1.6), across = T.vec4(...lengths.map((length) => 1 / (1.1 * length)));
         return (origin, dir, distance) => {
             const half = kx.mul(dir.x).add(kz.mul(dir.z)).mul(distance.mul(0.5)), wide = abs(half).add(1e-3);
             const middle = kx.mul(origin.x.sub(u.drift.x)).add(kz.mul(origin.z.sub(u.drift.y))).add(phase).add(half);
-            return dot(T.sin(middle).mul(T.sin(wide).div(wide)), size);
+            const ends = across.mul(distance).toVar();
+            return dot(T.sin(middle).mul(T.sin(wide).div(wide)).div(ends.mul(ends).add(1)), size);
         };
     };
     const broad = waves([330, 214, 139, 88], [0.62, 0.55, 0.50, 0.42], 0.3), patches = waves([83, 51, 34, 21], [0.66, 0.60, 0.50, 0.40], 1.1);
@@ -157,14 +171,19 @@ export function makeGroundMist(T) {
             const both = throughHaze.mul(throughMist);
             // The mist lies on the ground around the viewer, so it hides the haze
             // of the distance behind it, not the other way round.
-            const far = throughHaze.oneMinus().mul(throughMist), near = throughMist.oneMinus();
-            const tint = vec3(color).mul(around(dir)).mul(shaded(dir)).mul(far).add(veil.rgb), weight = far.add(near);
-            return vec4(tint.div(max(weight, 1e-4)), both.oneMinus());
+            const far = throughHaze.oneMinus().mul(throughMist);
+            const tint = vec3(color).mul(around(dir)).mul(shaded(dir)).mul(far).add(veil.rgb).toVar(), left = both.toVar();
+            // (what lies behind the rain of a storm goes with its own haze)
+            T.If(u.curtain.w.greaterThan(1e-3), () => {
+                const it = rainBefore(T.cameraPosition, dir, distance);
+                tint.assign(mix(tint, it.color, it.cover)); left.mulAssign(it.cover.oneMinus());
+            });
+            return vec4(tint.div(max(left.oneMinus(), 1e-4)), left.oneMinus());
         })().toVar();
         return T.fog(amount.rgb, amount.a);
     };
     return {
-        uniforms: u, depth, skyDepth, light, veil, overSky, fogNode,
+        uniforms: u, depth, skyDepth, light, veil, overSky, fogNode, rainBefore,
         /** visibility in metres (Infinity = none), top in metres, colour as [r, g, b] */
         set({ visibility, top, ground, color, glow, disc, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom, around } = {}) {
             if (visibility !== undefined) u.thickness.value = Number.isFinite(visibility) ? 3.912 / Math.max(1, visibility) : 0;
@@ -190,7 +209,7 @@ export function makeGroundMist(T) {
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
         /** Clear air again. The host's own haze passes through here too, so no shade may stay behind. */
         reset() {
-            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = 0;
+            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = u.curtain.value.w = 0;
             u.shadeLight.value = 1;
             u.glow.value.set(0, 0, 0);
             u.flash.value.set(0, 0, 0);

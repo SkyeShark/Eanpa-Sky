@@ -1374,6 +1374,12 @@ export async function createFloraField(opts = {}) {
     };
 
     const setTime = (t) => { uT.value = t || 0; };
+    /** way: unit vector [x, z] the wind blows to, speed: m/s at the ground; a light air moves them as they were authored */
+    const setWind = ([x, z], speed = 1.6) => {
+        const more = Math.min(3, Math.max(0.7, 0.82 + speed * 0.11));
+        uWindDir.value.set(x, z);
+        uBase.value = spec.wind.base * (opts.wind ?? 1) * more; uGust.value = spec.wind.gust * (opts.wind ?? 1) * more;
+    };
     const setPushers = (list = []) => {
         for (let i = 0; i < 4; i++) {
             const p = list[i];
@@ -1400,6 +1406,7 @@ export async function createFloraField(opts = {}) {
         textures,
         visible,
         setTime,
+        setWind,
         setPushers,
         updateVisibility,
         uniforms: { time: uT, windDir: uWindDir, base: uBase, gust: uGust, sunDir: uSunDir },

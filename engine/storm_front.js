@@ -34,8 +34,10 @@ export function makeStormFront(T, { sky, along = null }) {
         },
         /** unit vector it moves along */
         get way() { return way; },
-        /** heading: radians toward the storm; without one it stands where the viewer looks, a little to the side */
-        start(camera, { distance: metres = wish ?? (along ? 4700 : 22000), heading = null } = {}) {
+        /** radians toward where storms come from, or null: from where the viewer looks. For the next one; one that is on its way keeps its course. */
+        origin: null,
+        /** heading: radians toward the storm; without one it stands at `origin` or where the viewer looks, a little to the side */
+        start(camera, { distance: metres = wish ?? (along ? 4700 : 22000), heading = api.origin } = {}) {
             camera.getWorldDirection(view);
             const at = heading ?? Math.atan2(view.z, view.x) + 0.32;
             way.set(-Math.cos(at), 0, -Math.sin(at));
@@ -87,14 +89,14 @@ export function makeStormFront(T, { sky, along = null }) {
                 distance,
                 /** 0: still the weather in front of it, 1: the storm's own */
                 share: ease(3400, -900, d) * u.front.value.w,
-                /** rain starts a few hundred metres behind the line */
-                rain: ease(-150, -1100, d) * u.front.value.w,
+                /** first drops under the line, and all of it once the curtain is here that hangs 300 m behind it (rain_curtain.js) */
+                rain: ease(0, -750, d) * u.front.value.w,
                 /** the cold air that runs ahead of the rain */
                 gust: (ease(2600, 500, d) * (1 - 0.45 * ease(-300, -2500, d))) * u.front.value.w,
                 /** how much of the view its dark deck takes in */
                 covers: ease(3000, 700, d) * u.front.value.w,
                 /** how dark the air below it is, seen from here */
-                gloom: ease(30000, 6000, d) * u.front.value.w,
+                gloom: ease(30000, 6000, d) * (1 + 0.35 * ease(9000, 2500, d)) * u.front.value.w,
                 over: !leaving && d < -6200,
             };
         },
