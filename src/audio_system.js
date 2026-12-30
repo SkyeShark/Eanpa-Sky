@@ -2,6 +2,7 @@
 // The AudioContext is deliberately not created until a real user gesture. This
 // keeps boot/autoplay clean while still allowing all game state to update muted.
 import { blendAmbienceLoop } from './audio_loop.js';
+import { makeStormSounds } from './storm_sounds.js';
 
 const ASSET_ROOT = new URL('../assets/audio/', import.meta.url);
 const ASSET_REVISION = 'scene-audio-v4';
@@ -641,23 +642,26 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
         const footIndex = Number.isFinite(phase) ? Math.floor(phase / Math.PI) : 0;
         if (moving && lastFootIndex !== null && footIndex !== lastFootIndex) {
             stats.footsteps.gaitEvents++;
-            const surface = surfaceAtCamera(movement);
+            const snow = snowBelow(), surface = snow > 0.012 ? 'snow' : surfaceAtCamera(movement);
             stats.surface = surface;
             if (surface !== lastLoggedSurface) {
                 lastLoggedSurface = surface;
                 console.log('[audio] footstep surface ->', surface);
             }
             const speed = Number(movement.horizontalSpeed) || 0;
-            playFootstep(surface, {
+            // The steps on gravel were recorded on gravel under snow. In snow alone the crunch is
+            // slower and duller, the more of it lies there.
+            const deep = surface === 'snow' ? clamp(snow / 0.12, 0, 1) : 0;
+            playFootstep(surface === 'snow' ? 'gravel' : surface, {
                 // Close player Foley should sit well below weather, machinery,
                 // and the scene rather than reading as giant cinematic impacts.
                 gain: clamp(0.085 + speed * 0.014, 0.10, 0.22),
-                rate: 0.97 + ((variation * 17) % 7) * 0.008
-                    + clamp((speed - 3.6) * 0.006, 0, 0.045),
+                rate: (0.97 + ((variation * 17) % 7) * 0.008
+                    + clamp((speed - 3.6) * 0.006, 0, 0.045)) * (surface === 'snow' ? 0.90 - 0.14 * deep : 1),
                 // Stone keeps its high band: the old 5000 Hz cut removed the
                 // hard click that separates masonry from packed terrain, so
                 // temple steps read as dirt even with the right samples.
-                lowpassHz: surface === 'sand' ? 3600
+                lowpassHz: surface === 'snow' ? 4600 - 1700 * deep : surface === 'sand' ? 3600
                     : surface === 'stone' || surface === 'sandstone' ? 7800
                         : 5600,
             });
@@ -924,48 +928,12 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
         return body;
     };
 
-    // A tornado's roar has no recording here: it is made from noise, low and
-    // uneven, and placed where the funnel stands.
-    let roar = null;
-    const beginRoar = () => {
-        const rate = context.sampleRate, seconds = 7, tail = Math.round(rate * 0.8);
-        const buffer = context.createBuffer(1, Math.round(rate * seconds), rate), data = buffer.getChannelData(0);
-        const raw = new Float32Array(data.length + tail);
-        let low = 0, seed = 7;
-        for (let i = 0; i < raw.length; i++) {
-            seed = (seed * 16807) % 2147483647;
-            low = low * 0.996 + (seed / 2147483647 - 0.5) * 0.09;
-            raw[i] = low * (0.78 + 0.22 * Math.sin(i / rate * 2.7) * Math.sin(i / rate * 0.9 + 1));
-        }
-        // the end fades into the start, so the loop has no seam
-        for (let i = 0; i < data.length; i++) {
-            const k = Math.min(1, i / tail);
-            data[i] = raw[i] * Math.sqrt(k) + (i < tail ? raw[data.length + i] * Math.sqrt(1 - k) : 0);
-        }
-        const source = context.createBufferSource(), filter = context.createBiquadFilter();
-        const gain = context.createGain(), place = context.createPanner();
-        source.buffer = buffer; source.loop = true;
-        filter.type = 'lowpass'; filter.frequency.value = 420;
-        gain.gain.value = 0;
-        Object.assign(place, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 260, rolloffFactor: 0.9 });
-        source.connect(filter).connect(gain).connect(place).connect(master);
-        source.start();
-        return { source, filter, gain, place };
-    };
-    const updateRoar = (weather) => {
-        const at = weather?.tornadoPosition ?? null, strength = at ? clamp(at.strength, 0, 1) : 0;
-        if (!context || !master || (!roar && strength < 0.02)) return;
-        roar ??= beginRoar();
-        const now = context.currentTime;
-        setParam(roar.gain.gain, strength * 1.5, now, 0.6);
-        if (!at) return;
-        const far = Math.hypot(at.x - Number(camera?.position?.x ?? 0), at.z - Number(camera?.position?.z ?? 0));
-        // distance takes the rush first and leaves the rumble
-        setParam(roar.filter.frequency, 130 + 900 * Math.exp(-far / 380), now, 0.4);
-        setParam(roar.place.positionX, at.x, now, 0.1);
-        setParam(roar.place.positionY, 60, now, 0.1);
-        setParam(roar.place.positionZ, at.z, now, 0.1);
-    };
+    // The wind of a storm, blown sand and a tornado (storm_sounds.js).
+    let storm = null;
+    /** 1 under the open sky .. 0 deep inside a building */
+    const openness = () => { const listener = globalThis._weather?.diagnostics?.listener; return listener?.ready ? clamp(listener.exposure, 0, 1) : 1; };
+    /** metres of snow below the visitor's boots; what lies on the roof above them does not count */
+    const snowBelow = () => openness() > 0.5 ? Number(globalThis._weather?.system?.snow?.depthAt?.(camera.position.x, camera.position.z)) || 0 : 0;
 
     const updateWeather = (nowSeconds) => {
         const weather = globalThis._weather;
@@ -978,7 +946,11 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
             setParam(windGain.gain, DESERT_WIND_LEVEL * (1 + 3.2 * blow), context.currentTime, 1.2);
             stats.wind = blow;
         }
-        updateRoar(weather);
+        if (context && master) {
+            storm ??= makeStormSounds(context, { near: weatherBus, far: master });
+            const falls = Number(weather?.uniforms?.rainK?.value ?? 0), share = (k) => falls * Number(weather?.uniforms?.[k]?.value ?? 0);
+            storm.update({ wind: wind ? Math.hypot(Number(wind.x) || 0, Number(wind.z) || 0) : 0, grains: share('sandK'), flakes: share('snowK'), open: openness(), tornado: weather?.tornadoPosition ?? null, at: camera?.position });
+        }
         const listener=weather?.diagnostics?.listener;
         const exposure=listener?.ready?clamp(listener.exposure,0,1):1;
         const localRain=rain*(listener?.ready?clamp(listener.cell,0,1):1);
@@ -1060,8 +1032,8 @@ export function makeAudioSystem({ camera, temple, terrain, surfaceAt } = {}) {
             stats.thunder.activeCracks = 0;
             try { rainSource?.stop(); } catch { /* already stopped */ }
             try { windSource?.stop(); } catch { /* already stopped */ }
-            try { roar?.source.stop(); } catch { /* already stopped */ }
-            roar = null;
+            storm?.stop();
+            storm = null;
             windSource = null;
             birdNextAt = Infinity;
             buffers.clear();

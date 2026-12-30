@@ -33,6 +33,10 @@ low sun. Lightning is a branching channel whose light reaches a few hundred metr
 instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
 show a halo. Rain, haze and mist take their light from the sky around them.
 
+**Sound.** Storms have voices, made from noise and not from recordings (`src/storm_sounds.js`): wind that rushes and howls in gusts,
+sand that hisses past, and the rumble of a tornado, which comes from where the funnel stands. Boots crunch in snow, the duller the
+deeper it is. Under a roof all of it is softer.
+
 **Snow with thickness.** Snow lies in real depth on whatever the sky can see, ends in round
 rims at eaves, wall tops and on cars, swallows stones and steps, takes
 footprints and tyre tracks, lies on boughs, fills up while it snows and melts afterwards,

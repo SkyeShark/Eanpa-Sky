@@ -59,9 +59,6 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [ ] Closed skies cost more graphics time than on `main`: overcast, rain and storms 1.6 to 2.1 times as much, about 2.2 ms a frame at 1080p on the test machine. The Performance setting costs 1.4 to 1.7 times as much (0.4 to 0.7 ms). Fair skies cost 15 to 20 % less, and the High setting up to 60 % less.
 - [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere, and so does every change of the quality.
 
-**Checks and housekeeping**
-- [ ] The tornado, the dust storm and snow have no sounds of their own.
-
 Older limits that also hold here are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Running

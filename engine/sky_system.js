@@ -596,6 +596,12 @@ function weatherMapValues() {
         const ringInside = RING_R ? (pIn) => min(uLocalHalf.mul(1.3).sub(pIn.x.abs()), float(RING_VISIBLE_END).sub(pIn.z.abs())) : null;
 
         const UNIT = RING_R ? RING_THICK / 620 : 1;      // the ring's clouds are as much smaller as they hang lower
+        /** How far a ray can run through the rain of a coming storm: up to its base. On a ring also only to where the land has
+         *  risen before it (a chord of its circle), and to the edge of the band: past that there is nothing to rain on. */
+        const rainEnd = (org, dir) => RING_R
+            ? min(u.frontBase.sub(u.cloudStart).add(150).mul(UNIT).add(RING_BASE).sub(org.y).div(max(dir.y, 1e-4)),
+                min(dir.y.mul(2 * RING_R).div(max(dir.x.mul(dir.x).oneMinus(), 0.02)), max(uBandHalf.sub(org.x.mul(dir.x.sign())), 0).div(max(dir.x.abs(), 1e-3))))
+            : min(shellFar(org, dir, u.frontBase.add(150)), float(26000));
         const cloudVolume = makeCloudVolume(T3, {
             u, weatherMap: weatherNode, altitude: atmoHeight,
             thickness: RING_R ? float(RING_THICK) : u.cloudHeight,
@@ -810,7 +816,7 @@ function weatherMapValues() {
             // dense weather cells (the same map as the clouds), so it is seen from
             // any distance under the cells that make it and drifts with them.
             const shaft = float(0).toVar(), trH = float(1).toVar(), lit = float(0).toVar(), wet = float(0).toVar(), wetFar = float(0).toVar();
-            const coming = RING_R ? null : u.front.w;             // rain below a storm line
+            const coming = u.front.w;             // rain below a storm line
             // (the ring keeps its rain columns off: they hide the deck's curve)
             If((RING_R ? u.shaftK.greaterThan(0.0005) : u.shaftK.greaterThan(0.0005).or(u.precipK.greaterThan(0.0005))).and(dir.y.greaterThan(0.0)), () => {
                 // (not where the layer begins: a storm line or a funnel moves that in one frame)
@@ -898,7 +904,7 @@ function weatherMapValues() {
             const drops = wet.div(shaft.max(1e-4)).clamp(0, 1);
             const hazeLight = u.cloudLightColor.mul(cloudVolume.scattered(float(0), mu).mul(0.5)).mul(sunK).add(u.cloudAmbSky.mul(1.3).mul(skylight));
             const rainLight = u.cloudLightColor.mul(cloudVolume.dropPhase(mu)).mul(lit.div(wet.max(1e-4))).mul(sunK)
-                .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming ? coming.mul(0.35) : 0));
+                .add(u.horizon.mul(0.13)).add(u.cloudAmbSky.mul(0.32)).add(u.cloudAmbGround.mul(0.15)).mul(mix(float(1), skylight, 0.6)).mul(float(1).sub(coming.mul(0.35)));
             // Under a broad deck a curtain is as bright as the cloud and the ground beside it, and as grey.
             // Little light gets into the heart of a dense shaft: it stands darker before the deck. Far off the air takes that away again.
             const heart = smoothstep(0.25, 0.90, wet).mul(exp(wetFar.div(wet.max(1e-4)).div(-14000))).mul(u.rollK).mul(0.36);
@@ -909,9 +915,9 @@ function weatherMapValues() {
                 shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.034).mul(horizon));
             });
             // The rain of a coming storm stands in its shade: a slate curtain, as dark as the base it falls from.
-            if (coming) If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
+            If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
                 // (the land asks the same formula, see ground_mist.js: so no hill stands out of the curtain it is in)
-                const it = mist.rainBefore(org, dir, min(shellFar(org, dir, u.frontBase.add(150)), float(26000)).toVar()), gain = trH.mul(it.cover).mul(horizon).toVar();
+                const it = mist.rainBefore(org, dir, rainEnd(org, dir).toVar()), gain = trH.mul(it.cover).mul(horizon).toVar();
                 // lightning inside the storm shows its shafts as well
                 const spark = clamp(u.lightningStrike.w, 0, 1.15).mul(exp(length(it.place.xz.sub(u.lightningStrike.xz)).div(-1900 * UNIT))).mul(it.dense.mul(0.8).add(0.4));
                 shaftCol.addAssign(it.color.add(u.lightningFlashColor.mul(spark.mul(flash).mul(0.40))).mul(gain));

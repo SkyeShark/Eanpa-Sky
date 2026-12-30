@@ -2550,9 +2550,9 @@ import { makeSnowPaint } from './snow_paint.js';
                         glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value, disc: sky._celestialModule?.angularRadius ?? 0,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
-                    // The rain below a storm on its way, for the sky and all land. (On a ring rain is not seen from afar.)
+                    // The rain below a storm on its way, for the sky and all land.
                     const rainy = mist.uniforms, grey = hz[0] * 0.2126 + hz[1] * 0.7152 + hz[2] * 0.0722;
-                    rainy.curtain.value.copy(sky.uniforms.front.value); if (sky.cloudedLand) rainy.curtain.value.w = 0;
+                    rainy.curtain.value.copy(sky.uniforms.front.value);
                     rainy.curtainGrey.value = grey; rainy.curtainAir.value.set(...hz.map((c) => (c * 0.55 + grey * 0.45) * 0.34));
                     rainy.curtainHaze.value = sky.uniforms.hazeDist.value; rainy.curtainUnit.value = sky.cloudUnit ?? 1; rainy.curtainTime.value = finiteT;
                     // Rain is water, not paint: it carries that same light, plus
