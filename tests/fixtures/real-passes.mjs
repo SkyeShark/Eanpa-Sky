@@ -71,7 +71,7 @@ export class Cpu {
         const material = mesh.material, key = material.uuid + '|' + material.version + (world?.lit ? '|lit' : ''); let made = this.programs.get(key); if (made) return made;
         const renderer = new T.WebGPURenderer(), { backend } = renderer; renderer.hasFeature = backend.hasFeature = () => true; backend.device = { limits: { maxUniformBufferBindingSize: 65536, maxStorageBufferBindingSize: 134217728 } };
         renderer.setRenderTarget(this.target ?? null);
-        const builder = backend.createNodeBuilder(mesh, renderer); Object.assign(builder, { scene: world?.scene ?? new T.Scene(), camera: world?.camera ?? this.camera, material, clippingContext: null, fogNode: null, environmentNode: null, lightsNode: world?.lit ? new T.LightsNode().setLights(world.lights) : null });
+        const builder = backend.createNodeBuilder(mesh, renderer); Object.assign(builder, { scene: world?.scene ?? new T.Scene(), camera: world?.camera ?? this.camera, material, clippingContext: null, fogNode: world?.fogNode ?? null, environmentNode: null, lightsNode: world?.lit ? new T.LightsNode().setLights(world.lights) : null });
         builder.context.material = material; builder.build();
         const all = [...builder.uniforms.vertex, ...builder.uniforms.fragment], channels = {}; for (const u of all) { const v = u.node?.value; if (v?.isTexture) channels[u.name] = CH.get(v.format) ?? 4; }
         const side = (text) => { const p = translate(text, { channels }); p.uniformOf = p.uniforms.map((n) => [n, all.find((u) => u.name === n.split('.').pop())]); p.textureOf = p.textures.map((n) => [n, all.find((u) => u.name === n)]); p.missing = p.uniformOf.filter(([, u]) => !u).map(([n]) => n); return p; };
