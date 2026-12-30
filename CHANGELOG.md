@@ -75,7 +75,9 @@ one, which marched forty steps through a cloud for every pixel. Nothing in it st
 orbit of its own, so what is nearer to the Earth runs ahead and what is farther falls behind, they swing, overtake each
 other, some go round the body, and each turns and wobbles as a body of its shape does. It lives while one looks at it and
 goes on with the hours of the day, forward and back; the paths repeat themselves after twelve orbits, and a test proves
-for all that time that nothing touches anything (`moon.update(seconds, camera, height, hours)`). While it is up, pieces of it burn up on the shield:
+for all that time that nothing touches anything (`moon.update(seconds, camera, height, hours)`). Every piece is as finely
+drawn as the body beside it, on its old face, its rims and its broken back alike; it stands solid before the dust it floats
+in front of, and fades into the dust it lies in. While it is up, pieces of it burn up on the shield:
 a trail, a flash, a front of cells that runs outward, and a wound that closes cell by cell.
 
 For hosts: `makeRingworld()` takes `settlementLights` (0 turns the towns off, also later), `climates` and `footVeil`, and no

@@ -38,10 +38,9 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [x] The storm that rolls in brings its rain, and the tornado keeps its cloud as long as it can be seen.
 - [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
 - [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, and its first patches are as fine as salt.
-- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on.
+- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them.
 
-**Snow and moon**
-- [ ] The pictures on the pieces of the broken moon are of uneven sharpness: large plates are coarser than the body beside them, and coarser at their rims than in their middle.
+**Snow**
 - [ ] A small gap shows in the snow at the front corner of each terrace of the temple.
 
 **Ringworld**
