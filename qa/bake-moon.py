@@ -530,17 +530,18 @@ def settle(E, start, want, plate, d, half, gap, steps, seed):
         if b < a or np.random.random() < math.exp((a - b) / max(heat, 1e-9)): E[i] = e; ways[i] = way
     return E
 def bodies_of(r, rf, flat):
-    """of every kind of piece: its middle of mass, its long axis, how much slimmer it is than long (as its moments of inertia say), and how far its corners reach from its middle"""
+    """of every kind of piece: its middle of mass, its long axis, how much harder it is to turn over than to roll about that and than to turn in its plane (from its moments of inertia), and how far its corners reach from its middle"""
     n = r.shape[1]; D = np.array([[to_dir((i + 0.5) / n, (j + 0.5) / n) for i in range(n)] for j in range(n)]); g = (np.arange(n) + 0.5) / n * 2 - 1; w = (abs(g)[:, None] + abs(g) <= 1) * 1.0; X, Y = np.meshgrid(g, g); X, Y = np.where(w > 0, X, 1 - abs(Y)), np.where(w > 0, Y, 1 - abs(X)); w = (X * X + Y * Y + (1 - abs(X) - abs(Y)) ** 2) ** -1.5; w *= 4 * np.pi / w.sum(); out = []
     for k in range(len(r)):
         a = r[k].astype(float); v = (a ** 3 / 3 * w).sum(); m = (D * (a ** 4 / 4 * w)[..., None]).sum((0, 1)) / v; M = np.einsum('ija,ijb,ij->ab', D, D, a ** 5 / 5 * w) / v - np.outer(m, m); I, axes = np.linalg.eigh(np.trace(M) * np.eye(3) - M)
-        out.append(dict(middle=m, long=axes[:, 0], slim=(I[1] + I[2]) / 2 / I[0] - 1, reach=max(np.linalg.norm(np.array(p) - m) for p in corners(rf[k], flat[k]))))
+        out.append(dict(middle=m, long=axes[:, 0], slim=(I[1] + I[2]) / 2 / I[0] - 1, wide=(I[0] + I[1]) / 2 / I[2] - 1, reach=max(np.linalg.norm(np.array(p) - m) for p in corners(rf[k], flat[k]))))
     return out
 def corners(r, flat): return [np.array(squeezed(*(np.array(d) * tap(r, *d)), flat)) for j in range(PER + 1) for i in range(PER + 1) for d in [to_dir(min(max(i / PER, 1e-6), 1 - 1e-6), min(max(j / PER, 1e-6), 1 - 1e-6))]]
+def cover(start, plates): return int(np.argmin(np.linalg.norm(np.array(start)[:plates, :2] - np.array([0.78, -0.52]), axis=1)))          # the plate that lies before the most ragged part of the rim
 def paths(floating, plates, reach, d, half):
     """a path for every piece of scatter(): at the start each is where it was, and from there it goes round, swings or drifts, always clear of all others"""
     t = time.time(); g = np.random.default_rng(3); kind = np.array([a[0] for a in floating]); start = np.array([a[1] for a in floating]); size = np.array([a[2] for a in floating]); r = reach[kind] * size; plate = np.arange(len(floating)) < plates; large = np.where(plate | (size > 0.24))[0]; best = None
-    want = np.where(plate[large][:, None], [[0.22, 0.13]], [[0.36, 0.20]])
+    want = np.where(plate[large][:, None], [[0.22, 0.13]], [[0.36, 0.20]]); lid = cover(start, plates); start[lid] += [0.13, 0.03, 0.0]; want[list(large).index(lid)] = [0.09, 0.05]          # (it stays over the rim)
     for seed in range(8):
         if best is not None and best[0] > 0 and seed > 2: break
         E = settle(np.array([[*unspot(p), 0, 0, 0, 0.15, g.random() * TAU, 0.08, g.random() * TAU, a] for p, a in zip(start[large], r[large])]), start[large], want, plate[large], d, half, 0.04, 2000000, seed)
@@ -772,9 +773,9 @@ if __name__ == '__main__':
         # corners of the two maps' grids, and of every piece
         N = GRID; grid = [[place(side, i / N * 2 - 1, j / N * 2 - 1, r, h, vec(B), vec(U), vec(V), SPAN, FAR) for j in range(N + 1) for i in range(N + 1)] for side in (0, 1)]
         spokes = [[tap(e['rf'][k], *to_dir(min(max(i / PER, 1e-6), 1 - 1e-6), min(max(j / PER, 1e-6), 1 - 1e-6))) for j in range(PER + 1) for i in range(PER + 1)] for k in range(len(e['c']))]
-        o = dict(np.load(f'{W}/paths.npz')); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); plates = len(e['inner']); rows = []
-        for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([k_, size, 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
-        kinds = [dict(flat=[*e['flat'][i]], middle=[*o['middle'][i]], long=[*o['long'][i]], slim=o['slim'][i]) for i in range(len(e['c']))]
+        o = dict(np.load(f'{W}/paths.npz')); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); plates = len(e['inner']); lid = cover([a[1] for a in floating], plates); rows = []          # (rank: 3 the plate over the rim, 2 a plate, 1 a boulder, 0 all others)
+        for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([k_, size, 3 if i == lid else 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
+        kinds = [dict(flat=[*e['flat'][i]], middle=[*o['middle'][i]], long=[*o['long'][i]], slim=o['slim'][i], wide=o['wide'][i]) for i in range(len(e['c']))]
         pack = lambda a, kind='<f4': base64.b64encode(np.asarray(a, kind).tobytes()).decode()
         info = dict(grid=N, bodies=pack(grid), pieceGrid=PER, pieces=len(e['c']), spokes=pack(spokes), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
         open(out + '/moon.json', 'w').write(json.dumps(info, separators=(',', ':'), default=float)); print('moon.json', f'{os.path.getsize(out + "/moon.json") / 1e6:.2f} MB; all together {sum(os.path.getsize(out + "/" + x) for x in os.listdir(out)) / 1e6:.1f} MB')

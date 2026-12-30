@@ -87,17 +87,19 @@ export const seenOf = (T, over, thick, change, size) => {
 };
 /** A grain so many pixels large, for seenOf(). (1.4 of its size squared is what a stone covers, 1.05 the light of a dot.) */
 export const dotOf = (T, pixels) => { const { max, min, vec3 } = T, dot_ = max(pixels.mul(1.18), 1.8).div(pixels).toVar(); return vec3(pixels, dot_, min(T.float(1.385).div(dot_.mul(dot_)), 1)); };
-/** How a piece turns: about its own long axis, while that axis swings round a fixed direction, as every free body does that is no ball.
- *  `slim`: how much harder it is to turn over than to roll. Whole numbers of turns until all turning begins anew. */
-export const turningOf = (i, { turned, plate, size, long, slim }) => {
+/** How a piece turns: about an axis of its own, while that axis swings round a fixed direction, as every free body does that is no ball. The axis is its long one
+ *  (slim: how much harder it is to turn over than to roll); but one plate, rank 3, turns in its plane like a wheel (wide: the same for that), since it lies before
+ *  the most ragged part of the rim. Whole numbers of turns until all turning begins anew. */
+export const turningOf = (i, { turned, rank, size }, kind) => {
+    const plate = rank > 1, wheel = rank > 2, long = wheel ? kind.flat.slice(0, 3) : kind.long, slim = wheel ? kind.wide : kind.slim;
     const chance = (k) => part(Math.sin(i * 12.9898 + k * 78.233) * 43758.5453), [x, y, z, w] = turned, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const c = cross([x, y, z], long).map((v, k) => v + long[k] * w), d = cross([x, y, z], c), axis = long.map((v, k) => v + 2 * d[k]);          // (as it lies at the start)
-    const e = cross(axis, Math.abs(axis[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0]), l = Math.hypot(...e), f = cross(axis, e).map((v) => v / l), tilt = (plate ? 18 + 24 * chance(1) : 22 + 34 * chance(1)) * Math.PI / 180;
-    // (a plate turns over across our view, so that in time it shows its old face, its edge and its broken back)
-    const over = Math.asin(Math.max(-1, Math.min(1, -axis[2] / Math.tan(tilt) / f[2]))), about = plate ? chance(2) < 0.5 ? over : Math.PI - over : chance(2) * TAU, fixed = axis.map((v, k) => v * Math.cos(tilt) + (e[k] / l * Math.cos(about) + f[k] * Math.sin(about)) * Math.sin(tilt));
+    const e = cross(axis, Math.abs(axis[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0]), l = Math.hypot(...e), f = cross(axis, e).map((v) => v / l), tilt = (wheel ? 18 : plate ? 18 + 24 * chance(1) : 22 + 34 * chance(1)) * Math.PI / 180;
+    // (a plate turns over across our view, so that in time it shows its old face, its edge and its broken back; the wheel keeps its face to us)
+    const over = Math.asin(Math.max(-1, Math.min(1, -axis[2] / Math.tan(tilt) / f[2]))), about = wheel ? Math.PI / 2 * Math.sign(f[2]) : plate ? chance(2) < 0.5 ? over : Math.PI - over : chance(2) * TAU, fixed = axis.map((v, k) => v * Math.cos(tilt) + (e[k] / l * Math.cos(about) + f[k] * Math.sin(about)) * Math.sin(tilt));
     // plates take three to five minutes, boulders one to two and a half, grains less than one
     const seconds = plate ? 170 + 110 * chance(3) : (26 + 130 * size ** 0.8) * (0.75 + 0.6 * chance(3)), both = PACE.again / seconds, swings = both / (1 + slim * Math.cos(tilt)) * (chance(4) < 0.5 ? 1 : -1);
-    return { fixed, swings: Math.round(swings) || 1, rolls: Math.round(swings * slim * Math.cos(tilt)) };
+    return { fixed, own: long, swings: Math.round(swings) || 1, rolls: Math.round(swings * slim * Math.cos(tilt)) };
 };
 
 export async function makeShatteredMoon(T, { base = './assets/moon/', loadTexture, data = null } = {}) {
@@ -197,12 +199,12 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     const table = new T.DataTexture(corners, per + 1, (per + 1) * pieces, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
     const places = decode(info.places), all = [];
     for (let i = 0; i < info.floating; i++) {
-        const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4), { long, slim } = kinds[kind];
-        all.push({ kind, size, large: rank > 0, way: [q, u, v, length], drift: [done, laps], swing: rest.slice(0, 4), turned, long, ...turningOf(i, { turned, plate: rank > 1, size, long, slim }) });
+        const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4);
+        all.push({ kind, size, large: rank > 0, way: [q, u, v, length], drift: [done, laps], swing: rest.slice(0, 4), turned, ...turningOf(i, { turned, rank, size }, kinds[kind]) });
     }
     /** all that is said of the pieces of a list, in one buffer (a browser gives a shader eight) */
     const each = (g, list) => {
-        const said = { piece: (p) => [p.kind, p.size, ...p.drift], way: (p) => p.way, swing: (p) => p.swing, turned: (p) => p.turned, swung: (p) => [...p.fixed, p.swings], rolled: (p) => [...p.long, p.rolls] }, names = Object.keys(said), stride = names.length * 4;
+        const said = { piece: (p) => [p.kind, p.size, ...p.drift], way: (p) => p.way, swing: (p) => p.swing, turned: (p) => p.turned, swung: (p) => [...p.fixed, p.swings], rolled: (p) => [...p.own, p.rolls] }, names = Object.keys(said), stride = names.length * 4;
         const rows = new T.InstancedInterleavedBuffer(new Float32Array(list.length * stride), stride); list.forEach((p, i) => names.forEach((name, k) => rows.array.set(said[name](p), i * stride + k * 4)));
         names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
         g.instanceCount = list.length; return g;

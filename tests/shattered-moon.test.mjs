@@ -28,10 +28,10 @@ const reach = (() => {
     return far;
 })();
 const loose = Array.from({length:data.floating}, (_, i) => {
-    const [kind, size, rank, q, u, v, length, done, laps, ...rest] = numbers('places').subarray(i * data.stride, (i + 1) * data.stride), swing = rest.slice(0, 4), {long, slim} = data.kinds[kind];
+    const [kind, size, rank, q, u, v, length, done, laps, ...rest] = numbers('places').subarray(i * data.stride, (i + 1) * data.stride), swing = rest.slice(0, 4);
     const A = Math.hypot(swing[0], swing[1]), V = Math.hypot(swing[2], swing[3]);
     // (pace: no piece moves farther than that in one orbit)
-    return {i, kind, size, rank, q, u, v, length, done, laps, swing, turned:rest.slice(4), r:reach[kind] * size, A, V, pace:1.06 * (Math.abs(length * laps) / orbits + TAU * 2 * A) + TAU * Math.hypot(A, V), ...turningOf(i, {turned:rest.slice(4), plate:rank > 1, size, long, slim})};
+    return {i, kind, size, rank, q, u, v, length, done, laps, swing, turned:rest.slice(4), r:reach[kind] * size, A, V, pace:1.06 * (Math.abs(length * laps) / orbits + TAU * 2 * A) + TAU * Math.hypot(A, V), ...turningOf(i, {turned:rest.slice(4), rank, size}, data.kinds[kind])};
 });
 /** the same sums as in the engine, on plain numbers: q, u, v and how large the piece is after so many orbits */
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -122,18 +122,20 @@ test('each turns as a free body does: grains in less than a minute, plates in so
     const about = (v, turns) => { const s = Math.sin(Math.PI * turns); return [v[0] * s, v[1] * s, v[2] * s, Math.cos(Math.PI * turns)]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const turn = (q, v) => { const a = cross(q, v).map((x, k) => x + v[k] * q[3]), b = cross(q, a); return v.map((x, k) => x + 2 * b[k]); };
     /** how it lies after so many seconds, as in the shader */
-    const lies = (p, seconds) => { const w = momentOf(seconds, 0, orbits)[3]; return times(times(about(p.fixed, p.swings * w), p.turned), about(data.kinds[p.kind].long, p.rolls * w)); };
-    let plates = 0;
+    const lies = (p, seconds) => { const w = momentOf(seconds, 0, orbits)[3]; return times(times(about(p.fixed, p.swings * w), p.turned), about(p.own, p.rolls * w)); };
+    let plates = 0, wheels = 0;
     for (const p of loose) {
-        const {long, slim, flat} = data.kinds[p.kind], round = PACE.again / Math.abs(p.swings + p.rolls);
+        const {slim, wide, flat} = data.kinds[p.kind], wheel = p.rank > 2, round = PACE.again / Math.abs(p.swings + p.rolls);
         assert.ok(p.rank > 1 ? round > 150 && round < 300 : p.rank ? round > 40 && round < 170 : round > 14 && round < 100, `piece ${p.i} takes ${round.toFixed(0)} s`);
-        // its long axis goes round a fixed direction and keeps its distance from it; how fast it rolls beside that follows from its shape
-        const lean = [0, 40, 170].map(t => dot(turn(lies(p, t), long), p.fixed)); assert.ok(Math.max(...lean) - Math.min(...lean) < 1e-6 && lean[0] > 0.5 && lean[0] < 0.96); assert.ok(Math.abs(p.rolls - p.swings * slim * lean[0]) < 1.6);
+        // its own axis goes round a fixed direction and keeps its distance from it; how fast it rolls beside that follows from its shape
+        const lean = [0, 40, 170].map(t => dot(turn(lies(p, t), p.own), p.fixed)); assert.ok(Math.max(...lean) - Math.min(...lean) < 1e-6 && lean[0] > 0.5 && lean[0] < 0.96); assert.ok(Math.abs(p.rolls - p.swings * (wheel ? wide : slim) * lean[0]) < 1.6);
         if (p.rank < 2) continue;
         const seen = Array.from({length:121}, (_, k) => turn(lies(p, k * 5), flat.slice(0, 3))[2]); plates++;          // (1: its old surface straight before us, -1: its back)
+        // (one lies before the ragged rim of the break and keeps it covered: it turns in its plane)
+        if (wheel) { wheels++; assert.ok(Math.min(...seen) > 0.8); const at = Array.from({length:60}, (_, k) => placed(p, k / 60)); assert.ok(at.every(([x, y, z]) => Math.hypot(x - 0.6, y + 0.54) < 0.2 && z > 1)); continue; }
         assert.ok(Math.max(...seen) > 0.85 && Math.min(...seen) < -0.7, `plate ${p.i} shows from ${Math.min(...seen).toFixed(2)} to ${Math.max(...seen).toFixed(2)}`);
     }
-    assert.ok(plates >= 9);
+    assert.ok(plates >= 9 && wheels === 1);
 });
 
 test('it goes on with the clock and with the hours, without a jump, and however long the page is open', () => {
