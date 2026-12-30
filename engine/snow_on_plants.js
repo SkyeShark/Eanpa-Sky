@@ -539,20 +539,26 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     const snowMaterial = ({ lies, edge, open, position, whole = false, shape = T.positionGeometry }) => {
         // (only the side turned away from the light throws the shadow: the lit one would throw it on itself, as a pattern of dots)
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, shadowSide: T.BackSide, metalness: 0, roughness: 0.92 });
-        // (Its relief is read off the full shape of the body, whatever has grown of it so far: off the place where it rests, a steep flank
-        // would show folds like a cloth. Each size looks along another way, or they would all run together there.)
-        const at = varying(shape), along = (x, z) => at.xz.add(at.y.mul(T.vec2(x, z))), xz = along(0.71, 0.37), size = shade ? shade.pixel() : float(0.01);
+        // Its relief is read off the full shape of the body, whatever has grown of it so far, and from three sides: off the place where it rests, or from
+        // above alone, a steep flank shows folds like a cloth.
+        const at = varying(shape), along = (x, z) => at.xz.add(at.y.mul(T.vec2(x, z))), xz = along(0.71, 0.37), faces = varying(T.normalGeometry);
         // Clumps and grains from the noise alone. shade.relief is one shader function for all materials and reads uniforms by
         // the numbers of the first material that was built with it: in a second one these are other values, or do not compile.
-        const clumps = (metres, high, seed, x, z) => shade.noise(along(x, z).div(metres), float(seed)).yz.mul(high / metres).mul(smoothstep(metres * 0.12, metres * 0.45, size).oneMinus());
+        const relief = () => T.Fn(() => {
+            const size = shade.pixel().toVar(), three = faces.mul(faces).div(T.max(T.dot(faces, faces), 1e-4)).toVar(), slope = vec3(0).toVar();
+            for (const [metres, high, seed] of [[0.062, 0.011, 51], [0.024, 0.0045, 52], [0.009, 0.0016, 53]]) {
+                const from = (p) => shade.noise(p.div(metres), float(seed)).yz, top = from(at.xz).mul(three.y).toVar(), front = from(at.xy).mul(three.z).toVar(), side = from(at.zy).mul(three.x).toVar();
+                slope.addAssign(vec3(top.x.add(front.x), front.y.add(side.y), top.y.add(side.x)).mul(high / metres).mul(shade.seen(metres, size)));
+            }
+            return slope;
+        })();
         const crumbs = shade ? shade.noise(xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(along(-0.62, 0.74).div(0.014), float(23)).x.mul(0.4)) : float(0.5);
         // The rim frays out between the needles instead of ending in a line.
         const there = lies.greaterThan(mix(float(0.004), float(0.016), crumbs)), lobes = whole && shade ? shade.noise(xz.div(0.075), float(25)).x : null;
         material.maskNode = lobes ? there.and(edge.greaterThan(lobes.mul(0.30).add(crumbs.mul(0.22)).add(HIDDEN))) : there;
         // (little snow lies flatter than much)
         const flat = laid.clamp(0.25, 1), up = whole ? T.normalize(T.normalWorldGeometry.mul(vec3(flat, 1, flat))) : T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, whole ? 0.08 : 0.18, 0)));
-        const slope = shade ? clumps(0.062, 0.011, 51, 0.71, 0.37).add(clumps(0.024, 0.0045, 52, -0.62, 0.74)).add(clumps(0.009, 0.0016, 53, 0.25, -0.93)) : T.vec2(0);
-        material.normalNode = (shade ? shade.normal(slope, soft) : T.normalView).mul(T.faceDirection);
+        material.normalNode = (shade ? shade.toView(soft.sub(relief())) : T.normalView).mul(T.faceDirection);
         // Below and at the rim light comes through snow or from under the bough: a little less of it, and bluer. Never grey: what one flake does
         // not send to the eye it sends to the next. (What stands around takes its light away in the scene's own ambient occlusion.)
         const low = smoothstep(0, 0.75, edge).mul(0.55).add(open.mul(0.45)).clamp();
