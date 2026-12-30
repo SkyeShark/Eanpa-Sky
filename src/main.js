@@ -1470,7 +1470,7 @@ async function buildSkybox() {
             hours,
             cloudPreset,
             // This desert is a land for dust devils: the box in the panel lets them rise, on open ground outside the camp's walls.
-            weatherOptions: { windFrom: windAsked(), dustDevils: { clearAt: (x, z) => Math.abs(x) > 52 || z < -54 || z > 60 }, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
+            weatherOptions: { windFrom: windAsked(), dustDevils: { clearAt: (x, z) => Math.abs(x) > 52 || z < -54 || z > 60 }, dustColor: [0.57, 0.39, 0.25], groundColor: [0.46, 0.27, 0.15] },
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);
