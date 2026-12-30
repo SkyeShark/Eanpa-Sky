@@ -44,7 +44,9 @@ test('in a fair sky every ray comes through with steps to spare', async () => {
 
 test('rays side by side agree about a torn cloud: no lines run through it like the heights on a map', async () => {
     // (a stride that just leaves the cloud, or a light that is looked up a step later, would show as a line from ray to ray)
-    const W = 44, H = 40, sky = await skyOf('fair'), rays = walk(sky, 57.3, 36, 50, W, H, [1640, 128, 1080], ray => { const cover = 1 - ray.transmittance.v; return [cover, ray.radiance.d[1] / Math.max(cover, 1e-3)]; });
+    // (the clouds stand where they stood when this piece of the sky was chosen, whatever the wind is like)
+    const W = 44, H = 40, sky = await skyOf('fair'); sky.uniforms.cloudDisplacement.value.set(88.504, 0, 329.668); sky.uniforms.lumpShift.value.set(0, -54.833, 0);
+    const rays = walk(sky, 57.3, 36, 50, W, H, [1640, 128, 1080], ray => { const cover = 1 - ray.transmittance.v; return [cover, ray.radiance.d[1] / Math.max(cover, 1e-3)]; });
     let sum = 0, n = 0;
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
         const at = y * W + x, light = k => rays[k][1]; if (rays[at][0] < 0.6) continue;
