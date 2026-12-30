@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
-import {makeShatteredMoon, momentOf, pathOf, turningOf, PACE} from '../engine/shattered_moon.js';
+import {makeShatteredMoon, momentOf, pathOf, dustOf, turningOf, stoneOf, dotOf, seenOf, PACE, GRAIN} from '../engine/shattered_moon.js';
 import {T as N, Vec, num} from './fixtures/shader-numbers.mjs';
 
 const data = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
@@ -145,6 +145,41 @@ test('it goes on with the clock and with the hours, without a jump, and however 
     assert.ok(6.2 / PACE.orbitHours > 0.6 && 6.2 / PACE.orbitHours < 1);
     // and in a minute of standing still for an eye every large piece has moved and turned enough to be seen
     const a = [], b = []; for (const p of loose) if (p.rank) { placed(p, 0.1, a); placed(p, 0.1 + 60 / PACE.orbit, b); const way = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), circles = 60 * Math.abs(p.swings + p.rolls) / PACE.again; assert.ok(circles > 0.18 && way + circles > 0.25, `piece ${p.i}: ${way.toFixed(2)} radii, ${circles.toFixed(2)} of a circle`); }
+});
+
+test('a grain neither blinks nor crawls as it moves over the pixels, whatever its size', () => {
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], turn = (q, v) => { const a = cross(q, v).map((x, k) => x + v[k] * q[3]), b = cross(q, a); return v.map((x, k) => x + 2 * b[k]); };
+    /** all the light of a grain so many pixels large, lying at a place between pixels */
+    const light = (R, k, dx, dy) => {
+        const q = [Math.sin(k * 1.7), Math.cos(k * 2.3), Math.sin(k * 0.9 + 1), Math.cos(k * 1.1 + 2)], l = Math.hypot(...q), back = [-q[0] / l, -q[1] / l, -q[2] / l, q[3] / l], size = dotOf(N, N.float(R)), wide = Math.max(size.d[1] * R, R + 1), along = new Vec(turn(back, [0, 0, 1])); let sum = 0;
+        const thick = (x, y) => num(stoneOf(N, new Vec(turn(back, [x / R, y / R, 0])), along).thick);
+        for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) { const x = i + dx, y = j + dy; if (Math.max(Math.abs(x), Math.abs(y)) > wide) continue; const t = thick(x, y); sum += num(seenOf(N, new Vec([x / R, y / R]), N.float(t), N.float(Math.abs(thick(x + 1, y) - t) + Math.abs(thick(x, y + 1) - t)), size).cover); }
+        return sum;
+    };
+    let last = 0;
+    for (const R of [0.4, 0.8, 1.2, 1.6, 2.2, 2.8, 3.4, 4, 5.5]) {
+        let all = 0;
+        for (let k = 0; k < 6; k++) { const sums = Array.from({length:16}, (_, s) => light(R, k, s % 4 / 4, Math.floor(s / 4) / 4)), mean = sums.reduce((a, b) => a + b) / 16; all += mean / 6; assert.ok((Math.max(...sums) - Math.min(...sums)) / mean < (R < 3 ? 0.14 : 0.22), `${R} pixels: from ${Math.min(...sums).toFixed(2)} to ${Math.max(...sums).toFixed(2)}`); }
+        assert.ok(all > last && all > 1.0 * R * R && all < 2.2 * R * R, `${R} pixels: ${all.toFixed(2)}`); last = all;
+    }
+    // and it is never drawn beyond the ball in which it keeps clear of all others, but for the soft rim
+    assert.ok(loose.every(p => p.size > 0.05 || GRAIN * p.size < p.r + 0.003));
+});
+
+test('the dust streams off with it, and never over the body, in whose outline it is cut', () => {
+    const look = (x, y, seconds) => { const {one, two, share} = dustOf(N, new Vec([x, y]), new Vec(momentOf(seconds, 0, orbits)), data.stream); return {one:one.d, two:two.d, share:num(share)}; };
+    let outward = 0, all = 0;
+    for (let x = -3.5; x < 5.6; x += 0.13) for (let y = -2.4; y < 1.9; y += 0.17) {
+        const far = Math.hypot(x, y); let before = null;
+        for (let t = 0; t < 280; t += 2) {
+            const now = look(x, y, t);
+            for (const [a, b] of [now.one, now.two]) { assert.ok(Math.hypot(a, b) < 0.22); if (far < 1.02) assert.ok(Math.hypot(a, b) < 1e-9); else assert.ok(Math.hypot(x - a, y - b) > 1.0, `the dust at ${x.toFixed(2)}, ${y.toFixed(2)} comes from before the body`); }
+            // a picture goes back to where it began only while nothing is seen of it
+            if (before && far > 1.8) { const way = (a, b) => (a[0] - b[0]) * x + (a[1] - b[1]) * y; for (const [k, seen] of [['one', 1 - now.share], ['two', now.share]]) if (way(now[k], before[k]) < 0) assert.ok(seen < 1e-6, `${k} jumps at ${t} s`); else { outward += seen; } all++; }
+            before = now;
+        }
+    }
+    assert.ok(outward / all > 0.9, 'it goes away from the moon');
 });
 
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {

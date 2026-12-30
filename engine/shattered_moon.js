@@ -34,6 +34,8 @@ const direction = (u, v) => {
 // ---------------------------------------------------------------- how it moves
 /** An orbit in seconds of the page and in hours of the day; how many seconds of turning an hour of the day brings; after how many of them all turning begins anew. */
 export const PACE = { orbit: 420, orbitHours: 7, hour: 25, again: 7200 };
+/** the farthest corner of a grain, in its own size */
+export const GRAIN = 0.42;
 const TAU = 2 * Math.PI, part = (x) => x - Math.floor(x);
 /** A moment for the shaders, all of it small numbers however long the page has been open: the orbit's cosine and sine, how much of
  *  the `orbits` after which the paths repeat themselves is over, how much of the turning. hours: of the day, counted from any one. */
@@ -55,6 +57,36 @@ export const pathOf = (T, { way, drift, swing }, now, { bend, across, over }) =>
     const middle = vec3(sin(a).mul(bend), cos(a).sub(1).mul(bend).add(q.mul(0.05)), q.mul(0.16).add(sqrt(q.mul(q).add(0.25)).sub(0.5).mul(0.06)));
     return { at: middle.add(vec3(...across).mul(u)).add(vec3(...over).mul(v)), size: mix(float(1), smoothstep(0, 0.06, s).mul(smoothstep(0.90, 1, s).oneMinus()), moves) };
 };
+/** The dust streams with it, away from the break and along the old path. Two pictures of it are carried along, each fades while it goes back to where
+ *  it began, and not everywhere at once. Before the body nothing moves: there the picture of the dust has the outline of what hides it.
+ *  here: a place in it (radii of the moon). Gives how far each of the two is carried, and the share of the second. */
+export const dustOf = (T, here, now, { bend, orbits }) => {
+    const { vec2, mix, max, sin, normalize, smoothstep } = T, from = here.sub(vec2(0.25, 0.02)).toVar(), far = from.length().toVar(), along = vec2(1, here.x.div(-bend).add(0.05)).mul(from.x.sign());
+    const flow = normalize(mix(from.div(max(far, 0.01)), along, smoothstep(1.6, 3.2, far)).add(vec2(1e-5, 0))).mul(smoothstep(1.02, 1.7, here.length()).mul(0.42)).toVar();
+    const phase = now.z.mul(3 * orbits).add(sin(here.x.mul(1.3).add(here.y.mul(0.7))).mul(0.35)).add(sin(here.y.mul(2.1).sub(here.x.mul(0.6))).mul(0.25)).fract().toVar();
+    return { one: flow.mul(phase.sub(0.5)), two: flow.mul(phase.add(0.5).fract().sub(0.5)), share: smoothstep(0.2, 0.8, phase.mul(2).sub(1).abs()) };
+};
+/** A small stone, worked out for one ray: what lies between six pairs of planes, its farthest corner at 1. from, along: a point of the ray and its
+ *  direction in the stone's own space. Gives how thick the stone is there (less than nothing beside it) and the face that the ray sees. */
+const CUTS = [[0.160, 0.919, 0.360, 0.576, 0.506], [-0.100, 0.441, -0.892, 0.472, 0.611], [0.802, 0.581, -0.140, 0.646, 0.541], [0.623, -0.773, 0.121, 0.524, 0.594], [0.833, 0.050, 0.552, 0.611, 0.681], [-0.900, 0.120, 0.420, 0.699, 0.559]];
+export const stoneOf = (T, from, along) => {
+    const { vec3, float, dot, step, mix, abs, min, max } = T, leaves = float(9).toVar(), enters = float(-9).toVar(), face = vec3(0, 0, 1).toVar();
+    for (const [x, y, z, high, low] of CUTS) {
+        const axis = vec3(x, y, z), a = dot(axis, from).toVar(), b = dot(axis, along).toVar(), ahead = step(0, b).toVar(), side = ahead.mul(2).sub(1).toVar(), steep = max(abs(b), 1e-4).toVar();
+        const out = mix(float(low), float(high), ahead).sub(a.mul(side)).div(steep).toVar(), into = mix(float(high), float(low), ahead).add(a.mul(side)).div(steep).negate();
+        face.assign(mix(face, axis.mul(side), step(out, leaves))); leaves.assign(min(leaves, out)); enters.assign(max(enters, into));
+    }
+    return { thick: leaves.sub(enters).toVar(), face };
+};
+/** How much of a grain a pixel sees. A stone has a rim as soft as a pixel; below four pixels it becomes a soft round dot with the light of the stone, as large as
+ *  two pixels at least: so it neither blinks nor crawls as it moves on. over: place from its middle, in its own size; change: how much `thick` changes from
+ *  pixel to pixel; size: its own in pixels, that of the dot in its own, the light of the dot. */
+export const seenOf = (T, over, thick, change, size) => {
+    const { dot, min, max, clamp, mix, smoothstep } = T, near = dot(over, over).div(size.y.mul(size.y)).min(1).oneMinus(), whole = smoothstep(2.2, 4, size.x);
+    return { cover: mix(near.mul(near).mul(size.z), clamp(thick.div(max(change.mul(1.3), 1e-5)).add(0.5), 0, 1), whole), whole };
+};
+/** A grain so many pixels large, for seenOf(). (1.4 of its size squared is what a stone covers, 1.05 the light of a dot.) */
+export const dotOf = (T, pixels) => { const { max, min, vec3 } = T, dot_ = max(pixels.mul(1.18), 1.8).div(pixels).toVar(); return vec3(pixels, dot_, min(T.float(1.385).div(dot_.mul(dot_)), 1)); };
 /** How a piece turns: about its own long axis, while that axis swings round a fixed direction, as every free body does that is no ball.
  *  `slim`: how much harder it is to turn over than to roll. Whole numbers of turns until all turning begins anew. */
 export const turningOf = (i, { turned, plate, size, long, slim }) => {
@@ -168,6 +200,13 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4), { long, slim } = kinds[kind];
         all.push({ kind, size, large: rank > 0, way: [q, u, v, length], drift: [done, laps], swing: rest.slice(0, 4), turned, long, ...turningOf(i, { turned, plate: rank > 1, size, long, slim }) });
     }
+    /** all that is said of the pieces of a list, in one buffer (a browser gives a shader eight) */
+    const each = (g, list) => {
+        const said = { piece: (p) => [p.kind, p.size, ...p.drift], way: (p) => p.way, swing: (p) => p.swing, turned: (p) => p.turned, swung: (p) => [...p.fixed, p.swings], rolled: (p) => [...p.long, p.rolls] }, names = Object.keys(said), stride = names.length * 4;
+        const rows = new T.InstancedInterleavedBuffer(new Float32Array(list.length * stride), stride); list.forEach((p, i) => names.forEach((name, k) => rows.array.set(said[name](p), i * stride + k * 4)));
+        names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
+        g.instanceCount = list.length; return g;
+    };
     /** One shape for all: a net of `cells` x `cells` squares over the octahedron; where each corner lies stands in the table. */
     const net = (cells, list) => {
         const row = cells + 1, position = new Float32Array(row * row * 3), cell = new Float32Array(row * row * 2), index = [], by = per / cells;
@@ -177,52 +216,50 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             if ((i < cells / 2) === (j < cells / 2)) index.push(a, b, c, b, d, c); else index.push(a, b, d, a, d, c);
         }
         const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setAttribute('cell', new T.BufferAttribute(cell, 2)); g.setIndex(index);
-        // (all that is said of a piece lies in one buffer: a browser gives a shader eight)
-        const said = { piece: (p) => [p.kind, p.size, ...p.drift], way: (p) => p.way, swing: (p) => p.swing, turned: (p) => p.turned, swung: (p) => [...p.fixed, p.swings], rolled: (p) => [...p.long, p.rolls] }, names = Object.keys(said), stride = names.length * 4;
-        const rows = new T.InstancedInterleavedBuffer(new Float32Array(list.length * stride), stride); list.forEach((p, i) => names.forEach((name, k) => rows.array.set(said[name](p), i * stride + k * 4)));
-        names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
-        g.instanceCount = list.length; return g;
+        return each(g, list);
     };
     const quatTurn = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2));
     const quatTimes = (a, b) => vec4(a.xyz.mul(b.w).add(b.xyz.mul(a.w)).add(cross(a.xyz, b.xyz)), a.w.mul(b.w).sub(dot(a.xyz, b.xyz)));
     const quatAbout = (axis, turns) => vec4(axis.mul(sin(turns.mul(Math.PI))), cos(turns.mul(Math.PI)));
-    /** where a piece is and how it is turned now. tiny: for those of a pixel or less */
-    const float_ = (tiny) => {
-        const said = (name) => attribute(name, 'vec4'), now = {};
-        now.position = Fn(() => {
-            const piece = said('piece').toVar(), moment = uniforms.now, swung = said('swung'), rolled = said('rolled'), { at, size: whole } = pathOf(T, { way: said('way'), drift: piece.zw, swing: said('swing') }, moment, info.stream);
-            const spin = quatTimes(quatTimes(quatAbout(swung.xyz, swung.w.mul(moment.w)), said('turned')), quatAbout(rolled.xyz, rolled.w.mul(moment.w))).toVar(), size = piece.y.mul(whole).toVar();
-            now.spin.assign(spin);
-            // What is smaller than a pixel is drawn as large as one and as much fainter: else it would flicker.
-            if (tiny) { const across = size.mul(0.8), least = uniforms.pixel.mul(1.6); now.faint.assign(min(across.mul(across).div(least.mul(least)), 1)); size.assign(max(across, least).div(0.8)); now.local.assign(T.positionGeometry); }
-            const corner = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, piece.x.mul(per + 1))))).xyz, place = at.add(quatTurn(spin, corner).mul(size)).toVar();
-            now.place.assign(place); return place;
-        });
-        for (const [name, type] of [['spin', 'vec4'], ['place', 'vec3'], ...(tiny ? [['local', 'vec3'], ['faint', 'float']] : [])]) now[name] = T.varyingProperty(type, 'moon' + name);
-        return now;
+    const said = (name) => attribute(name, 'vec4'), carry = (type, name) => T.varyingProperty(type, 'moon' + name);
+    /** where a piece is, how large and how it is turned at this moment */
+    const adrift = () => {
+        const piece = said('piece').toVar(), { now } = uniforms, swung = said('swung'), rolled = said('rolled'), { at, size } = pathOf(T, { way: said('way'), drift: piece.zw, swing: said('swing') }, now, info.stream);
+        return { kind: piece.x, at, size: piece.y.mul(size).toVar(), spin: quatTimes(quatTimes(quatAbout(swung.xyz, swung.w.mul(now.w)), said('turned')), quatAbout(rolled.xyz, rolled.w.mul(now.w))).toVar() };
     };
-    const big = all.filter((p) => p.large), middling = all.filter((p) => !p.large && p.size > 0.030), grains = all.filter((p) => !p.large && p.size <= 0.030);
+    const big = all.filter((p) => p.large), middling = all.filter((p) => !p.large && p.size > 0.050), grains = all.filter((p) => !p.large && p.size <= 0.050);
     {
-        const now = float_(false), material = own({});
-        material.positionNode = now.position();
+        const material = own({}), turned = carry('vec4', 'spin'), where = carry('vec3', 'place');
+        material.positionNode = Fn(() => {
+            const { kind, at, size, spin } = adrift(), corner = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, kind.mul(per + 1))))).xyz, place = at.add(quatTurn(spin, corner).mul(size)).toVar();
+            turned.assign(spin); where.assign(place); return place;
+        })();
         const tile = varying(vec2(mod(attribute('piece', 'vec4').x, 4), T.floor(attribute('piece', 'vec4').x.div(4)))), cell = varying(attribute('cell', 'vec2')).div(per);
         const flat = tile.add(cell.mul(244 / 256).add(6 / 256)).div(4), at = vec2(flat.x, flat.y.oneMinus());
         material.colorNode = Fn(() => {
-            const n = normalize(quatTurn(normalize(now.spin), texture(facets, at).rgb.mul(2).sub(1))).toVar();
-            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(now.place, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
+            const n = normalize(quatTurn(normalize(turned), texture(facets, at).rgb.mul(2).sub(1))).toVar();
+            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
         })();
         add(net(24, big), material, 'plates and boulders'); add(net(8, middling), material, 'rubble');
     }
     {
-        const now = float_(true), material = alone(own({ ...premultiplied }));
-        material.positionNode = now.position();
-        // (a grain has faces too: when one of them stands between the star and the eye it glints, for a second or two)
-        material.colorNode = Fn(() => {
-            const spin = normalize(now.spin).toVar(), n = normalize(quatTurn(spin, now.local)).toVar(), face = quatTurn(spin, vec3(0.36, 0.48, 0.80)), half_ = normalize(sun.add(vec3(0, 0, 1)));
-            const glint = abs(dot(face, half_)).pow(24).mul(1.6).add(0.92);
-            return vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(now.place, 0.90, 1.02))).mul(glint).add(uniforms.shield)).mul(now.faint);
-        })(); material.opacityNode = now.faint;
-        add(net(2, grains), material, 'grains');
+        // Grains, a pixel or a few in size: each is a small square turned to us, and in every pixel of it a stone is worked out that turns like the others.
+        const material = alone(own({ ...premultiplied })), turned = carry('vec4', 'spin'), where = carry('vec3', 'place'), over = carry('vec2', 'over'), from = carry('vec3', 'from'), along = carry('vec3', 'along'), pixels = carry('vec3', 'pixels');
+        material.positionNode = Fn(() => {
+            const { at, size, spin } = adrift(), reach = max(size.mul(GRAIN), 1e-6).toVar(), seen = dotOf(T, reach.div(uniforms.pixel)).toVar();
+            const flat = T.positionGeometry.xy.mul(max(seen.y, seen.x.reciprocal().add(1))).toVar(), against = vec4(spin.xyz.negate(), spin.w).toVar(), place = at.add(vec3(flat.mul(reach), 0)).toVar();
+            turned.assign(spin); where.assign(place); over.assign(flat); from.assign(quatTurn(against, vec3(flat, 0))); along.assign(quatTurn(against, vec3(0, 0, 1))); pixels.assign(seen); return place;
+        })();
+        const both = Fn(() => {
+            const spin = normalize(turned).toVar(), { thick, face } = stoneOf(T, from, along), seen = seenOf(T, over, thick, T.fwidth(thick), pixels), cover = seen.cover.toVar(), round = over.div(pixels.y).toVar();
+            const n = normalize(mix(vec3(round, sqrt(max(dot(round, round).oneMinus(), 0))), quatTurn(spin, face), seen.whole)).toVar();          // (a dot is lit like a ball, or it would blink from face to face)
+            // when one of its faces stands between the star and the eye it glints, for a second or two
+            const glint = abs(dot(quatTurn(spin, vec3(0.36, 0.48, 0.80)), normalize(sun.add(vec3(0, 0, 1))))).pow(24).mul(1.6).add(0.92);
+            return vec4(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)).mul(cover), cover);
+        })();
+        material.colorNode = both.rgb; material.opacityNode = both.a;
+        const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 1, 3, 2]);
+        add(each(g, grains), material, 'grains');
     }
 
     // ---------------------------------------------------------------- the dust among it: one picture, worked out for light from six sides
@@ -230,12 +267,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         const [x0, x1, y0, y1] = info.dust.box, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, depthTest: false, side: T.DoubleSide })), most = float(info.dust.most);
         material.colorNode = Fn(() => {
             const flat = T.uv(), wide = vec2(x1 - x0, y1 - y0), here = flat.mul(wide).add(vec2(x0, y0)).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
-            // It streams away from the break and along the old path. Two pictures of it are carried along, each fades while it goes back to where it
-            // began, and not everywhere at once. (Before the body nothing moves: where the body hides the dust, the picture has its outline.)
-            const from = here.sub(vec2(0.25, 0.02)).toVar(), far = from.length().toVar(), stream = vec2(1, here.x.div(-info.stream.bend).add(0.05)).mul(from.x.sign());
-            const flow = normalize(mix(from.div(max(far, 0.01)), stream, smoothstep(1.6, 3.2, far))).mul(smoothstep(1.02, 1.7, here.length())).mul(0.42).div(wide).toVar();
-            const phase = uniforms.now.z.mul(3 * info.stream.orbits).add(sin(here.x.mul(1.3).add(here.y.mul(0.7))).mul(0.35)).add(sin(here.y.mul(2.1).sub(here.x.mul(0.6))).mul(0.25)).fract().toVar(), other = phase.add(0.5).fract(), share = phase.mul(2).sub(1).abs();
-            const one = flat.add(slow).sub(flow.mul(phase.sub(0.5))).toVar(), two = flat.add(slow).sub(flow.mul(other.sub(0.5))).toVar(), both = (k) => mix(third(dust, one, k), third(dust, two, k), share).toVar();
+            const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(third(dust, one, k), third(dust, two, k), share).toVar();
             const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
             const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(most);          // (dust before the star shines)
             const p = vec3(here, here.x.mul(0.2)).toVar();

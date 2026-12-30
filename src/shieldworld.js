@@ -159,7 +159,8 @@ export async function makeShieldworld({
             return weatherAttachment.setWeather(state, onTransitionStart);
         },
         preloadWeather(){return weatherAttachment.preloadWeather();},
-        weatherWarmupObjects(){return weatherAttachment.weatherWarmupObjects();},
+        // (and the moon: by day it is hidden, and its shaders would be built as it comes up)
+        weatherWarmupObjects(){return [moon,...weatherAttachment.weatherWarmupObjects()];},
         update(t) {
             // moon rides its celestial arc OUTSIDE the 21k shield at every
             // point; rises 22.3h, transits in 6.2h

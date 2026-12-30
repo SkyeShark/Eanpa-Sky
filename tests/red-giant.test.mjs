@@ -119,6 +119,7 @@ test('Shieldworld is lit by what is left of its star, which itself stands where 
         assert.ok(Math.abs(half.star) < 0.01 && Math.abs(half.light - 6.8) < 0.1, 'half set, its light comes from 7 degrees');
         assert.ok(half.sun > at(19).sun && at(18.9).light > 0 && at(19.2).light < 0, 'and lasts until the last of it is down');
         assert.ok(globalThis._moonSys.uniforms.sunDir.value.distanceTo(star()) < 1e-9, 'the moon is lit by the star itself');
+        at(13); assert.ok(!globalThis._asteroidMoon.visible && world.weatherWarmupObjects().includes(globalThis._asteroidMoon), 'hidden by day, its shaders are built with all others');
         // pieces of it burn up on the shield, but only while it is up
         const falling = hour => { world.setTime(hour); world.update(10); world.update(10); return sky._celestialModule.debris; };
         assert.equal(falling(13), null); assert.ok(falling(1.4).angleTo(globalThis._asteroidMoon.position) < 1e-6);
