@@ -175,12 +175,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     for (let x = -NARROW; x <= NARROW; x++) for (let z = -NARROW; z <= NARROW; z++) if (NARROW < 2 || Math.abs(x) + Math.abs(z) < NARROW * 2) circle.push([x, z]);
     const lowPass = pass('Snow: the lowest around', Fn(() => {
         const p = here().toVar(), low = float(1e6).toVar();
-        for (const [x, z] of circle) low.assign(min(low, load(seenMap, p.add(vec2(x, z))).r));
+        for (const [x, z] of circle) { const r = load(seenMap, p.add(vec2(x, z))).r.toVar(); low.assign(min(low, select(r.lessThan(1e-3), 1e6, r))); }
+        low.assign(select(low.greaterThan(1e5), 0, low));
         return vec4(floor(low), fract(low), 0, 1);          // (a half float alone is too coarse for some hundred metres)
     })());
     const solidPass = pass('Snow: solid ground', Fn(() => {
         const p = here().toVar(), h = load(seenMap, p).r.toVar(), high = float(0).toVar();
-        for (const [x, z] of circle) { const low = load(ownCover, p.add(vec2(x, z))); high.assign(max(high, low.r.add(low.g))); }
+        const land = float(0).toVar();
+        for (const [x, z] of circle) { const q = p.add(vec2(x, z)), low = load(ownCover, q); high.assign(max(high, low.r.add(low.g))); land.addAssign(step(1e-3, load(seenMap, q).r)); }
+        // (Nothing seen at a place that has land all around is a crack between two pieces of it: snow lies over that, or it would fall into the depths there.)
+        If(h.lessThan(1e-3).and(land.greaterThan(circle.length * 0.55)), () => { h.assign(high); });
         If(h.sub(high).greaterThan(0.1), () => {
             // the ground as it is seen beside the thing
             const sum = float(0).toVar(), n = float(0).toVar();
@@ -402,13 +406,28 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     })());
     // How much stays. Nothing here is a border: toward a steep place, a wall or a crown the cover grows
     // thinner over a hand's breadth or two and dives into the paint below it.
+    const SHOULDER = 0.17, rays = [0, 1, 2, 3, 4, 5, 6, 7].map(k => [0.085, 0.165, 0.245, 0.33].map(r => [Math.round(Math.cos(k * Math.PI / 4) * r / wide), Math.round(Math.sin(k * Math.PI / 4) * r / wide)]).filter(([x, z], i, all) => (x || z) && !all.slice(0, i).some(o => o[0] === x && o[1] === z)));
     const bedPass = pass('Snow: how much stays', Fn(() => {
-        const p = cellHere().toVar(), h = load(ownHeights, floor(p.add(0.5).mul(CELL))).r.toVar(), near = atCell(outlineMap, p).toVar(), xz = p.add(0.5).div(lines).sub(0.5).mul(u.span).add(u.center).toVar();
+        const bareAt = q => load(ownHeights, floor(q.add(0.5).mul(CELL))).r;
+        const p = cellHere().toVar(), h = bareAt(p).toVar(), near = atCell(outlineMap, p).toVar(), xz = p.add(0.5).div(lines).sub(0.5).mul(u.span).add(u.center).toVar();
+        // Before a face that falls away too steep for snow the cover thins out, to a round shoulder, and ends in the paint. (Else it would end in
+        // the air, a hand above that edge, and one could look in below it. Where the ground jumps there is a rim, and no shoulder; and a steep
+        // place shorter than two steps of this search the snow bridges, unless a cliff follows that one may look up at.)
+        const thins = float(1).toVar();
+        for (const ray of rays) {
+            let before = h, gone = 0, last = null; const goesOn = float(1).toVar();
+            for (const [x, z] of ray) {
+                const far = Math.hypot(x, z) * wide, q = p.add(vec2(x, z)), next = bareAt(q).toVar(), falls = h.sub(next).toVar(), holds = atCell(holdMap, q).r.toVar();
+                const drops = before.sub(next).toVar(), on = step(drops, 2.7 * (far - gone) + 0.04).toVar();
+                if (last) thins.assign(min(thins, select(last.falls.mul(goesOn).greaterThan(gone * 0.3), max(last.holds, select(drops.greaterThan(1), 0, mix(1, holds, on))).add(max(float(gone).sub(last.falls.mul(0.5)), 0).div(SHOULDER)), 1)));
+                goesOn.mulAssign(on); before = next; gone = far; last = { falls, holds };
+            }
+        }
         // around a trunk or along a wall lies a shallow well
         const well = smoothstep(0, 0.32, near.x.negate()).oneMinus().mul(step(near.x, 0)).mul(smoothstep(0.35, 0.8, near.z)).mul(0.26).oneMinus();
         const blown = airMap.sample(T.screenUV).level(0).toVar();
         const uneven = T.mx_noise_float(xz.mul(0.34)).mul(0.11).add(T.mx_noise_float(xz.mul(1.25)).mul(0.05)).add(1);
-        return vec4(atCell(holdMap, p).r.mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well), h.sub(below), 0, 1);
+        return vec4(atCell(holdMap, p).r.mul(thins).mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well), h.sub(below), 0, 1);
     })());
     /** The same for a texel: from those of the four cells around it that lie on its own level, or the ground's snow would creep up a wall's last row. */
     const staysAt = p => {

@@ -40,7 +40,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     // (steps meet the texels in ever another way: a straight line through seventeen of them hardly feels it)
     const buried = uniform(0), easeState = {}, REACH = Math.max(4, Math.min(8, Math.round(1.5 / texelMeters))); let easedFor = 0, easeQuad = null;
     const easing = () => Fn(() => {
-        const here = T3.screenUV, seen = texture(target.texture, here).level(0).toVar(), own = seen.rgb.mul(2).sub(1).toVar(), top = texture(target.depthTexture, here).level(0).r.toVar(), slope = vec2(0).toVar();
+        const here = T3.screenUV, seen = texture(target.texture, here).level(0).toVar(), own = seen.rgb.mul(2).sub(1).toVar(), top = texture(target.depthTexture, here).level(0).r.toVar(), slope = vec2(0).toVar(), reached = float(REACH * 2).toVar();
         for (const [axis, way] of [['x', vec2(1, 0)], ['y', vec2(0, 1)]]) {
             // a straight line through what can be reached: places, their squares, heights, heights by place
             const n = float(1).toVar(), at = vec2(0).toVar(), high = vec2(0).toVar();
@@ -52,9 +52,11 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                     n.addAssign(whole); at.addAssign(vec2(side * k, k * k).mul(whole)); high.addAssign(vec2(1, side * k).mul(top.sub(next)).mul(whole));
                 }
             }
+            reached.assign(T3.min(reached, n));
             slope[axis].assign(n.mul(high.y).sub(at.x.mul(high.x)).div(T3.max(n.mul(at.y).sub(at.x.mul(at.x)), 1)).mul((span - 0.1) / texelMeters));
         }
-        const other = T3.smoothstep(0.10, 0.25, T3.length(slope.add(own.xz.div(T3.max(own.y, 0.1))))).mul(T3.step(0.6, own.y));
+        // (A steep face stays what it is, unless the land goes on far enough to either side: then it is only the rounded nose of a step.)
+        const other = T3.smoothstep(0.10, 0.25, T3.length(slope.add(own.xz.div(T3.max(own.y, 0.1))))).mul(T3.max(T3.step(0.6, own.y), T3.step(7, reached)));
         return vec4(normalize(mix(own, normalize(vec3(slope.x.negate(), 1, slope.y.negate())), other)).mul(0.5).add(0.5), seen.a);
     })();
     /** deep: metres of snow; looked: the land has just been drawn anew */
@@ -107,7 +109,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     const snowAt = Fn(([place, normal]) => {
         const steep = T3.smoothstep(0.45, 0.75, normal.y).oneMinus().toVar(), out = vec3(normal.x, 0, normal.z).div(T3.max(T3.length(normal.xz), 0.1)).mul(steep).toVar();
         const world = place.add(out.mul(0.16)).toVar(), p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
-        const heightAt = (uv) => u.inverseViewProjection.mul(vec4(uv.x.mul(2).sub(1), float(1).sub(uv.y.mul(2)), depth.sample(uv).level(0).r, 1)).y;
+        const spotAt = (uv) => u.inverseViewProjection.mul(vec4(uv.x.mul(2).sub(1), float(1).sub(uv.y.mul(2)), depth.sample(uv).level(0).r, 1)).xyz, heightAt = (uv) => spotAt(uv).y;
         const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
         const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
         const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus()).toVar();
@@ -117,14 +119,21 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                 open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, heightAt(beside).sub(world.y)).oneMinus()));
             }
         });
-        const above = away.y.toVar();
+        const above = away.y.toVar(), n = seen.rgb.mul(2).sub(1).toVar(), tilt = n.xz.div(T3.max(n.y, 0.3)).toVar();
         T3.If(steep.greaterThan(0.5), () => {
             const farther = clamp(project(place.add(out.mul(0.5))).xy, 0, 1).toVar();
+            // Beside a flight of steps the snow's line on a wall runs straight: as the land slopes along it, through the mean of half a step to
+            // either side. (Along the wall only: before a riser the ground is its tread and no slope.)
+            const along = vec2(out.z, out.x.negate()).toVar(), leans = T3.dot(tilt, along).toVar(); above.addAssign(leans.mul(T3.dot(away.xz, along)));
+            for (const s of [0.15, -0.15]) {
+                const beside = spotAt(T3.floor(clamp(project(world.add(vec3(along.x, 0, along.y).mul(s))).xy, 0, 0.999).mul(resolution)).add(0.5).div(resolution)).toVar();
+                const less = world.y.sub(beside.y).add(leans.mul(T3.dot(world.xz.sub(beside.xz), along))).sub(above).toVar(); above.addAssign(less.mul(T3.step(T3.abs(less), 0.3)).mul(0.25));
+            }
             above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
         });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();
-        const n = seen.rgb.mul(2).sub(1), leans = mix(normal.xz.mul(T3.step(0.6, normal.y)).div(T3.max(normal.y, 0.6)), n.xz.div(T3.max(n.y, 0.3)), known);
+        const leans = mix(normal.xz.mul(T3.step(0.6, normal.y)).div(T3.max(normal.y, 0.6)), tilt, known);
         return vec4(mix(float(1), open, known), mix(float(1000), above, T3.step(0.5, known)), leans.negate());
     });
     const impactAt = Fn(([world]) => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {THREE as T, makeWorld} from './fixtures/real-shaders.mjs';
 import {Cpu} from './fixtures/real-passes.mjs';
 import {makeSnowField} from '../engine/snow_field.js';
+import {PIECE} from '../engine/snow_outline.js';
 import {makeSnowSurface} from '../engine/snow_surface.js';
 import {makeSnowPaint} from '../engine/snow_paint.js';
 import {snowShading} from '../engine/snow_shading.js';
@@ -37,11 +38,13 @@ test('stairs lower than the snow is deep are lit as the slope they make, treads 
     const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial(), RISE = 0.2, RUN = 0.3, STEPS = 40;
     scene.add(new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone)); for (let k = 0; k < STEPS; k++) { const step = new T.Mesh(new T.BoxGeometry(8, (k + 1) * RISE, RUN), stone); step.position.set(0.13, (k + 1) * RISE / 2, -k * RUN - 0.07); scene.add(step); }
     camera.position.set(0, EYE, 4); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
-    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:768}), place = T.uniform(new T.Vector3()), normal = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
+    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:1024}), place = T.uniform(new T.Vector3()), normal = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
     material.fragmentNode = T.Fn(() => T.vec4(field.snowAt(place, normal)))(); const ask = (at, n) => { place.value.set(...at); normal.value.set(...n); cpu.setRenderTarget(target); cpu.render(quad, camera); return [...cpu.picture(target.texture).d]; };
     const all = []; for (let k = 6; k < STEPS - 7; k++) for (const x of [-2.9, 0.4, 3.1]) { const y = (k + 1) * RISE, front = -k * RUN - 0.07 + RUN / 2; all.push([[x, y, front - 0.12], [0, 1, 0]], [[x, y - 0.03, front + 0.001], [0, 0, 1]], [[x, y - 0.17, front + 0.001], [0, 0, 1]]); }
     const slopes = async snow => { await field.prepareFrame(cpu, camera, {time:snow * 100, still:true, snow}); return all.map(([at, n]) => ask(at, n)); };
     for (const [open, above, x, z] of await slopes(DEEP)) { assert.ok(open > 0.99 && above < RISE + 0.03, `${open}, ${above}`); assert.ok(Math.abs(x) < 0.03 && Math.abs(z + RISE / RUN) < 0.07, `it slopes ${x.toFixed(3)}, ${z.toFixed(3)}`); }
+    // a wall beside them stands in that slope up to a nearly straight line, not to one with a tooth as high as every step
+    const line = []; for (let z = -2.8; z > -8.6; z -= 0.037) line.push(ask([3.7, RISE * ((-z - 0.07) / RUN + 1) + 0.12, z], [-1, 0, 0])[1]); assert.ok(Math.max(...line) - Math.min(...line) < 0.17 && Math.abs(line.reduce((a, b) => a + b) / line.length - 0.12) < 0.03, `${Math.min(...line).toFixed(3)} to ${Math.max(...line).toFixed(3)} m above it`);
     // under thinner snow every tread is level
     for (const [i, [,, x, z]] of (await slopes(0.1)).entries()) if (i % 3 === 0) assert.ok(Math.hypot(x, z) < 0.03, `a tread slopes ${x.toFixed(3)}, ${z.toFixed(3)}`);
     field.dispose();
@@ -60,6 +63,15 @@ test('beyond the sheet steps lie in the snow from tread to tread, but a slanted 
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; if (depth[k] === 1) continue; p.set((i + 0.5) / N * 2 - 1, 1 - (j + 0.5) / N * 2, depth[k]).applyMatrix4(inverse); const on = p.x < -0.5 && p.y > 0.9 && p.y < 1.75 ? 'plinth' : p.x > 1.4 && p.y > 0.4 && p.y < 2.4 ? 'stairs' : null; if (on) { count[on][0] += into.d[k * 4 + 1] > 0.25 ? 1 : 0; count[on][1]++; } }
     const share = ({plinth, stairs}) => [plinth[0] / plinth[1], stairs[0] / stairs[1]], [plinth, stairs] = share(count); assert.ok(count.plinth[1] > 800 && count.stairs[1] > 800, JSON.stringify(count));
     assert.ok(plinth < 0.004, `${(plinth * 100).toFixed(1)} % of the plinth is white`); assert.ok(stairs > 0.97, `${(stairs * 100).toFixed(1)} % of the stairs`); field.dispose();
+});
+
+test('snow lies over a crack between two pieces of the land; at the end of the land it ends', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial();
+    for (const [from, to] of [[-30, 7.97], [8.03, 16]]) scene.add(new T.Mesh(new T.PlaneGeometry(to - from, 60).rotateX(-Math.PI / 2).translate((from + to) / 2, 0, 0), stone));
+    camera.position.set(9, EYE, 0); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true); const field = makeSnowField(T, {scene, radius:14, resolution:768, nearResolution:128}); cpu.floorY = () => field.uniforms.floorY.value; field.set(DEEP); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    const at = (name, x, z) => { const p = cpu.picture(field.pictures[name].texture), {center, span} = field.uniforms, i = Math.floor(((x - center.value.x) / span.value + 0.5) * p.w), j = Math.floor(((z - center.value.y) / span.value + 0.5) * p.w); return p.d[(j * p.w + i) * p.c]; }, high = at('ground', 5, 1);
+    for (const x of [7.98, 8, 8.02]) for (const z of [-3.1, 0.4, 2.7]) assert.ok(Math.abs(at('ground', x, z) - high) < 0.02 && at('cover', x, z) > 0.2, `${at('ground', x, z)} and ${at('cover', x, z)} m of snow in the crack`);
+    assert.ok(at('ground', 16.3, 1) < 1e-3 && at('cover', 16.3, 1) < 1e-3, 'nothing beyond the end'); assert.equal(field.hems.count > 0 && [...Array(field.hems.count).keys()].some(i => Math.abs(field.hems.data[i * PIECE] - 8) < 0.3), false, 'no edge along the crack'); field.dispose();
 });
 
 test('snow covers the mark that lightning burnt', async () => {
