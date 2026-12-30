@@ -5,6 +5,7 @@ import {inflateSync} from 'node:zlib';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
 import {makeShatteredMoon, momentOf, pathOf, dustOf, beforeOf, turningOf, stoneOf, dotOf, seenOf, netOf, PACE, GRAIN} from '../engine/shattered_moon.js';
 import {T as N, Vec, num} from './fixtures/shader-numbers.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
 
 const data = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
 const picture = async (name, {srgb} = {}) => {
@@ -272,6 +273,33 @@ test('a piece is veiled by the dust before it and by none behind it', () => {
     assert.equal(share(depths[0]), 0); assert.equal(share(3), 0); assert.ok(Math.abs(share(depths.at(-1)) - 1) < 1e-9 && Math.abs(share(-3) - 1) < 1e-9);
     [0.2, 0.5, 0.8].forEach((s, i) => assert.ok(Math.abs(share(depths[i + 1]) - s) < 1e-9));
     for (let z = 2, last = 0; z > -2; z -= 0.01) { const now = share(z); assert.ok(now >= last - 1e-9 && now - last < 0.02, `at ${z.toFixed(2)}`); last = now; }
+});
+
+test('drawn by its own shaders, a piece hides the dust behind it and wears what floats before it', async () => {
+    // The pieces are black here: all that is seen of them is the light of the dust on the way to them. It is set against that of all the dust at the same place of the picture.
+    const file = pixelsOf(await readFile(new URL('../assets/moon/dust.png', import.meta.url))), w = file.wide / 4, h = file.high / 4, dusty = new Float32Array(w * h * 4).fill(1);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) dusty[(y * w + x) * 4 + c] = file.at(x * 4 + 2, (h - 1 - y) * 4 + 2, c);          // (the lowest row comes first)
+    const plain = (d, w, h) => Object.assign(new T.DataTexture(d, w, h, T.RGBAFormat, T.FloatType), {minFilter:T.LinearFilter, magFilter:T.LinearFilter, needsUpdate:true});
+    const moon = await makeShatteredMoon(T, {data, loadTexture:async (name, options) => name.endsWith('dust.png') ? plain(dusty, w, h) : name.endsWith('pieces_color.jpg') ? plain(new Float32Array(16), 2, 2) : picture(name, options)});
+    const W = 480, H = 270, scale = 70, away = 12.3, [near, end] = [1, 40], scene = new T.Scene(), camera = new T.PerspectiveCamera(Math.atan(H / 2 / scale / away) * 360 / Math.PI, W / H, near, end); scene.add(moon.group);
+    camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.position.set(0, 0, away); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); moon.uniforms.sunDir.value.set(-0.2, -0.88, 0.35).normalize();
+    const cpu = Object.assign(new Cpu({width:W, height:H}), {camera, scene, target:new T.RenderTarget(W, H, {type:T.HalfFloatType})}), by = name => moon.group.children.find(m => m.name === name), seen = {before:0, behind:0, among:[]}, [x0, x1, y0, y1] = data.dust.box; let drawn = 0, told = 0;
+    for (const seconds of [40, 100, 220]) {
+        moon.update(seconds, camera, H); scene.updateMatrixWorld(true);
+        const all = new Float32Array(W * H * 4), own = new Float32Array(W * H * 4), depth = new Float32Array(W * H).fill(1), into = d => ({d, w:W, h:H, c:4, type:T.FloatType});
+        cpu.mesh(by('dust'), camera, into(all), {}); cpu.mesh(by('plates and boulders'), camera, into(own), {depth});
+        for (let i = 0; i < W * H; i++) {
+            const u = ((i % W + 0.5 - W / 2) / scale - x0) / (x1 - x0), v = (y1 - (H / 2 - Math.floor(i / W) - 0.5) / scale) / (y1 - y0); drawn += all[i * 4 + 3]; if (u > 0 && u < 1 && v > 0 && v < 1) told += file.at(Math.floor(u * file.wide), Math.floor((2 + v) * file.high / 4), 0) ** 2;
+            const light = all[i * 4] + all[i * 4 + 1]; if (depth[i] === 1 || all[i * 4 + 3] < 0.06 || light < 1e-3) continue;
+            const z = away - end * near / (end - depth[i] * (end - near)), part = (own[i * 4] + own[i * 4 + 1]) / light;
+            if (z > data.dust.depths[0]) { seen.before++; assert.ok(part < 1e-6, `at ${z.toFixed(2)} no dust lies before it, and yet ${part.toFixed(3)} of its light`); }
+            else if (z < data.dust.depths.at(-1)) { seen.behind++; assert.ok(Math.abs(part - 1) < 0.02, `at ${z.toFixed(2)} all of the dust lies before it, not ${part.toFixed(3)}`); }
+            else { assert.ok(part > -1e-6 && part < 1.0001); seen.among.push([z, part]); }
+        }
+    }
+    const mean = (from, to) => { const list = seen.among.filter(([z]) => z >= from && z < to); assert.ok(list.length > 100, `${list.length} places between ${from} and ${to}`); return list.reduce((s, [, p]) => s + p, 0) / list.length; }, steps = [mean(0.9, 1.5), mean(0.4, 0.9), mean(-0.1, 0.4), mean(-0.9, -0.1)];
+    assert.ok(Math.abs(drawn / told - 1) < 0.05, `the dust covers ${(drawn / told).toFixed(2)} times what its picture says`);
+    assert.ok(seen.before > 100, `${seen.before} places before all of it`); assert.ok(steps.every((s, i) => !i || s > steps[i - 1]) && steps[0] < 0.35 && steps[3] > 0.7, steps.map(s => s.toFixed(2)).join(' ')); moon.disposeTextures();
 });
 
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {
