@@ -47,6 +47,12 @@ test('no leaf of the desert\'s plants is ever asked for a number that it does no
     scene.dispose(); for (const mesh of all()) assert.ok(!mesh.geometry.attributes.snowOpen); w.dispose();
 });
 
+test('a leaf that shares its material with a dressed plant and is not dressed itself is white where it looks up, and nobody complains', async () => {
+    const w = await makeWorld('earth'), plant = tree({seats:true}), [, blades] = plant.children, other = new T.Mesh(blades.geometry.clone(), blades.material); w.scene.add(plant, other); w.weather.snow.set(0.2); const handle = w.weather.snow.dressPlant(plant); handle.update();
+    assert.ok(!other.geometry.attributes.snowOpen); const said = await complaints(() => { const {fragment, vertex} = shaderOf(w, other); assert.doesNotMatch(vertex + fragment, /snowOpen/); assert.match(shaderOf(w, blades).vertex, /snowOpen/); assert.deepEqual(faults({other:shaderOf(w, other)}), []); });
+    assert.deepEqual(said.filter(s => /not found/.test(s)), []); w.dispose();
+});
+
 test('the snow on plants has the light of the sky, whether it is handed out before or after they are dressed', () => {
     const scene = new T.Scene(), plant = tree({seats:true}), late = tree({seats:true}); scene.add(plant, late); const snow = makeSnow(T, {scene}), handle = snow.dressPlant(plant), sky = new T.Texture(), of = h => h.meshes.map(m => m.material);
     // a host that gives it to every material that is in the scene when it starts
@@ -57,6 +63,6 @@ test('the snow on plants has the light of the sky, whether it is handed out befo
 });
 
 test('the scene dresses its plants after the weather is there and before light and shaders are handed out', () => {
-    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, dressed = at('vegetation.update(camera, 0, true);\n            document');
+    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, dressed = at('vegetation.update(camera, t, true);\n            document');
     assert.ok(at('await active.preloadWeather()') < dressed); for (const s of ['wrapCloudShadows?.(scene)', 'reflectionPipeline = makeReflectionPipeline(']) assert.ok(dressed < at(s), s);
 });

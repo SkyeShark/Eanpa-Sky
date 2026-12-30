@@ -244,8 +244,7 @@ it draws nothing.
 Dress plants before you compile shaders and before you hand out light. At that moment their leaves get the shader that can turn white, and
 `snow.meshes()` holds a stand-in, one tiny hidden face, for every kind of body to come. A host that walks through its scene once, to give every material an
 `envMap` or the shadows of the clouds, meets the snow on plants there; all plants wear the same material. (A plant dressed later takes its
-`envMap` from the snow on the ground.)
- (SeedThree asks three for a class that
+`envMap` from the snow on the ground.) (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.

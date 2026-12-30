@@ -737,8 +737,9 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const alpha = before ? base.a : m.map ? T.texture(m.map).a : float(1);
         // (Leaves that are geometry share one picture among many: neither a leaf's middle nor its grain can be read off that.)
         const solid = !mesh.isInstancedMesh && mesh.userData.snowSoft === true;
-        const flecks = T.Fn(() => {
-            const white = float(0).toVar(), n = T.normalWorldGeometry.toVar(), at = T.positionGeometry, pixel = float(shade?.pixel() ?? 0.01).toVar(), open = attribute('snowOpen', 'float').toVar();
+        const flecks = T.Fn((builder) => {
+            // (somebody else's mesh may wear this material and not be dressed: it lies open to the sky)
+            const white = float(0).toVar(), n = T.normalWorldGeometry.toVar(), at = T.positionGeometry, pixel = float(shade?.pixel() ?? 0.01).toVar(), open = float(builder.hasGeometryAttribute('snowOpen') ? attribute('snowOpen', 'float') : 1).toVar();
             T.If(laid.greaterThan(0.001), () => {
                 const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))) : T.uv(), speck = (size, seed) => mix(float(0.5), shade.noise(uv.div(size), float(seed)).x, shade.seen(size, pixel));
                 const grain = !shade ? float(0.5) : solid ? speck(0.034, 41).mul(0.6).add(speck(0.012, 43).mul(0.4)) : shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4));
