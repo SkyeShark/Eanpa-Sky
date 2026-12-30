@@ -38,7 +38,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     // The first flakes lie apart, as fine as salt; they gather into crumbs and clumps, and those grow together. So how much of a place is
     // white is one smooth number (it grows fast at first and slowly toward the end: more and more flakes fall on white), and lumps of
     // all sizes, down to the grain, decide where the white is: as far as a pixel can show them, beyond that the number itself is seen. From a steep surface snow slides as a whole: at 48 degrees it is closed, from
-    // 54 on it is bare but for an even breath of white (patches on a smooth face look like a torn cloth). Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
+    // 54 on it is bare (patches on a smooth face look like a torn cloth). Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
     // clump. (One function for all materials: whatever it needs is handed in.)
     const laid = paintOf(T);
 
@@ -53,7 +53,8 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
                 if (seen) { const s = seen(rest, foot).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
             });
             if (rises) {
-                const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-0.45, -0.2, rises)).mul(smoothstep(0.55, 0.80, n.y).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).toVar();
+                // (not where the land before it, taken as a whole, is too steep for snow: a slanted plinth is no flight of steps)
+                const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-0.45, -0.2, rises)).mul(smoothstep(0.55, 0.80, n.y).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).mul(slopes ? smoothstep(1.1, 1.4, length(slopes)).oneMinus() : 1).toVar();
                 // what is buried has the slope of the snow over it, and so have the treads between buried risers
                 let over = n.xz.mul(lost.mul(-0.6));
                 if (slopes) { const off = slopes.add(n.xz.div(max(n.y, 0.3))).toVar(); over = mix(off.mul(smoothstep(0.10, 0.25, length(off)).mul(smoothstep(0.6, 0.7, n.y)).mul(smoothstep(0.05, 0.10, deep))), slopes, lost); }
@@ -120,7 +121,7 @@ const paintOf = oncePerPage((T) => {
             const last = dot(vec4(b.x, e.x, f.x, g).sub(0.5), sharp.mul(vec4(0.14, 0.22, 0.28, 0.42))).add(a.x.mul(0.14)).sub(0.07), soft = T.sqrt(dot(vec4(0.0196, 0.0484, 0.0784, 0.1764), sharp.mul(sharp).oneMinus())).mul(0.42).add(0.035);
             covers.assign(smoothstep(-1, 1, much.mul(T.abs(much).mul(0.6).add(0.4)).mul(smoothstep(0.6, 1, much).mul(0.35).add(0.42)).sub(last).div(soft)).mul(cover.mul(30).min(1)));
         });
-        covers.assign(mix(cover.mul(smoothstep(0.10, 0.45, up)).mul(0.05), covers, holds));
+        covers.mulAssign(holds);
         const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(of(4))));
         return vec4(slope.mul(flat.mul(0.8).add(0.2)).mul(smoothstep(0.5, 1, covers.mul(cover)).mul(0.8).add(0.2)), 0, covers);
     }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }] });

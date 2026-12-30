@@ -95,5 +95,5 @@ test('the first flakes are as fine as salt and grow together; near and far the s
     // on every line there is white and bare in turn every few centimetres: speckle, no blot
     assert.ok(states[3].grain < 0.045, `${states[3].grain.toFixed(3)} m from one border to the next`);
     for (const c of [0.2, 0.35, 0.5]) { const near = look(c, 2.5).share, far = look(c, 40).share; assert.ok(Math.abs(near - far) < 0.13, `${near.toFixed(2)} near, ${far.toFixed(2)} far`); }
-    assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.12, 'a plinth of 56 degrees keeps a dusting'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
+    assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.001, 'a plinth of 56 degrees is bare'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
 });
