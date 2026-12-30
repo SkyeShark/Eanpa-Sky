@@ -26,7 +26,7 @@ globalThis.fetch = async (url, options) => {
     try { const b = readFileSync(at); return {ok:true, status:200, json:async () => JSON.parse(b), text:async () => String(b), blob:async () => new Blob([b]), arrayBuffer:async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)}; } catch { return {ok:false, status:404}; }
 };
 
-export async function wholePage(kind = 'earth', {weather:name = 'rain'} = {}) {
+export async function wholePage(kind = 'earth', {weather:name = 'rain', quality:level = 'balanced'} = {}) {
     const T = globalThis.THREE = {...await import('three'), ...await import('three/tsl')}; globalThis.EANPA_NO_MRT = true;
     const from = path => import(new URL(path, root).href), [{skyQualityPresets}, {makeNativeReflectionPipeline}, {fxaa}, factory] = await Promise.all([from('engine/quality_presets.js'), from('src/native_reflection_pipeline.js'), import('three/addons/tsl/display/FXAANode.js'),
         {earth:() => from('src/weathersky.js').then(m => m.makeWeatherSky), ringworld:() => from('src/ringsky.js').then(m => m.makeRingworld), shieldworld:() => from('src/shieldworld.js').then(m => m.makeShieldworld)}[kind]()]);
@@ -36,7 +36,7 @@ export async function wholePage(kind = 'earth', {weather:name = 'rain'} = {}) {
         const gpu = pretendGPU(), pipelines = [], held = new Map(), {device} = gpu, group = device.createBindGroup;
         for (const make of ['createRenderPipeline', 'createRenderPipelineAsync']) { const own = device[make]; device[make] = d => { pipelines.push({label:d.label, layouts:d.layout?.bindGroupLayouts ?? []}); return own(d); }; }
         device.createBindGroup = d => { const g = group(d); held.set(d.layout, g.entries); return g; };
-        const renderer = await gpu.renderer(T), quality = skyQualityPresets().balanced; renderer.setSize(320, 180); renderer.shadowMap.enabled = true;
+        const renderer = await gpu.renderer(T), quality = skyQualityPresets()[level]; renderer.setSize(320, 180); renderer.shadowMap.enabled = true;
         const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 16 / 9, 0.18, 60000); camera.position.set(0, 2.2, 13); camera.lookAt(0, 1, -8); scene.add(camera);
         const sun = new T.DirectionalLight(0xffffff, 3), hemi = new T.HemisphereLight(0xa6c8ef, 0x655447, 1), lamp = new T.SpotLight(0xeaf6ff, 330, 80, 0.5, 0.65, 2); lamp.position.set(0, 2, 5); lamp.target.position.set(0, 0, -2);
         sun.castShadow = true; sun.shadow.mapSize.set(256, 256); scene.add(sun, sun.target, hemi, lamp, lamp.target);
@@ -50,6 +50,6 @@ export async function wholePage(kind = 'earth', {weather:name = 'rain'} = {}) {
         const pipeline = makeNativeReflectionPipeline(T, renderer, scene, camera, sky, quality, fxaa); pipeline.setEnvironment(around);
         for (let i = 0; i < 3; i++) { active.update(0.1 + i / 60, 1 / 60); scene.updateMatrixWorld(true); await weather.prepareFrame(renderer, camera); await sky.prepareCloudShadows(renderer, camera); await pipeline.render(); }
         const pictures = material => pipelines.filter(p => p.label.includes(`_${material}_`)).map(p => p.layouts.flatMap(l => [...l.entries].filter(e => e.texture && e.visibility & 2).map(e => { const t = [...held.get(l) ?? []].find(h => h.binding === e.binding)?.resource?.texture; return {name:t?.label || 'no name', size:t ? `${t.width}x${t.height}` : ''}; }))).sort((a, b) => b.length - a.length)[0] ?? [];
-        return {T, scene, camera, renderer, sky, weather, pipeline, pipelines, pictures, said};
+        return {T, scene, camera, renderer, active, sky, weather, pipeline, pipelines, pictures, said};
     } finally { console.log = log; Object.assign(console, loud); }
 }

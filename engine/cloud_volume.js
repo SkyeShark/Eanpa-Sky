@@ -60,6 +60,7 @@ export function makeCloudVolume(T, {
     // the cloud is denser by as much, so it is as dark as the same weather on Earth.
     // (Written as functions: a shared node would be computed in the first branch that
     // needs it and read as zero in all others. See qa/shader-assignments.mjs.)
+    const always = typeof thickness === 'number' ? thickness : null; if (always !== null) thickness = float(always);          // (on a ring it never changes)
     const thin = thickness !== u.cloudHeight;
     const squash = () => thin ? thickness.div(u.cloudHeight) : float(1);
     const density = () => thin ? float(EXTINCTION).div(squash()) : float(EXTINCTION);
@@ -196,7 +197,9 @@ export function makeCloudVolume(T, {
         const macro = weatherMap.sample(uv).level(0).toVar();
         // The gaps in a deep deck are broad: its sides cannot follow every small cell of the map.
         // A deck of rolls opens over whole regions, and there along its seams.
-        const deepens = max(smoothstep(900 * unit, 2600 * unit, thickness).mul(0.6), u.rollK);
+        // (some compilers refuse a smoothstep of nothing but plain numbers: worked out here)
+        const rise = (v) => { const k = Math.min(Math.max((v / unit - 900) / 1700, 0), 1); return k * k * (3 - 2 * k); };
+        const deepens = max(always === null ? smoothstep(900 * unit, 2600 * unit, thickness).mul(0.6) : float(rise(always) * 0.6), u.rollK);
         const cover = clamp(mix(macro.r, macro.b, deepens).sub(u.largeT).mul(u.largeA), 0, 1.25).toVar();
         const region = regionOf(macro.b).toVar();
         // a deck's rolls hang low in their middle, and light comes through the seams between them

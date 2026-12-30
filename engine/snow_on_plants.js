@@ -564,7 +564,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         // Below and at the rim light comes through snow or from under the bough: a little less of it, and bluer. Never grey: what one flake does
         // not send to the eye it sends to the next. (What stands around takes its light away in the scene's own ambient occlusion.)
         const low = smoothstep(0, 0.75, edge).mul(0.55).add(open.mul(0.45)).clamp();
-        material.colorNode = vec4(white(float(0.05)).mul(mix(vec3(0.84, 0.90, 0.97), vec3(1), low)), 1);
+        material.colorNode = vec4(white(0.05).mul(mix(vec3(0.84, 0.90, 0.97), vec3(1), low)), 1);
         material.positionNode = position;
         shade?.light(material, { glints: false });
         return material;
@@ -754,7 +754,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             });
             return white;
         })();
-        const mine = vec4(mix(base.rgb, white(float(0.03)), flecks), alpha);
+        const mine = vec4(mix(base.rgb, white(0.03), flecks), alpha);
         m.colorNode = mine; m.needsUpdate = true;
         if (solid) m.userData.snowPaint = 0;
         // Somebody may have wrapped the leaf anew since then: then the snow on it is only switched off.
