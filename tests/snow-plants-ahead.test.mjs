@@ -74,6 +74,6 @@ test('the snow on plants has the light of the sky, whether it is handed out befo
 });
 
 test('the scene dresses its plants after the weather is there and before light and shaders are handed out', () => {
-    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, dressed = at('vegetation.update(camera, t, true);\n            document');
+    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, dressed = at('vegetation.update(camera, t, true);\n            document');
     assert.ok(at('await active.preloadWeather()') < dressed); for (const s of ['wrapCloudShadows?.(scene)', 'reflectionPipeline = makeReflectionPipeline(']) assert.ok(dressed < at(s), s);
 });

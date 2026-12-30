@@ -281,7 +281,7 @@ export function translate(text, { channels = {} } = {}) {
         run(fn.body); body.push(`function ${fn.name}(${list.join()}){${code.join('\n')}}`);
     }
     const names1 = uniforms.map((u) => (u.array ? `if(U[${JSON.stringify(u.name)}])${u.c[0]}=U[${JSON.stringify(u.name)}];` : `{const v=U[${JSON.stringify(u.name)}];if(v){${u.c.map((c, i) => `${c}=v[${i}];`).join('')}}}`)).join('\n');
-    const js = `"use strict";let r0=0,r1=0,r2=0,r3=0,gone=false;const out=new Float64Array(${outputs.reduce((s, o) => s + o.n, 0)});
+    const js = `"use strict";let ${Array.from({ length: 16 }, (_, i) => `r${i}=0`).join()},gone=false;const out=new Float64Array(${outputs.reduce((s, o) => s + o.n, 0)});
 const smooth=(a,b,x)=>{const t=(x-a)/(b-a),u=t>0?(t<1?t:1):0;return u*u*(3-2*u)},pow2=(x)=>Math.pow(2,x),rsqrt=(x)=>1/Math.sqrt(x),even=(x)=>{const f=Math.floor(x),d=x-f;return d<0.5?f:d>0.5?f+1:f%2===0?f:f+1};
 const F=new Float32Array(1),I=new Int32Array(F.buffer),bitsOf=(x)=>{F[0]=x;return I[0]},floatOf=(x)=>{I[0]=x;return F[0]};
 function bilinear(T,u,v){const w=T.w,h=T.h,c=T.c,d=T.d;let x=u*w-0.5,y=v*h-0.5;if(!T.linear){x=Math.floor(u*w);y=Math.floor(v*h);if(T.repeat){x=((x%w)+w)%w;y=((y%h)+h)%h}x=x>0?(x<w?x:w-1):0;y=y>0?(y<h?y:h-1):0;const i=(y*w+x)*c;r0=d[i];r1=c>1?d[i+1]:0;r2=c>2?d[i+2]:0;r3=c>3?d[i+3]:1;return}
