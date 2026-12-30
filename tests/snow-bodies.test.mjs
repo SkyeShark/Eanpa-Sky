@@ -9,8 +9,10 @@ import {snowShading} from '../engine/snow_shading.js';
 const all = work => { let r; do r = work.next(); while (!r.done); return r.value; };
 const corner = (b, i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c]);
 /** Edges that do not lie between two faces, above the border that frays out on the bark: somebody could look in there. */
-const holes = ({index, lie}) => {
-    const faces = new Map(); for (let f = 0; f < index.length; f += 3) for (let k = 0; k < 3; k++) { const a = index[f + k], b = index[f + (k + 1) % 3], key = Math.min(a, b) * 1e6 + Math.max(a, b); faces.set(key, (faces.get(key) ?? 0) + 1); }
+const holes = ({index, lie, rest, way}) => {
+    // (corners in one place are one: what joins two lumps has some of its own)
+    const places = new Map(), one = i => { const key = [0, 1, 2].map(c => Math.round((rest[i * 3 + c] + way[i * 3 + c]) * 1e5)).join(); if (!places.has(key)) places.set(key, i); return places.get(key); };
+    const faces = new Map(); for (let f = 0; f < index.length; f += 3) for (let k = 0; k < 3; k++) { const a = one(index[f + k]), b = one(index[f + (k + 1) % 3]), key = Math.min(a, b) * 1e6 + Math.max(a, b); faces.set(key, (faces.get(key) ?? 0) + 1); }
     let n = 0; for (const [key, many] of faces) if (many % 2 && Math.min(lie[Math.floor(key / 1e6) * 4 + 1], lie[key % 1e6 * 4 + 1]) > HIDDEN) n++; return n;
 };
 /** The upper side of round boughs, as points: each from a to b, r thick. */
@@ -58,7 +60,9 @@ test('among leaves lie single round lumps, the same ones at every distance, on a
     const points = Float32Array.from(dome), lies = all(lumpsOn(points)), low = all(lumpsOn(points, {held:() => false})); assert.ok(lies.length > 6 && lies.length < 26, `${lies.length} lumps on a head`); assert.equal(low.length, lies.length);
     lies.forEach((o, i) => assert.ok(o.y > low[i].y + 0.02, 'blades carry it higher than a flower does')); for (const o of low) assert.ok(o.y - o.tall < 3, 'it touches what it lies on');
     for (const [cell, least, most] of [[0.042, 0, 3200], [0.07, 0.2, 1400], [0.082, 0.5, 900]]) { const b = all(clumpsOf(lies, {cell, least})); assert.equal(holes(b), 0); assert.ok(b.index.length / 3 < most, `${b.index.length / 3} triangles`); for (let i = 1; i < b.lie.length; i += 4) assert.ok(b.lie[i] > 0.6, 'whole below as well'); }
-    const shrinks = all(clumpsOf(lies)); for (let i = 0; i < shrinks.rest.length / 3; i++) assert.ok(Math.hypot(...[0, 1, 2].map(c => shrinks.way[i * 3 + c])) < 0.2);
+    // with little snow every lump is a small one in its own place, and nothing spans from one to the next
+    const b = all(clumpsOf(lies)), thin = (i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c] * 0.15); let joints = 0;
+    for (let f = 0; f < b.index.length; f += 3) { const p = [0, 1, 2].map(k => thin(b.index[f + k])), long = Math.max(...[0, 1, 2].map(k => Math.hypot(...p[k].map((v, c) => v - p[(k + 1) % 3][c])))); if (long < 0.02) continue; joints++; for (let k = 0; k < 3; k++) assert.ok(b.lie[b.index[f + k] * 4] * 0.15 < 0.004, 'what spans is not drawn'); } assert.ok(joints > 0);
 });
 
 test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {

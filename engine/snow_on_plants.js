@@ -24,7 +24,7 @@
 //
 // The wood of a dressed plant counts as crown for the snow on the ground (userData.snowSoft):
 // a twig overhead shelters the ground a little, it is no floor of its own.
-import { clumpsOf, HIDDEN, loavesOf, lumps, lumpsOn, scatter } from './snow_bodies.js';
+import { clumpsOf, HIDDEN, loavesOf, lumps, lumpsOn, normalsOf, scatter } from './snow_bodies.js';
 
 const FULL = 0.25;                       // depth on open ground at which a pillow has its stored thickness
 const SHELL = 0.62;                      // how far up a face of plain wood has to look for snow to lie on it (some 50 degrees steep)
@@ -470,17 +470,6 @@ function* layLoaves(T, wood, { finest = 0, piece = 0.12, openAt = null, toPlant 
         extra: Object.fromEntries(own.map(([name, a], w) => [name, new T.BufferAttribute(pack(extra[w], a.itemSize), a.itemSize)])) };
 }
 
-/** Normals of sheets at full thickness */
-function normalsOf(rest, way, index) {
-    const N = new Float32Array(rest.length), P = new Float32Array(rest.length); for (let i = 0; i < P.length; i++) P[i] = rest[i] + way[i];
-    for (let f = 0; f < index.length; f += 3) {
-        const i = index[f] * 3, j = index[f + 1] * 3, k = index[f + 2] * 3, ax = P[j] - P[i], ay = P[j + 1] - P[i + 1], az = P[j + 2] - P[i + 2], bx = P[k] - P[i], by = P[k + 1] - P[i + 1], bz = P[k + 2] - P[i + 2];
-        const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const o of [i, j, k]) { N[o] += x; N[o + 1] += y; N[o + 2] += z; }
-    }
-    for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
-    return N;
-}
-
 /** Points all over the wood, three centimetres apart, and how far a place is from the nearest of them: `near(x, y, z)`, at most REACH. */
 function* woodOf(T, wood, toPlant) {
     const REACH = 0.12, cells = new Map(), v = [0, 1, 2].map(() => new T.Vector3()), e = new T.Vector3(), g = new T.Vector3(), key = (x, y, z) => ((Math.floor(x / REACH) + 1024) * 2048 + Math.floor(y / REACH) + 1024) * 2048 + Math.floor(z / REACH) + 1024; let n = 0;
@@ -669,8 +658,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const step = cell ?? said.step, { near, open } = said;
             for (const make of [loavesOf(said.onWood, { cell: step * (coarse > 1 ? 1.6 : 1), stride: coarse > 2 ? 2 : 1, wall: (x, y, z) => near(x, y, z) < 0.045, open }), clumpsOf(said.lies, coarse > 2 ? { cell: 0.082, least: 0.5 } : coarse > 1 ? { cell: 0.07, least: 0.2 } : {})]) {
                 const made2 = yield* make; if (!made2?.index.length) continue;
-                const body = { rest: Float32Array.from(made2.rest), way: Float32Array.from(made2.way), lie: Float32Array.from(made2.lie), index: (made2.rest.length / 3 > 65535 ? Uint32Array : Uint16Array).from(made2.index) }; yield;
-                body.normal = normalsOf(body.rest, body.way, body.index); yield;
+                const body = { index: (made2.rest.length / 3 > 65535 ? Uint32Array : Uint16Array).from(made2.index) }; for (const k of ['rest', 'way', 'normal', 'lie']) body[k] = Float32Array.from(made2[k]); yield;
                 const moved = trunk?.material.positionNode && !copies ? takeAlong(T, trunk, toPlant(trunk), body.rest) : {};
                 add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal, true), 'snow bodies', coarse < 3);
                 report.pillows += body.index.length / 3; yield;
