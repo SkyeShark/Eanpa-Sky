@@ -37,7 +37,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [x] No straight lines run together overhead any more, in any weather.
 - [x] The storm that rolls in brings its rain, and the tornado keeps its cloud as long as it can be seen.
 - [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
-- [x] Snow no longer climbs walls in spikes, ends on stairs in a slope, lies on boughs in closed loaves, begins as fine as salt, and draws no ring around the player.
+- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, and its first patches are as fine as salt.
 - [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on.
 
 **Snow and moon**
