@@ -140,12 +140,13 @@ export function makeGroundMist(T) {
         return vec4(behind.add(head), T.log(max(through, 1e-6)).negate(), b.y, select(through.lessThan(0.9995), glow.div(max(through.oneMinus(), 5e-4)), float(1)));
     }).setLayout({ name: 'eanpaFront', type: 'vec4', inputs: [{ name: 'origin', type: 'vec3' }, { name: 'dir', type: 'vec3' }, { name: 'distance', type: 'float' }, { name: 'ground', type: 'float' }] });
     /** the same, for free as long as there is no front */
-    const cut = (origin, dir, distance, ground = u.landHere) => {
+    const ifAny = Fn(([origin, dir, distance, ground]) => {
         // (worked out before the branch: a value that is first needed inside one is zero everywhere else)
         const o = vec3(origin).toVar(), d = vec3(dir).toVar(), s = float(distance).toVar(), g = float(ground).toVar(), it = vec4(1, 0, 1e5, 1).toVar();
         If(u.front.w.greaterThan(0.001), () => { it.assign(met(o, d, s, g)); });
         return it;
-    };
+    });
+    const cut = (origin, dir, distance, ground = u.landHere) => ifAny(origin, dir, distance, ground).toVar();
     // Banks that thin and thicken and drift with the wind. No texture, because every material
     // of the scene evaluates this and many have none to spare, and no steps along the ray:
     // they are plane waves, whose mean over a straight stretch is known exactly (the sine at
