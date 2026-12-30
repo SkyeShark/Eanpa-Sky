@@ -44,6 +44,13 @@ test('a loaf is round: hardly two of its faces above the border meet in a sharp 
     assert.ok(turns.filter(v => v > 50).length < turns.length * 0.01, `${turns.filter(v => v > 50).length} of ${turns.length} turn by more than 50 degrees`); assert.ok(turns[turns.length - 1] < 80, `${turns[turns.length - 1].toFixed(0)} degrees`);
 });
 
+test('a twig three centimetres thick carries a loaf too, wherever the lattice falls, and a lower one than a bough does', () => {
+    for (const [z, turn] of [[0, 0.2], [0.02, 0.2], [0.01, 1.2]]) {
+        const of = r => { const b = all(loavesOf(boughs([[[-1, 2, z], [1, 2.3, z + turn], r]]))), along = new Set(); let high = 0; for (const i of new Set(b?.index)) { const [x, y] = corner(b, i); along.add(Math.round(x / 0.05)); high = Math.max(high, y - 2.15 - x * 0.15 - r); } return [along.size * 0.05, high]; }, [twig, low] = of(0.015), [bough, high] = of(0.1);
+        assert.ok(twig > 1.4, `${twig.toFixed(2)} m of 2 m`); assert.ok(low > 0.03 && low < high * 0.75, `${low.toFixed(3)} m high, on a bough ${high.toFixed(3)}`); assert.ok(bough > 1.9);
+    }
+});
+
 test('in a fork nothing looks out below the loaf: no tongue down the flank, where the band of one limb begins under that of the other', () => {
     // the second limb begins inside of the first, 20 cm below its back and a little to its side
     const points = boughs([[[0.05, 2.05, 0], [1.2, 2.65, 0], 0.14], [[0.35, 1.98, -0.1], [-0.7, 2.6, -0.1], 0.12]]), b = all(loavesOf(points)); assert.equal(holes(b), 0); let low = 0;

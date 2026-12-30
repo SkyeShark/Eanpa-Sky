@@ -42,7 +42,6 @@ export function normalsOf(rest, way, index) {
 /** Below this share of `lie[1]` nothing of a loaf is made: whoever draws it must let its border end above. */
 export const HIDDEN = 0.12;
 const JOINT = 0.024;          // metres of thickness of what joins two lumps
-const ROUND = 3;              // how often the outline of a loaf is drawn smooth
 
 /** The layers of points in upright columns, and which lie side by side. */
 function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
@@ -102,21 +101,20 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
         from = until; yield;
     }
     // ---- how far inside of its sheet a place lies: 0 on the outline, 1 a hand's breadth and more within, below 0 outside
-    const count = Y.length, walls = new Uint8Array(count); let inside = new Float32Array(count), near = new Float32Array(count);
+    const count = Y.length; let inside = new Float32Array(count), near = new Float32Array(count);
     // (in a fork the band of one limb begins below that of the other and looks out of its flank: nothing falls there)
     const covered = (a) => { for (const b of at.get(C[a])) if (b < real && Y[b] > Y[a] + 0.04 && Y[b] < Y[a] + 0.3) return true; return false; };
     for (let a = 0; a < count; a++) {
         if (covered(a)) continue;
         // (upright wood is still there higher up; the flank of a bough is not)
-        const solid = wall && (a >= real || W[a] < usual) && wall(X(C[a]), Y[a] + 0.05, Z(C[a])) && wall(X(C[a]), Y[a] + 0.14, Z(C[a])); if (solid) near[a] = walls[a] = 1;
+        const solid = wall && (a >= real || W[a] < usual) && wall(X(C[a]), Y[a] + 0.05, Z(C[a])) && wall(X(C[a]), Y[a] + 0.14, Z(C[a])); if (solid) near[a] = 1;
         // (it reaches a little farther down than what was named, over the flank of the bough)
         inside[a] = solid ? smooth(0.1, 0.6, holds[a]) : (a < real ? Math.min(1, W[a] / Math.max(1, usual * 0.9)) : 0.2) * smooth(0.02, 0.3, holds[a]);
         if (a % 2500 === 2499) yield;
     }
     const blur = (v) => { const out = new Float32Array(count); for (let a = 0; a < count; a++) { let sum = v[a] * 4; for (let s = 0; s < 4; s++) { const b = to[s][a]; if (b >= 0) sum += v[b]; } out[a] = sum / 8; } return out; };
-    // Blurred, made sharp and blurred again: a straight border stays where it is, tongues, corners and lone scraps draw back.
-    const first = inside, rounds = Math.max(1, Math.round(4 * (soft / cell) ** 2)); for (let round = 0; round < rounds; round++) near = blur(near); yield;
-    for (let turn = ROUND; turn >= 0; turn--) { for (let round = 0; round < rounds; round++) inside = blur(inside); yield; if (turn) for (let a = 0; a < count; a++) { const v = smooth(0.2, 0.8, inside[a]); inside[a] = walls[a] ? Math.max(v, first[a]) : v; } }
+    for (let round = Math.max(1, Math.round(4 * (soft / cell) ** 2)); round > 0; round--) { inside = blur(inside); near = blur(near); }
+    yield;
     const under = Math.max(dip, cell * stride * 0.8), p = { middle: new Float32Array(count), up: new Float32Array(count), down: new Float32Array(count), floor: Y, inside, thick: new Float32Array(count), sky: new Float32Array(count) };
     for (let a = 0; a < count; a++) {
         const x = X(C[a]), y = Y[a], z = Z(C[a]), o = p.sky[a] = open(x, y, z), wave = lumps(x / 0.27, y / 0.3, z / 0.27) * 0.65 + lumps(x / 0.11 + 9, y / 0.13, z / 0.11) * 0.35;
