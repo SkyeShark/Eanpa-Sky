@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {THREE as T, makeWorld} from './fixtures/real-shaders.mjs';
 import {Cpu} from './fixtures/real-passes.mjs';
 import {makeSnowField} from '../engine/snow_field.js';
+import {PIECE} from '../engine/snow_outline.js';
 import {makeSnowSurface} from '../engine/snow_surface.js';
 import {makeSnowPaint} from '../engine/snow_paint.js';
 import {snowShading} from '../engine/snow_shading.js';
@@ -62,6 +63,15 @@ test('beyond the sheet steps lie in the snow from tread to tread, but a slanted 
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; if (depth[k] === 1) continue; p.set((i + 0.5) / N * 2 - 1, 1 - (j + 0.5) / N * 2, depth[k]).applyMatrix4(inverse); const on = p.x < -0.5 && p.y > 0.9 && p.y < 1.75 ? 'plinth' : p.x > 1.4 && p.y > 0.4 && p.y < 2.4 ? 'stairs' : null; if (on) { count[on][0] += into.d[k * 4 + 1] > 0.25 ? 1 : 0; count[on][1]++; } }
     const share = ({plinth, stairs}) => [plinth[0] / plinth[1], stairs[0] / stairs[1]], [plinth, stairs] = share(count); assert.ok(count.plinth[1] > 800 && count.stairs[1] > 800, JSON.stringify(count));
     assert.ok(plinth < 0.004, `${(plinth * 100).toFixed(1)} % of the plinth is white`); assert.ok(stairs > 0.97, `${(stairs * 100).toFixed(1)} % of the stairs`); field.dispose();
+});
+
+test('snow lies over a crack between two pieces of the land; at the end of the land it ends', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial();
+    for (const [from, to] of [[-30, 7.97], [8.03, 16]]) scene.add(new T.Mesh(new T.PlaneGeometry(to - from, 60).rotateX(-Math.PI / 2).translate((from + to) / 2, 0, 0), stone));
+    camera.position.set(9, EYE, 0); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true); const field = makeSnowField(T, {scene, radius:14, resolution:768, nearResolution:128}); cpu.floorY = () => field.uniforms.floorY.value; field.set(DEEP); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    const at = (name, x, z) => { const p = cpu.picture(field.pictures[name].texture), {center, span} = field.uniforms, i = Math.floor(((x - center.value.x) / span.value + 0.5) * p.w), j = Math.floor(((z - center.value.y) / span.value + 0.5) * p.w); return p.d[(j * p.w + i) * p.c]; }, high = at('ground', 5, 1);
+    for (const x of [7.98, 8, 8.02]) for (const z of [-3.1, 0.4, 2.7]) assert.ok(Math.abs(at('ground', x, z) - high) < 0.02 && at('cover', x, z) > 0.2, `${at('ground', x, z)} and ${at('cover', x, z)} m of snow in the crack`);
+    assert.ok(at('ground', 16.3, 1) < 1e-3 && at('cover', 16.3, 1) < 1e-3, 'nothing beyond the end'); assert.equal(field.hems.count > 0 && [...Array(field.hems.count).keys()].some(i => Math.abs(field.hems.data[i * PIECE] - 8) < 0.3), false, 'no edge along the crack'); field.dispose();
 });
 
 test('snow covers the mark that lightning burnt', async () => {

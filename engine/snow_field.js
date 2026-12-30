@@ -175,12 +175,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     for (let x = -NARROW; x <= NARROW; x++) for (let z = -NARROW; z <= NARROW; z++) if (NARROW < 2 || Math.abs(x) + Math.abs(z) < NARROW * 2) circle.push([x, z]);
     const lowPass = pass('Snow: the lowest around', Fn(() => {
         const p = here().toVar(), low = float(1e6).toVar();
-        for (const [x, z] of circle) low.assign(min(low, load(seenMap, p.add(vec2(x, z))).r));
+        for (const [x, z] of circle) { const r = load(seenMap, p.add(vec2(x, z))).r.toVar(); low.assign(min(low, select(r.lessThan(1e-3), 1e6, r))); }
+        low.assign(select(low.greaterThan(1e5), 0, low));
         return vec4(floor(low), fract(low), 0, 1);          // (a half float alone is too coarse for some hundred metres)
     })());
     const solidPass = pass('Snow: solid ground', Fn(() => {
         const p = here().toVar(), h = load(seenMap, p).r.toVar(), high = float(0).toVar();
-        for (const [x, z] of circle) { const low = load(ownCover, p.add(vec2(x, z))); high.assign(max(high, low.r.add(low.g))); }
+        const land = float(0).toVar();
+        for (const [x, z] of circle) { const q = p.add(vec2(x, z)), low = load(ownCover, q); high.assign(max(high, low.r.add(low.g))); land.addAssign(step(1e-3, load(seenMap, q).r)); }
+        // (Nothing seen at a place that has land all around is a crack between two pieces of it: snow lies over that, or it would fall into the depths there.)
+        If(h.lessThan(1e-3).and(land.greaterThan(circle.length * 0.55)), () => { h.assign(high); });
         If(h.sub(high).greaterThan(0.1), () => {
             // the ground as it is seen beside the thing
             const sum = float(0).toVar(), n = float(0).toVar();
