@@ -196,7 +196,7 @@ scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` i
 Snow is painted first: projected from above, like the puddles, on everything the sky can see,
 also on narrow and small things (a sill, a rail, the flank of a stone). The first flakes lie apart
 as fine as salt, gather into clumps and close within half a minute. From a face steeper than some fifty
-degrees it slides as a whole: up to there it is closed, from there on only a dusting is left. Out of that
+degrees it slides as a whole: up to there it is closed, from there on it is bare. Out of that
 paint grows a sheet with real depth wherever there is room for
 it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
 car's roof it ends in a round rim; toward steep places it dives back into the paint. What is

@@ -47,6 +47,21 @@ test('stairs lower than the snow is deep are lit as the slope they make, treads 
     field.dispose();
 });
 
+test('beyond the sheet steps lie in the snow from tread to tread, but a slanted plinth is no flight of steps: no white bars on it', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(50, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial({color:0x101010, roughness:0.9, side:T.DoubleSide}), meshes = [new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone)];
+    for (let k = 0; k < 14; k++) { const step = new T.Mesh(new T.BoxGeometry(5, (k + 1) * 0.2, 0.3), stone); step.position.set(3.6, (k + 1) * 0.1, -k * 0.3 - 0.07); meshes.push(step); }
+    // ribs of a wall, one deeper than the other: a foot of 0.84 m, then a metre of 56 degrees, then the wall
+    for (const [i, out] of [0.33, 0, 0.33, 0].entries()) { const s = new T.Shape(); [[0, 0], [1.4 + out, 0], [1.4 + out, 0.84], [0.75 + out, 1.81], [0.75 + out, 5], [0, 5]].forEach(([z, y], n) => (n ? s.lineTo(z, y) : s.moveTo(z, y))); const rib = new T.Mesh(new T.ExtrudeGeometry(s, {depth:1.3, bevelEnabled:false}).rotateY(-Math.PI / 2).translate(-0.4 - i * 1.3, 0, -1.63), stone); meshes.push(rib); }
+    scene.add(...meshes); camera.position.set(-0.6, EYE, 9); camera.lookAt(-0.6, 1.2, -1); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:1024}); await field.prepareFrame(cpu, camera, {time:1, still:true, snow:DEEP});
+    const lying = T.Fn(() => field.snowAt(T.positionWorld, T.normalWorldGeometry))().toVar(); makeSnowPaint(T, {shading:snowShading(T), cover:T.uniform(1), deep:T.uniform(DEEP), pixelWorldScale:T.uniform(0.002)}).coat(stone, {beyond:lying.x, above:lying.y, slopes:lying.zw});
+    const sky = new T.HemisphereLight(0xffffff, 0xffffff, 2); sky.position.set(0, 1, 0); sky.updateMatrixWorld(true); const world = {lit:true, lights:[sky], scene:new T.Scene(), camera}, N = 320, into = {d:new Float32Array(N * N * 4), w:N, h:N, c:4, type:T.FloatType}, depth = new Float32Array(N * N).fill(1); for (const mesh of meshes) cpu.mesh(mesh, camera, into, {depth, world});
+    const inverse = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert(), p = new T.Vector3(), count = {plinth:[0, 0], stairs:[0, 0]};
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; if (depth[k] === 1) continue; p.set((i + 0.5) / N * 2 - 1, 1 - (j + 0.5) / N * 2, depth[k]).applyMatrix4(inverse); const on = p.x < -0.5 && p.y > 0.9 && p.y < 1.75 ? 'plinth' : p.x > 1.4 && p.y > 0.4 && p.y < 2.4 ? 'stairs' : null; if (on) { count[on][0] += into.d[k * 4 + 1] > 0.25 ? 1 : 0; count[on][1]++; } }
+    const share = ({plinth, stairs}) => [plinth[0] / plinth[1], stairs[0] / stairs[1]], [plinth, stairs] = share(count); assert.ok(count.plinth[1] > 800 && count.stairs[1] > 800, JSON.stringify(count));
+    assert.ok(plinth < 0.004, `${(plinth * 100).toFixed(1)} % of the plinth is white`); assert.ok(stairs > 0.97, `${(stairs * 100).toFixed(1)} % of the stairs`); field.dispose();
+});
+
 test('snow covers the mark that lightning burnt', async () => {
     const w = await makeWorld('earth'), {weather, camera} = w, uniformOf = node => (!node ? null : node.isUniformNode ? node : uniformOf(node.node) ?? uniformOf(node.bNode) ?? uniformOf(node.aNode)); let t = 2; const run = s => { for (let i = 0; i < s * 20; i++) weather.update(t += 0.05, camera); };
     const strike = async () => quietly(() => { const {localImpact} = weather.diagnostics.lightning, n = localImpact.strikes; for (let i = 0; i < 40 && localImpact.strikes === n; i++) { weather.debugForceLocalStrike(); run(1); } return localImpact.strikes > n; });
