@@ -125,7 +125,8 @@ export class Cpu {
     corners(mesh, camera, world = null) {
         const program = this.compile(mesh, world); this.bind(program, mesh, camera);
         const g = mesh.geometry, { inputs, outputs, main, out } = program.vertex, n = g.attributes.position.count, many = g.isInstancedBufferGeometry ? g.instanceCount : mesh.isInstancedMesh ? mesh.count : 1, width = out.length, all = new Float32Array(n * many * width);
-        const from = inputs.map((i) => { if (i.builtin) return { builtin: i.builtin, n: 1 }; const a = i.name === 'instanceMatrix' ? null : g.attributes[i.name]; if (!a) throw new Error(`no ${i.name} in ${mesh.name}`); const l = a.isInterleavedBufferAttribute; return { d: l ? a.data.array : a.array, s: l ? a.data.stride : a.itemSize, o: l ? a.offset : 0, n: i.n, has: a.itemSize, each: !!(a.isInstancedBufferAttribute || a.data?.isInstancedInterleavedBuffer) }; });
+        const own = program.text.getAttributesArray();          // (the places of instances stand in attributes that the shader brings along)
+        const from = inputs.map((i) => { if (i.builtin) return { builtin: i.builtin, n: 1 }; const a = i.name === 'instanceMatrix' ? null : g.attributes[i.name] ?? own.find((q) => q.name === i.name)?.node?.attribute; if (!a) throw new Error(`no ${i.name} in ${mesh.name}`); const l = a.isInterleavedBufferAttribute; return { d: l ? a.data.array : a.array, s: l ? a.data.stride : a.itemSize, o: l ? a.offset : 0, n: i.n, has: a.itemSize, each: !!(a.isInstancedBufferAttribute || a.data?.isInstancedInterleavedBuffer) }; });
         const args = []; let o = 0;
         for (let i = 0; i < many; i++) for (let v = 0; v < n; v++) {
             args.length = 0; for (const a of from) { if (a.builtin) { args.push(a.builtin === 'instance_index' ? i : v); continue; } const b = (a.each ? i : v) * a.s + a.o; for (let k = 0; k < a.n; k++) args.push(k < a.has ? a.d[b + k] : k === 3 ? 1 : 0); }
