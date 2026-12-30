@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
 import {pretendGPU} from './fixtures/pretend-gpu.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
 import {diskLoader, loadPlants, makeVegetationScene, withDisk} from './fixtures/real-plants.mjs';
 
 // What snow will need on plants is there before any falls: the numbers their leaves ask for, their shaders, and the light of the sky.
@@ -15,7 +16,7 @@ const complaints = async work => { const said = [], {warn, error, log} = console
 /** A stem with a bough, and blades around its end; `seats`: it names the places where snow rests. */
 const tree = ({seats = false} = {}) => {
     const root = new T.Group(), wood = new T.Mesh(new T.CylinderGeometry(0.1, 0.1, 2, 10, 12).rotateZ(Math.PI / 2).translate(1, 2, 0), new T.MeshStandardNodeMaterial({name:'bark'})), at = [], up = [], uv = [], places = [];
-    for (let i = 0; i < 160; i++) { const a = i * 2.4, r = 0.3, h = 2.05 + i % 7 / 30; at.push(2, 2, 0, 2 + Math.cos(a) * r, h, Math.sin(a) * r, 2 + Math.cos(a + 0.05) * r, h, Math.sin(a + 0.05) * r); up.push(0, 1, 0, 0, 1, 0, 0, 1, 0); uv.push(0, 0, 0, 1, 1, 1); }
+    for (let i = 0; i < 160; i++) { const a = i * 2.4, r = 0.3, h = 2.05 + i % 7 / 30; at.push(2, 2, 0, 2 + Math.cos(a + 0.05) * r, h, Math.sin(a + 0.05) * r, 2 + Math.cos(a) * r, h, Math.sin(a) * r); up.push(0, 1, 0, 0, 1, 0, 0, 1, 0); uv.push(0, 0, 0, 1, 1, 1); }
     for (let x = 0.1; x < 1.7; x += 0.014) for (let z = -0.08; z < 0.08; z += 0.014) places.push(x, 2 + Math.sqrt(0.01 - z * z), z);
     for (let x = -0.25; x < 0.25; x += 0.014) for (let z = -0.25; z < 0.25; z += 0.014) if (Math.hypot(x, z) < 0.25) places.push(2 + x, 2.15 - x * x - z * z, z);
     const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(at, 3)).setAttribute('normal', new T.Float32BufferAttribute(up, 3)).setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
@@ -51,6 +52,16 @@ test('a leaf that shares its material with a dressed plant and is not dressed it
     const w = await makeWorld('earth'), plant = tree({seats:true}), [, blades] = plant.children, other = new T.Mesh(blades.geometry.clone(), blades.material); w.scene.add(plant, other); w.weather.snow.set(0.2); const handle = w.weather.snow.dressPlant(plant); handle.update();
     assert.ok(!other.geometry.attributes.snowOpen); const said = await complaints(() => { const {fragment, vertex} = shaderOf(w, other); assert.doesNotMatch(vertex + fragment, /snowOpen/); assert.match(shaderOf(w, blades).vertex, /snowOpen/); assert.deepEqual(faults({other:shaderOf(w, other)}), []); });
     assert.deepEqual(said.filter(s => /not found/.test(s)), []); w.dispose();
+});
+
+test('who shakes one tree leaves the snow on another that wears the same leaves', async () => {
+    const w = await makeWorld('earth'), {snow} = w.weather, [a, b] = [tree(), tree()]; b.children[1].material = a.children[1].material; w.scene.add(a, b); w.scene.updateMatrixWorld(true); snow.set(0.2); for (const one of [a, b]) snow.dressPlant(one).update();
+    const side = 48, sky = new T.HemisphereLight(0xffffff, 0xffffff, 3), camera = new T.PerspectiveCamera(20, 1, 0.1, 50), white = ({children:[, blades]}) => {        // from above, how light the blades are
+        const cpu = new Cpu(), into = {d:new Float32Array(side * side * 4), w:side, h:side, c:4, type:T.FloatType}; sky.updateMatrixWorld(true); camera.position.set(2, 5, 0.01); camera.lookAt(2, 2, 0); camera.updateMatrixWorld(true); camera.updateProjectionMatrix(); cpu.camera = camera; cpu.wide = cpu.tall = side;
+        blades.material.color.set(0x102008); cpu.mesh(blades, camera, into, {world:{lit:true, lights:[sky], scene:new T.Scene(), camera}}); let sum = 0, n = 0; for (let i = 0; i < side * side; i++) if (into.d[i * 4 + 3]) { sum += into.d[i * 4]; n++; } assert.ok(n > 100); return sum / n;
+    };
+    const before = [white(a), white(b)]; assert.ok(before[0] > 0.1 && before[1] > 0.1, `${before}`); snow.shake(a); assert.ok(white(a) < before[0] * 0.4, `${white(a)} after ${before[0]}`); assert.equal(white(b), before[1]);
+    snow.shake(b); assert.ok(white(b) < before[1] * 0.4); w.dispose();
 });
 
 test('the snow on plants has the light of the sky, whether it is handed out before or after they are dressed', () => {

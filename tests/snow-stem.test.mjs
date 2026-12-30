@@ -27,6 +27,11 @@ test('around a stem lies a shallow well, and farther off nothing has changed', a
     let last = 0; for (let r = 0.45; r <= 1.6; r += 0.05) { const now = part(r); assert.ok(now > last - 0.03, 'it only rises outward'); last = now; }
 });
 
+test('leaves that wear the material of a stem and are drawn before it do not take its well away', async () => {
+    const tree = stem(), [wood] = tree.children, tuft = new T.Mesh(new T.PlaneGeometry(0.5, 0.5).rotateX(-Math.PI / 2).translate(3, 2, 0), wood.material); tuft.userData.snowSoft = true; wood.userData.snowSoft = 'wood';
+    const open = await after([]), beside = await after([tuft, tree]), part = round(beside, 0.5) / round(open, 0.5); assert.ok(part < 0.8 && part > 0.35, `${part.toFixed(2)} of the snow at its bark`);
+});
+
 test('a crown that begins high above the ground digs no well below its boughs', async () => {
     const bough = new T.Group(), wood = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, 4, 8).rotateZ(Math.PI / 2).translate(0, 2, 0), new T.MeshStandardNodeMaterial()); wood.userData.snowSoft = 'wood'; bough.add(wood);
     const open = await after([]), below = await after([bough]); assert.ok(below(0.5, 0) / open(0.5, 0) > 0.72, `${(below(0.5, 0) / open(0.5, 0)).toFixed(2)}`); for (const field of all) field.dispose();

@@ -493,6 +493,7 @@ function* woodOf(T, wood, toPlant) {
 }
 
 /** What wood carries at its vertices for the host's own shader. */
+const shaken = new WeakMap();             // leaves -> how much was thrown off the plant they belong to (several plants may wear one material)
 const ownOf = (g) => Object.entries(g.attributes).filter(([name, a]) => !['position', 'normal', 'uv', 'uv1', 'uv2', 'tangent', 'color', 'snowOpen'].includes(name) && !a.isInstancedBufferAttribute);
 
 /** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it; `each` vertices move as one piece. */
@@ -727,12 +728,12 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
      * levels of a plant, by plants, by copies of the host: so all of them get the numbers it asks for, and the shader that asks, when the plant is dressed.
      */
     const dustable = (mesh, most) => {
-        const g = mesh.geometry, m = materialOf(mesh); if (!m || g.attributes.snowOpen) return;
+        const g = mesh.geometry, m = materialOf(mesh); if (!m) return; shaken.set(mesh, thrown); undo.push(() => shaken.delete(mesh)); if (g.attributes.snowOpen) return;
         g.setAttribute('snowOpen', mesh.isInstancedMesh ? new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count), 1) : new T.BufferAttribute(new Float32Array(g.attributes.position.count), 1)); stats.bytes += g.attributes.snowOpen.array.byteLength;
         undo.push(() => g.deleteAttribute('snowOpen'));
         const leave = () => { if (--m.userData.snowDusted.users === 0) m.userData.snowDusted.restore(); };
         if (m.userData.snowDusted) { m.userData.snowDusted.users++; undo.push(leave); return; }
-        const before = m.colorNode, base = vec4(before ?? T.materialColor), stays = T.uniform(1);
+        const before = m.colorNode, base = vec4(before ?? T.materialColor), stays = T.uniform(1), bare = T.uniform(0).onObjectUpdate(({ object }) => (shaken.get(object) ?? thrown).value);
         // The picture of the leaf cuts it out: its alpha must get through.
         const alpha = before ? base.a : m.map ? T.texture(m.map).a : float(1);
         // (Leaves that are geometry share one picture among many: neither a leaf's middle nor its grain can be read off that.)
@@ -747,7 +748,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                 const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
                 // (a blade that is geometry has an upper side and a lower one: snow rests on the upper, seen from below it stays green)
                 const lies = solid ? smoothstep(0.1, 0.7, n.y.mul(T.faceDirection)).mul(1.15) : float(1);
-                const share = open.mul(laid.min(1).mul(most)).mul(inside).mul(thrown.oneMinus()).mul(stays).mul(lies);
+                const share = open.mul(laid.min(1).mul(most)).mul(inside).mul(bare.oneMinus()).mul(stays).mul(lies);
                 white.assign(smoothstep(grain.sub(0.1), grain.add(0.1), share).mul(0.85));
             });
             return white;

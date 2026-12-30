@@ -673,9 +673,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return material;
     };
     // Leaves let part of the snow through. Every layer that is crossed takes its share.
-    const leaves = new Map();
+    const leaves = [new Map(), new Map()];      // (leaves and wood may wear the same material: each has its own)
     const leaf = (source, stem = false) => {
-        const known = leaves.get(source);
+        const kept = leaves[stem ? 1 : 0], known = kept.get(source);
         if (known?.version === source.version) return known.material;
         known?.release();
         const roots = getMaterialRoots?.(source) ?? source, material = new T.MeshBasicNodeMaterial({ side: T.DoubleSide, fog: false, toneMapped: false, depthTest: false, depthWrite: false });
@@ -689,8 +689,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         material.colorNode = vec3(mix(1, 0.62, over), stem ? smoothstep(0.35, 0.8, above) : 1, 1);
         // (in one pass: three would draw every leaf twice, once for each of its sides)
         Object.assign(material, { transparent: true, forceSinglePass: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor });
-        const release = () => { material.dispose(); leaves.delete(source); source.removeEventListener('dispose', release); };
-        leaves.set(source, { material, version: source.version, release }); source.addEventListener('dispose', release);
+        const release = () => { material.dispose(); kept.delete(source); source.removeEventListener('dispose', release); };
+        kept.set(source, { material, version: source.version, release }); source.addEventListener('dispose', release);
         return material;
     };
     const excluded = object => {
@@ -947,7 +947,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         },
         dispose() {
             if (disposed) return; disposed = true; u.ready.value = 0; blank();
-            for (const { release } of [...solids.values(), ...leaves.values()]) release();
+            for (const { release } of [solids, ...leaves].flatMap((kept) => [...kept.values()])) release();
             for (const t of [...Object.values(pictures).flat(), ...blanks.values()]) t.dispose();
             for (const m of [...api.materials, hidden]) m.dispose();
             markGeometry.dispose(); strips.dispose(); marks.length = waiting.length = 0; pressers.clear();
