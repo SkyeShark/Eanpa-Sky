@@ -16,6 +16,8 @@
 // seen: a function that gets `beyond` and the size of a pixel on the ground and returns what snow.seen() says.
 // gate: 0 where a mesh wants none. above: metres from the ground before a steep face up to this place: what is
 // lower than the snow is deep lies in it, whatever its shape (steps, stones, the foot of a wall).
+// sheet: this material shows both sides of thin things (a tin roof, a blade of grass): snow lies on the upper one, seen from below they
+// stay bare. (Not for leaves cut out of a picture: their normals are those of the whole crown, on both sides.)
 // slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
@@ -43,9 +45,9 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null } = {}) => Fn(() => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false } = {}) => Fn(() => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
-        const out = vec4(0).toVar(), n = normalWorldGeometry.toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
+        const out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
             const foot = footprint().toVar();
             out.assign(laid(positionWorld, n, foot, cover, windy));

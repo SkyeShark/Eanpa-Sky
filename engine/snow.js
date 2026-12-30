@@ -56,7 +56,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
     const remains = () => pictured && melting > 0 && field.stats.active === true;
 
     const snow = {
-        uniforms, enabled, limit, rate, thaw: warmth, field, surface, shading,
+        uniforms, enabled, limit, rate, thaw: warmth, field, surface, shading, echo,
         /** The colour of new snow (linear), for the paint that goes on where the sheet ends. */
         white: shading?.uniforms?.fresh?.value?.toArray() ?? WHITE,
         /** metres on open, level ground */
