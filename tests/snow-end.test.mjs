@@ -37,11 +37,13 @@ test('stairs lower than the snow is deep are lit as the slope they make, treads 
     const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial(), RISE = 0.2, RUN = 0.3, STEPS = 40;
     scene.add(new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone)); for (let k = 0; k < STEPS; k++) { const step = new T.Mesh(new T.BoxGeometry(8, (k + 1) * RISE, RUN), stone); step.position.set(0.13, (k + 1) * RISE / 2, -k * RUN - 0.07); scene.add(step); }
     camera.position.set(0, EYE, 4); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
-    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:768}), place = T.uniform(new T.Vector3()), normal = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
+    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:1024}), place = T.uniform(new T.Vector3()), normal = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
     material.fragmentNode = T.Fn(() => T.vec4(field.snowAt(place, normal)))(); const ask = (at, n) => { place.value.set(...at); normal.value.set(...n); cpu.setRenderTarget(target); cpu.render(quad, camera); return [...cpu.picture(target.texture).d]; };
     const all = []; for (let k = 6; k < STEPS - 7; k++) for (const x of [-2.9, 0.4, 3.1]) { const y = (k + 1) * RISE, front = -k * RUN - 0.07 + RUN / 2; all.push([[x, y, front - 0.12], [0, 1, 0]], [[x, y - 0.03, front + 0.001], [0, 0, 1]], [[x, y - 0.17, front + 0.001], [0, 0, 1]]); }
     const slopes = async snow => { await field.prepareFrame(cpu, camera, {time:snow * 100, still:true, snow}); return all.map(([at, n]) => ask(at, n)); };
     for (const [open, above, x, z] of await slopes(DEEP)) { assert.ok(open > 0.99 && above < RISE + 0.03, `${open}, ${above}`); assert.ok(Math.abs(x) < 0.03 && Math.abs(z + RISE / RUN) < 0.07, `it slopes ${x.toFixed(3)}, ${z.toFixed(3)}`); }
+    // a wall beside them stands in that slope up to a nearly straight line, not to one with a tooth as high as every step
+    const line = []; for (let z = -2.8; z > -8.6; z -= 0.037) line.push(ask([3.7, RISE * ((-z - 0.07) / RUN + 1) + 0.12, z], [-1, 0, 0])[1]); assert.ok(Math.max(...line) - Math.min(...line) < 0.17 && Math.abs(line.reduce((a, b) => a + b) / line.length - 0.12) < 0.03, `${Math.min(...line).toFixed(3)} to ${Math.max(...line).toFixed(3)} m above it`);
     // under thinner snow every tread is level
     for (const [i, [,, x, z]] of (await slopes(0.1)).entries()) if (i % 3 === 0) assert.ok(Math.hypot(x, z) < 0.03, `a tread slopes ${x.toFixed(3)}, ${z.toFixed(3)}`);
     field.dispose();
