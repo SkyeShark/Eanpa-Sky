@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {inflateSync} from 'node:zlib';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
-import {makeShatteredMoon, momentOf, pathOf, dustOf, turningOf, stoneOf, dotOf, seenOf, PACE, GRAIN} from '../engine/shattered_moon.js';
+import {makeShatteredMoon, momentOf, pathOf, dustOf, beforeOf, turningOf, stoneOf, dotOf, seenOf, netOf, PACE, GRAIN} from '../engine/shattered_moon.js';
 import {T as N, Vec, num} from './fixtures/shader-numbers.mjs';
 
 const data = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
@@ -16,17 +17,12 @@ const make = () => makeShatteredMoon(T, {data, loadTexture:picture});
 
 // ---- the pieces, as the engine lays them out: their paths, and how far each reaches from the middle it turns about
 const numbers = name => new Float32Array(Uint8Array.from(atob(data[name]), c => c.charCodeAt(0)).buffer), {orbits, bend, across, over} = data.stream, TAU = 2 * Math.PI;
-const reach = (() => {
-    const spokes = numbers('spokes'), n = data.pieceGrid + 1, far = [];
-    for (const [k, {flat:[a, b, c, f], middle}] of data.kinds.entries()) { far[k] = 0;
-        for (let i = 0; i < n * n; i++) {
-            let x = i % n / (n - 1) * 2 - 1, y = Math.floor(i / n) / (n - 1) * 2 - 1; const z = 1 - Math.abs(x) - Math.abs(y);
-            if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
-            const l = Math.hypot(x, y, z), s = (x * a + y * b + z * c) * (f - 1), r = spokes[k * n * n + i];
-            far[k] = Math.max(far[k], Math.hypot((x / l + a * s / l) * r - middle[0], (y / l + b * s / l) * r - middle[1], (z / l + c * s / l) * r - middle[2]));
-        } }
-    return far;
-})();
+/** the corners of every kind, from its middle of mass, and where each lies in the pictures (pixels) */
+const cornersOf = info => {
+    const raw = new Int16Array(Uint8Array.from(atob(info.corners), c => c.charCodeAt(0)).buffer), n = raw.length / 5 / info.kinds.length, {unit, picture:[wide, high]} = info.layout;
+    return info.kinds.map((_, k) => Array.from({length:n}, (_, i) => { const [x, y, z, u, v] = raw.subarray((k * n + i) * 5, (k * n + i + 1) * 5).values().map(q => q / 32767).toArray(); return {at:[x * unit, y * unit, z * unit], uv:[u * wide, v * high]}; }));
+};
+const corners = cornersOf(data), reach = corners.map(list => Math.max(...list.map(({at}) => Math.hypot(...at))));
 const loose = Array.from({length:data.floating}, (_, i) => {
     const [kind, size, rank, q, u, v, length, done, laps, ...rest] = numbers('places').subarray(i * data.stride, (i + 1) * data.stride), swing = rest.slice(0, 4);
     const A = Math.hypot(swing[0], swing[1]), V = Math.hypot(swing[2], swing[3]);
@@ -67,6 +63,50 @@ test('every loose piece is in an orbit of its own: Hill\'s equations hold for ea
     }
     assert.deepEqual(wrong, []);
     assert.ok(round > 20 && drifts > 600 && swings > 200, `${round} go round the body, ${drifts} drift, ${swings} swing in their places`);
+});
+
+/** Of every triangle of every kind: its surface, how many pixels lie on a length, how much longer a pixel is one way than the other, which way round it lies in the picture */
+const evenness = () => { const net = netOf(data.layout); return corners.map(list => { const out = [];
+    for (let t = 0; t < net.length; t += 3) {
+        const [a, b, c] = [0, 1, 2].map(k => list[net[t + k]]), u = b.at.map((v, k) => v - a.at[k]), w = c.at.map((v, k) => v - a.at[k]), l = Math.hypot(...u), along = u.reduce((s, v, k) => s + v * w[k], 0) / l, up = Math.sqrt(Math.max(0, w.reduce((s, v) => s + v * v, 0) - along * along)), surface = l * up / 2; if (!(surface > 1e-6)) continue;
+        const p = b.uv.map((v, k) => (v - a.uv[k]) / l), q = c.uv.map((v, k) => (v - a.uv[k] - p[k] * along) / up), E = p[0] ** 2 + p[1] ** 2, F = p[0] * q[0] + p[1] * q[1], G = q[0] ** 2 + q[1] ** 2, r = Math.sqrt((E - G) ** 2 / 4 + F * F), big = Math.sqrt((E + G) / 2 + r), small = Math.sqrt(Math.max((E + G) / 2 - r, 1e-12));
+        out.push({surface, dense:Math.sqrt(big * small), long:big / small, turned:Math.sign(p[0] * q[1] - p[1] * q[0]), t});
+    } return out; }); };
+
+test('every piece is as fine as the body beside it, on every side: no pixel large, none stretched', () => {
+    const body = 1024 / data.span / 2, kinds = evenness(), share = (list, good) => list.reduce((s, x) => s + (good(x) ? x.surface : 0), 0) / list.reduce((s, x) => s + x.surface, 0);
+    // all large pieces together, each at its own size (450 pixels to a radius of the moon; the body's broken face has 457)
+    const large = loose.filter(p => p.rank).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))), even = share(large, x => Math.abs(x.dense / 450 - 1) <= 0.25);
+    assert.ok(Math.abs(body - 457) < 1 && even > 0.95, `${(even * 100).toFixed(1)} % of their surface lies within a quarter of 450`);
+    // and the body's old surface comes near to that: its map gives every part of what we see of it the same share, up to 64 degrees from the middle
+    const grid = data.grid, spot = (i, j) => numbers('bodies').subarray((j * (grid + 1) + i) * 3, (j * (grid + 1) + i) * 3 + 2), cell = 1024 / grid, seen = [];
+    for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) for (const far of [10, 20, 30]) { const i = Math.round(a * far), j = Math.round(b * far), [x, y] = spot(grid / 2 + i, grid / 2 + j); seen.push(Math.hypot(i, j) * cell / Math.hypot(x, y)); }
+    assert.ok(Math.min(...seen) > 350 && Math.max(...seen) < 520, `the body has ${Math.min(...seen).toFixed(0)} to ${Math.max(...seen).toFixed(0)} pixels to a radius`);
+    assert.ok(share(large, x => x.long <= 1.6) > 0.99, 'no pixel is much longer one way than the other');
+    // the small ones may be finer, never coarser
+    const small = loose.filter(p => !p.rank && p.size > 0.05).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))); assert.ok(share(small, x => x.dense > 337) > 0.995);
+    // inside every kind alike, and no chart folded over itself
+    const {rings, parts, rows, around} = data.layout, disc = rings.reduce((a, b) => a + b, 1), strip = rows * (around / parts + 1), net = netOf(data.layout), chart = t => net[t] < 2 * disc ? Math.floor(net[t] / disc) : 2 + Math.floor((net[t] - 2 * disc) / strip);
+    for (const [k, list] of kinds.entries()) { const dense = list.map(x => x.dense).sort((a, b) => a - b), middle = dense[dense.length >> 1]; assert.ok(share(list, x => Math.abs(x.dense / middle - 1) <= 0.25) > 0.97, `kind ${k} is uneven`); for (let c = 0; c < 2 + parts; c++) { const own = list.filter(x => chart(x.t) === c && x.surface > 1e-5); assert.ok(own.every(x => x.turned === own[0].turned), `kind ${k}, chart ${c}: folded`); } }
+    const [wide, high] = data.layout.picture; assert.ok(wide <= 2048 && high <= 2048 && netOf(data.layout).length / 3 <= 1152 && netOf(data.layout, true).length / 3 <= 128);
+});
+
+test('front, rim and back of a piece meet: the net is closed, and its charts keep apart in the picture', () => {
+    const net = netOf(data.layout), coarse = netOf(data.layout, true), {picture:[wide, high]} = data.layout, name = ({at}) => at.map(v => v.toFixed(5)).join();
+    for (const [k, list] of corners.entries()) for (const index of [net, coarse]) {
+        // every edge is there once each way round: no hole, nothing inside out
+        const edges = new Map(); for (let t = 0; t < index.length; t += 3) { const c = [0, 1, 2].map(i => name(list[index[t + i]])); if (new Set(c).size < 3) continue; for (let i = 0; i < 3; i++) { const e = c[i] + '|' + c[(i + 1) % 3]; edges.set(e, (edges.get(e) ?? 0) + 1); } }
+        const open = [...edges].filter(([e, n]) => n !== 1 || edges.get(e.split('|').reverse().join('|')) !== 1).length; assert.ok(open <= (index === net ? 6 : 12), `kind ${k}: ${open} edges without a neighbour`);
+        let volume = 0; for (let t = 0; t < index.length; t += 3) { const [a, b, c] = [0, 1, 2].map(i => list[index[t + i]].at); volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6; } assert.ok(volume > 0.015, `kind ${k} is turned inside out: ${volume}`);
+    }
+    // on a raster of four pixels: how near do two charts come? (each needs eight pixels of its own beyond its edge)
+    const R = 4, w = Math.ceil(wide / R), h = Math.ceil(high / R), whose = new Int32Array(w * h).fill(-1), {rings, parts, rows, around} = data.layout, disc = rings.reduce((a, b) => a + b, 1), strip = rows * (around / parts + 1); let near = 0;
+    for (const [k, list] of corners.entries()) for (let t = 0; t < net.length; t += 3) {
+        const c = k * 6 + (net[t] < 2 * disc ? Math.floor(net[t] / disc) : 2 + Math.floor((net[t] - 2 * disc) / strip)), [a, b, d] = [0, 1, 2].map(i => list[net[t + i]].uv), area = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]); if (Math.abs(area) < 0.02) continue;
+        for (let j = Math.floor(Math.min(a[1], b[1], d[1]) / R); j <= Math.max(a[1], b[1], d[1]) / R; j++) for (let i = Math.floor(Math.min(a[0], b[0], d[0]) / R); i <= Math.max(a[0], b[0], d[0]) / R; i++) { const x = (i + 0.5) * R, y = (j + 0.5) * R, u = ((b[0] - x) * (d[1] - y) - (d[0] - x) * (b[1] - y)) / area, v = ((d[0] - x) * (a[1] - y) - (a[0] - x) * (d[1] - y)) / area; if (u >= 0 && v >= 0 && u + v <= 1) whose[j * w + i] = c; }
+    }
+    for (let j = 3; j < h - 3; j++) for (let i = 3; i < w - 3; i++) { const c = whose[j * w + i]; if (c >= 0) for (const [x, y] of [[3, 0], [0, 3], [2, 2], [-2, 2]]) { const d = whose[(j + y) * w + i + x]; if (d >= 0 && d !== c) near++; } }
+    assert.equal(near, 0, 'charts lie at least twelve pixels apart');
 });
 
 test('nothing ever runs through anything: all pieces, as whole balls, through all the time there is', () => {
@@ -125,12 +165,12 @@ test('each turns as a free body does: grains in less than a minute, plates in so
     const lies = (p, seconds) => { const w = momentOf(seconds, 0, orbits)[3]; return times(times(about(p.fixed, p.swings * w), p.turned), about(p.own, p.rolls * w)); };
     let plates = 0, wheels = 0;
     for (const p of loose) {
-        const {slim, wide, flat} = data.kinds[p.kind], wheel = p.rank > 2, round = PACE.again / Math.abs(p.swings + p.rolls);
+        const {slim, wide, pole} = data.kinds[p.kind], wheel = p.rank > 2, round = PACE.again / Math.abs(p.swings + p.rolls);
         assert.ok(p.rank > 1 ? round > 150 && round < 300 : p.rank ? round > 40 && round < 170 : round > 14 && round < 100, `piece ${p.i} takes ${round.toFixed(0)} s`);
         // its own axis goes round a fixed direction and keeps its distance from it; how fast it rolls beside that follows from its shape
         const lean = [0, 40, 170].map(t => dot(turn(lies(p, t), p.own), p.fixed)); assert.ok(Math.max(...lean) - Math.min(...lean) < 1e-6 && lean[0] > 0.5 && lean[0] < 0.96); assert.ok(Math.abs(p.rolls - p.swings * (wheel ? wide : slim) * lean[0]) < 1.6);
         if (p.rank < 2) continue;
-        const seen = Array.from({length:121}, (_, k) => turn(lies(p, k * 5), flat.slice(0, 3))[2]); plates++;          // (1: its old surface straight before us, -1: its back)
+        const seen = Array.from({length:121}, (_, k) => turn(lies(p, k * 5), pole)[2]); plates++;          // (1: its old surface straight before us, -1: its back)
         // (one lies before the ragged rim of the break and keeps it covered: it turns in its plane)
         if (wheel) { wheels++; assert.ok(Math.min(...seen) > 0.8); const at = Array.from({length:60}, (_, k) => placed(p, k / 60)); assert.ok(at.every(([x, y, z]) => Math.hypot(x - 0.6, y + 0.54) < 0.2 && z > 1)); continue; }
         assert.ok(Math.max(...seen) > 0.85 && Math.min(...seen) < -0.7, `plate ${p.i} shows from ${Math.min(...seen).toFixed(2)} to ${Math.max(...seen).toFixed(2)}`);
@@ -168,20 +208,70 @@ test('a grain neither blinks nor crawls as it moves over the pixels, whatever it
     assert.ok(loose.every(p => p.size > 0.05 || GRAIN * p.size < p.r + 0.003));
 });
 
-test('the dust streams off with it, and never over the body, in whose outline it is cut', () => {
+test('the dust streams off with it, out of the break and along the old path', () => {
     const look = (x, y, seconds) => { const {one, two, share} = dustOf(N, new Vec([x, y]), new Vec(momentOf(seconds, 0, orbits)), data.stream); return {one:one.d, two:two.d, share:num(share)}; };
     let outward = 0, all = 0;
     for (let x = -3.5; x < 5.6; x += 0.13) for (let y = -2.4; y < 1.9; y += 0.17) {
         const far = Math.hypot(x, y); let before = null;
         for (let t = 0; t < 280; t += 2) {
             const now = look(x, y, t);
-            for (const [a, b] of [now.one, now.two]) { assert.ok(Math.hypot(a, b) < 0.22); if (far < 1.02) assert.ok(Math.hypot(a, b) < 1e-9); else assert.ok(Math.hypot(x - a, y - b) > 1.0, `the dust at ${x.toFixed(2)}, ${y.toFixed(2)} comes from before the body`); }
+            for (const [a, b] of [now.one, now.two]) if (Math.hypot(a, b) > Math.min(0.22, 0.8 * Math.hypot(x - 0.25, y - 0.02) + 1e-9)) assert.fail(`the dust at ${x}, ${y} is carried ${Math.hypot(a, b)}`);          // (it comes out of the middle, and never from beyond it)
             // a picture goes back to where it began only while nothing is seen of it
             if (before && far > 1.8) { const way = (a, b) => (a[0] - b[0]) * x + (a[1] - b[1]) * y; for (const [k, seen] of [['one', 1 - now.share], ['two', now.share]]) if (way(now[k], before[k]) < 0) assert.ok(seen < 1e-6, `${k} jumps at ${t} s`); else { outward += seen; } all++; }
             before = now;
         }
     }
     assert.ok(outward / all > 0.9, 'it goes away from the moon');
+});
+
+/** the pixels of a plain picture (PNG, 8 bit, three colours) */
+const pixelsOf = file => {
+    const parts = []; let wide, high;
+    for (let at = 8, n; at < file.length; at += n + 12) {
+        n = file.readUInt32BE(at); const kind = file.toString('latin1', at + 4, at + 8);
+        if (kind === 'IHDR') { wide = file.readUInt32BE(at + 8); high = file.readUInt32BE(at + 12); assert.deepEqual([file[at + 16], file[at + 17], file[at + 20]], [8, 2, 0]); } else if (kind === 'IDAT') parts.push(file.subarray(at + 8, at + 8 + n));
+    }
+    const raw = inflateSync(Buffer.concat(parts)), row = wide * 3, out = new Uint8Array(row * high);
+    for (let y = 0; y < high; y++) for (let x = 0, how = raw[y * (row + 1)]; x < row; x++) {
+        const a = x > 2 ? out[y * row + x - 3] : 0, b = y ? out[(y - 1) * row + x] : 0, c = x > 2 && y ? out[(y - 1) * row + x - 3] : 0, p = a + b - c, [da, db, dc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+        out[y * row + x] = raw[y * (row + 1) + 1 + x] + (how === 0 ? 0 : how === 1 ? a : how === 2 ? b : how === 3 ? (a + b) >> 1 : da <= db && da <= dc ? a : db <= dc ? b : c);
+    }
+    return {wide, high, at:(x, y, c) => out[(y * wide + x) * 3 + c] / 255};
+};
+/** How strongly the lumps of a picture stand in rows, in twelve directions; 1: as in all of them together. Lumps between 1/to and 1/from pixels, each against the mean round its place. */
+const rowsOf = (value, [x0, x1], [y0, y1], from, to) => {
+    const w = x1 - x0, h = y1 - y0, r = 24, W = w + 2 * r + 1, sum = new Float64Array(W * (h + 2 * r + 1)), q = new Float64Array(w * h), soft = (i, n) => 0.5 - 0.5 * Math.cos(TAU * (i + 0.5) / n);
+    for (let y = 1; y < h + 2 * r + 1; y++) for (let x = 1; x < W; x++) sum[y * W + x] = value(x0 - r + x - 1, y0 - r + y - 1) + sum[(y - 1) * W + x] + sum[y * W + x - 1] - sum[(y - 1) * W + x - 1];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const mean = (sum[(y + 2 * r) * W + x + 2 * r] - sum[y * W + x + 2 * r] - sum[(y + 2 * r) * W + x] + sum[y * W + x]) / (4 * r * r); q[y * w + x] = (value(x0 + x, y0 + y) / (mean + 0.02) - 1) * soft(x, w) * soft(y, h); }
+    const strong = Array.from({length:12}, (_, k) => {
+        let all = 0;
+        for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) {
+            const a = (k + (j + 0.5) / 4) * Math.PI / 12, f = TAU * (from + (to - from) * (i + 0.5) / 6), fy = f * Math.sin(a), cx = Math.cos(f * Math.cos(a)), sx = Math.sin(f * Math.cos(a)); let re = 0, im = 0;
+            for (let y = 0; y < h; y++) for (let x = 0, c = Math.cos(fy * y), s = Math.sin(fy * y); x < w; x++) { const v = q[y * w + x], next = c * cx - s * sx; re += v * c; im += v * s; s = c * sx + s * cx; c = next; }
+            all += re * re + im * im;
+        }
+        return all;
+    }), mean = strong.reduce((a, b) => a + b) / 12;
+    return strong.map(v => v / mean);
+};
+
+test('the dust is no cloth: its lumps stand in no rows, it ends before its picture does, and the picture knows what lies before what', async () => {
+    const p = pixelsOf(await readFile(new URL('../assets/moon/dust.png', import.meta.url))), high = p.high / 4, [x0, x1] = data.dust.box, column = x => Math.round((x - x0) / (x1 - x0) * p.wide);
+    assert.equal(high, p.wide / 2);
+    // before the break. Along its path it is drawn out into lanes, those may show (directions 5 to 7)
+    for (const [from, to] of [[0.04, 0.08], [0.08, 0.16]]) { const rows = rowsOf((x, y) => p.at(x, 2 * high + y, 0) ** 2, [column(0.9), column(3)], [60, 460], from, to).filter((_, k) => k < 5 || k > 7); assert.ok(Math.max(...rows) < 1.7, `rows of lumps: ${rows.map(v => v.toFixed(2)).join(' ')}`); }
+    // its outermost rows are empty, and those are the ones a small mip level mixes with the next picture's
+    for (let k = 0; k < 3; k++) for (let x = 0; x < p.wide; x++) for (const y of [0, 2, 5, high - 6, high - 3, high - 1]) for (let c = 0; c < (k === 2 ? 2 : 3); c++) assert.ok(p.at(x, k * high + y, c) < 0.02, `picture ${k}, ${x}, ${y}`);
+    // the farther away a place is, the more of the dust lies before it; and there is some on both sides of the pieces
+    let thick = 0, middle = 0; for (let y = 2; y < high; y += 5) for (let x = 2; x < p.wide; x += 5) { const [a, b, c] = [0, 1, 2].map(k => p.at(x, 3 * high + y, k)); assert.ok(a <= b + 0.005 && b <= c + 0.005); if (p.at(x, 2 * high + y, 0) > 0.3) { thick++; middle += b; } }
+    assert.ok(middle / thick > 0.25 && middle / thick < 0.75, `${(middle / thick).toFixed(2)} of it lies before the middle`);
+});
+
+test('a piece is veiled by the dust before it and by none behind it', () => {
+    const {depths} = data.dust, before = new Vec([0.2, 0.5, 0.8]), share = z => num(beforeOf(N, before, N.float(z), depths)); assert.ok(depths.every((z, i) => !i || z < depths[i - 1]));
+    assert.equal(share(depths[0]), 0); assert.equal(share(3), 0); assert.ok(Math.abs(share(depths.at(-1)) - 1) < 1e-9 && Math.abs(share(-3) - 1) < 1e-9);
+    [0.2, 0.5, 0.8].forEach((s, i) => assert.ok(Math.abs(share(depths[i + 1]) - s) < 1e-9));
+    for (let z = 2, last = 0; z > -2; z -= 0.01) { const now = share(z); assert.ok(now >= last - 1e-9 && now - last < 0.02, `at ${z.toFixed(2)}`); last = now; }
 });
 
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {
@@ -191,8 +281,12 @@ test('it is light: few triangles, five draws, and its shaders read nothing befor
     for (const mesh of moon.group.children) {
         const shader = shaderOf(w, mesh);
         assert.deepEqual(faults({[mesh.name]:shader}), []);
-        assert.ok(shader.fragment.length < 9000, `${mesh.name}: ${shader.fragment.length}`);
+        // what a pixel costs is how often it looks into a picture
+        const looks = shader.fragment.match(/textureSample\w*\s*\(/g)?.length ?? 0, most = {'broken moon':14, 'plates and boulders':10, rubble:10, grains:8, dust:6}[mesh.name]; assert.ok(looks <= most, `${mesh.name}: ${looks} looks`);
     }
+    // the dust hangs behind every piece, at every time, or it would be drawn over some of them; and it is drawn once, not once for each of its sides
+    const dust = moon.group.children.find(m => m.name === 'dust'); assert.ok(dust.material.depthTest && !dust.material.depthWrite && dust.material.forceSinglePass);
+    for (const p of loose) for (let k = 0; k < orbits * 24; k++) { const [, , z, r] = placed(p, k / 24); if (z - r <= dust.position.z) assert.fail(`piece ${p.i} is at ${z} then`); }
     moon.disposeTextures(); w.sky.dispose();
 });
 

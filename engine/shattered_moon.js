@@ -24,11 +24,21 @@ const decode = (text, Kind = Float32Array) => {
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return new Kind(bytes.buffer);
 };
-/** a square picture <-> directions: an octahedron laid flat, its +Z point in the middle */
-const direction = (u, v) => {
-    let x = u * 2 - 1, y = v * 2 - 1; const z = 1 - Math.abs(x) - Math.abs(y);
-    if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
-    const l = Math.hypot(x, y, z); return [x / l, y / l, z / l];
+/** How the corners of a piece are numbered, for all kinds alike: `rings` of corners round the middle of its front, the same of its back, then its rim in
+ *  `parts`, `rows` high. Every one of these is a chart of its own in the pictures, so the corners along their edges are there twice. */
+const chartsOf = ({ around, rows, rings, parts }) => { const disc = rings.reduce((a, b) => a + b, 1), each = around / parts, strip = rows * (each + 1); return { disc, each, strip, corners: 2 * disc + parts * strip }; };
+/** The net over them, against the clock as seen from outside. coarse: every fifth corner round the piece, for rubble */
+export const netOf = (layout, coarse = false) => {
+    const { rows, rings, parts } = layout, { disc, each, strip } = chartsOf(layout), g = coarse ? 5 : 1, index = [];
+    for (let back = 0; back < 2; back++) {
+        const o = back * disc, put = (a, b, c) => (back ? index.push(a, c, b) : index.push(a, b, c)), circles = []; let first = o;
+        for (const many of rings) { if (!coarse || circles.length < 2) circles.push(Array.from({ length: many / g }, (_, i) => first + i * g)); first += many; }
+        for (let k = 1; k < circles.length; k++) { const a = circles[k - 1], b = circles[k]; b.forEach((x, i) => { const y = b[(i + 1) % b.length], p = a[2 * i], q = a[2 * i + 1], r = a[(2 * i + 2) % a.length]; put(p, q, x); put(q, y, x); put(q, r, y); }); }
+        circles.at(-1).forEach((a, i, all) => put(a, all[(i + 1) % all.length], o + disc - 1));
+    }
+    const heights = coarse ? [0, rows - 1] : Array.from({ length: rows }, (_, j) => j);
+    for (let p = 0; p < parts; p++) for (let j = 1; j < heights.length; j++) for (let i = 0; i < each; i += g) { const [a, c] = [heights[j - 1], heights[j]].map((r) => 2 * disc + p * strip + r * (each + 1) + i); index.push(a, c, a + g, a + g, c, c + g); }
+    return index;
 };
 
 // ---------------------------------------------------------------- how it moves
@@ -58,13 +68,18 @@ export const pathOf = (T, { way, drift, swing }, now, { bend, across, over }) =>
     return { at: middle.add(vec3(...across).mul(u)).add(vec3(...over).mul(v)), size: mix(float(1), smoothstep(0, 0.06, s).mul(smoothstep(0.90, 1, s).oneMinus()), moves) };
 };
 /** The dust streams with it, away from the break and along the old path. Two pictures of it are carried along, each fades while it goes back to where
- *  it began, and not everywhere at once. Before the body nothing moves: there the picture of the dust has the outline of what hides it.
- *  here: a place in it (radii of the moon). Gives how far each of the two is carried, and the share of the second. */
+ *  it began, and not everywhere at once. here: a place in it (radii of the moon). Gives how far each of the two is carried, and the share of the second. */
 export const dustOf = (T, here, now, { bend, orbits }) => {
     const { vec2, mix, max, sin, normalize, smoothstep } = T, from = here.sub(vec2(0.25, 0.02)).toVar(), far = from.length().toVar(), along = vec2(1, here.x.div(-bend).add(0.05)).mul(from.x.sign());
-    const flow = normalize(mix(from.div(max(far, 0.01)), along, smoothstep(1.6, 3.2, far)).add(vec2(1e-5, 0))).mul(smoothstep(1.02, 1.7, here.length()).mul(0.42)).toVar();
+    const flow = normalize(mix(from.div(max(far, 0.01)), along, smoothstep(1.6, 3.2, far)).add(vec2(1e-5, 0))).mul(smoothstep(0.1, 0.9, far).mul(0.42)).toVar();
     const phase = now.z.mul(3 * orbits).add(sin(here.x.mul(1.3).add(here.y.mul(0.7))).mul(0.35)).add(sin(here.y.mul(2.1).sub(here.x.mul(0.6))).mul(0.25)).fract().toVar();
     return { one: flow.mul(phase.sub(0.5)), two: flow.mul(phase.add(0.5).fract().sub(0.5)), share: smoothstep(0.2, 0.8, phase.mul(2).sub(1).abs()) };
+};
+/** Which share of the dust on the way to a place lies before it. z: how near to us the place is; before: the share before each of three depths; depths: those
+ *  between the one before which there is none and the one behind which there is none. */
+export const beforeOf = (T, before, z, [none, a, b, c, all]) => {
+    const { clamp, float } = T, part = (from, to) => clamp(float(from).sub(z).div(from - to), 0, 1);
+    return before.x.mul(part(none, a)).add(before.y.sub(before.x).mul(part(a, b))).add(before.z.sub(before.y).mul(part(b, c))).add(before.z.oneMinus().mul(part(c, all)));
 };
 /** A small stone, worked out for one ray: what lies between six pairs of planes, its farthest corner at 1. from, along: a point of the ray and its
  *  direction in the stone's own space. Gives how thick the stone is there (less than nothing beside it) and the face that the ray sees. */
@@ -91,7 +106,7 @@ export const dotOf = (T, pixels) => { const { max, min, vec3 } = T, dot_ = max(p
  *  (slim: how much harder it is to turn over than to roll); but one plate, rank 3, turns in its plane like a wheel (wide: the same for that), since it lies before
  *  the most ragged part of the rim. Whole numbers of turns until all turning begins anew. */
 export const turningOf = (i, { turned, rank, size }, kind) => {
-    const plate = rank > 1, wheel = rank > 2, long = wheel ? kind.flat.slice(0, 3) : kind.long, slim = wheel ? kind.wide : kind.slim;
+    const plate = rank > 1, wheel = rank > 2, long = wheel ? kind.pole : kind.long, slim = wheel ? kind.wide : kind.slim;
     const chance = (k) => part(Math.sin(i * 12.9898 + k * 78.233) * 43758.5453), [x, y, z, w] = turned, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const c = cross([x, y, z], long).map((v, k) => v + long[k] * w), d = cross([x, y, z], c), axis = long.map((v, k) => v + 2 * d[k]);          // (as it lies at the start)
     const e = cross(axis, Math.abs(axis[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0]), l = Math.hypot(...e), f = cross(axis, e).map((v) => v / l), tilt = (wheel ? 18 : plate ? 18 + 24 * chance(1) : 22 + 34 * chance(1)) * Math.PI / 180;
@@ -110,7 +125,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         Object.assign(map, { wrapS: T.ClampToEdgeWrapping, wrapT: T.ClampToEdgeWrapping, anisotropy: 4, needsUpdate: true });
         textures.push(map); return map;
     };
-    const [skin, bumps, horizons, stone, facets, dust] = await Promise.all([load('body_color.jpg', true), load('body_normal.jpg'), load('body_horizons.png'),
+    const [skin, bumps, horizons, stone, facets, clouds] = await Promise.all([load('body_color.jpg', true), load('body_normal.jpg'), load('body_horizons.png'),
         load('pieces_color.jpg', true), load('pieces_normal.jpg'), load('dust.png')]);
     /** Three pictures stand on top of each other in one: the k-th of them, counted from above. */
     const third = (map, at, k) => texture(map, vec2(at.x, at.y.add(2 - k).div(3)));
@@ -122,6 +137,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         ember: uniform(1),                                              // how hot the core still is
         time: uniform(0), pixel: uniform(1 / 120),                      // seconds; how much of its radius one pixel of the screen covers
         now: uniform(new T.Vector4(1, 0, 0, 0)),                        // the moment of all paths: momentOf()
+        far: uniform(12.3),                                             // how far away the viewer is, in its radii
     };
     const sun = uniform(new T.Vector3(0, 0, 1)), star = uniforms.sunCol.mul(uniforms.gain).mul(2.1);         // (towards the star in the moon's own space)
     const group = new T.Group(); group.name = 'shattered moon';
@@ -149,6 +165,25 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     // (Drawn straight into a scene that writes more than colour, a transparent material must fill those pictures too.)
     const alone = (material) => { if (T.mrt && !globalThis.EANPA_NO_MRT) material.mrtNode = T.mrt({ normal: vec4(0), metalrough: vec4(0) }); return material; };
     const premultiplied = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor };
+
+    // ---------------------------------------------------------------- the dust: one picture of it, worked out for light from six sides
+    // (four pictures in one; its outermost rows are empty and never looked at, or a small mip level would mix in the edge of the next)
+    const [x0, x1, y0, y1] = info.dust.box, wide = vec2(x1 - x0, y1 - y0), sheet = (at, k) => texture(clouds, vec2(at.x, clamp(at.y, 0.01, 0.99).add(3 - k).div(4)));
+    /** The dust on the way to a place: its light, and how much it covers. here: where the view to it crosses the middle of the moon; z: how near to us it lies,
+     *  so that only what floats before it counts (without z: all of it) */
+    const dustTo = (here, z = null) => {
+        const flat = here.sub(vec2(x0, y0)).div(wide).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
+        const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(sheet(one, k), sheet(two, k), share).toVar();
+        const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
+        const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(info.dust.most);          // (dust before the star shines)
+        const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember), all = sq(c.r).toVar();
+        const light = star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(vec3(here, here.x.mul(0.2)), 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(info.dust.most * 0.15))).add(vec3(4.2, 1.1, 0.25).mul(core));
+        if (!z) return vec4(light, all);
+        const covers = all.oneMinus().max(1e-3).pow(beforeOf(T, both(3), z, info.dust.depths)).oneMinus().toVar();
+        return vec4(light.mul(covers.div(max(all, 1e-3))), covers);
+    };
+    /** something solid, seen through the dust before it */
+    const through = (colour, place) => { const seen = dustTo(place.xy.mul(uniforms.far.div(uniforms.far.sub(place.z))).toVar(), place.z).toVar(); return colour.mul(seen.a.oneMinus()).add(seen.rgb); };
 
     // ---------------------------------------------------------------- the body
     {
@@ -183,20 +218,18 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const horizon = dot(near(vec4(0, 1, 2, 3)), first).add(dot(near(vec4(4, 5, 6, 7)), last)).sub(0.5).mul(Math.PI);
             const free = smoothstep(-0.07, 0.07, T.asin(clamp(dot(sun, u), -1, 1)).sub(horizon));
             const open = clamp(dot(max(first.sub(0.5), 0).add(max(last.sub(0.5), 0)), vec4(1)).mul(-0.30).add(1), 0.12, 1);
-            const warm = third(dust, at, 2).b, flicker = sin(uniforms.time.mul(0.23).add(at.x.mul(90))).mul(sin(uniforms.time.mul(0.31).add(at.y.mul(70)))).mul(0.12).add(1);
-            return texture(skin, at).rgb.mul(0.5).mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker)));
+            const warm = sheet(at, 2).b, flicker = sin(uniforms.time.mul(0.23).add(at.x.mul(90))).mul(sin(uniforms.time.mul(0.31).add(at.y.mul(70)))).mul(0.12).add(1);
+            return through(texture(skin, at).rgb.mul(0.5).mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker))), varying(attribute('position', 'vec3')).toVar());
         })();
         add(g, material, 'broken moon');
     }
 
     // ---------------------------------------------------------------- what has broken off
-    // the corners of every kind of piece, seen from its middle of mass, about which it turns (a plate is laid out as flat as it is)
-    const { pieces, kinds, pieceGrid: per } = info, spokes = decode(info.spokes), corners = new Float32Array(spokes.length * 4);
-    for (let i = 0; i < spokes.length; i++) {
-        const { flat: [a, b, c, f], middle } = kinds[Math.floor(i / (per + 1) ** 2)], k = i % (per + 1) ** 2, [x, y, z] = direction(k % (per + 1) / per, Math.floor(k / (per + 1)) / per), s = (x * a + y * b + z * c) * (f - 1), r = spokes[i];
-        corners.set([(x + a * s) * r - middle[0], (y + b * s) * r - middle[1], (z + c * s) * r - middle[2], 1], i * 4);
-    }
-    const table = new T.DataTexture(corners, per + 1, (per + 1) * pieces, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
+    // the corners of every kind of piece, seen from its middle of mass, about which it turns, and where each lies in the pictures. There a length is as
+    // many pixels on every piece and every side of it (what is much larger or smaller than others of its shape is a kind of its own)
+    const { kinds, layout } = info, many = chartsOf(layout).corners, packed = decode(info.corners, Int16Array), corners = new Float32Array(kinds.length * many * 8);
+    for (let i = 0; i < kinds.length * many; i++) { const [x, y, z, u, v] = packed.subarray(i * 5, i * 5 + 5), s = layout.unit / 32767; corners.set([x * s, y * s, z * s, 1, u / 32767, 1 - v / 32767], i * 8); }
+    const table = new T.DataTexture(corners, many * 2, kinds.length, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
     const places = decode(info.places), all = [];
     for (let i = 0; i < info.floating; i++) {
         const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4);
@@ -209,15 +242,10 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
         g.instanceCount = list.length; return g;
     };
-    /** One shape for all: a net of `cells` x `cells` squares over the octahedron; where each corner lies stands in the table. */
-    const net = (cells, list) => {
-        const row = cells + 1, position = new Float32Array(row * row * 3), cell = new Float32Array(row * row * 2), index = [], by = per / cells;
-        for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) { position.set(direction(i / cells, j / cells), (j * row + i) * 3); cell.set([i * by, j * by], (j * row + i) * 2); }
-        for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-            const a = j * row + i, b = a + 1, c = a + row, d = c + 1;      // (split along the edges of the octahedron)
-            if ((i < cells / 2) === (j < cells / 2)) index.push(a, b, c, b, d, c); else index.push(a, b, d, a, d, c);
-        }
-        const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setAttribute('cell', new T.BufferAttribute(cell, 2)); g.setIndex(index);
+    /** One net for all kinds; its corners know only their number (x), the table knows the rest. */
+    const net = (coarse, list) => {
+        const index = netOf(layout, coarse), used = [...new Set(index)].sort((a, b) => a - b), at = new Map(used.map((c, i) => [c, i])), position = new Float32Array(used.length * 3); used.forEach((c, i) => { position[i * 3] = c; });
+        const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setIndex(index.map((c) => at.get(c)));
         return each(g, list);
     };
     const quatTurn = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2));
@@ -231,18 +259,16 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     };
     const big = all.filter((p) => p.large), middling = all.filter((p) => !p.large && p.size > 0.050), grains = all.filter((p) => !p.large && p.size <= 0.050);
     {
-        const material = own({}), turned = carry('vec4', 'spin'), where = carry('vec3', 'place');
+        const material = own({}), turned = carry('vec4', 'spin'), where = carry('vec3', 'place'), at = carry('vec2', 'sheet');
         material.positionNode = Fn(() => {
-            const { kind, at, size, spin } = adrift(), corner = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, kind.mul(per + 1))))).xyz, place = at.add(quatTurn(spin, corner).mul(size)).toVar();
-            turned.assign(spin); where.assign(place); return place;
+            const { kind, at: middle, size, spin } = adrift(), told = (k) => T.textureLoad(table, T.ivec2(vec2(T.positionGeometry.x.mul(2).add(k), kind).add(0.5))), place = middle.add(quatTurn(spin, told(0).xyz).mul(size)).toVar();
+            turned.assign(spin); where.assign(place); at.assign(told(1).xy); return place;
         })();
-        const tile = varying(vec2(mod(attribute('piece', 'vec4').x, 4), T.floor(attribute('piece', 'vec4').x.div(4)))), cell = varying(attribute('cell', 'vec2')).div(per);
-        const flat = tile.add(cell.mul(244 / 256).add(6 / 256)).div(4), at = vec2(flat.x, flat.y.oneMinus());
         material.colorNode = Fn(() => {
             const n = normalize(quatTurn(normalize(turned), texture(facets, at).rgb.mul(2).sub(1))).toVar();
-            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
+            return through(texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n)))), where);
         })();
-        add(net(24, big), material, 'plates and boulders'); add(net(8, middling), material, 'rubble');
+        add(net(false, big), material, 'plates and boulders'); add(net(true, middling), material, 'rubble');
     }
     {
         // Grains, a pixel or a few in size: each is a small square turned to us, and in every pixel of it a stone is worked out that turns like the others.
@@ -257,28 +283,20 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const n = normalize(mix(vec3(round, sqrt(max(dot(round, round).oneMinus(), 0))), quatTurn(spin, face), seen.whole)).toVar();          // (a dot is lit like a ball, or it would blink from face to face)
             // when one of its faces stands between the star and the eye it glints, for a second or two
             const glint = abs(dot(quatTurn(spin, vec3(0.36, 0.48, 0.80)), normalize(sun.add(vec3(0, 0, 1))))).pow(24).mul(1.6).add(0.92);
-            return vec4(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)).mul(cover), cover);
+            return vec4(through(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)), where).mul(cover), cover);
         })();
         material.colorNode = both.rgb; material.opacityNode = both.a;
         const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 1, 3, 2]);
         add(each(g, grains), material, 'grains');
     }
 
-    // ---------------------------------------------------------------- the dust among it: one picture, worked out for light from six sides
+    // ---------------------------------------------------------------- the dust against the sky: behind all of it (what stands before it has looked through its own share)
     {
-        const [x0, x1, y0, y1] = info.dust.box, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, depthTest: false, side: T.DoubleSide })), most = float(info.dust.most);
-        material.colorNode = Fn(() => {
-            const flat = T.uv(), wide = vec2(x1 - x0, y1 - y0), here = flat.mul(wide).add(vec2(x0, y0)).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
-            const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(third(dust, one, k), third(dust, two, k), share).toVar();
-            const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
-            const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(most);          // (dust before the star shines)
-            const p = vec3(here, here.x.mul(0.2)).toVar();
-            const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember);
-            return vec4(star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(p, 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(most).mul(0.15))).add(vec3(4.2, 1.1, 0.25).mul(core)), sq(c.r));
-        })();
+        // (no piece ever goes as far back as it hangs. By so much it is larger there, and seems to stand in the middle; two-sided, it would be drawn twice)
+        const depth = 2.7, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, side: T.DoubleSide, forceSinglePass: true })), mesh = add(g, material, 'dust'); g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0); mesh.position.z = -depth;
+        material.positionNode = vec3(T.positionGeometry.xy.mul(uniforms.far.add(depth).div(uniforms.far)), 0);
         // (colour and cover come out of one sum)
-        const both = material.colorNode; material.colorNode = both.rgb; material.opacityNode = both.a;
-        const mesh = add(g, material, 'dust'); mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, 1.5);
+        const both = Fn(() => dustTo(T.uv().mul(wide).add(vec2(x0, y0)).toVar()))(); material.colorNode = both.rgb; material.opacityNode = both.a;
     }
 
     const towards = new T.Vector3(), right = new T.Vector3(), up = new T.Vector3(), eye = new T.Vector3(), basis = new T.Matrix4(), back = new T.Quaternion(), size = new T.Vector2();
@@ -294,6 +312,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
                 // upright in the sky, whatever way it goes
                 right.set(0, 1, 0).cross(towards); if (right.lengthSq() < 1e-6) right.set(1, 0, 0); right.normalize(); up.copy(towards).cross(right);
                 group.quaternion.setFromRotationMatrix(basis.makeBasis(right, up, towards)); group.updateWorldMatrix(false, false);
+                uniforms.far.value = Math.max(2, far / Math.max(1e-6, group.scale.x));
                 if (camera.isPerspectiveCamera) uniforms.pixel.value = far * 2 * Math.tan(camera.fov * Math.PI / 360) / height / Math.max(1e-6, group.scale.x);
             }
             sun.value.copy(uniforms.sunDir.value).normalize().applyQuaternion(group.getWorldQuaternion(back).invert());
