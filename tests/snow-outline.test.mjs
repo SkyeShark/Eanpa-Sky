@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {THREE as T} from './fixtures/real-shaders.mjs';
-import {traceOutlines, PIECE} from '../engine/snow_outline.js';
+import {traceOutlines, tracing, PIECE} from '../engine/snow_outline.js';
 
 const SIZE = 160, CELL = 0.0625, LEFT = -5, TOP = -5;
 /** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls, and how
@@ -149,4 +149,22 @@ test('no strip is laid where its side is too steep for snow, nor down a line ste
     const both = count1(() => 0.9), bare = count1((x, z) => (z > 0 ? -0.9 : 0.9)); assert.ok(both.some(p => p.side === 1) && both.some(p => p.side === -1));
     assert.ok(bare.every(p => p.side === -1), 'the upper side holds none'); assert.ok(Math.abs(bare.length - both.length / 2) < 4, 'the lower one is as it was');
     assert.equal(count1(() => 0.9, x => x * 1.9).length, 0); assert.ok(count1(() => 0.9, x => x * 0.6).length > 200);
+});
+
+test('the tracing can pause: in slices the same pieces come out, and none of them is a large share of the work', () => {
+    // (a yard full of slanted slabs: as many edges as a camp wall has)
+    const slabs = []; for (let i = -6; i < 6; i++) for (let j = -6; j < 6; j++) slabs.push(box(i * 0.8 + 0.4, j * 0.8 + 0.4, 0.34, 0.5, 0.3 + i * 0.13 + j * 0.07));
+    const all = {picture:picture((x, z) => [Math.max(...slabs.map(f => f(x, z)))]), size:SIZE, cell:CELL, left:LEFT, top:TOP, viewer:{x:0, z:0}, reach:20}, whole = traceOutlines(all); assert.ok(whole.count > 2500, `${whole.count} pieces`);
+    let least = null; for (let round = 0; round < 40; round++) {          // (the shortest time of each slice: a busy machine stretches some of them)
+        const work = tracing(all), took = []; let step; do { const t = performance.now(); step = work.next(); took.push(performance.now() - t); } while (!step.done);
+        assert.equal(step.value.count, whole.count); assert.deepEqual(step.value.data, whole.data); least = least ? least.map((v, i) => Math.min(v, took[i])) : took;
+    }
+    const sum = least.reduce((a, b) => a + b, 0); assert.ok(least.length >= 20, `${least.length} slices`); assert.ok(Math.max(...least) < sum * 0.35, `the longest of ${least.length} slices is ${(Math.max(...least) / sum * 100).toFixed(0)} % of the work`);
+});
+
+test('where there are more edges than strips can be laid, those near the viewer are the same as if all had been traced', () => {
+    const slabs = []; for (let i = -6; i < 6; i++) for (let j = -6; j < 6; j++) slabs.push(box(i * 0.8 + 0.4, j * 0.8 + 0.4, 0.34, 0.5, 0.3 + i * 0.13 + j * 0.07));
+    const all = {picture:picture((x, z) => [Math.max(...slabs.map(f => f(x, z)))]), size:SIZE, cell:CELL, left:LEFT, top:TOP, viewer:{x:-4.6, z:-4.6}}, name = p => [...p.a, ...p.b, p.side].map(v => v.toFixed(4)).join(), far = p => Math.hypot((p.a[0] + p.b[0]) / 2 + 4.6, (p.a[1] + p.b[1]) / 2 + 4.6);
+    const every = pieces(traceOutlines(all)), few = pieces(traceOutlines({...all, most:300})), edge = Math.max(...few.map(far)), names = new Set(few.map(name)); assert.ok(few.length > 290 && few.length <= 300, `${few.length}`);
+    assert.ok(edge < 4, `${edge} m`); assert.deepEqual(every.filter(p => far(p) < edge - 1e-4).filter(p => !names.has(name(p))), [], 'none is missing that lies nearer than the last one');
 });

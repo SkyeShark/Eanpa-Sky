@@ -27,7 +27,10 @@
 //
 // Marks (boots, tyres) come from a list and are drawn as small rectangles, so they are still
 // there when the window comes back. While no snow lies nothing is drawn or even allocated.
-import { traceOutlines, PIECE } from './snow_outline.js';
+import { tracing, PIECE } from './snow_outline.js';
+
+/** Lets the page go on with something else, a frame first of all, and comes back. */
+const pause = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise(go => setTimeout(go, 0)));
 
 export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMaterialRoots, refreshHz = 4,
     above = 400, below = 300, marksLimit = 4096,
@@ -784,15 +787,23 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const draw = (renderer, material, target) => { quad.material = material; renderer.setRenderTarget(target); quad.render(renderer); };
     /** One half of the picture for the paint (0: what the sky sees around the viewer, 1: marks far out); the other stays as it is. */
     const drawHalf = (renderer, half, material) => { paint.viewport.set(0, half * size, size, size); renderer.autoClear = false; draw(renderer, material, paint); renderer.autoClear = true; };
-    let traces = 0, laid = 0;
+    // The outline of a wall with many ribs takes some twenty milliseconds, and it is asked for again and again while somebody walks: so it is traced in
+    // slices, and the page goes on in between. One after the other; one that has begun is finished, or on a slow machine none would ever be.
+    let traces = 0, laid = 0, cleared = 0, working = Promise.resolve(); const SLICE = 1.5;
     const trace = renderer => {
         const run = ++traces, left = u.center.value.x - radius, up = u.center.value.y - radius, viewer = { x: at.x, z: at.z }, deep = u.depth.value, base = u.floorY.value + below;
         const asked = renderer.readRenderTargetPixelsAsync?.(outline, 0, 0, lines, lines);
         if (!asked) return;
-        api.traced = asked.then(picture => {
+        api.traced = working = Promise.all([asked, working]).then(async ([picture]) => {
             if (run !== traces || disposed) return;
-            const began = performance.now(), found = traceOutlines({ picture, size: lines, stride: Math.ceil(lines * 8 / 256) * 128, cell: wide, left, top: up, base, deep, viewer, reach: radius * 1.1, coarse: away => api.cellAt(away) });
-            api.hems = { ...found, version: run }; stats.outlines = found.count; stats.traceMs = performance.now() - began;
+            const work = tracing({ picture, size: lines, stride: Math.ceil(lines * 8 / 256) * 128, cell: wide, left, top: up, base, deep, viewer, reach: radius * 1.1, coarse: away => api.cellAt(away) });
+            let busy = 0, longest = 0, step;
+            for (let began = performance.now(); ;) {
+                step = work.next(); const spent = performance.now() - began; if (!step.done && spent < SLICE) continue;
+                busy += spent; longest = Math.max(longest, spent); if (step.done) break;
+                await pause(); if (run < cleared || disposed) return; began = performance.now();
+            }
+            api.hems = { ...step.value, version: run }; Object.assign(stats, { outlines: step.value.count, traceMs: busy, traceSlice: longest });
         }).catch(error => { stats.traceError = String(error); });
     };
 
@@ -843,7 +854,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         clear() {
             u.depth.value = u.fallen.value = farFallen = farDeep = most = grow = melt = 0; marks.length = waiting.length = 0; renew = listed = true; u.ready.value = 0; stats.active = false;
             blank(); sample = looked = pressed = null;
-            traces++; api.hems = { data: new Float32Array(0), count: 0, version: traces };
+            cleared = ++traces; api.hems = { data: new Float32Array(0), count: 0, version: traces };
             if (made) { for (const target of Object.values(pictures).flat()) target.dispose(); made = false; }
         },
         /** Every frame while snow lies, before the scene is drawn. growing, melting: metres a second since the last call. */

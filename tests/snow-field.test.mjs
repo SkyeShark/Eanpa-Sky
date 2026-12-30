@@ -115,3 +115,20 @@ test('what is lower than the snow is deep lies in it, whatever its shape', async
     assert.ok(snow.length <= 1, snow.join()); assert.deepEqual(faults({wall:shaderOf(w, wall, {lit:true})}), []);
     w.weather.dispose(); w.sky.dispose?.();
 });
+
+test('an outline that is being traced is finished while the viewer walks on, and none that is under way comes back once the snow is gone', async () => {
+    const {scene, camera, field} = place(), renderer = pretend(), size = field.pictures.outline.width, half = T.DataUtils.toHalfFloat; let asked = 0, pauses = 0, during = null;
+    // (a picture of an edge along x at z = 0.4 of the window, as the graphics card would hand it back)
+    const picture = new Uint16Array(Math.ceil(size * 8 / 256) * 128 * size); for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) { const d = Math.max(-0.4, Math.min(0.4, (j + 0.5 - size * 0.4) * field.uniforms.span.value / size)), k = j * Math.ceil(size * 8 / 256) * 128 + i * 4; picture.set([half(d), half(-d), half(0.9), half(d > 0 ? 1 : 0.1)], k); }
+    renderer.readRenderTargetPixelsAsync = async target => { if (target === field.pictures.outline) { asked++; return picture; } return new Uint16Array(96 * 96 * 4); };
+    const kept = globalThis.scheduler; globalThis.scheduler = {yield:async () => { pauses++; await during?.(); }}; const clock = performance.now.bind(performance); let t = 0; performance.now = () => (t += 1);          // (every look at the clock finds a millisecond gone: so it pauses after every second slice)
+    try {
+        field.set(0.25); await field.prepare(renderer, camera, 0); await field.traced; assert.ok(asked === 1 && pauses > 3 && field.hems.count > 20, `${pauses} pauses, ${field.hems.count} pieces`);
+        // at every fifth pause the viewer has walked so far that the outline is wanted anew: long before the last one is ready
+        const versions = new Set(), before = pauses; let walked = 0; during = async () => { versions.add(field.hems.version); if ((pauses - before) % 5 === 0 && walked < 120) { walked++; camera.position.x += 6; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, walked); } };
+        camera.position.x += 6; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 0.5); for (let i = 0; i < 200 && walked < 120; i++) await field.traced;
+        assert.ok(asked > 20 && versions.size > 2, `${asked} times asked for, ${versions.size} outlines seen on the way`); during = null; await field.traced; assert.equal(field.stats.traceError, undefined);
+        // and when the snow is taken away in the middle of it, there is none
+        during = async () => { field.clear(); during = null; }; camera.position.x += 6; camera.updateMatrixWorld(true); await field.prepare(renderer, camera, 100); await field.traced; assert.equal(field.hems.count, 0);
+    } finally { performance.now = clock; if (kept) globalThis.scheduler = kept; else delete globalThis.scheduler; field.dispose(); }
+});
