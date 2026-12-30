@@ -68,13 +68,18 @@ export const pathOf = (T, { way, drift, swing }, now, { bend, across, over }) =>
     return { at: middle.add(vec3(...across).mul(u)).add(vec3(...over).mul(v)), size: mix(float(1), smoothstep(0, 0.06, s).mul(smoothstep(0.90, 1, s).oneMinus()), moves) };
 };
 /** The dust streams with it, away from the break and along the old path. Two pictures of it are carried along, each fades while it goes back to where
- *  it began, and not everywhere at once. Before the body nothing moves: there the picture of the dust has the outline of what hides it.
- *  here: a place in it (radii of the moon). Gives how far each of the two is carried, and the share of the second. */
+ *  it began, and not everywhere at once. here: a place in it (radii of the moon). Gives how far each of the two is carried, and the share of the second. */
 export const dustOf = (T, here, now, { bend, orbits }) => {
     const { vec2, mix, max, sin, normalize, smoothstep } = T, from = here.sub(vec2(0.25, 0.02)).toVar(), far = from.length().toVar(), along = vec2(1, here.x.div(-bend).add(0.05)).mul(from.x.sign());
-    const flow = normalize(mix(from.div(max(far, 0.01)), along, smoothstep(1.6, 3.2, far)).add(vec2(1e-5, 0))).mul(smoothstep(1.02, 1.7, here.length()).mul(0.42)).toVar();
+    const flow = normalize(mix(from.div(max(far, 0.01)), along, smoothstep(1.6, 3.2, far)).add(vec2(1e-5, 0))).mul(smoothstep(0.1, 0.9, far).mul(0.42)).toVar();
     const phase = now.z.mul(3 * orbits).add(sin(here.x.mul(1.3).add(here.y.mul(0.7))).mul(0.35)).add(sin(here.y.mul(2.1).sub(here.x.mul(0.6))).mul(0.25)).fract().toVar();
     return { one: flow.mul(phase.sub(0.5)), two: flow.mul(phase.add(0.5).fract().sub(0.5)), share: smoothstep(0.2, 0.8, phase.mul(2).sub(1).abs()) };
+};
+/** Which share of the dust on the way to a place lies before it. z: how near to us the place is; before: the share before each of three depths; depths: those
+ *  between the one before which there is none and the one behind which there is none. */
+export const beforeOf = (T, before, z, [none, a, b, c, all]) => {
+    const { clamp, float } = T, part = (from, to) => clamp(float(from).sub(z).div(from - to), 0, 1);
+    return before.x.mul(part(none, a)).add(before.y.sub(before.x).mul(part(a, b))).add(before.z.sub(before.y).mul(part(b, c))).add(before.z.oneMinus().mul(part(c, all)));
 };
 /** A small stone, worked out for one ray: what lies between six pairs of planes, its farthest corner at 1. from, along: a point of the ray and its
  *  direction in the stone's own space. Gives how thick the stone is there (less than nothing beside it) and the face that the ray sees. */
@@ -120,7 +125,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         Object.assign(map, { wrapS: T.ClampToEdgeWrapping, wrapT: T.ClampToEdgeWrapping, anisotropy: 4, needsUpdate: true });
         textures.push(map); return map;
     };
-    const [skin, bumps, horizons, stone, facets, dust] = await Promise.all([load('body_color.jpg', true), load('body_normal.jpg'), load('body_horizons.png'),
+    const [skin, bumps, horizons, stone, facets, clouds] = await Promise.all([load('body_color.jpg', true), load('body_normal.jpg'), load('body_horizons.png'),
         load('pieces_color.jpg', true), load('pieces_normal.jpg'), load('dust.png')]);
     /** Three pictures stand on top of each other in one: the k-th of them, counted from above. */
     const third = (map, at, k) => texture(map, vec2(at.x, at.y.add(2 - k).div(3)));
@@ -132,6 +137,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         ember: uniform(1),                                              // how hot the core still is
         time: uniform(0), pixel: uniform(1 / 120),                      // seconds; how much of its radius one pixel of the screen covers
         now: uniform(new T.Vector4(1, 0, 0, 0)),                        // the moment of all paths: momentOf()
+        far: uniform(12.3),                                             // how far away the viewer is, in its radii
     };
     const sun = uniform(new T.Vector3(0, 0, 1)), star = uniforms.sunCol.mul(uniforms.gain).mul(2.1);         // (towards the star in the moon's own space)
     const group = new T.Group(); group.name = 'shattered moon';
@@ -159,6 +165,25 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     // (Drawn straight into a scene that writes more than colour, a transparent material must fill those pictures too.)
     const alone = (material) => { if (T.mrt && !globalThis.EANPA_NO_MRT) material.mrtNode = T.mrt({ normal: vec4(0), metalrough: vec4(0) }); return material; };
     const premultiplied = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor };
+
+    // ---------------------------------------------------------------- the dust: one picture of it, worked out for light from six sides
+    // (four pictures in one; its outermost rows are empty and never looked at, or a small mip level would mix in the edge of the next)
+    const [x0, x1, y0, y1] = info.dust.box, wide = vec2(x1 - x0, y1 - y0), sheet = (at, k) => texture(clouds, vec2(at.x, clamp(at.y, 0.01, 0.99).add(3 - k).div(4)));
+    /** The dust on the way to a place: its light, and how much it covers. here: where the view to it crosses the middle of the moon; z: how near to us it lies,
+     *  so that only what floats before it counts (without z: all of it) */
+    const dustTo = (here, z = null) => {
+        const flat = here.sub(vec2(x0, y0)).div(wide).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
+        const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(sheet(one, k), sheet(two, k), share).toVar();
+        const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
+        const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(info.dust.most);          // (dust before the star shines)
+        const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember), all = sq(c.r).toVar();
+        const light = star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(vec3(here, here.x.mul(0.2)), 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(info.dust.most * 0.15))).add(vec3(4.2, 1.1, 0.25).mul(core));
+        if (!z) return vec4(light, all);
+        const covers = all.oneMinus().max(1e-3).pow(beforeOf(T, both(3), z, info.dust.depths)).oneMinus().toVar();
+        return vec4(light.mul(covers.div(max(all, 1e-3))), covers);
+    };
+    /** something solid, seen through the dust before it */
+    const through = (colour, place) => { const seen = dustTo(place.xy.mul(uniforms.far.div(uniforms.far.sub(place.z))).toVar(), place.z).toVar(); return colour.mul(seen.a.oneMinus()).add(seen.rgb); };
 
     // ---------------------------------------------------------------- the body
     {
@@ -193,8 +218,8 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const horizon = dot(near(vec4(0, 1, 2, 3)), first).add(dot(near(vec4(4, 5, 6, 7)), last)).sub(0.5).mul(Math.PI);
             const free = smoothstep(-0.07, 0.07, T.asin(clamp(dot(sun, u), -1, 1)).sub(horizon));
             const open = clamp(dot(max(first.sub(0.5), 0).add(max(last.sub(0.5), 0)), vec4(1)).mul(-0.30).add(1), 0.12, 1);
-            const warm = third(dust, at, 2).b, flicker = sin(uniforms.time.mul(0.23).add(at.x.mul(90))).mul(sin(uniforms.time.mul(0.31).add(at.y.mul(70)))).mul(0.12).add(1);
-            return texture(skin, at).rgb.mul(0.5).mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker)));
+            const warm = sheet(at, 2).b, flicker = sin(uniforms.time.mul(0.23).add(at.x.mul(90))).mul(sin(uniforms.time.mul(0.31).add(at.y.mul(70)))).mul(0.12).add(1);
+            return through(texture(skin, at).rgb.mul(0.5).mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker))), varying(attribute('position', 'vec3')).toVar());
         })();
         add(g, material, 'broken moon');
     }
@@ -241,7 +266,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         })();
         material.colorNode = Fn(() => {
             const n = normalize(quatTurn(normalize(turned), texture(facets, at).rgb.mul(2).sub(1))).toVar();
-            return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
+            return through(texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n)))), where);
         })();
         add(net(false, big), material, 'plates and boulders'); add(net(true, middling), material, 'rubble');
     }
@@ -258,28 +283,20 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const n = normalize(mix(vec3(round, sqrt(max(dot(round, round).oneMinus(), 0))), quatTurn(spin, face), seen.whole)).toVar();          // (a dot is lit like a ball, or it would blink from face to face)
             // when one of its faces stands between the star and the eye it glints, for a second or two
             const glint = abs(dot(quatTurn(spin, vec3(0.36, 0.48, 0.80)), normalize(sun.add(vec3(0, 0, 1))))).pow(24).mul(1.6).add(0.92);
-            return vec4(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)).mul(cover), cover);
+            return vec4(through(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)), where).mul(cover), cover);
         })();
         material.colorNode = both.rgb; material.opacityNode = both.a;
         const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 1, 3, 2]);
         add(each(g, grains), material, 'grains');
     }
 
-    // ---------------------------------------------------------------- the dust among it: one picture, worked out for light from six sides
+    // ---------------------------------------------------------------- the dust against the sky: behind all of it (what stands before it has looked through its own share)
     {
-        const [x0, x1, y0, y1] = info.dust.box, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, depthTest: false, side: T.DoubleSide })), most = float(info.dust.most);
-        material.colorNode = Fn(() => {
-            const flat = T.uv(), wide = vec2(x1 - x0, y1 - y0), here = flat.mul(wide).add(vec2(x0, y0)).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
-            const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(third(dust, one, k), third(dust, two, k), share).toVar();
-            const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
-            const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(most);          // (dust before the star shines)
-            const p = vec3(here, here.x.mul(0.2)).toVar();
-            const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember);
-            return vec4(star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(p, 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(most).mul(0.15))).add(vec3(4.2, 1.1, 0.25).mul(core)), sq(c.r));
-        })();
+        // (no piece ever goes as far back as it hangs. By so much it is larger there, and seems to stand in the middle; two-sided, it would be drawn twice)
+        const depth = 2.7, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, side: T.DoubleSide, forceSinglePass: true })), mesh = add(g, material, 'dust'); g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0); mesh.position.z = -depth;
+        material.positionNode = vec3(T.positionGeometry.xy.mul(uniforms.far.add(depth).div(uniforms.far)), 0);
         // (colour and cover come out of one sum)
-        const both = material.colorNode; material.colorNode = both.rgb; material.opacityNode = both.a;
-        const mesh = add(g, material, 'dust'); mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, 1.5);
+        const both = Fn(() => dustTo(T.uv().mul(wide).add(vec2(x0, y0)).toVar()))(); material.colorNode = both.rgb; material.opacityNode = both.a;
     }
 
     const towards = new T.Vector3(), right = new T.Vector3(), up = new T.Vector3(), eye = new T.Vector3(), basis = new T.Matrix4(), back = new T.Quaternion(), size = new T.Vector2();
@@ -295,6 +312,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
                 // upright in the sky, whatever way it goes
                 right.set(0, 1, 0).cross(towards); if (right.lengthSq() < 1e-6) right.set(1, 0, 0); right.normalize(); up.copy(towards).cross(right);
                 group.quaternion.setFromRotationMatrix(basis.makeBasis(right, up, towards)); group.updateWorldMatrix(false, false);
+                uniforms.far.value = Math.max(2, far / Math.max(1e-6, group.scale.x));
                 if (camera.isPerspectiveCamera) uniforms.pixel.value = far * 2 * Math.tan(camera.fov * Math.PI / 360) / height / Math.max(1e-6, group.scale.x);
             }
             sun.value.copy(uniforms.sunDir.value).normalize().applyQuaternion(group.getWorldQuaternion(back).invert());

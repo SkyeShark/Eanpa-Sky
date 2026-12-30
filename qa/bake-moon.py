@@ -9,7 +9,7 @@ Lengths in radii of the moon. +Z is towards the viewer, +X right, +Y up.
   python qa/bake-moon.py heights ldem_16_uint.tif   once: the relief of the real moon, from NASA's CGI Moon Kit (public domain)
   python qa/bake-moon.py body 2048                  the old surface and the broken face                       half a minute
   python qa/bake-moon.py chunks 256                 plates and boulders                                       half a minute
-  python qa/bake-moon.py dust 100 2048 256          the dust, lit from six sides                              three minutes
+  python qa/bake-moon.py dust 100 256               the dust, lit from six sides                              five minutes
   python qa/bake-moon.py scene 2048 256 160 early   a drawing without the engine, to judge the shapes by      a minute
   python qa/bake-moon.py sheets 256 1728            corners, charts and pictures of the pieces                three minutes
   python qa/bake-moon.py paths 2048 256             an orbit for every piece, so that none ever touches another   three minutes
@@ -778,31 +778,49 @@ def paths(floating, plates, reach, d, half):
     print(' ', n, 'pieces:', told, f'{time.time() - t:.0f} s'); return E[:n], np.array(order)
 
 # ---------------------------------------------------------------- the dust among it
-DX0, DX1, DY0, DY1, DZ0, DZ1 = -3.6, 5.6, -2.5, 1.9, -1.3, 1.5
+DX0, DX1, DY0, DY1, DZ0, DZ1 = -3.6, 5.6, -2.5, 1.9, -1.3, 1.5; DEPTHS = (0.9, 0.4, -0.1)          # the box; for these depths the picture knows how much of the dust lies nearer to us
+@jit
+def swirl(x, y, z, s):
+    """as strong as noise(), but on tetrahedra: the cubes of the other showed through the dust like woven cloth"""
+    f = (x + y + z) / 3; i, j, k = int(math.floor(x + f)), int(math.floor(y + f)), int(math.floor(z + f)); g = (i + j + k) / 6; x0, y0, z0 = x - i + g, y - j + g, z - k + g; t = 0.0
+    if x0 >= y0: a, b = ((1, 0, 0), (1, 1, 0)) if y0 >= z0 else ((1, 0, 0), (1, 0, 1)) if x0 >= z0 else ((0, 0, 1), (1, 0, 1))
+    else: a, b = ((0, 0, 1), (0, 1, 1)) if y0 < z0 else ((0, 1, 0), (0, 1, 1)) if x0 < z0 else ((0, 1, 0), (1, 1, 0))
+    for c, (p, q, r) in enumerate(((0, 0, 0), a, b, (1, 1, 1))):
+        X, Y, Z = x0 - p + c / 6, y0 - q + c / 6, z0 - r + c / 6; w = 0.6 - X * X - Y * Y - Z * Z
+        if w > 0: h = hsh(i + p, j + q, k + r, s) * TAU; v = hsh(i + p, j + q, k + r, s + 77) * 2 - 1; l = math.sqrt(1 - v * v); t += w * w * w * w * (X * l * math.cos(h) + Y * l * math.sin(h) + Z * v)
+    return t * 42.0
+@jit
+def haze(x, y, z, octaves, s):
+    """fbm() out of it, with lumps of the same size"""
+    a, t = 0.5, 0.0
+    for o in range(octaves): x, y, z = 0.36 * x + 0.48 * y - 0.80 * z, -0.80 * x + 0.60 * y, 0.48 * x + 0.64 * y + 0.60 * z; t += a * swirl(x * 0.5, y * 0.5, z * 0.5, s + o); x, y, z, a = x * 2.03 + 1.7, y * 2.03 - 3.1, z * 2.03 + 0.6, a * 0.5
+    return t
 @jit
 def dust(x, y, z, big, bend, across, over, b):
-    """how much dust there is: a thin sheet of long lanes along the old path, a churned cloud before the break, veils round the large pieces"""
+    """how much dust there is: a thin sheet of long lanes along the old path, a churned cloud before the break, veils where the large pieces are at home"""
     a = math.asin(max(-0.999, min(0.999, x / bend))); q = a * bend; cy, cz = -bend * (1 - math.cos(a)) + 0.05 * q, 0.22 * q if q > 0 else 0.10 * q
     dy, dz = y - cy, z - cz; u, v = dy * across[1] + dz * across[2], dy * over[1] + dz * over[2]; w = 0.20 + 0.19 * abs(q)
-    wob = 0.10 * noise(q * 0.9, u * 2, 3.0, 301); v2 = v + wob * w
+    wob = 0.10 * swirl(q * 0.9, u * 2, 3.0, 301); v2 = v + wob * w
     amount = smooth(0.5, 1.3, q) * math.exp(-max(q - 1.2, 0.0) / 1.9) * smooth(5.5, 3.8, q) + 0.45 * smooth(0.7, 1.4, -q) * math.exp(-max(-q - 1.2, 0.0) / 1.1) * smooth(3.5, 2.4, -q)
     sheet = amount * math.exp(-0.9 * (u / w) ** 2 - (v2 / (0.13 * w)) ** 2); d = 0.0
     if sheet > 0.004:
-        t = u / w * 3.2 + 0.55 * noise(q * 1.3, u * 3, v * 5, 303); lane = fbm(q * 0.42, t * 2.3, v2 / w * 4, 6, 305); mix = fbm(q * 4.3, u * 7 + 9, v * 11, 6, 315)
+        t = u / w * 3.2 + 0.55 * swirl(q * 1.3, u * 3, v * 5, 303); lane = haze(q * 0.42, t * 2.3, v2 / w * 4, 6, 305); mix = haze(q * 4.3, u * 7 + 9, v * 11, 6, 315)
         d += sheet * max(0.0, 0.10 + 1.9 * lane + 1.0 * mix) * 1.15
     bx, by, bz = x - b[0] * 1.20, y - b[1] * 1.20 + 0.10, z - b[2] * 1.05; r2 = (bx * bx * 0.8 + by * by * 1.5 + bz * bz) / 0.34
     if r2 < 6:
-        c = 0.10; wx, wy, wz = x + c * noise(x * 3, y * 3, z * 3, 321), y + c * noise(x * 3, y * 3, z * 3, 322), z + c * noise(x * 3, y * 3, z * 3, 323); f = fbm(wx * 3.9, wy * 3.9, wz * 3.9, 7, 325); ridge = 1 - abs(noise(wx * 6.5, wy * 6.5, wz * 6.5, 331)) * 2.4
+        c = 0.34; wx, wy, wz = x + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 321), y + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 322), z + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 323); f = haze(wx * 1.9, wy * 1.9, wz * 1.9, 8, 325); ridge = 1 - abs(haze(wx * 4.2, wy * 4.2, wz * 4.2, 5, 331)) * 4.2
         # flung out of the break: long rays from its middle, stirred by the smaller eddies
         ex, ey, ez = wx - b[0] * 0.12, wy - b[1] * 0.12, wz - b[2] * 0.12; far = math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-6; ex, ey, ez = ex / far, ey / far, ez / far
-        ray = fbm(ex * 6.5 + far * 0.35, ey * 6.5 - far * 0.30, ez * 6.5 + 4, 6, 351); fine = 1 - abs(noise(ex * 21 + far * 0.6, ey * 21, ez * 21, 361)) * 2
-        d += math.exp(-r2) * max(0.0, -0.13 + 1.05 * f + 1.45 * ray + 0.10 * ridge + 0.13 * fine) * 0.95 * (0.55 + 0.75 * math.exp(-far * 0.9))
+        ray = haze(ex * 9.5 + far * 0.35, ey * 9.5 - far * 0.30, ez * 9.5 + 4, 6, 351); fine = 1 - abs(swirl(ex * 21 + far * 0.6, ey * 21, ez * 21, 361)) * 2
+        d += math.exp(-r2) * max(0.0, -0.05 + 1.25 * f + 0.95 * ray + 0.16 * ridge + 0.05 * fine) * 0.95 * (0.55 + 0.75 * math.exp(-far * 0.9))
     veil = 0.0
     for k in range(big.shape[0]):
         ex, ey, ez = x - big[k, 0], y - big[k, 1], z - big[k, 2]; e = (ex * ex + ey * ey + ez * ez) / (big[k, 3] ** 2)
         if e < 7: veil += math.exp(-e * 0.9) * big[k, 4]
-    if veil > 0.01: d += 0.6 * veil * max(0.0, -0.04 + 1.6 * fbm(x * 5.1, y * 5.1, z * 5.1, 6, 341))
-    return d
+    if veil > 0.01:          # (folded, thin with dense folds, and drawn out along the path: noise of one size, cut off at nothing, stood in it like spots)
+        c = 0.8; ax, ay, az = x + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 342), y + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 343), z + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 344)
+        d += 0.64 * veil * max(0.0, 0.20 + haze(ax * 1.9, ay * 3.04, az * 3.04, 8, 341)) ** 1.7
+    return d * smooth(DY1 - 0.05, DY1 - 0.40, y) * smooth(DY0 + 0.05, DY0 + 0.40, y)          # (or the cloud ends in a straight line where its picture does)
 @wide
 def dust_grid(n, big, bend, across, over, b, box):
     nx, ny, nz = n; g = np.empty((nz, ny, nx), np.float32)
@@ -811,19 +829,20 @@ def dust_grid(n, big, bend, across, over, b, box):
             for i in range(nx): g[k, j, i] = dust(box[0] + (i + 0.5) / nx * (box[1] - box[0]), box[3] - (j + 0.5) / ny * (box[3] - box[2]), box[4] + (k + 0.5) / nz * (box[5] - box[4]), big, bend, across, over, b)
     return g
 @wide
-def along_view(g, light, depth, box, sigma):
-    """what of it the viewer sees, once for every light: front to back, only as far as something solid"""
-    m, nz, ny, nx = light.shape; out = np.zeros((m, ny, nx), np.float32); through = np.ones((ny, nx), np.float32); dz = (box[5] - box[4]) / nz
+def along_view(g, light, box, sigma, depths):
+    """what of it the viewer sees, once for every light, from front to back; and which share of it lies before each of the depths"""
+    m, nz, ny, nx = light.shape; out = np.zeros((m, ny, nx), np.float32); through = np.ones((ny, nx), np.float32); before = np.zeros((len(depths) + 1, ny, nx), np.float32); dz = (box[5] - box[4]) / nz
     for j in nb.prange(ny):
         for i in range(nx):
             t = 1.0
             for k in range(nz - 1, -1, -1):
-                if box[4] + (k + 0.5) * dz < depth[j, i]: break
-                a = 1 - math.exp(-g[k, j, i] * sigma * dz)
+                z = box[4] + (k + 0.5) * dz; own = g[k, j, i] * sigma * dz; a = 1 - math.exp(-own)
                 for q in range(m): out[q, j, i] += t * a * light[q, k, j, i]
-                t *= 1 - a
+                t *= 1 - a; before[len(depths), j, i] += own
+                for q in range(len(depths)):
+                    if z > depths[q]: before[q, j, i] += own
             through[j, i] = t
-    return out, through
+    return out, through, before
 
 # ---------------------------------------------------------------- pictures for the engine
 FAR = math.radians(118); SIDES = 8; GRID = 96; EDGE = 0.04             # the old surface's map reaches so far round; horizons; cells of the body's two grids; range of the cut
@@ -932,16 +951,18 @@ if __name__ == '__main__':
         inside = filled(cells_, half, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR, *nets(GRID, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR)); d = (distance_transform_edt(~inside) - distance_transform_edt(inside)).astype(np.float32) * (2 * half / cells_); print(f'the space round the body: {time.time() - t:.0f} s')
         E, order = paths(floating, len(e['inner']), s['reach'], d, half); np.savez(f'{W}/paths.npz', E=E, order=order)
     if what == 'dust':
-        per = int(sys.argv[2]); n = int(sys.argv[3]); m = int(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); e = np.load(f'{W}/chunks_{m}.npz'); far = e['r'].max(axis=(1, 2)); where = scatter(e['c'], e['inner'], far)
+        per = int(sys.argv[2]); e = np.load(f'{W}/chunks_{int(sys.argv[3])}.npz'); far = e['r'].max(axis=(1, 2)); where = scatter(e['c'], e['inner'], far)
         box = np.array([DX0, DX1, DY0, DY1, DZ0, DZ1]); size = (round((DX1 - DX0) * per), round((DY1 - DY0) * per), round((DZ1 - DZ0) * per * 0.55))
         big = np.array([[*w[1], far[w[0]] * w[2] * 0.95 + 0.05, 0.55] for w in where if w[2] > 0.2 or w[0] < len(e['inner']) and w[2] == 1.0]); g = dust_grid(size, vec(big), BEND, vec(ACROSS), vec(OVER), vec(B), vec(box)); print('grid', g.shape, f'{time.time() - t:.0f} s', 'most', g.max(), 'mean', g.mean())
         sigma = 3.0; step = [(DX1 - DX0) / size[0], (DY1 - DY0) / size[1], (DZ1 - DZ0) / size[2]]; light = np.empty((6, *g.shape), np.float32)
         for a, (axis, flip) in enumerate([(2, True), (2, False), (1, False), (1, True), (0, True), (0, False)]):          # light from +x -x +y -y +z -z (y runs down in the picture)
             h = np.flip(g, axis) if flip else g; c = np.cumsum(h, axis=axis, dtype=np.float32) - h * 0.5; c = np.flip(c, axis) if flip else c; o = c * sigma * step[2 - axis]
             light[a] = 0.80 * np.exp(-o) + 0.20 * np.exp(-o * 0.22)          # (light goes round in thick dust and comes out again)
-        _, _, solid = picture(q['r'], q['h'], np.zeros(6), np.zeros(3), unit(0, 0, 1), (size[1], size[0]), DX0, DY1, float(per), 0.07, km, BITES, vec(B), vec(U), vec(V), SPAN, skin)
         core = np.empty((1, *g.shape), np.float32); z, y, x = np.meshgrid(*[np.linspace(a, b, c, dtype=np.float32) for a, b, c in ((DZ0, DZ1, size[2]), (DY1, DY0, size[1]), (DX0, DX1, size[0]))], indexing='ij'); at = B * 0.24; r2 = (x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2; core[0] = 0.05 / (0.05 + r2) * np.clip(((x - at[0]) * B[0] + (y - at[1]) * B[1] + (z - at[2]) * B[2]) / np.sqrt(r2 + 1e-4) * 1.6, 0, 1); del x, y, z, r2
-        maps, through = along_view(g, np.concatenate([light, core]), solid, vec(box), sigma); np.savez(f'{W}/dust.npz', maps=maps, through=through); print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
+        maps, through, before = along_view(g, np.concatenate([light, core]), vec(box), sigma, vec(DEPTHS))
+        from scipy.ndimage import gaussian_filter
+        before = np.array([gaussian_filter(a, 2.0) for a in before]) + 1e-5 * np.array([0.2, 0.5, 0.8, 1.0])[:, None, None]; np.savez(f'{W}/dust.npz', maps=maps, through=through, share=before[:3] / before[3])          # (where there is none: something in between)
+        print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
     if what == 'bake':                                                      # bake <body>: the slow part, kept in baked.npz
         n = int(sys.argv[2]); q = np.load(f'{W}/body_{n}.npz'); col, nor, sky = bake_body(1024, q['r'], q['h'], km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, n=n); print(f'baked in {time.time() - t:.0f} s')
     if what == 'write':                                                     # write <folder> [pieces]: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
@@ -957,7 +978,7 @@ if __name__ == '__main__':
         half = two(sky) / math.pi + 0.5; marks = two(np.dstack([col[..., 3], np.sqrt(np.clip(nor[..., 3], 0, 1))]))
         save(np.vstack([half[..., 0:3], half[..., 3:6], np.dstack([half[..., 6:8], marks[..., :1]])]), 'body_horizons.png')          # eight horizons, and where the two maps cut each other
         d = np.load(f'{W}/dust.npz'); maps, through = d['maps'], d['through']; f = (512 / maps.shape[1], 1024 / maps.shape[2]); fit = lambda a: np.clip(zoom(a, f, order=1), 0, None); most = float(maps[:6].max()); core = float(maps[6].max()); lay = lambda a: np.sqrt(np.clip(fit(a) / most, 0, 1))
-        heat = marks[..., 1]; save(np.vstack([np.dstack([lay(maps[0]), lay(maps[1]), lay(maps[2])]), np.dstack([lay(maps[3]), lay(maps[4]), lay(maps[5])]), np.dstack([np.sqrt(np.clip(1 - fit(through), 0, 1)), np.sqrt(np.clip(fit(maps[6]) / core, 0, 1)), heat])]), 'dust.png')          # light from +x -x +y, -y +z -z; cover, the core's light in the dust, and how hot the body itself is
+        heat = marks[..., 1]; save(np.vstack([np.dstack([lay(maps[0]), lay(maps[1]), lay(maps[2])]), np.dstack([lay(maps[3]), lay(maps[4]), lay(maps[5])]), np.dstack([np.sqrt(np.clip(1 - fit(through), 0, 1)), np.sqrt(np.clip(fit(maps[6]) / core, 0, 1)), heat]), np.dstack([fit(a) for a in d['share']])]), 'dust.png')          # light from +x -x +y, -y +z -z; cover, the core's light in the dust, and how hot the body itself is; the share of the dust before each of three depths
         # corners of the two maps' grids, and of every kind of piece (from its middle of mass, in 32767ths of 0.8 radii, and where they lie in the picture)
         N = GRID; grid = [[place(side, i / N * 2 - 1, j / N * 2 - 1, r, h, vec(B), vec(U), vec(V), SPAN, FAR) for j in range(N + 1) for i in range(N + 1)] for side in (0, 1)]
         high, wide_ = s['img'].shape[:2]; corners = np.dstack([(s['corners'] - s['middle'][:, None]) / 0.8, s['uvs'] / np.array([wide_, high])]); corners = np.round(corners * 32767)
@@ -965,5 +986,5 @@ if __name__ == '__main__':
         for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([s['kind'][i], size, 3 if i == lid else 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
         kinds = [dict(pole=[*s['pole'][i]], long=[*s['long'][i]], slim=s['slim'][i], wide=s['wide'][i]) for i in range(len(s['pole']))]          # (what its front faces; its long axis; how much harder it is to turn over than to roll about that, and than to turn about the pole)
         pack = lambda a, kind='<f4': base64.b64encode(np.asarray(a, kind).tobytes()).decode()
-        info = dict(grid=N, bodies=pack(grid), layout=dict(around=AROUND, rows=ROWS, rings=[*RINGS], parts=PARTS, unit=0.8, picture=[wide_, high]), corners=pack(corners, '<i2'), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
+        info = dict(grid=N, bodies=pack(grid), layout=dict(around=AROUND, rows=ROWS, rings=[*RINGS], parts=PARTS, unit=0.8, picture=[wide_, high]), corners=pack(corners, '<i2'), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], depths=[DZ1, *DEPTHS, -0.9], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
         open(out + '/moon.json', 'w').write(json.dumps(info, separators=(',', ':'), default=float)); print('moon.json', f'{os.path.getsize(out + "/moon.json") / 1e6:.2f} MB; all together {sum(os.path.getsize(out + "/" + x) for x in os.listdir(out)) / 1e6:.1f} MB')

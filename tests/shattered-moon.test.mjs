@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {inflateSync} from 'node:zlib';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
-import {makeShatteredMoon, momentOf, pathOf, dustOf, turningOf, stoneOf, dotOf, seenOf, netOf, PACE, GRAIN} from '../engine/shattered_moon.js';
+import {makeShatteredMoon, momentOf, pathOf, dustOf, beforeOf, turningOf, stoneOf, dotOf, seenOf, netOf, PACE, GRAIN} from '../engine/shattered_moon.js';
 import {T as N, Vec, num} from './fixtures/shader-numbers.mjs';
 
 const data = JSON.parse(await readFile(new URL('../assets/moon/moon.json', import.meta.url)));
@@ -203,20 +204,70 @@ test('a grain neither blinks nor crawls as it moves over the pixels, whatever it
     assert.ok(loose.every(p => p.size > 0.05 || GRAIN * p.size < p.r + 0.003));
 });
 
-test('the dust streams off with it, and never over the body, in whose outline it is cut', () => {
+test('the dust streams off with it, out of the break and along the old path', () => {
     const look = (x, y, seconds) => { const {one, two, share} = dustOf(N, new Vec([x, y]), new Vec(momentOf(seconds, 0, orbits)), data.stream); return {one:one.d, two:two.d, share:num(share)}; };
     let outward = 0, all = 0;
     for (let x = -3.5; x < 5.6; x += 0.13) for (let y = -2.4; y < 1.9; y += 0.17) {
         const far = Math.hypot(x, y); let before = null;
         for (let t = 0; t < 280; t += 2) {
             const now = look(x, y, t);
-            for (const [a, b] of [now.one, now.two]) { assert.ok(Math.hypot(a, b) < 0.22); if (far < 1.02) assert.ok(Math.hypot(a, b) < 1e-9); else assert.ok(Math.hypot(x - a, y - b) > 1.0, `the dust at ${x.toFixed(2)}, ${y.toFixed(2)} comes from before the body`); }
+            for (const [a, b] of [now.one, now.two]) if (Math.hypot(a, b) > Math.min(0.22, 0.8 * Math.hypot(x - 0.25, y - 0.02) + 1e-9)) assert.fail(`the dust at ${x}, ${y} is carried ${Math.hypot(a, b)}`);          // (it comes out of the middle, and never from beyond it)
             // a picture goes back to where it began only while nothing is seen of it
             if (before && far > 1.8) { const way = (a, b) => (a[0] - b[0]) * x + (a[1] - b[1]) * y; for (const [k, seen] of [['one', 1 - now.share], ['two', now.share]]) if (way(now[k], before[k]) < 0) assert.ok(seen < 1e-6, `${k} jumps at ${t} s`); else { outward += seen; } all++; }
             before = now;
         }
     }
     assert.ok(outward / all > 0.9, 'it goes away from the moon');
+});
+
+/** the pixels of a plain picture (PNG, 8 bit, three colours) */
+const pixelsOf = file => {
+    const parts = []; let wide, high;
+    for (let at = 8, n; at < file.length; at += n + 12) {
+        n = file.readUInt32BE(at); const kind = file.toString('latin1', at + 4, at + 8);
+        if (kind === 'IHDR') { wide = file.readUInt32BE(at + 8); high = file.readUInt32BE(at + 12); assert.deepEqual([file[at + 16], file[at + 17], file[at + 20]], [8, 2, 0]); } else if (kind === 'IDAT') parts.push(file.subarray(at + 8, at + 8 + n));
+    }
+    const raw = inflateSync(Buffer.concat(parts)), row = wide * 3, out = new Uint8Array(row * high);
+    for (let y = 0; y < high; y++) for (let x = 0, how = raw[y * (row + 1)]; x < row; x++) {
+        const a = x > 2 ? out[y * row + x - 3] : 0, b = y ? out[(y - 1) * row + x] : 0, c = x > 2 && y ? out[(y - 1) * row + x - 3] : 0, p = a + b - c, [da, db, dc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+        out[y * row + x] = raw[y * (row + 1) + 1 + x] + (how === 0 ? 0 : how === 1 ? a : how === 2 ? b : how === 3 ? (a + b) >> 1 : da <= db && da <= dc ? a : db <= dc ? b : c);
+    }
+    return {wide, high, at:(x, y, c) => out[(y * wide + x) * 3 + c] / 255};
+};
+/** How strongly the lumps of a picture stand in rows, in twelve directions; 1: as in all of them together. Lumps between 1/to and 1/from pixels, each against the mean round its place. */
+const rowsOf = (value, [x0, x1], [y0, y1], from, to) => {
+    const w = x1 - x0, h = y1 - y0, r = 24, W = w + 2 * r + 1, sum = new Float64Array(W * (h + 2 * r + 1)), q = new Float64Array(w * h), soft = (i, n) => 0.5 - 0.5 * Math.cos(TAU * (i + 0.5) / n);
+    for (let y = 1; y < h + 2 * r + 1; y++) for (let x = 1; x < W; x++) sum[y * W + x] = value(x0 - r + x - 1, y0 - r + y - 1) + sum[(y - 1) * W + x] + sum[y * W + x - 1] - sum[(y - 1) * W + x - 1];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const mean = (sum[(y + 2 * r) * W + x + 2 * r] - sum[y * W + x + 2 * r] - sum[(y + 2 * r) * W + x] + sum[y * W + x]) / (4 * r * r); q[y * w + x] = (value(x0 + x, y0 + y) / (mean + 0.02) - 1) * soft(x, w) * soft(y, h); }
+    const strong = Array.from({length:12}, (_, k) => {
+        let all = 0;
+        for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) {
+            const a = (k + (j + 0.5) / 4) * Math.PI / 12, f = TAU * (from + (to - from) * (i + 0.5) / 6), fy = f * Math.sin(a), cx = Math.cos(f * Math.cos(a)), sx = Math.sin(f * Math.cos(a)); let re = 0, im = 0;
+            for (let y = 0; y < h; y++) for (let x = 0, c = Math.cos(fy * y), s = Math.sin(fy * y); x < w; x++) { const v = q[y * w + x], next = c * cx - s * sx; re += v * c; im += v * s; s = c * sx + s * cx; c = next; }
+            all += re * re + im * im;
+        }
+        return all;
+    }), mean = strong.reduce((a, b) => a + b) / 12;
+    return strong.map(v => v / mean);
+};
+
+test('the dust is no cloth: its lumps stand in no rows, it ends before its picture does, and the picture knows what lies before what', async () => {
+    const p = pixelsOf(await readFile(new URL('../assets/moon/dust.png', import.meta.url))), high = p.high / 4, [x0, x1] = data.dust.box, column = x => Math.round((x - x0) / (x1 - x0) * p.wide);
+    assert.equal(high, p.wide / 2);
+    // before the break. Along its path it is drawn out into lanes, those may show (directions 5 to 7)
+    for (const [from, to] of [[0.04, 0.08], [0.08, 0.16]]) { const rows = rowsOf((x, y) => p.at(x, 2 * high + y, 0) ** 2, [column(0.9), column(3)], [60, 460], from, to).filter((_, k) => k < 5 || k > 7); assert.ok(Math.max(...rows) < 1.7, `rows of lumps: ${rows.map(v => v.toFixed(2)).join(' ')}`); }
+    // its outermost rows are empty, and those are the ones a small mip level mixes with the next picture's
+    for (let k = 0; k < 3; k++) for (let x = 0; x < p.wide; x++) for (const y of [0, 2, 5, high - 6, high - 3, high - 1]) for (let c = 0; c < (k === 2 ? 2 : 3); c++) assert.ok(p.at(x, k * high + y, c) < 0.02, `picture ${k}, ${x}, ${y}`);
+    // the farther away a place is, the more of the dust lies before it; and there is some on both sides of the pieces
+    let thick = 0, middle = 0; for (let y = 2; y < high; y += 5) for (let x = 2; x < p.wide; x += 5) { const [a, b, c] = [0, 1, 2].map(k => p.at(x, 3 * high + y, k)); assert.ok(a <= b + 0.005 && b <= c + 0.005); if (p.at(x, 2 * high + y, 0) > 0.3) { thick++; middle += b; } }
+    assert.ok(middle / thick > 0.25 && middle / thick < 0.75, `${(middle / thick).toFixed(2)} of it lies before the middle`);
+});
+
+test('a piece is veiled by the dust before it and by none behind it', () => {
+    const {depths} = data.dust, before = new Vec([0.2, 0.5, 0.8]), share = z => num(beforeOf(N, before, N.float(z), depths)); assert.ok(depths.every((z, i) => !i || z < depths[i - 1]));
+    assert.equal(share(depths[0]), 0); assert.equal(share(3), 0); assert.ok(Math.abs(share(depths.at(-1)) - 1) < 1e-9 && Math.abs(share(-3) - 1) < 1e-9);
+    [0.2, 0.5, 0.8].forEach((s, i) => assert.ok(Math.abs(share(depths[i + 1]) - s) < 1e-9));
+    for (let z = 2, last = 0; z > -2; z -= 0.01) { const now = share(z); assert.ok(now >= last - 1e-9 && now - last < 0.02, `at ${z.toFixed(2)}`); last = now; }
 });
 
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {
@@ -226,8 +277,12 @@ test('it is light: few triangles, five draws, and its shaders read nothing befor
     for (const mesh of moon.group.children) {
         const shader = shaderOf(w, mesh);
         assert.deepEqual(faults({[mesh.name]:shader}), []);
-        assert.ok(shader.fragment.length < 9000, `${mesh.name}: ${shader.fragment.length}`);
+        // what a pixel costs is how often it looks into a picture
+        const looks = shader.fragment.match(/textureSample\w*\s*\(/g)?.length ?? 0, most = {'broken moon':14, 'plates and boulders':10, rubble:10, grains:8, dust:6}[mesh.name]; assert.ok(looks <= most, `${mesh.name}: ${looks} looks`);
     }
+    // the dust hangs behind every piece, at every time, or it would be drawn over some of them; and it is drawn once, not once for each of its sides
+    const dust = moon.group.children.find(m => m.name === 'dust'); assert.ok(dust.material.depthTest && !dust.material.depthWrite && dust.material.forceSinglePass);
+    for (const p of loose) for (let k = 0; k < orbits * 24; k++) { const [, , z, r] = placed(p, k / 24); if (z - r <= dust.position.z) assert.fail(`piece ${p.i} is at ${z} then`); }
     moon.disposeTextures(); w.sky.dispose();
 });
 
