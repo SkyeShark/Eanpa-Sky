@@ -6,7 +6,8 @@
 //             again, or they would cut trenches into the snow on the ground below them.
 //    hold     where the bare land is too steep for snow to stay.
 // 2. air      coarse: where the wind lays drifts and where it scours, and how much of the sky
-//             the crowns above a place let through (leaves are no ground for this snow).
+//             the crowns above a place let through (leaves are no ground for this snow), and where a stem
+//             comes out of the ground: around it lies a shallow well.
 //    ground   the same as the snow sees it: what is hardly higher than the snow is thick is swallowed,
 //             the ground swells over it. Stones become domes, steps become waves.
 // 3. outline  a smooth line around everything that stands out of the ground: from pieces of its
@@ -213,6 +214,10 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         });
         const open = float(0).toVar();
         for (const [x, z] of [[0, 0], [1, 0.4], [-1, -0.4], [0.4, -1], [-0.4, 1]]) open.addAssign(crownMap.sample(T.screenUV.add(vec2(x, z).mul(0.35 / span))).level(0).r.mul(0.2));
+        // (its warmth and the light it throws back eat the snow beside it, and it catches what would fall there)
+        const stem = float(0).toVar();
+        for (const [r, k] of [[0.16, 0.6], [0.34, 0.4]]) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) stem.addAssign(crownMap.sample(T.screenUV.add(vec2(x, z).mul(r / span))).level(0).g.oneMinus().mul(k / 4));
+        open.mulAssign(stem.mul(1.5).min(1).mul(-0.6).add(1));
         return vec4(blow.mul(lee.mul(0.95).sub(scour.mul(0.7))).add(1), open, 0, 1);
     })());
     // Beside something that is not much higher than the snow is thick the ground rises to it in an arch, as high as
@@ -667,7 +672,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
     // Leaves let part of the snow through. Every layer that is crossed takes its share.
     const leaves = new Map();
-    const leaf = source => {
+    const leaf = (source, stem = false) => {
         const known = leaves.get(source);
         if (known?.version === source.version) return known.material;
         known?.release();
@@ -677,8 +682,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         material.positionNode = source.userData?.rainCapturePositionNode ?? source.positionNode ?? null; material.vertexNode = source.vertexNode ?? null;
         material.opacityNode = roots.opacityNode ?? (roots.colorNode ? vec4(roots.colorNode).a : null);
         // grass and low bushes stand in the snow; only what is well above the ground shelters it
-        const over = smoothstep(0.7, 1.3, T.positionWorld.y.sub(support(T.positionWorld.xz)));
-        material.colorNode = vec3(mix(1, 0.62, over));
+        // (x: the light it lets through, y: 0 where wood comes out of the ground)
+        const above = T.positionWorld.y.sub(support(T.positionWorld.xz)), over = smoothstep(0.7, 1.3, above);
+        material.colorNode = vec3(mix(1, 0.62, over), stem ? smoothstep(0.35, 0.8, above) : 1, 1);
         // (in one pass: three would draw every leaf twice, once for each of its sides)
         Object.assign(material, { transparent: true, forceSinglePass: true, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor });
         const release = () => { material.dispose(); leaves.delete(source); source.removeEventListener('dispose', release); };
@@ -883,7 +889,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                     draw(renderer, lowPass, cover); draw(renderer, solidPass, ground);
                     if (compare.value) drawHalf(renderer, 0, movedPass); draw(renderer, keepPass, heights);
                     heightMap.value = heights.texture; groundMap.value = ground.texture; cell.value = size - 1;
-                    stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m) : null), 1);
+                    stats.leafMeshes = drawScene(renderer, eye, crown, (m, o) => (m && m.visible !== false && !excluded(o) && soft(m, o) ? leaf(m, o.userData.snowSoft === 'wood') : null), 1);
                     draw(renderer, holdPass, hold); stale = true;
                     lastHeights = time; looked = signature(scene, true);
                 }
