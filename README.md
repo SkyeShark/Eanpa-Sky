@@ -49,7 +49,6 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [ ] A thin ring shows in the snow at a fixed distance around the player.
 
 **Ringworld and Shieldworld**
-- [ ] The pieces of the broken moon hardly move against each other. They should orbit, tumble and wobble as the night goes on.
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.
 - [ ] Around islands the swell can show fine arcs in the glare of noon.
 - [ ] When a passing storm clears, the clouds over the ring brighten too suddenly.
