@@ -24,11 +24,21 @@ const decode = (text, Kind = Float32Array) => {
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return new Kind(bytes.buffer);
 };
-/** a square picture <-> directions: an octahedron laid flat, its +Z point in the middle */
-const direction = (u, v) => {
-    let x = u * 2 - 1, y = v * 2 - 1; const z = 1 - Math.abs(x) - Math.abs(y);
-    if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
-    const l = Math.hypot(x, y, z); return [x / l, y / l, z / l];
+/** How the corners of a piece are numbered, for all kinds alike: `rings` of corners round the middle of its front, the same of its back, then its rim in
+ *  `parts`, `rows` high. Every one of these is a chart of its own in the pictures, so the corners along their edges are there twice. */
+const chartsOf = ({ around, rows, rings, parts }) => { const disc = rings.reduce((a, b) => a + b, 1), each = around / parts, strip = rows * (each + 1); return { disc, each, strip, corners: 2 * disc + parts * strip }; };
+/** The net over them, against the clock as seen from outside. coarse: every fifth corner round the piece, for rubble */
+export const netOf = (layout, coarse = false) => {
+    const { rows, rings, parts } = layout, { disc, each, strip } = chartsOf(layout), g = coarse ? 5 : 1, index = [];
+    for (let back = 0; back < 2; back++) {
+        const o = back * disc, put = (a, b, c) => (back ? index.push(a, c, b) : index.push(a, b, c)), circles = []; let first = o;
+        for (const many of rings) { if (!coarse || circles.length < 2) circles.push(Array.from({ length: many / g }, (_, i) => first + i * g)); first += many; }
+        for (let k = 1; k < circles.length; k++) { const a = circles[k - 1], b = circles[k]; b.forEach((x, i) => { const y = b[(i + 1) % b.length], p = a[2 * i], q = a[2 * i + 1], r = a[(2 * i + 2) % a.length]; put(p, q, x); put(q, y, x); put(q, r, y); }); }
+        circles.at(-1).forEach((a, i, all) => put(a, all[(i + 1) % all.length], o + disc - 1));
+    }
+    const heights = coarse ? [0, rows - 1] : Array.from({ length: rows }, (_, j) => j);
+    for (let p = 0; p < parts; p++) for (let j = 1; j < heights.length; j++) for (let i = 0; i < each; i += g) { const [a, c] = [heights[j - 1], heights[j]].map((r) => 2 * disc + p * strip + r * (each + 1) + i); index.push(a, c, a + g, a + g, c, c + g); }
+    return index;
 };
 
 // ---------------------------------------------------------------- how it moves
@@ -91,7 +101,7 @@ export const dotOf = (T, pixels) => { const { max, min, vec3 } = T, dot_ = max(p
  *  (slim: how much harder it is to turn over than to roll); but one plate, rank 3, turns in its plane like a wheel (wide: the same for that), since it lies before
  *  the most ragged part of the rim. Whole numbers of turns until all turning begins anew. */
 export const turningOf = (i, { turned, rank, size }, kind) => {
-    const plate = rank > 1, wheel = rank > 2, long = wheel ? kind.flat.slice(0, 3) : kind.long, slim = wheel ? kind.wide : kind.slim;
+    const plate = rank > 1, wheel = rank > 2, long = wheel ? kind.pole : kind.long, slim = wheel ? kind.wide : kind.slim;
     const chance = (k) => part(Math.sin(i * 12.9898 + k * 78.233) * 43758.5453), [x, y, z, w] = turned, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const c = cross([x, y, z], long).map((v, k) => v + long[k] * w), d = cross([x, y, z], c), axis = long.map((v, k) => v + 2 * d[k]);          // (as it lies at the start)
     const e = cross(axis, Math.abs(axis[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0]), l = Math.hypot(...e), f = cross(axis, e).map((v) => v / l), tilt = (wheel ? 18 : plate ? 18 + 24 * chance(1) : 22 + 34 * chance(1)) * Math.PI / 180;
@@ -190,13 +200,11 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     }
 
     // ---------------------------------------------------------------- what has broken off
-    // the corners of every kind of piece, seen from its middle of mass, about which it turns (a plate is laid out as flat as it is)
-    const { pieces, kinds, pieceGrid: per } = info, spokes = decode(info.spokes), corners = new Float32Array(spokes.length * 4);
-    for (let i = 0; i < spokes.length; i++) {
-        const { flat: [a, b, c, f], middle } = kinds[Math.floor(i / (per + 1) ** 2)], k = i % (per + 1) ** 2, [x, y, z] = direction(k % (per + 1) / per, Math.floor(k / (per + 1)) / per), s = (x * a + y * b + z * c) * (f - 1), r = spokes[i];
-        corners.set([(x + a * s) * r - middle[0], (y + b * s) * r - middle[1], (z + c * s) * r - middle[2], 1], i * 4);
-    }
-    const table = new T.DataTexture(corners, per + 1, (per + 1) * pieces, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
+    // the corners of every kind of piece, seen from its middle of mass, about which it turns, and where each lies in the pictures. There a length is as
+    // many pixels on every piece and every side of it (what is much larger or smaller than others of its shape is a kind of its own)
+    const { kinds, layout } = info, many = chartsOf(layout).corners, packed = decode(info.corners, Int16Array), corners = new Float32Array(kinds.length * many * 8);
+    for (let i = 0; i < kinds.length * many; i++) { const [x, y, z, u, v] = packed.subarray(i * 5, i * 5 + 5), s = layout.unit / 32767; corners.set([x * s, y * s, z * s, 1, u / 32767, 1 - v / 32767], i * 8); }
+    const table = new T.DataTexture(corners, many * 2, kinds.length, T.RGBAFormat, T.FloatType); table.needsUpdate = true; textures.push(table);
     const places = decode(info.places), all = [];
     for (let i = 0; i < info.floating; i++) {
         const [kind, size, rank, q, u, v, length, done, laps, ...rest] = places.subarray(i * info.stride, (i + 1) * info.stride), turned = rest.slice(4);
@@ -209,15 +217,10 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         names.forEach((name, k) => g.setAttribute(name, new T.InterleavedBufferAttribute(rows, 4, k * 4)));
         g.instanceCount = list.length; return g;
     };
-    /** One shape for all: a net of `cells` x `cells` squares over the octahedron; where each corner lies stands in the table. */
-    const net = (cells, list) => {
-        const row = cells + 1, position = new Float32Array(row * row * 3), cell = new Float32Array(row * row * 2), index = [], by = per / cells;
-        for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) { position.set(direction(i / cells, j / cells), (j * row + i) * 3); cell.set([i * by, j * by], (j * row + i) * 2); }
-        for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-            const a = j * row + i, b = a + 1, c = a + row, d = c + 1;      // (split along the edges of the octahedron)
-            if ((i < cells / 2) === (j < cells / 2)) index.push(a, b, c, b, d, c); else index.push(a, b, d, a, d, c);
-        }
-        const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setAttribute('cell', new T.BufferAttribute(cell, 2)); g.setIndex(index);
+    /** One net for all kinds; its corners know only their number (x), the table knows the rest. */
+    const net = (coarse, list) => {
+        const index = netOf(layout, coarse), used = [...new Set(index)].sort((a, b) => a - b), at = new Map(used.map((c, i) => [c, i])), position = new Float32Array(used.length * 3); used.forEach((c, i) => { position[i * 3] = c; });
+        const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(position, 3)); g.setIndex(index.map((c) => at.get(c)));
         return each(g, list);
     };
     const quatTurn = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2));
@@ -231,18 +234,16 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     };
     const big = all.filter((p) => p.large), middling = all.filter((p) => !p.large && p.size > 0.050), grains = all.filter((p) => !p.large && p.size <= 0.050);
     {
-        const material = own({}), turned = carry('vec4', 'spin'), where = carry('vec3', 'place');
+        const material = own({}), turned = carry('vec4', 'spin'), where = carry('vec3', 'place'), at = carry('vec2', 'sheet');
         material.positionNode = Fn(() => {
-            const { kind, at, size, spin } = adrift(), corner = T.textureLoad(table, T.ivec2(attribute('cell', 'vec2').add(vec2(0, kind.mul(per + 1))))).xyz, place = at.add(quatTurn(spin, corner).mul(size)).toVar();
-            turned.assign(spin); where.assign(place); return place;
+            const { kind, at: middle, size, spin } = adrift(), told = (k) => T.textureLoad(table, T.ivec2(vec2(T.positionGeometry.x.mul(2).add(k), kind).add(0.5))), place = middle.add(quatTurn(spin, told(0).xyz).mul(size)).toVar();
+            turned.assign(spin); where.assign(place); at.assign(told(1).xy); return place;
         })();
-        const tile = varying(vec2(mod(attribute('piece', 'vec4').x, 4), T.floor(attribute('piece', 'vec4').x.div(4)))), cell = varying(attribute('cell', 'vec2')).div(per);
-        const flat = tile.add(cell.mul(244 / 256).add(6 / 256)).div(4), at = vec2(flat.x, flat.y.oneMinus());
         material.colorNode = Fn(() => {
             const n = normalize(quatTurn(normalize(turned), texture(facets, at).rgb.mul(2).sub(1))).toVar();
             return texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n))));
         })();
-        add(net(24, big), material, 'plates and boulders'); add(net(8, middling), material, 'rubble');
+        add(net(false, big), material, 'plates and boulders'); add(net(true, middling), material, 'rubble');
     }
     {
         // Grains, a pixel or a few in size: each is a small square turned to us, and in every pixel of it a stone is worked out that turns like the others.

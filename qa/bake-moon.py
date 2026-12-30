@@ -11,10 +11,10 @@ Lengths in radii of the moon. +Z is towards the viewer, +X right, +Y up.
   python qa/bake-moon.py chunks 256                 plates and boulders                                       half a minute
   python qa/bake-moon.py dust 100 2048 256          the dust, lit from six sides                              three minutes
   python qa/bake-moon.py scene 2048 256 160 early   a drawing without the engine, to judge the shapes by      a minute
+  python qa/bake-moon.py sheets 256 1728            corners, charts and pictures of the pieces                three minutes
   python qa/bake-moon.py paths 2048 256             an orbit for every piece, so that none ever touches another   three minutes
-  python qa/bake-moon.py bake 2048 256 256          pictures of everything                                    three to ten minutes
-  python qa/bake-moon.py bake 2048 256 256 pieces   ... of the pieces only                                    half a minute
-  python qa/bake-moon.py write assets/moon          the files the engine loads
+  python qa/bake-moon.py bake 2048                  pictures of the body                                      three to ten minutes
+  python qa/bake-moon.py write assets/moon          the files the engine loads (write assets/moon pieces: only those of the pieces)
 
 Between the steps it keeps its numbers in .artifacts/moon. Needs numpy, numba, scipy and Pillow."""
 import os, sys, time, math
@@ -207,13 +207,12 @@ def hit(r, h, px, py, b, bu, bv, span):
             return hi, outside(r, h, px, py, hi, b, bu, bv, span)[1]
         last = z; z -= min(max(f * 0.45, 0.006), 0.1)
     return -9.0, 0
-ROUND = np.array([0.0, 0.0, 1.0, 1.0])
 @jit
-def normal(r, dx, dy, dz, e, flat):
+def normal(r, dx, dy, dz, e):
     a = frame(dx, dy, dz)
     def at(s, t):
         x, y, z = dx + a[0] * s + a[3] * t, dy + a[1] * s + a[4] * t, dz + a[2] * s + a[5] * t; l = math.sqrt(x * x + y * y + z * z); x, y, z = x / l, y / l, z / l
-        k = tap(r, x, y, z); return squeezed(x * k, y * k, z * k, flat)
+        k = tap(r, x, y, z); return x * k, y * k, z * k
     p, q, s, t = at(e, 0.0), at(-e, 0.0), at(0.0, e), at(0.0, -e); ax, ay, az, bx, by, bz = p[0] - q[0], p[1] - q[1], p[2] - q[2], s[0] - t[0], s[1] - t[1], s[2] - t[2]
     x, y, z = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx; l = math.sqrt(x * x + y * y + z * z) + 1e-12; return x / l, y / l, z / l
 @jit
@@ -243,7 +242,7 @@ def line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, b
         z, side = hit(r, h, px, py, b, bu, bv, span)
         if z < -8: continue
         rho = math.sqrt(px * px + py * py + z * z)
-        if side == 0: nx, ny, nz = normal(r, px / rho, py / rho, z / rho, 0.0016, ROUND)
+        if side == 0: nx, ny, nz = normal(r, px / rho, py / rho, z / rho, 0.0016)
         else:
             u, v, e = px * bu[0] + py * bu[1] + z * bu[2], px * bv[0] + py * bv[1] + z * bv[2], 0.0016; gu, gv = (tapped(h, u + e, v, span) - tapped(h, u - e, v, span)) / (2 * e), (tapped(h, u, v + e, span) - tapped(h, u, v - e, span)) / (2 * e)
             nx, ny, nz = b[0] - gu * bu[0] - gv * bv[0], b[1] - gu * bu[1] - gv * bv[1], b[2] - gu * bu[2] - gv * bv[2]; l = math.sqrt(nx * nx + ny * ny + nz * nz); nx, ny, nz = nx / l, ny / l, nz / l
@@ -304,21 +303,7 @@ def chunk_maps(n, c, planes, thick, km):
         for j in range(n):
             for i in range(n): dx, dy, dz = to_dir((i + 0.5) / n, (j + 0.5) / n); r[k, j, i], old[k, j, i] = chunk_reach(dx, dy, dz, k, c[k], planes, thick, km)
     return r, old
-@fast
-def squeezed(dx, dy, dz, flat):
-    """A plate is laid out as flat as it is: seen from its middle as from the middle of a ball, its rim would get a handful of corners and pixels."""
-    k = (dx * flat[0] + dy * flat[1] + dz * flat[2]) * (flat[3] - 1); return dx + flat[0] * k, dy + flat[1] * k, dz + flat[2] * k
-@wide
-def flat_maps(n, c, planes, thick, km, flat):
-    """like chunk_maps, for the pictures and corners the engine gets: a piece reaches to squeezed(direction) * r"""
-    m = c.shape[0]; r = np.empty((m, n, n), np.float32); old = np.empty((m, n, n), np.float32)
-    for k in nb.prange(m):
-        for j in range(n):
-            for i in range(n):
-                dx, dy, dz = to_dir((i + 0.5) / n, (j + 0.5) / n); x, y, z = squeezed(dx, dy, dz, flat[k]); l = math.sqrt(x * x + y * y + z * z); t, old[k, j, i] = chunk_reach(x / l, y / l, z / l, k, c[k], planes, thick, km); r[k, j, i] = t / l
-    return r, old
 PLATES, BOULDERS = 14, 6
-def flatness(c, thick): return np.array([[*(a / np.linalg.norm(a)), 0.35] if t > 0 else [0, 0, 1, 1] for a, t in zip(c, thick)], float)
 def pieces():
     """middles, planes to the neighbours and thickness of all pieces; the plates tile what is gone from the ball"""
     g = np.random.default_rng(11); seeds = []
@@ -407,7 +392,7 @@ def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, s
             z = hi; deep = p[2] + z * size
             if deep <= depth[j, i]: continue
             l = math.sqrt(X * X + Y * Y + z * z); a, b, c = X / l, Y / l, z / l; ox, oy, oz = R[0, 0] * a + R[1, 0] * b + R[2, 0] * c, R[0, 1] * a + R[1, 1] * b + R[2, 1] * c, R[0, 2] * a + R[1, 2] * b + R[2, 2] * c
-            mx, my, mz = normal(r, ox, oy, oz, 0.012, ROUND); nx, ny, nz = R[0, 0] * mx + R[0, 1] * my + R[0, 2] * mz, R[1, 0] * mx + R[1, 1] * my + R[1, 2] * mz, R[2, 0] * mx + R[2, 1] * my + R[2, 2] * mz
+            mx, my, mz = normal(r, ox, oy, oz, 0.012); nx, ny, nz = R[0, 0] * mx + R[0, 1] * my + R[0, 2] * mz, R[1, 0] * mx + R[1, 1] * my + R[1, 2] * mz, R[2, 0] * mx + R[2, 1] * my + R[2, 2] * mz
             mu0, mu = max(nx * sun[0] + ny * sun[1] + nz * sun[2], 0.0), max(nz, 0.0)
             # the moon's own shadow lies on what floats behind it
             gx, gy, gz = p[0] + X * size, p[1] + Y * size, deep; along = gx * sun[0] + gy * sun[1] + gz * sun[2]; off = math.sqrt(max(gx * gx + gy * gy + gz * gz - along * along, 0.0)); free = 1.0 if along > 0 else smooth(0.90, 1.02, off)
@@ -417,6 +402,227 @@ def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, s
             for q_ in range(3): out[j, i, q_] = col[q_] * (lit * look[q_] + look[3 + q_] * cool)
             depth[j, i] = deep
 
+# ---------------------------------------------------------------- the pieces laid out flat: front, back, and the rim in four parts
+# Every chart lies nearly true to length in one picture, so many pixels to a radius of the moon as the body beside it has (DENSE), whatever the
+# size of a piece: large kinds get large charts. What is much smaller than others of its kind gets charts of its own (a copy). A place on a piece is
+# (azimuth, way from the front pole along the surface); each pixel is found through the very triangle the engine draws, and worked out there from the
+# real relief and the real map, a little beyond every edge as well: so front, rim and back meet without a line, in small mip levels too.
+AROUND, ROWS, RINGS, OUT, PARTS = 80, 5, (80, 40, 20, 10), (1.0, 0.74, 0.47, 0.22), 4; EACH = AROUND // PARTS; DISC = sum(RINGS) + 1; STRIP = ROWS * (EACH + 1); CORNERS = 2 * DISC + PARTS * STRIP          # corners round a piece, rows of the rim, rings of front and back and how far out they lie
+DENSE, BORDER, RASTER, AZ, FINE = 445.0, 8, 4, 384, 512; TAU = 2 * math.pi          # pixels to a radius; border of a chart; raster of the packing (pixels); how finely a shape is followed, round it and along it
+@jit
+def plain(dx, dy, dz, planes, c, thick):
+    """a piece without relief: how far it reaches in this direction, and the side met there: -1 the old surface, -2 the inner shell, else the number of a plane"""
+    t, side = 9.0, -9
+    for q in range(planes.shape[0]):
+        a = planes[q, 0] * dx + planes[q, 1] * dy + planes[q, 2] * dz
+        if planes[q, 3] > 0 and a > 1e-4 and planes[q, 3] / a < t: t, side = planes[q, 3] / a, q
+    if thick > 0:
+        b = c[0] * dx + c[1] * dy + c[2] * dz; cc = c[0] ** 2 + c[1] ** 2 + c[2] ** 2; out = -b + math.sqrt(b * b + 1 - cc); down = -b / math.sqrt(cc)
+        if out < t: t, side = out, -1
+        if down > 1e-3 and thick * 0.5 / down < t: t, side = thick * 0.5 / down, -2
+    return t, side
+@jit
+def facing(px, py, pz, planes, c, thick, soft):
+    """the direction a place of the plain shape faces, rounded over its edges, and how much of it is old surface"""
+    nx = ny = nz = whole = old = 0.0
+    for q in range(planes.shape[0]):
+        if planes[q, 3] <= 0: continue
+        d = (planes[q, 3] - planes[q, 0] * px - planes[q, 1] * py - planes[q, 2] * pz) / soft
+        if d < 3: w = math.exp(-d * d); nx += planes[q, 0] * w; ny += planes[q, 1] * w; nz += planes[q, 2] * w; whole += w
+    if thick > 0:
+        x, y, z = c[0] + px, c[1] + py, c[2] + pz; l = math.sqrt(x * x + y * y + z * z); d = (1 - l) / soft; cc = math.sqrt(c[0] ** 2 + c[1] ** 2 + c[2] ** 2)
+        if d < 3: w = math.exp(-d * d); nx += x / l * w; ny += y / l * w; nz += z / l * w; whole += w; old = w
+        d = (thick * 0.5 + (c[0] * px + c[1] * py + c[2] * pz) / cc) / soft
+        if d < 3: w = math.exp(-d * d); nx -= c[0] / cc * w; ny -= c[1] / cc * w; nz -= c[2] / cc * w; whole += w
+    l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12; return nx / l, ny / l, nz / l, old / (whole + 1e-12)
+@jit
+def follow(planes, c, thick, n, e, f, flat):
+    """down AZ meridians from the front pole to the back pole: the angle after every part of the way, and the ways to the front edge, to the back edge and in all. (A round piece has no edges: they are drawn at 52 degrees from its poles)"""
+    many = 4000; angle, edge, met = np.empty((AZ, FINE + 1)), np.empty((AZ, 3)), np.empty(AZ, np.int64); way_, top = np.empty(many + 1), np.empty(many + 1)
+    for a in range(AZ):
+        w = TAU * a / AZ; cw, sw = math.cos(w), math.sin(w); ex, ey, ez = e[0] * cw + f[0] * sw, e[1] * cw + f[1] * sw, e[2] * cw + f[2] * sw; lx = ly = lz = total = 0.0; first = last = -1.0; met[a] = -9; j = 0
+        for i in range(many + 1):
+            g = math.pi * i / many
+            if 0 < i < many: g = math.atan2(math.sin(g), math.cos(g) * flat)          # (seen from its middle a flat piece is nearly all rim: finer steps there)
+            ct, st = math.cos(g), math.sin(g); dx, dy, dz = n[0] * ct + ex * st, n[1] * ct + ey * st, n[2] * ct + ez * st; t, side = plain(dx, dy, dz, planes, c, thick); x, y, z = dx * t, dy * t, dz * t
+            if i: total += math.sqrt((x - lx) ** 2 + (y - ly) ** 2 + (z - lz) ** 2)
+            top[i], way_[i], lx, ly, lz = g, total, x, y, z
+            if thick > 0:
+                if side == -1: first = total
+                elif side == -2 and last < 0: last = total
+            else:
+                if g <= math.radians(52): first = total
+                if g <= math.radians(128): last = total
+            if side >= 0 and (thick > 0 or g <= math.pi / 2): met[a] = side
+        edge[a, 0], edge[a, 1], edge[a, 2] = first, max(last if last >= 0 else total, first), total
+        for k in range(FINE + 1):
+            want = total * k / FINE
+            while j < many - 1 and way_[j + 1] < want: j += 1
+            angle[a, k] = top[j] + (top[j + 1] - top[j]) * min(max((want - way_[j]) / max(way_[j + 1] - way_[j], 1e-12), 0.0), 1.0)
+    return angle, edge, met
+@fast
+def ring(v, w): x = w / TAU % 1.0 * v.shape[0]; i = int(x) % v.shape[0]; g = x - int(x); return v[i] * (1 - g) + v[(i + 1) % v.shape[0]] * g
+@jit
+def at_way(angle, edge, w, s, n, e, f, planes, c, thick):
+    """the place of the plain shape in azimuth w, s along the way"""
+    x = w / TAU % 1.0 * AZ; a = int(x) % AZ; g = x - int(x); t = 0.0
+    for k in range(2): m = (a + k) % AZ; q = min(max(s / edge[m, 2], 0.0), 1.0) * FINE; i = min(int(q), FINE - 1); t += (angle[m, i] + (angle[m, i + 1] - angle[m, i]) * (q - i)) * (g if k else 1 - g)
+    cw, sw, ct, st = math.cos(w), math.sin(w), math.cos(t), math.sin(t); dx, dy, dz = n[0] * ct + (e[0] * cw + f[0] * sw) * st, n[1] * ct + (e[1] * cw + f[1] * sw) * st, n[2] * ct + (e[2] * cw + f[2] * sw) * st; r = plain(dx, dy, dz, planes, c, thick)[0]; return dx * r, dy * r, dz * r
+@jit
+def lumps(x, y, z, k): o = 13.7 * k; return 0.050 * blocks(x / 0.13 + o, y / 0.13, z / 0.13, 31, 12.0) + 0.024 * fbm(x * 9 + o, y * 9, z * 9, 2, 61)          # (what the corners themselves follow)
+@jit
+def cracks(x, y, z, k): f1, f2, own = cells(x / 0.34, y / 0.34, z / 0.34, 91 + k); return 1 - smooth(0.0, 0.05, f2 - f1)
+@jit
+def strata(x, y, z): return math.sqrt(x * x + y * y + z * z) * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51) + 0.3 * noise(x * 9, y * 9, z * 9, 52)
+@jit
+def rock(x, y, z):
+    """height of broken rock: as broken(), the face of the body, but for its largest blocks. So both have the same grain"""
+    a = strata(x, y, z); q = a - math.floor(a); hard = hsh(int(math.floor(a)), 5, 7, 111); wx, wy, wz = x + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 11), y + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 14), z + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 17)
+    return 0.105 * blocks(wx / 0.125, wy / 0.125, wz / 0.125, 31, 13.0) + 0.045 * blocks(wx / 0.052, wy / 0.052, wz / 0.052, 41, 11.0) + 0.035 * (hard - 0.3) * (smooth(0.0, 0.10, q) - smooth(0.70, 0.98, q)) + 0.012 * (1 - abs(noise(wx * 9, wy * 9, wz * 9, 53)) * 2) + 0.022 * fbm(x * 17, y * 17, z * 17, 4, 61)
+@jit
+def look_at(p, n, old, k, size, c, turned, e, km, skin, out):
+    """normal and colour of a place of the plain shape. Lengths as they are on the moon, whatever the size of the piece. e: half a pixel"""
+    nx, ny, nz = n; ax, ay, az = (ny, -nx, 0.0) if abs(nz) < 0.9 else (0.0, nz, -ny); l = math.sqrt(ax * ax + ay * ay + az * az); ax, ay, az = ax / l, ay / l, az / l; bx, by, bz = ny * az - nz * ay, nz * ax - nx * az, nx * ay - ny * ax; gx = gy = gz = r = g = b = 0.0; loose = c[0] == 0 and c[1] == 0 and c[2] == 0; X, Y, Z = c[0] + p[0] * size + (1.7 * k if loose else 0.0), c[1] + p[1] * size, c[2] + p[2] * size
+    if old > 0.002:
+        # the old surface: the very place it broke out of, relief and colour (a copy shows another place)
+        def spot_(s, t): x, y, z = X + (ax * s + bx * t) * e, Y + (ay * s + by * t) * e, Z + (az * s + bz * t) * e; l = math.sqrt(x * x + y * y + z * z); x, y, z = x / l, y / l, z / l; return turned[0, 0] * x + turned[0, 1] * y + turned[0, 2] * z, turned[1, 0] * x + turned[1, 1] * y + turned[1, 2] * z, turned[2, 0] * x + turned[2, 1] * y + turned[2, 2] * z
+        def high(q): return relief(km, *q) / 1737.4 * 3.0 - 0.012 * cracks(*q, k)
+        q = spot_(0.0, 0.0); h = high(q); s, t = (high(spot_(2.0, 0.0)) - h) / (2 * e) * old, (high(spot_(0.0, 2.0)) - h) / (2 * e) * old; gx, gy, gz = ax * s + bx * t, ay * s + by * t, az * s + bz * t; worn = (0.97 + 0.10 * fbm(q[0] * 6, q[1] * 6, q[2] * 6, 5, 101)) * (1 - 0.45 * cracks(*q, k)) * old * 0.25
+        for i in range(4): m0, m1, m2 = face_of(skin, *spot_(-0.5 + (i & 1), -0.5 + (i >> 1))); r += m0 * worn; g += m1 * worn; b += m2 * worn
+    if old < 0.998:
+        # broken rock: where the relief cuts into the layers their outlines show, dust lies where it is level, hollows are darker
+        h = rock(X, Y, Z); s, t = (rock(X + ax * 2 * e, Y + ay * 2 * e, Z + az * 2 * e) - h) / (2 * e) * 0.62, (rock(X + bx * 2 * e, Y + by * 2 * e, Z + bz * 2 * e) - h) / (2 * e) * 0.62; w = 1 - old; gx += w * (ax * s + bx * t); gy += w * (ay * s + by * t); gz += w * (az * s + bz * t); level = 1 / (1 + s * s + t * t); X, Y, Z = X + nx * 0.62 * h, Y + ny * 0.62 * h, Z + nz * 0.62 * h
+        band = hsh(int(math.floor(strata(X, Y, Z))), 5, 7, 111); warm = 0.5 + 0.5 * noise(X * 3.3 + 7, Y * 3.3, Z * 3.3, 121); base = (0.050 + 0.10 * band + 0.035 * fbm(X * 6, Y * 6, Z * 6, 5, 101) + 0.060 * level) * (1 + min(max(h * 3.0, -0.35), 0.20)) * w; r += base * (1.10 + 0.16 * warm); g += base * (0.98 + 0.02 * warm); b += base * (0.92 - 0.12 * warm)
+    x, y, z = nx - gx, ny - gy, nz - gz; l = math.sqrt(x * x + y * y + z * z); out[0], out[1], out[2], out[3], out[4], out[5] = x / l, y / l, z / l, r, g, b
+class Piece:
+    """one kind: parent gives its shape; size: the largest it is used at; turned: a copy wears another place of the moon"""
+    def __init__(self, parent, size, planes, c, thick, long_, short, turned):
+        self.parent, self.size, self.turned = parent, size, turned; self.planes, self.c, self.thick = np.ascontiguousarray(planes[parent], float), np.ascontiguousarray(c[parent], float), float(thick[parent]); self.plate = self.thick > 0; n = self.c / np.linalg.norm(self.c) if self.plate else short; e = long_ - n * (long_ @ n); e /= np.linalg.norm(e); self.n, self.e, self.f = n, e, np.cross(n, e)
+        self.angle, self.edge, met = follow(self.planes, self.c, self.thick, self.n, self.e, self.f, 0.3 if self.plate else 1.0); w = np.arange(AZ) * TAU / AZ; self.w = np.arange(AZ + 1) * TAU / AZ
+        # columns at equal lengths along the rim, the nearest moved into every corner of a plate's outline; self.round: the length of the rim up to every azimuth
+        rows = [self.edge[:, 0], self.edge[:, 1]] + ([] if self.plate else [self.edge[:, :2].mean(1)]); steps = [np.linalg.norm(np.roll(q, -1, 0) - q, axis=1) for q in (np.array([self.at(a, s) for a, s in zip(w, r)]) for r in rows)]; self.round = np.concatenate([[0], np.cumsum(np.mean(steps, 0))]); self.columns = np.interp(np.arange(AROUND) / AROUND * self.round[-1], self.round, self.w)
+        for a in np.nonzero(met != np.roll(met, -1))[0] if self.plate else []: q = (a + 0.5) * TAU / AZ; j = int(np.argmin(np.abs((self.columns - q + math.pi) % TAU - math.pi))); self.columns[j] = q if j else self.columns[j]
+        self.columns = np.sort(self.columns)
+    def at(self, w, s): return at_way(self.angle, self.edge, w, s, self.n, self.e, self.f, self.planes, self.c, self.thick)
+    def far(self, w, k): return np.interp(np.asarray(w) % TAU, self.w, np.append(self.edge[:, k], self.edge[0, k]))
+    def lengths(self, part): a, b = np.interp(self.columns[[part * EACH, (part + 1) * EACH % AROUND]], self.w, self.round); return a, b + (self.round[-1] if part == PARTS - 1 else 0)
+    def corners(self):
+        """all corners as (azimuth, way), and where they lie in their charts: round a pole as x and y, on the rim as length round it and way"""
+        out, chart = [], []
+        for back in (0, 1):
+            for m, q in zip(RINGS, OUT): w = self.columns[np.arange(m) * AROUND // m]; r = (self.far(w, 2) - self.far(w, 1) if back else self.far(w, 0)) * q; out += zip(w, self.far(w, 2) - r if back else r); chart += zip(r * np.cos(w), r * np.sin(w))
+            out.append((0.0, float(self.far(0.0, 2)) if back else 0.0)); chart.append((0.0, 0.0))
+        for p in range(PARTS): w = self.columns[(p * EACH + np.arange(EACH + 1)) % AROUND]; u = np.interp(w, self.w, self.round); u[-1] = self.lengths(p)[1]; a, b = self.far(w, 0), self.far(w, 1); s = [a + (b - a) * j / (ROWS - 1) for j in range(ROWS)]; out += [q for r in s for q in zip(w, r)]; chart += [q for r in s for q in zip(u, r)]
+        return np.array(out), np.array(chart)
+    def solid(self, at):
+        """those corners in space, with their lumps"""
+        out = np.empty((len(at), 3))
+        for i, (w, s) in enumerate(at): p = self.at(w, s); *n, old = facing(*p, self.planes, self.c, self.thick, 0.02); h = lumps(*p, self.parent) * (1 - old) * (0.9 if not self.plate else 0.35 if np.dot(n, self.n) < -0.7 else 0.8); out[i] = np.array(p) + np.array(n) * h
+        return out
+def triangles(coarse=False):
+    """the net that all kinds share, against the clock seen from outside; coarse: the one for rubble"""
+    t = []; first = np.cumsum([0, *RINGS])
+    for back in (0, 1):
+        o = back * DISC; rings = [[o + first[r] + i * 5 for i in range(m // 5)] for r, m in enumerate(RINGS[:2])] if coarse else [[o + first[r] + i for i in range(m)] for r, m in enumerate(RINGS)]; put = lambda a, b, c: t.append((a, c, b) if back else (a, b, c))
+        for a, b in zip(rings, rings[1:]):
+            for i in range(len(b)): p, q, r, x, y = a[2 * i], a[2 * i + 1], a[(2 * i + 2) % len(a)], b[i], b[(i + 1) % len(b)]; put(p, q, x); put(q, y, x); put(q, r, y)
+        for a, b in zip(rings[-1], rings[-1][1:] + rings[-1][:1]): put(a, b, o + DISC - 1)
+    for p in range(PARTS):
+        o = 2 * DISC + p * STRIP; g = 5 if coarse else 1; rows = [0, ROWS - 1] if coarse else list(range(ROWS))
+        for j, l in zip(rows, rows[1:]):
+            for i in range(0, EACH, g): a, b, c, d = (o + r * (EACH + 1) + i + s for r in (j, l) for s in (0, g)); t += [(a, c, b), (b, c, d)]
+    return np.array(t, np.int64)
+PART = [slice(p * DISC, (p + 1) * DISC) for p in (0, 1)] + [slice(2 * DISC + p * STRIP, 2 * DISC + (p + 1) * STRIP) for p in range(PARTS)]          # (the corners of each chart)
+def lay_flat(P, tri, uv, rounds):
+    """lays triangles flat as rigidly as can be: each is only turned, and they agree about their corners"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import splu
+    a, b, c = (P[tri[:, k]] for k in range(3)); l = np.maximum(np.linalg.norm(b - a, axis=1), 1e-12); u = (b - a) / l[:, None]; x = ((c - a) * u).sum(1); own = np.zeros((len(tri), 3, 2)); own[:, 1, 0], own[:, 2, 0], own[:, 2, 1] = l, x, np.linalg.norm(c - a - x[:, None] * u, axis=1); n = len(P); I, J, V, cot = [], [], [], np.zeros((len(tri), 3)); side = [((k + 1) % 3, (k + 2) % 3) for k in range(3)]
+    for k, (i, j) in enumerate(side): p, q = own[:, i] - own[:, k], own[:, j] - own[:, k]; w = cot[:, k] = np.clip((p * q).sum(1) / np.maximum(np.abs(p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0]), 1e-12), 0.02, 20); i, j = tri[:, i], tri[:, j]; I += [i, j, i, j]; J += [j, i, i, j]; V += [-w, -w, w, w]
+    M = coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), (n, n)).tocsc(); solve = splu((M + coo_matrix(([M.diagonal().mean()], ([0], [0])), (n, n))).tocsc())
+    for _ in range(rounds):
+        S = sum(cot[:, k, None, None] * (uv[tri[:, i]] - uv[tri[:, j]])[:, :, None] * (own[:, i] - own[:, j])[:, None, :] for k, (i, j) in enumerate(side)); w = np.arctan2(S[:, 1, 0] - S[:, 0, 1], S[:, 0, 0] + S[:, 1, 1]); R = np.stack([np.stack([np.cos(w), -np.sin(w)], -1), np.stack([np.sin(w), np.cos(w)], -1)], 1); right = np.zeros((n, 2))
+        for k, (i, j) in enumerate(side): d = cot[:, k, None] * np.einsum('tab,tb->ta', R, own[:, i] - own[:, j]); np.add.at(right, tri[:, i], d); np.add.at(right, tri[:, j], -d)
+        uv = solve.solve(right)
+    return uv
+def evenness(P, tri, uv):
+    """of every triangle: its surface, pixels to a length, how much longer a pixel is one way than the other"""
+    a, b, c = (P[tri[:, k]] for k in range(3)); l = np.maximum(np.linalg.norm(b - a, axis=1), 1e-12); u = (b - a) / l[:, None]; x = ((c - a) * u).sum(1); y = np.maximum(np.linalg.norm(c - a - x[:, None] * u, axis=1), 1e-12); j1 = (uv[tri[:, 1]] - uv[tri[:, 0]]) / l[:, None]; j2 = (uv[tri[:, 2]] - uv[tri[:, 0]] - j1 * x[:, None]) / y[:, None]
+    A, B_, C = (j1 ** 2).sum(1), (j1 * j2).sum(1), (j2 ** 2).sum(1); r = np.sqrt((A - C) ** 2 / 4 + B_ * B_); big, small = np.sqrt((A + C) / 2 + r), np.sqrt(np.maximum((A + C) / 2 - r, 1e-18)); return l * y / 2, np.sqrt(big * small), big / small
+def unfold(k):
+    """the charts of one kind, in pixels. A plate is flat already: round its poles by azimuth and way, its rim by length and way. A boulder is unfolded, first a fine net over it, then the triangles that are drawn"""
+    from scipy.interpolate import LinearNDInterpolator
+    at, chart = k.corners(); P = k.solid(at); uv = chart.copy(); tri = triangles(); grid = np.linspace(-1, 1, 61); more = (BORDER + 4) / (DENSE * k.size)
+    if k.plate:
+        for p in range(PARTS): q = PART[2 + p]; uv[q, 1] -= k.far(at[q, 0], 0)
+        return at, chart, P, uv * DENSE * k.size
+    for part, own in enumerate(PART):
+        if part < 2: X, Y = np.meshgrid(grid, grid); X, Y = X * np.sqrt(1 - Y * Y / 2), Y * np.sqrt(1 - X * X / 2); w = np.arctan2(Y, X).ravel(); r = np.hypot(X, Y).ravel() * ((k.far(w, 2) - k.far(w, 1) if part else k.far(w, 0)) + more); net_ = np.stack([r * np.cos(w), r * np.sin(w)], -1); s = k.far(w, 2) - r if part else r; start = net_
+        else: a, b = k.lengths(part - 2); u, v = (q.ravel() for q in np.meshgrid(np.linspace(a - more, b + more, 61), grid * 0.5 + 0.5)); w = np.interp(u % k.round[-1], k.round, k.w); lo, hi = k.far(w, 0) - more, k.far(w, 1) + more; s = lo * (1 - v) + hi * v; net_ = np.stack([u, s], -1); start = np.stack([u, s - lo], -1)
+        i, j = np.meshgrid(np.arange(60), np.arange(60)); o = (j * 61 + i).ravel(); flat = lay_flat(k.solid(np.stack([w, s], -1)), np.concatenate([np.stack([o, o + 1, o + 61], -1), np.stack([o + 1, o + 62, o + 61], -1)]), start, 80); q = LinearNDInterpolator(net_, flat)(chart[own]); t = tri[(tri >= own.start).all(1) & (tri < own.stop).all(1)] - own.start
+        a, b, c = (q[t[:, m]] for m in range(3)); uv[own] = lay_flat(P[own], t if np.median((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) > 0 else t[:, [0, 2, 1]], q, 400)
+    return at, chart, P, uv * DENSE * k.size
+def edge_of(uv, part):
+    if part < 2: return uv[:AROUND]
+    g = uv.reshape(ROWS, EACH + 1, 2); return np.concatenate([g[0], g[1:-1, -1], g[-1][::-1], g[1:-1, 0][::-1]])
+def stencil(poly, degrees):
+    """a chart with its border on the raster of the packing, turned"""
+    from scipy.ndimage import distance_transform_edt
+    a = math.radians(degrees); R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]); p = poly @ R.T; lo = p.min(0) - BORDER - 1; w, h = np.ceil((p.max(0) - lo + BORDER + 1) / RASTER).astype(int); p = p - lo; step = RASTER / 2; X, Y = np.meshgrid((np.arange(w * 2) + 0.5) * step, (np.arange(h * 2) + 0.5) * step); m = np.zeros(X.shape, bool)
+    for (x0, y0), (x1, y1) in zip(p, np.roll(p, -1, 0)):
+        if y0 != y1: m ^= ((y0 <= Y) != (y1 <= Y)) & (X < (x1 - x0) * (Y - y0) / (y1 - y0) + x0)
+    return (distance_transform_edt(~m) * step <= BORDER + 1.5).reshape(h, 2, w, 2).any((1, 3)), lo, R
+def pack_charts(charts, width):
+    """a place for every chart, the largest first, each as low as it goes, turned as fits best"""
+    from scipy.signal import fftconvolve
+    full = np.zeros((2048 // RASTER, width // RASTER), np.float32); placed = {}
+    for i in sorted(range(len(charts)), key=lambda i: -charts[i][0][0].sum()):
+        best = None
+        for t, (m, _, _) in enumerate(charts[i]):
+            y, x = np.nonzero(fftconvolve(full, m[::-1, ::-1].astype(np.float32), mode='valid') < 0.5)
+            if len(y): j = np.argmin(y * 4 + x * 0.02); best = min(best or (9e9,), (y[j] + m.shape[0], x[j], t, y[j]))
+        if best is None: raise SystemExit('the charts do not fit: a wider picture')
+        _, x, t, y = best; m = charts[i][t][0]; full[y:y + m.shape[0], x:x + m.shape[1]] += m; placed[i] = (x, y, t, y + m.shape[0])
+    return placed, -(-max(q[3] for q in placed.values()) * RASTER // 64) * 64
+@jit
+def beside(x, y, ax, ay, bx, by): dx, dy = bx - ax, by - ay; t = min(max(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy + 1e-12), 0.0), 1.0); return math.sqrt((x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2)
+@jit
+def locate(tri, uv, at, chart, near, which, place_):
+    """for every pixel the chart it belongs to and its place there, through the triangle in which or beside which it lies"""
+    H, w_ = near.shape; g = BORDER + 2
+    for t in range(tri.shape[0]):
+        a, b, c = tri[t]; ax, ay, bx, by, cx, cy = uv[a, 0], uv[a, 1], uv[b, 0], uv[b, 1], uv[c, 0], uv[c, 1]; area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+        if abs(area) < 0.02: continue
+        for j in range(max(0, int(min(ay, by, cy)) - g), min(H - 1, int(max(ay, by, cy)) + g) + 1):
+            for i in range(max(0, int(min(ax, bx, cx)) - g), min(w_ - 1, int(max(ax, bx, cx)) + g) + 1):
+                x, y = i + 0.5, j + 0.5; u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area; v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area; w = 1 - u - v; d = 0.0 if min(u, v, w) >= 0 else min(beside(x, y, ax, ay, bx, by), beside(x, y, bx, by, cx, cy), beside(x, y, cx, cy, ax, ay))
+                if d <= g and d < near[j, i]: near[j, i], which[j, i] = d, chart; place_[j, i, 0], place_[j, i, 1] = u * at[a, 0] + v * at[b, 0] + w * at[c, 0], u * at[a, 1] + v * at[b, 1] + w * at[c, 1]
+@jit
+def paint(img, which, place_, first, size, angle, edge, round_, n, e, f, planes, c, thick, k, turned, km, skin):
+    out = np.empty(6)
+    for j in range(which.shape[0]):
+        for i in range(which.shape[1]):
+            part = which[j, i] - first
+            if part < 0 or part > 5: continue
+            a, b = place_[j, i, 0], place_[j, i, 1]
+            if part < 2:
+                w, s = math.atan2(b, a), math.sqrt(a * a + b * b)
+                if part == 1: s = ring(edge[:, 2], w) - s
+            else: u = a % round_[-1]; m = min(max(np.searchsorted(round_, u) - 1, 0), AZ - 1); w, s = (m + (u - round_[m]) / max(round_[m + 1] - round_[m], 1e-12)) * TAU / AZ, b
+            p = at_way(angle, edge, w, s, n, e, f, planes, c, thick); nx, ny, nz, old = facing(p[0], p[1], p[2], planes, c, thick, 0.007 / size); look_at(p, (nx, ny, nz), old, k, size, c, turned, 0.5 / DENSE, km, skin, out)
+            for q in range(6): img[j, i, q] = out[q]
+def kinds_of(floating, plates):
+    """which kind every piece is of, and all kinds as (whose shape, largest size). A large piece much smaller than others of its shape is a kind of its own"""
+    shape, size = np.array([a[0] for a in floating]), np.array([a[2] for a in floating]); large = (np.arange(len(floating)) < plates) | (size > 0.24); most = [size[shape == k].max() for k in range(shape.max() + 1)]; kinds = [(k, float(s)) for k, s in enumerate(most)]; kind = shape.copy()
+    for i in np.nonzero(large)[0]:
+        if size[i] < 0.8 * most[shape[i]]: kind[i] = len(kinds); kinds.append((int(shape[i]), float(size[i])))
+    return kind, kinds
+def bodies_of(r):
+    """of every shape: its middle of mass, its long and its short axis, how much harder it is to turn over than to roll about the one and than to turn about the other (from its moments of inertia)"""
+    n = r.shape[1]; D = np.array([[to_dir((i + 0.5) / n, (j + 0.5) / n) for i in range(n)] for j in range(n)]); g = (np.arange(n) + 0.5) / n * 2 - 1; w = (abs(g)[:, None] + abs(g) <= 1) * 1.0; X, Y = np.meshgrid(g, g); X, Y = np.where(w > 0, X, 1 - abs(Y)), np.where(w > 0, Y, 1 - abs(X)); w = (X * X + Y * Y + (1 - abs(X) - abs(Y)) ** 2) ** -1.5; w *= 4 * np.pi / w.sum(); out = []
+    for k in range(len(r)): a = r[k].astype(float); v = (a ** 3 / 3 * w).sum(); m = (D * (a ** 4 / 4 * w)[..., None]).sum((0, 1)) / v; M = np.einsum('ija,ijb,ij->ab', D, D, a ** 5 / 5 * w) / v - np.outer(m, m); I, axes = np.linalg.eigh(np.trace(M) * np.eye(3) - M); out.append(dict(middle=m, long=axes[:, 0], short=axes[:, 2], slim=(I[1] + I[2]) / 2 / I[0] - 1, wide=(I[0] + I[1]) / 2 / I[2] - 1))
+    return out
+
 # ---------------------------------------------------------------- the paths: every loose piece is in an orbit of its own
 # Seen from the wreck, which goes round the Earth itself, a loose piece moves as Hill's equations say. q along the old path (+ right, the
 # side it comes from), u towards the Earth (ACROSS), v over the plane of the orbit (OVER), o how far the orbit has gone on (radians):
@@ -425,7 +631,7 @@ def draw_chunk(out, depth, r, old, p, size, R, middle, far, look, sun, x0, y0, s
 # back at the beginning of its way when it has reached the end; its length is a whole number of laps in ORBITS orbits. So the whole wreck
 # repeats itself exactly, and that nothing ever touches anything can be proved once and for all: closest() leaves no moment out.
 # (What stays near the moon is held by it: it may stand off the plane or nearer to the Earth and still not drift.)
-ORBITS = 12; TAU = 2 * math.pi
+ORBITS = 12
 @fast
 def spot(q, u, v):
     a = q / BEND; return BEND * math.sin(a), -BEND * (1 - math.cos(a)) + 0.05 * q + u * ACROSS[1] + v * OVER[1], 0.16 * q + 0.06 * (math.sqrt(q * q + 0.25) - 0.5) + u * ACROSS[2] + v * OVER[2]
@@ -529,14 +735,6 @@ def settle(E, start, want, plate, d, half, gap, steps, seed):
         around(e, way); a, b = price(i, E[i], ways[i], ways, E, start, want, plate, d, half, gap, hard), price(i, e, way, ways, E, start, want, plate, d, half, gap, hard)
         if b < a or np.random.random() < math.exp((a - b) / max(heat, 1e-9)): E[i] = e; ways[i] = way
     return E
-def bodies_of(r, rf, flat):
-    """of every kind of piece: its middle of mass, its long axis, how much harder it is to turn over than to roll about that and than to turn in its plane (from its moments of inertia), and how far its corners reach from its middle"""
-    n = r.shape[1]; D = np.array([[to_dir((i + 0.5) / n, (j + 0.5) / n) for i in range(n)] for j in range(n)]); g = (np.arange(n) + 0.5) / n * 2 - 1; w = (abs(g)[:, None] + abs(g) <= 1) * 1.0; X, Y = np.meshgrid(g, g); X, Y = np.where(w > 0, X, 1 - abs(Y)), np.where(w > 0, Y, 1 - abs(X)); w = (X * X + Y * Y + (1 - abs(X) - abs(Y)) ** 2) ** -1.5; w *= 4 * np.pi / w.sum(); out = []
-    for k in range(len(r)):
-        a = r[k].astype(float); v = (a ** 3 / 3 * w).sum(); m = (D * (a ** 4 / 4 * w)[..., None]).sum((0, 1)) / v; M = np.einsum('ija,ijb,ij->ab', D, D, a ** 5 / 5 * w) / v - np.outer(m, m); I, axes = np.linalg.eigh(np.trace(M) * np.eye(3) - M)
-        out.append(dict(middle=m, long=axes[:, 0], slim=(I[1] + I[2]) / 2 / I[0] - 1, wide=(I[0] + I[1]) / 2 / I[2] - 1, reach=max(np.linalg.norm(np.array(p) - m) for p in corners(rf[k], flat[k]))))
-    return out
-def corners(r, flat): return [np.array(squeezed(*(np.array(d) * tap(r, *d)), flat)) for j in range(PER + 1) for i in range(PER + 1) for d in [to_dir(min(max(i / PER, 1e-6), 1 - 1e-6), min(max(j / PER, 1e-6), 1 - 1e-6))]]
 def cover(start, plates): return int(np.argmin(np.linalg.norm(np.array(start)[:plates, :2] - np.array([0.78, -0.52]), axis=1)))          # the plate that lies before the most ragged part of the rim
 def paths(floating, plates, reach, d, half):
     """a path for every piece of scatter(): at the start each is where it was, and from there it goes round, swings or drifts, always clear of all others"""
@@ -628,7 +826,7 @@ def along_view(g, light, depth, box, sigma):
     return out, through
 
 # ---------------------------------------------------------------- pictures for the engine
-FAR = math.radians(118); SIDES = 8; GRID = 96; PER = 24; EDGE = 0.04             # the old surface's map reaches so far round; horizons; cells of the body's two grids and of a piece's; range of the cut
+FAR = math.radians(118); SIDES = 8; GRID = 96; EDGE = 0.04             # the old surface's map reaches so far round; horizons; cells of the body's two grids; range of the cut
 @jit
 def polar(s, t, far):
     """a round map of the side turned to us: how far from its middle = how far round"""
@@ -670,30 +868,6 @@ def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin):
             for k in range(8):
                 w = k * math.pi / 4; cs, sn = math.cos(w), math.sin(w); sky[j, i, k] = rises(side, x, y, z, fr[0] * cs + fr[3] * sn, fr[1] * cs + fr[4] * sn, fr[2] * cs + fr[5] * sn, r, h, b, bu, bv, span)
     return col, nor, sky
-@jit
-def rough(x, y, z, nx, ny, nz, much):
-    """a normal with the relief of the broken face of the moon on it, and how high the place lies"""
-    e = 0.006; h = broken(x, y, z); gx, gy, gz = (broken(x + e, y, z) - h) / e, (broken(x, y + e, z) - h) / e, (broken(x, y, z + e) - h) / e
-    much *= min(1.0, 1.5 / (math.sqrt(gx * gx + gy * gy + gz * gz) + 1e-9)); g = gx * nx + gy * ny + gz * nz; nx, ny, nz = nx - much * (gx - g * nx), ny - much * (gy - g * ny), nz - much * (gz - g * nz); l = math.sqrt(nx * nx + ny * ny + nz * nz); return nx / l, ny / l, nz / l, h
-@wide
-def bake_chunks(n, gutter, r, old, middle, skin, flat):
-    m = r.shape[0]; col, nor = np.zeros((4 * n, 4 * n, 4), np.float32), np.zeros((4 * n, 4 * n, 4), np.float32)
-    for k in nb.prange(m):
-        for j in range(n):
-            for i in range(n):
-                u, v = (i + 0.5 - gutter) / (n - 2 * gutter), (j + 0.5 - gutter) / (n - 2 * gutter)
-                if u < 0: u, v = -u, 1 - v
-                elif u > 1: u, v = 2 - u, 1 - v
-                if v < 0: u, v = 1 - u, -v
-                elif v > 1: u, v = 1 - u, 2 - v
-                x, y, z = to_dir(u, v); a = normal(r[k], x, y, z, 0.014, flat[k]); c = tap(old[k], x, y, z); k_ = tap(r[k], x, y, z); px, py, pz = squeezed(x * k_, y * k_, z * k_, flat[k]); l = math.sqrt(px * px + py * py + pz * pz) + 1e-9; dx, dy, dz = px / l, py / l, pz / l; t = fbm(dx * 4 + k, dy * 4, dz * 4, 5, 201); w = 0.5 + 0.5 * noise(dx * 2 + k, dy * 2, dz * 2, 211); base = 0.115 + 0.06 * t; X, Y, Z = middle[k, 0] + px, middle[k, 1] + py, middle[k, 2] + pz; l = math.sqrt(X * X + Y * Y + Z * Z) + 1e-9; m0, m1, m2 = face_of(skin, X / l, Y / l, Z / l); rise = 0.0
-                if flat[k, 3] < 1 and c < 0.99: a0, a1, a2, rise = rough(X, Y, Z, a[0], a[1], a[2], 0.42 * (1 - c)); a = (a0, a1, a2); rise = min(max(rise * 1.5, -0.32), 0.22) * (1 - c)          # (the back of a plate has broken off like the face it left behind)
-                # what lies deeper than its surroundings is darker
-                e = 0.09; f = frame(x, y, z); mean = 0.0
-                for q in range(8): g = q * math.pi / 4; cs, sn = math.cos(g) * e, math.sin(g) * e; X, Y, Z = x + f[0] * cs + f[3] * sn, y + f[1] * cs + f[4] * sn, z + f[2] * cs + f[5] * sn; l = math.sqrt(X * X + Y * Y + Z * Z); mean += tap(r[k], X / l, Y / l, Z / l) / 8
-                cave = min(max(1 - (mean / tap(r[k], x, y, z) - 1) * 7, 0.35), 1.12) * (1 + rise); J, I = (k // 4) * n + j, (k % 4) * n + i
-                col[J, I, 0], col[J, I, 1], col[J, I, 2], col[J, I, 3] = (base * (1.10 + 0.05 * w) * (1 - c) + m0 * c) * cave, (base * 0.985 * (1 - c) + m1 * c) * cave, (base * (0.86 - 0.05 * w) * (1 - c) + m2 * c) * cave, c; nor[J, I, 0], nor[J, I, 1], nor[J, I, 2], nor[J, I, 3] = a[0], a[1], a[2], 1.0
-    return col, nor
 def quaternion(R):
     w = math.sqrt(max(0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2; x = math.copysign(math.sqrt(max(0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2]); y = math.copysign(math.sqrt(max(0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0]); z = math.copysign(math.sqrt(max(0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
     q = np.array([x, y, z, w]); return q / np.linalg.norm(q)
@@ -713,14 +887,16 @@ if __name__ == '__main__':
     vec = lambda a: np.ascontiguousarray(a, np.float64)
     # the very texture of the Earth's moon, made linear. Its mosaic is too bright towards the poles; highlands come out at
     # about 0.3, the seas at a third of that or less, and the brightest rays stay below 0.48 (the pictures hold up to 0.5)
-    from PIL import Image as Image_
-    skin = np.asarray(Image_.open(MOON).convert('RGB').resize((2048, 1024), Image_.LANCZOS)).astype(np.float32) / 255; skin = np.where(skin <= 0.04045, skin / 12.92, ((skin + 0.055) / 1.055) ** 2.4)
-    pole = np.clip((np.abs(np.linspace(90, -90, 1024)) - 42) / 30, 0, 1)[:, None, None]; skin = skin / (1 + 0.32 * pole * pole * (3 - 2 * pole)); grey = np.maximum(skin.mean(axis=2, keepdims=True), 1e-4)
-    want = 0.31 * (grey / 0.36) ** 1.30; want = np.where(want > 0.32, 0.32 + 0.15 * (1 - np.exp(-(want - 0.32) / 0.15)), want); skin = (skin / grey * want).astype(np.float32)
+    def map_of(wide_):
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None; m = np.asarray(Image.open(MOON).convert('RGB').resize((wide_, wide_ // 2), Image.LANCZOS)).astype(np.float32) / 255; m = np.where(m <= 0.04045, m / 12.92, ((m + 0.055) / 1.055) ** 2.4)
+        pole = np.clip((np.abs(np.linspace(90, -90, wide_ // 2)) - 42) / 30, 0, 1)[:, None, None]; m = m / (1 + 0.32 * pole * pole * (3 - 2 * pole)); grey = np.maximum(m.mean(axis=2, keepdims=True), 1e-4)
+        want = 0.31 * (grey / 0.36) ** 1.30; want = np.where(want > 0.32, 0.32 + 0.15 * (1 - np.exp(-(want - 0.32) / 0.15)), want); return (m / grey * want).astype(np.float32)
+    skin = map_of(2048)
     if what == 'body':
         n = int(sys.argv[2]); r = radii(n, km, BITES); h = heights(n, SPAN, vec(B), vec(U), vec(V), BITES); np.savez(f'{W}/body_{n}.npz', r=r, h=h); print(f'body {n}: {time.time() - t:.1f} s, surface {r.min():.3f} to {r.max():.3f}, break {h.min():.3f} to {h.max():.3f}')
     if what == 'chunks':
-        n = int(sys.argv[2]); c, planes, thick, inner = pieces(); r, old = chunk_maps(n, c, planes, thick, km); flat = flatness(c, thick); rf, of = flat_maps(n, c, planes, thick, km, flat); np.savez(f'{W}/chunks_{n}.npz', r=r, old=old, c=c, inner=inner, flat=flat, rf=rf, of=of); print(f'{len(c)} pieces, {len(inner)} of them plates: {time.time() - t:.1f} s, reach', r.max(axis=(1, 2)).round(2))
+        n = int(sys.argv[2]); c, planes, thick, inner = pieces(); r, old = chunk_maps(n, c, planes, thick, km); np.savez(f'{W}/chunks_{n}.npz', r=r, old=old, c=c, inner=inner); print(f'{len(c)} pieces, {len(inner)} of them plates: {time.time() - t:.1f} s, reach', r.max(axis=(1, 2)).round(2))
     if what == 'scene':
         from PIL import Image
         n, m, scale = int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); e = np.load(f'{W}/chunks_{m}.npz'); where = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); star = np.array([1.0, 0.56, 0.30]) * 4.2; look = np.concatenate([star, [0.034, 0.078, 0.120]])
@@ -738,11 +914,23 @@ if __name__ == '__main__':
                 PX, PY = x0 + (np.arange(size[1]) + 0.5) / scale, y0 - (np.arange(size[0]) + 0.5) / scale; PX, PY = np.meshgrid(PX, PY); PZ = 0.2 * PX; al = PX * sun[0] + PY * sun[1] + PZ * sun[2]; off = np.sqrt(np.maximum(PX ** 2 + PY ** 2 + PZ ** 2 - al ** 2, 0)); free = np.where(al > 0, 1, np.clip((off - 0.80) / 0.35, 0, 1)); free = free * free * (3 - 2 * free)
                 col = col * tap2(d['through'], 1.0)[..., None] + (lit * free)[..., None] * star * np.array([0.215, 0.215, 0.225]) + (0.5 * (m[2] + m[4]))[..., None] * np.array([0.034, 0.078, 0.120]) * 0.30 + m[6][..., None] * np.array([4.2, 1.1, 0.25]) * 0.9
             Image.fromarray((tone(col) * 255 + 0.5).astype(np.uint8)).save(f'{W}/scene_{name}.jpg', quality=93); print(name, f'{time.time() - t:.1f} s', len(where), 'pieces')
+    if what == 'sheets':                                                    # sheets <pieces> <width of the picture>
+        from scipy.ndimage import distance_transform_edt
+        e = dict(np.load(f'{W}/chunks_{int(sys.argv[2])}.npz')); wide_ = int(sys.argv[3]); c, planes, thick, inner = pieces(); of = bodies_of(e['r']); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); kind, sizes = kinds_of(floating, len(inner)); own = len(c)
+        kinds = [Piece(k, s, planes, c, thick, of[k]['long'], of[k]['short'], np.eye(3) if i < own else turn(unit(*np.random.default_rng(40 + i - own).normal(size=3)), 1.0 + i - own)) for i, (k, s) in enumerate(sizes)]; laid = [unfold(k) for k in kinds]; tri = triangles(); print(f'{len(kinds)} kinds laid out: {time.time() - t:.0f} s', flush=True)
+        charts = [[stencil(edge_of(uv[q], part), a) for a in (range(0, 180, 15) if part > 1 or k.size > 0.45 else (0, 45, 90, 135))] for k, (_, _, _, uv) in zip(kinds, laid) for part, q in enumerate(PART)]; placed, high = pack_charts(charts, wide_); uvs = np.zeros((len(kinds), CORNERS, 2)); near, which, place_ = np.full((high, wide_), 1e9, np.float32), np.full((high, wide_), -1, np.int32), np.zeros((high, wide_, 2)); print(f'packed into {wide_} x {high}: {time.time() - t:.0f} s', flush=True)
+        for i, (_, chart, _, uv) in enumerate(laid):
+            for part, q in enumerate(PART): x, y, turned, _ = placed[i * 6 + part]; _, lo, R = charts[i * 6 + part][turned]; uvs[i, q] = uv[q] @ R.T + np.array([x, y]) * RASTER - lo; locate(tri[(tri >= q.start).all(1) & (tri < q.stop).all(1)], uvs[i], chart, i * 6 + part, near, which, place_)
+        fine = map_of(4096); img = np.zeros((high, wide_, 6), np.float32)
+        for i, k in enumerate(kinds): paint(img, which, place_, i * 6, k.size, k.angle, k.edge, k.round, k.n, k.e, k.f, k.planes, k.c, k.thick, i if i >= own else k.parent, k.turned, km, fine)
+        _, (iy, ix) = distance_transform_edt(which < 0, return_indices=True); img = img[iy, ix]; P = np.array([a[2] for a in laid]); area, dense, long_ = (np.concatenate(a) for a in zip(*[evenness(p * k.size, tri, uv) for k, p, uv in zip(kinds, P, uvs)]))
+        np.savez(f'{W}/sheets.npz', img=img, corners=P, uvs=uvs, kind=kind, parent=[k.parent for k in kinds], size=[k.size for k in kinds], pole=[k.n for k in kinds], reach=[np.linalg.norm(p - of[k.parent]['middle'], axis=1).max() for k, p in zip(kinds, P)], **{a: np.array([of[k.parent][a] for k in kinds]) for a in ('middle', 'long', 'slim', 'wide')})
+        print(f'drawn: {time.time() - t:.0f} s; within 25 % of {DENSE:.0f} pixels to a radius {100 * area[abs(dense / DENSE - 1) < 0.25].sum() / area.sum():.1f} % of the surface; longer than 1.6 to 1 {100 * area[long_ > 1.6].sum() / area.sum():.1f} %')
     if what == 'paths':                                                     # paths <body> <pieces>
         from scipy.ndimage import distance_transform_edt
-        n, m = int(sys.argv[2]), int(sys.argv[3]); q = np.load(f'{W}/body_{n}.npz'); e = dict(np.load(f'{W}/chunks_{m}.npz')); of = bodies_of(e['r'], e['rf'], e['flat']); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); half, cells_ = 1.25, 200
+        n, m = int(sys.argv[2]), int(sys.argv[3]); q = np.load(f'{W}/body_{n}.npz'); e = dict(np.load(f'{W}/chunks_{m}.npz')); s = dict(np.load(f'{W}/sheets.npz')); floating = [(k, *a[1:]) for k, a in zip(s['kind'], scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))))]; half, cells_ = 1.25, 200
         inside = filled(cells_, half, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR, *nets(GRID, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR)); d = (distance_transform_edt(~inside) - distance_transform_edt(inside)).astype(np.float32) * (2 * half / cells_); print(f'the space round the body: {time.time() - t:.0f} s')
-        E, order = paths(floating, len(e['inner']), np.array([a['reach'] for a in of]), d, half); np.savez(f'{W}/paths.npz', E=E, order=order, **{a: np.array([k[a] for k in of]) for a in of[0]})
+        E, order = paths(floating, len(e['inner']), s['reach'], d, half); np.savez(f'{W}/paths.npz', E=E, order=order)
     if what == 'dust':
         per = int(sys.argv[2]); n = int(sys.argv[3]); m = int(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); e = np.load(f'{W}/chunks_{m}.npz'); far = e['r'].max(axis=(1, 2)); where = scatter(e['c'], e['inner'], far)
         box = np.array([DX0, DX1, DY0, DY1, DZ0, DZ1]); size = (round((DX1 - DX0) * per), round((DY1 - DY0) * per), round((DZ1 - DZ0) * per * 0.55))
@@ -754,28 +942,28 @@ if __name__ == '__main__':
         _, _, solid = picture(q['r'], q['h'], np.zeros(6), np.zeros(3), unit(0, 0, 1), (size[1], size[0]), DX0, DY1, float(per), 0.07, km, BITES, vec(B), vec(U), vec(V), SPAN, skin)
         core = np.empty((1, *g.shape), np.float32); z, y, x = np.meshgrid(*[np.linspace(a, b, c, dtype=np.float32) for a, b, c in ((DZ0, DZ1, size[2]), (DY1, DY0, size[1]), (DX0, DX1, size[0]))], indexing='ij'); at = B * 0.24; r2 = (x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2; core[0] = 0.05 / (0.05 + r2) * np.clip(((x - at[0]) * B[0] + (y - at[1]) * B[1] + (z - at[2]) * B[2]) / np.sqrt(r2 + 1e-4) * 1.6, 0, 1); del x, y, z, r2
         maps, through = along_view(g, np.concatenate([light, core]), solid, vec(box), sigma); np.savez(f'{W}/dust.npz', maps=maps, through=through); print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
-    if what == 'bake':                                                      # bake <body> <pieces> <pixels of a piece>: the slow part, kept in work/baked.npz
-        n, m, tile = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); r, h = q['r'], q['h']; e = np.load(f'{W}/chunks_{m}.npz')
-        last = dict(np.load(f'{W}/baked.npz')) if 'pieces' in sys.argv else None; col, nor, sky = (last[a] for a in ('col', 'nor', 'sky')) if last else bake_body(1024, r, h, km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin); cc, cn = bake_chunks(tile, 6, e['rf'], e['of'], e['c'], skin, e['flat']); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, cc=cc, cn=cn, n=n, m=m); print(f'baked in {time.time() - t:.0f} s')
-    if what == 'write':                                                     # write <folder>: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
+    if what == 'bake':                                                      # bake <body>: the slow part, kept in baked.npz
+        n = int(sys.argv[2]); q = np.load(f'{W}/body_{n}.npz'); col, nor, sky = bake_body(1024, q['r'], q['h'], km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, n=n); print(f'baked in {time.time() - t:.0f} s')
+    if what == 'write':                                                     # write <folder> [pieces]: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
         import json, base64
         from PIL import Image
         from scipy.ndimage import zoom
-        out = sys.argv[2]; os.makedirs(out, exist_ok=True); k = np.load(f'{W}/baked.npz'); col, nor, sky, cc, cn = (k[a] for a in ('col', 'nor', 'sky', 'cc', 'cn')); q = np.load(f'{W}/body_{int(k["n"])}.npz'); r, h = q['r'], q['h']; e = dict(np.load(f'{W}/chunks_{int(k["m"])}.npz'))          # (dict: or every look would read the file again)
+        out = sys.argv[2]; os.makedirs(out, exist_ok=True); k = np.load(f'{W}/baked.npz'); col, nor, sky = (k[a] for a in ('col', 'nor', 'sky')); q = np.load(f'{W}/body_{int(k["n"])}.npz'); r, h = q['r'], q['h']; e, s = (dict(np.load(f'{W}/{a}.npz')) for a in ('chunks_256', 'sheets')); only = sys.argv[3:]          # (dict: or every look would read the file again)
         srgb = lambda a: np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(np.maximum(a, 0), 1 / 2.4) - 0.055); two = lambda a: a.reshape(512, 2, 1024, 2, -1).mean(axis=(1, 3))
         def save(a, name, quality=93):
+            if only and not any(name.startswith(a) for a in only): return
             im = Image.fromarray(np.clip(a * 255 + 0.5, 0, 255).astype(np.uint8)); im.save(f'{out}/{name}', **(dict(quality=quality, subsampling=0, optimize=True) if name.endswith('jpg') else dict(optimize=True))); print(name, a.shape, f'{os.path.getsize(out + "/" + name) / 1e6:.2f} MB')
-        save(srgb(col[..., :3] * 2), 'body_color.jpg', 91); save(nor[..., :3] * 0.5 + 0.5, 'body_normal.jpg', 91); save(srgb(cc[..., :3] * 2), 'pieces_color.jpg', 91); save(cn[..., :3] * 0.5 + 0.5, 'pieces_normal.jpg', 91)
+        save(srgb(col[..., :3] * 2), 'body_color.jpg', 91); save(nor[..., :3] * 0.5 + 0.5, 'body_normal.jpg', 91); save(srgb(s['img'][..., 3:] * 2), 'pieces_color.jpg', 90); save(s['img'][..., :3] * 0.5 + 0.5, 'pieces_normal.jpg', 85)
         half = two(sky) / math.pi + 0.5; marks = two(np.dstack([col[..., 3], np.sqrt(np.clip(nor[..., 3], 0, 1))]))
         save(np.vstack([half[..., 0:3], half[..., 3:6], np.dstack([half[..., 6:8], marks[..., :1]])]), 'body_horizons.png')          # eight horizons, and where the two maps cut each other
         d = np.load(f'{W}/dust.npz'); maps, through = d['maps'], d['through']; f = (512 / maps.shape[1], 1024 / maps.shape[2]); fit = lambda a: np.clip(zoom(a, f, order=1), 0, None); most = float(maps[:6].max()); core = float(maps[6].max()); lay = lambda a: np.sqrt(np.clip(fit(a) / most, 0, 1))
         heat = marks[..., 1]; save(np.vstack([np.dstack([lay(maps[0]), lay(maps[1]), lay(maps[2])]), np.dstack([lay(maps[3]), lay(maps[4]), lay(maps[5])]), np.dstack([np.sqrt(np.clip(1 - fit(through), 0, 1)), np.sqrt(np.clip(fit(maps[6]) / core, 0, 1)), heat])]), 'dust.png')          # light from +x -x +y, -y +z -z; cover, the core's light in the dust, and how hot the body itself is
-        # corners of the two maps' grids, and of every piece
+        # corners of the two maps' grids, and of every kind of piece (from its middle of mass, in 32767ths of 0.8 radii, and where they lie in the picture)
         N = GRID; grid = [[place(side, i / N * 2 - 1, j / N * 2 - 1, r, h, vec(B), vec(U), vec(V), SPAN, FAR) for j in range(N + 1) for i in range(N + 1)] for side in (0, 1)]
-        spokes = [[tap(e['rf'][k], *to_dir(min(max(i / PER, 1e-6), 1 - 1e-6), min(max(j / PER, 1e-6), 1 - 1e-6))) for j in range(PER + 1) for i in range(PER + 1)] for k in range(len(e['c']))]
+        high, wide_ = s['img'].shape[:2]; corners = np.dstack([(s['corners'] - s['middle'][:, None]) / 0.8, s['uvs'] / np.array([wide_, high])]); corners = np.round(corners * 32767)
         o = dict(np.load(f'{W}/paths.npz')); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); plates = len(e['inner']); lid = cover([a[1] for a in floating], plates); rows = []          # (rank: 3 the plate over the rim, 2 a plate, 1 a boulder, 0 all others)
-        for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([k_, size, 3 if i == lid else 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
-        kinds = [dict(flat=[*e['flat'][i]], middle=[*o['middle'][i]], long=[*o['long'][i]], slim=o['slim'][i], wide=o['wide'][i]) for i in range(len(e['c']))]
+        for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([s['kind'][i], size, 3 if i == lid else 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
+        kinds = [dict(pole=[*s['pole'][i]], long=[*s['long'][i]], slim=s['slim'][i], wide=s['wide'][i]) for i in range(len(s['pole']))]          # (what its front faces; its long axis; how much harder it is to turn over than to roll about that, and than to turn about the pole)
         pack = lambda a, kind='<f4': base64.b64encode(np.asarray(a, kind).tobytes()).decode()
-        info = dict(grid=N, bodies=pack(grid), pieceGrid=PER, pieces=len(e['c']), spokes=pack(spokes), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
+        info = dict(grid=N, bodies=pack(grid), layout=dict(around=AROUND, rows=ROWS, rings=[*RINGS], parts=PARTS, unit=0.8, picture=[wide_, high]), corners=pack(corners, '<i2'), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
         open(out + '/moon.json', 'w').write(json.dumps(info, separators=(',', ':'), default=float)); print('moon.json', f'{os.path.getsize(out + "/moon.json") / 1e6:.2f} MB; all together {sum(os.path.getsize(out + "/" + x) for x in os.listdir(out)) / 1e6:.1f} MB')
