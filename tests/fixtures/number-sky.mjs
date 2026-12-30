@@ -17,9 +17,10 @@ export async function numberSky(prepare = () => {}, {kind = 'earth', hours = 14,
     const w = await makeWorld(kind, {hours}); w.camera.position.set(0, 1.7, 0); w.camera.updateMatrixWorld(true);
     let t = 40; const step = (dt = 1 / 30, n = 1) => { for (let i = 0; i < n; i++) { t += dt; w.sky.update(t, w.camera); w.weather.update(t, w.camera); } };
     step(); prepare({...w, step}); step(1 / 30, 3);
-    const kept = globalThis.THREE; globalThis.THREE = T; await import(`../../engine/sky_system.js?numbers=${++copies}`);
-    const mist = makeGroundMist(T); let sky;
-    try { sky = await globalThis.makeSkySystem({scene:new T.Scene(), textures:{cirrus:picture(), stars:picture(), moon:picture()}, opts:{hours, mist, skySamples:160, ...HOSTS[kind]}}); } finally { globalThis.THREE = kept ?? THREE; console.log = log; }
+    // (the module puts itself in the place of the real one: the next world needs that again)
+    const kept = globalThis.THREE, real = globalThis.makeSkySystem; globalThis.THREE = T; await import(`../../engine/sky_system.js?numbers=${++copies}`);
+    const inNumbers = globalThis.makeSkySystem, mist = makeGroundMist(T); globalThis.makeSkySystem = real; let sky;
+    try { sky = await inNumbers({scene:new T.Scene(), textures:{cirrus:picture(), stars:picture(), moon:picture()}, opts:{hours, mist, skySamples:160, ...HOSTS[kind]}}); } finally { globalThis.THREE = kept ?? THREE; console.log = log; }
     const copy = () => { take(sky.uniforms, w.sky.uniforms); take(sky.cloudVolume.funnel.uniforms, w.sky.cloudVolume.funnel.uniforms); take(mist.uniforms, w.weather.mist.uniforms); };
     copy(); const org = new Vec([0, 1.7, 0]), how = {pixel:new Num(pixel), steps:160};
     const way = (yaw, up) => { const a = yaw * Math.PI / 180, e = up * Math.PI / 180; return new Vec([Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)]); };

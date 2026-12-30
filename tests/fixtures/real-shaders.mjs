@@ -45,11 +45,19 @@ export const makeWorld = (kind = 'earth', opts = {}) => quietly(async () => {
 
 export const quad = material => new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
 
+/** One renderer for a world, as a page has it: functions with a layout are written once and used in all its shaders. */
+const renderers = new WeakMap(), rendererOf = scene => {
+    if (!renderers.has(scene)) {
+        const renderer = new THREE.WebGPURenderer(), {backend} = renderer;
+        renderer.hasFeature = backend.hasFeature = () => true;
+        backend.device = {limits:{maxUniformBufferBindingSize:65536, maxStorageBufferBindingSize:134217728}};
+        renderers.set(scene, renderer);
+    }
+    return renderers.get(scene);
+};
 /** The shader of a mesh as the renderer would build it. `target`: what it is drawn into, `lit`: with the world's lights. */
 export function shaderOf({scene, camera, lights}, mesh, {target = null, lit = false, fogNode = null} = {}) {
-    const renderer = new THREE.WebGPURenderer(), {backend} = renderer;
-    renderer.hasFeature = backend.hasFeature = () => true;
-    backend.device = {limits:{maxUniformBufferBindingSize:65536, maxStorageBufferBindingSize:134217728}};
+    const renderer = rendererOf(scene), {backend} = renderer;
     renderer.setRenderTarget(target);
     const builder = backend.createNodeBuilder(mesh, renderer);
     Object.assign(builder, {scene, camera, material:mesh.material, clippingContext:null, fogNode, environmentNode:null,
@@ -86,6 +94,16 @@ export const parts = {
         return quietly(() => { w.sky.wrapCloudShadows(mesh); return shaderOf(w, mesh, {lit:true, fogNode:w.weather.mist.fogNode({density:THREE.uniform(1e-4)})}); });
     },
 };
+/**
+ * Uniforms and textures that a shader reads and does not have. A function with a layout is written once for all materials of a
+ * page, with the names of the first of them: whatever it reads by itself, and is not handed, is called otherwise in the next.
+ */
+export const strangers = shaders => Object.entries(shaders).flatMap(([name, {vertex, fragment}]) => [vertex, fragment].flatMap(code => {
+    const members = new Map([...code.matchAll(/struct (\w+) \{([^}]*)\}/g)].map(([, type, body]) => [type, new Set([...body.matchAll(/(\w+) *:/g)].map(m => m[1]))]));
+    const groups = new Map([...code.matchAll(/var<uniform> (\w+) *: *(\w+)/g)].map(([, group, type]) => [group, members.get(type) ?? new Set()])), known = new Set([...code.matchAll(/\bvar(?:<[^>]*>)? (nodeUniform\w+) *:/g)].map(m => m[1]));
+    const missing = [...code.matchAll(/(\w+)\.(nodeUniform\d+)/g)].filter(([, group, member]) => !groups.get(group)?.has(member)).map(([text]) => text), alone = [...code.matchAll(/(?<![\w.])(nodeUniform\d+(?:_sampler)?)\b(?! *:)/g)].map(m => m[1]).filter(n => !known.has(n));
+    return [...new Set([...missing, ...alone])].map(text => `${name}: ${text}`);
+}));
 /** every read of a value that was not written before, with its line */
 export const faults = shaders => Object.entries(shaders).flatMap(([name, {vertex, fragment}]) =>
     [...readsBeforeWrites(vertex), ...readsBeforeWrites(fragment)].map(f => `${name}, ${f.name}: ${f.text}`));

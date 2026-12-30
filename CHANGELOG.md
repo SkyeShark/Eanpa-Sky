@@ -113,7 +113,13 @@ is for hosts that know their place and date.
 **The land.** Cloud shadows reach the hills on the horizon and have soft rims. Puddles stand at
 a level and shrink as they dry; snow lights walls from below. Reflections flow into a new state
 instead of jumping. A gale drives sand, loose snow and spray along the ground.
-`opts.dustDevils` lets one rise on hot, still days.
+Dust devils are for dry, flat land only: `opts.dustDevils` says that a scene has it, and
+`weather.dustDevils.enabled` is their switch, off at first (in the sample scene a box in the panel). They are dust down to the ground now, with a ragged
+skirt at their foot and threads that wind up around them.
+
+**The dust storm has a foot.** Its wall no longer ends in a line on the land: dust runs ahead of it in low surges that follow
+the ground and take in what stands there by distance and height, the haze before it is brown and not blue, a wall before the sun throws
+its shade ahead, and its head is its darkest part.
 
 **Mirrors.** A mirror ball shows the land around it from any distance, with the clouds as crisp as they are in the sky,
 and without the noise of rays traced on the screen. Each has a picture of its own, renewed one side a frame

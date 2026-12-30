@@ -38,6 +38,7 @@ for (const id of ['skybox','cloud-type','weather','quality','snow-lies']) {
     const control=document.getElementById(id),value=launchSettings.get(id);
     if(value&&[...control?.options??[]].some(option=>option.value===value))control.value=value;
 }
+if(['1','on','true'].includes(launchSettings.get('dust-devils')))document.getElementById('dust-devils').checked=true;
 if(launchSettings.has('tod')){
     const hours=Number(launchSettings.get('tod'));
     if(Number.isFinite(hours)&&hours>=0&&hours<=24){
@@ -1468,8 +1469,8 @@ async function buildSkybox() {
             quality: q,
             hours,
             cloudPreset,
-            // hot still days raise a dust devil in this desert
-            weatherOptions: { windFrom: windAsked(), dustDevils: true, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
+            // This desert is a land for dust devils: the box in the panel lets them rise, on open ground outside the camp's walls.
+            weatherOptions: { windFrom: windAsked(), dustDevils: { clearAt: (x, z) => Math.abs(x) > 52 || z < -54 || z > 60 }, dustColor: [0.55, 0.42, 0.30], groundColor: [0.46, 0.27, 0.15] },
             weatherState: wx,
         };
         active = await (SKYBOX_FACTORIES[kind] ?? SKYBOX_FACTORIES.earth)(ctx, cloudPreset, wx);
@@ -1738,6 +1739,17 @@ function showWind() {
     const text = `${from === null ? 'as the weather has it' : 'from the ' + WIND_NAMES[Math.round(from / 45) % 8]} ${arrow}`;
     if (windName.textContent !== text) windName.textContent = text;
 }
+// The box in the panel is their switch, whichever weather is running now: another sky or quality builds a new one.
+const DEVILS_LACK = { sun: 'they need a high sun', snow: 'not while snow lies', dry: 'they need dry ground', calm: 'too much wind for them', clear: 'too grey for them' };
+let devilsSaid = null;
+function keepDustDevils() {
+    const box = document.getElementById('dust-devils'), says = document.getElementById('dust-devils-status'), devils = globalThis._weather?.system?.dustDevils;
+    if (!box || !devils) return;
+    if (devils.enabled !== box.checked) devils.enabled = box.checked;
+    const now = !box.checked ? '' : devils.active ? 'one is turning out there' : DEVILS_LACK[devils.missing] ?? 'the next one is on its way';
+    if (now === devilsSaid) return;
+    says.textContent = devilsSaid = now; says.hidden = !now;
+}
 document.getElementById('skybox').addEventListener('change', buildSkybox);
 document.getElementById('quality').addEventListener('change', buildSkybox);
 cloudTypeControl.addEventListener('change', () => {
@@ -1928,6 +1940,7 @@ async function tick(now, dt) {
     globalThis._frameStage = 'rain-surface';
     await active?.prepareFrame?.(renderer,camera);
     keepSnow();
+    keepDustDevils();
     await globalThis._weather?.prepareFrame?.(renderer, camera);
     await active?.sky?.prepareCloudShadows?.(renderer, camera);
     if (reflectionBakedWeatherSig !== weatherBakeSignature()) reflectionDirty = true;

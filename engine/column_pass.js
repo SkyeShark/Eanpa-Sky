@@ -7,8 +7,12 @@
 // has to read the depth buffer. The part of a tornado above the cloud base is
 // drawn with the clouds (cloud_volume.js); both share one density.
 
-/** look({ org, dir, t0, t1, pixel, mu }) returns { radiance, transmittance, distance } */
-export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name = 'column' }) {
+/**
+ * look({ org, dir, t0, t1, pixel, mu }) returns { radiance, transmittance, distance }. `span`: the stretch of a ray that can meet it.
+ * `around()`: metres of air to every side of its axis that the rectangle has to hold, `before()`: how far in front of its foot it stands.
+ */
+export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name = 'column', span: spanOf = funnel.span,
+    around = () => funnel.uniforms.rTop.value * 1.9 + 40, before = () => funnel.uniforms.dustRadius.value * 0.8 }) {
     const { Fn, vec3, vec4, float, If, max, min, mix, exp, pow, dot, normalize } = T;
     const shared = (value) => { const node = T.uniform(value); return T.frameGroup ? node.setGroup(T.frameGroup) : node; };
     const f = funnel.uniforms, su = sky.uniforms;
@@ -18,7 +22,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
         const org = T.cameraPosition, out = vec4(0).toVar();
         const view = T.getViewPosition(T.screenUV, float(0.5), T.cameraProjectionMatrixInverse);
         const dir = normalize(T.cameraWorldMatrix.mul(vec4(normalize(view), 0)).xyz).toVar();
-        const span = funnel.span(org, dir).toVar();
+        const span = spanOf(org, dir).toVar();
         // down to the land around the foot, up to where the clouds take over
         const down = org.y.sub(f.foot.y).add(f.dustHeight.mul(0.12)).div(max(dir.y.negate(), 1e-4));
         const up = f.foot.y.add(tall).sub(org.y).div(max(dir.y, 1e-4));
@@ -60,7 +64,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
     const corner = new T.Vector4(), foot = new T.Vector3();
     /** Fits the rectangle around everything that shows from this camera. */
     const place = (camera, height) => {
-        const lean = f.lean.value, wide = Math.max(lean.length() * 0.62 + f.sway.value.length() + f.bend.value.length() + f.rTop.value * 1.9 + 40, f.dustRadius.value * 1.7 + lean.length() * 0.45) * 1.05;
+        const lean = f.lean.value, wide = Math.max(lean.length() * 0.62 + f.sway.value.length() + f.bend.value.length() + around(), f.dustRadius.value * 1.7 + lean.length() * 0.45) * 1.05;
         const x = f.foot.value.x + lean.x * 0.45, z = f.foot.value.z + lean.y * 0.45, near = camera.near * 2;
         let x0 = 1, y0 = 1, x1 = -1, y1 = -1, closest = -Infinity;
         for (let i = 0; i < 8; i++) {
@@ -73,7 +77,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
         }
         rect.value.set(Math.max(-1, x0), Math.max(-1, y0), Math.min(1, x1), Math.min(1, y1));
         foot.copy(f.foot.value).applyMatrix4(camera.matrixWorldInverse);
-        depthAt.value = Math.min(-near, foot.z + f.dustRadius.value * 0.8);
+        depthAt.value = Math.min(-near, foot.z + before());
         return closest < 0 || rect.value.x < rect.value.z;
     };
     return {
@@ -92,18 +96,20 @@ export function makeTornadoPass(T, { sky, mist, steps = 72 }) {
 }
 
 /** Dust alone, lit by the open sky and the sun: a dust devil. */
-export function makeDustPass(T, { sky, mist, funnel, steps = 40 }) {
+export function makeDustPass(T, { sky, mist, funnel, steps = 44 }) {
     const { vec3, vec4, float, If, Loop, Break, exp, max, clamp } = T;
     const f = funnel.uniforms, su = sky.uniforms;
     const look = ({ org, dir, t0, t1, pixel, mu }) => {
         const radiance = vec3(0).toVar(), through = float(1).toVar(), distance = float(0).toVar();
         const stride = t1.sub(t0).div(steps).toVar(), t = t0.add(stride.mul(0.5)).toVar();
         const sun = su.cloudLightColor.mul(clamp(su.celestialVisibility, 0, 1)).mul(mu.mul(0.5).add(0.5).pow(6).mul(0.10).add(0.030)).toVar();
+        const sky3 = su.horizon.mul(0.55).add(su.zenith.mul(0.45)).add(su.cloudAmbGround.mul(0.8)).toVar();
         Loop({ start: 0, end: steps, type: 'int' }, () => {
             If(through.lessThan(0.02), () => { Break(); });
-            const p = org.add(dir.mul(t)).toVar(), it = funnel.debris(p, t.mul(pixel)).toVar();
+            const p = org.add(dir.mul(t)).toVar(), it = funnel.whirl(p, t.mul(pixel)).toVar();
             If(it.x.greaterThan(1e-6), () => {
-                const light = f.dustColor.mul(su.horizon.mul(0.55).add(su.zenith.mul(0.45)).add(su.cloudAmbGround.mul(0.8)).add(sun)).mul(it.y.mul(-1.05).add(1.25));
+                // (the side toward the sun is the brighter one, and threads stand out of the creases between them)
+                const light = f.dustColor.mul(sky3.add(sun.mul(it.z.mul(0.35).add(1)))).mul(it.y.mul(0.62).add(0.62));
                 const left = exp(it.x.mul(stride).negate()), gain = through.mul(left.oneMinus()).toVar();
                 radiance.addAssign(light.mul(gain));
                 distance.addAssign(gain.mul(t));
@@ -113,5 +119,6 @@ export function makeDustPass(T, { sky, mist, funnel, steps = 40 }) {
         });
         return { radiance, transmittance: through, distance };
     };
-    return makeColumnPass(T, { sky, mist, funnel, look, tall: max(f.dustHeight.mul(1.8), 1), name: 'weather_dust_devil' });
+    const wide = () => f.dustRadius.value * 1.9;
+    return makeColumnPass(T, { sky, mist, funnel, look, tall: max(f.dustHeight.mul(1.8), 1), name: 'weather_dust_devil', span: funnel.whirlSpan, around: wide, before: wide });
 }

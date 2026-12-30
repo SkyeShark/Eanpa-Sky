@@ -1756,12 +1756,12 @@ import { makeSnowPaint } from './snow_paint.js';
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
         const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt, dustColor: opts.groundColor ?? opts.dustColor }) : null;
-        // Only where the host asks for them: they belong to dry open land.
+        // Only where the host says that its land is of that kind (dry, flat, open), and then only once weather.dustDevils.enabled is set.
         const devil = sky && opts.dustDevils ? makeDustPass(T3, { sky, mist, funnel: makeFunnel(T3, {
             f: makeFunnelUniforms(T3), billows: T3.texture3D(sky.cloudVolume.shapes.billows), detail: T3.texture3D(sky.cloudVolume.shapes.detail),
         }) }) : null;
         if (devil) scene.add(devil.mesh);
-        const dustDevils = devil ? makeDustDevils(T3, { pass: devil, groundAt }) : null;
+        const dustDevils = devil ? makeDustDevils(T3, { pass: devil, sky, groundAt, clearAt: opts.dustDevils.clearAt }) : null;
         if (devil && opts.dustColor) devil.uniforms.dustColor.value.set(...opts.dustColor);
         const stormFront = sky ? makeStormFront(T3, { sky, along: opts.frontAlong ? V(...opts.frontAlong) : null }) : null;
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
@@ -1806,6 +1806,9 @@ import { makeSnowPaint } from './snow_paint.js';
         // clears before the dust behind the wall can be drawn, and comes back once a wall that
         // was called off has sunk.
         let wall = null, ownAir = 1;
+        // What the wall does to the light of the land while it passes: the sun behind it, and the dusk under its head. (Numbers of
+        // the moment, worked out in update() below; 1 without a wall.)
+        const passing = { sun: 1, sky: 1 }, ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
         const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
             mist, tornado: vortices, stormFront, dustFront, dustDevils, wind,
@@ -1857,7 +1860,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 cut = pending; coming = line; hold = held;
                 ownAir = standing && standing.ahead <= 0 ? 1 : air;
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
-                    wall = { ahead: 2600, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
+                    wall = { ahead: 5000, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
                     wall.from = wall.ahead;
                     if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
                 } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
@@ -2013,10 +2016,10 @@ import { makeSnowPaint } from './snow_paint.js';
                 // No intensity floor: a settled sealed cumulonimbus canopy
                 // fully occludes the directional sun/moon key. Lightning owns
                 // its separate bounded PointLight and remains visible.
-                return Math.max(0, Math.min(1, 1 - (1 - target) * amount));
+                return Math.max(0, Math.min(1, 1 - (1 - target) * amount)) * passing.sun;
             },
             hemiDim() {
-                return Math.max(0.08, 1 - (1 - skylight(state.def)) * state.k);
+                return Math.max(0.08, 1 - (1 - skylight(state.def)) * state.k) * passing.sky;
             },
             /**
              * Snow on the ground throws the light of sky and sun back up, so walls and
@@ -2040,6 +2043,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 u.pixelWorldScale.value = camera.isPerspectiveCamera
                     ? 2 * Math.tan(camera.getEffectiveFOV() * Math.PI / 360) / Math.max(1, drawingBufferSize.y)
                     : (camera.top - camera.bottom) / Math.max(1, drawingBufferSize.y);
+                mist.uniforms.pixel.value = u.pixelWorldScale.value;
                 // Snow comes to lie behind a wall as well, there most of all: for snow, falling or lying, the land is seen from straight above.
                 const white = u.snowCover.value > 0.002 && !(u.rainK.value > 0.001 && u.snowK.value < 0.5);
                 const updated=await surfaceField.prepareFrame(renderer, camera, {
@@ -2528,7 +2532,9 @@ import { makeSnowPaint } from './snow_paint.js';
                     sky.uniforms.horizon.value.set(hz[0] + flashD * 0.55, hz[1] + flashD * 0.60, hz[2] + flashD * 0.78);
                     // The wall of a sandstorm: how far it is, and whose air the viewer stands in.
                     if (wall?.coming && sys._trans) {
-                        wall.ahead = wall.from * (1 - sys._transS / 0.82);
+                        // (it rises far off, where its way shows little, and comes the last 2600 m at an even pace)
+                        const left = 1 - sys._transS / 0.82, near = Math.min(wall.from, 2600);
+                        wall.ahead = near * left + (wall.from - near) * left ** 3;
                         wall.strength = Math.max(wall.strength, Math.min(1, sys._transS * 12));
                         ownAir = Math.min(ownAir, 1 - wall.strength);
                     } else if (wall?.coming) { wall = null; ownAir = 1; }       // it has passed: the dust is everywhere
@@ -2542,14 +2548,29 @@ import { makeSnowPaint } from './snow_paint.js';
                     const light = sky.uniforms.cloudLightColor.value, sunK = 0.05 * sky.uniforms.celestialVisibility.value * day;
                     const sx = (state.strike?.x ?? 0) - (camera?.position.x ?? 0), sz = (state.strike?.z ?? 1) - (camera?.position.z ?? 0), away = Math.max(1, Math.hypot(sx, sz));
                     const halo = flash * 0.0055 * Math.sqrt(120 / Math.max(120, away)), heard = Math.exp(-away / 400);
+                    // The dust before the wall is lit like the wall: brown, by the sky and by a sun that stands in front of it. In
+                    // the air behind it the light comes from everywhere. The head of the storm is the darkest part of it.
+                    const inAir = hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((air.mistTint?.[i] ?? 1) - 1) * k) * day * under);
+                    let glows = 1;
+                    passing.sun = passing.sky = 1;
+                    if (wall && dustFront) {
+                        const to = sky.uniforms.cloudLightDir.value, facing = to.x * sandWay.x + to.z * sandWay.z, flat = Math.max(1e-3, Math.hypot(to.x, to.z)), from = wall.ahead;
+                        const head = ramp(380, 10, from) * (1 - ramp(-80, -540, from)) * wall.strength, inside = ramp(260, -300, from), tone = dustFront.uniforms.color.value.toArray();
+                        // how high its crest stands before the sun, for the viewer and for the land at its foot
+                        const crest = (metres) => { const c = -facing / flat; return c > 0 ? ramp(0, 0.2, c) * ramp(0.10, -0.16, Math.atan2(to.y, flat) - Math.atan2(810 * wall.strength, Math.max(60, metres + 450) / c)) : 0; };
+                        const shade = crest(180) * wall.strength, sunlit = [light.x, light.y, light.z].map((c) => c * sunK * (0.10 + 0.52 * Math.max(0, 0.5 + 0.5 * facing)) * (1 - 0.8 * shade));
+                        if (dusty) inAir.forEach((c, i) => { const driven = tone[i] * ((hz[i] * 0.6 + zn[i] * 0.4) * [1.045, 0.893, 0.722][i] * 0.46 * day + sunlit[i] + hz[i] * 0.05 * day); inAir[i] = (driven + (c - driven) * inside) * (1 - 0.34 * head); });
+                        if (dusty) glows = (1 - 0.85 * shade * (1 - inside)) * (1 - 0.4 * head);
+                        passing.sun = 1 - 0.8 * crest(Math.max(0, from)) * wall.strength * (1 - ramp(-120, -540, from)); passing.sky = 1 - 0.30 * head;
+                    }
                     mist.set({
                         gloom: coming ? [-stormFront.way.x, -stormFront.way.z, coming.gloom] : [1, 0, 0],
                         shade: w.mistShade ?? 0, shadeLight: 1 + ((w.mistShadeLight ?? 1) - 1) * k,
                         flash: [activeStrikeColor.r * halo, activeStrikeColor.g * halo, activeStrikeColor.b * halo], flashWay: [sx / away, sz / away],
                         visibility: seen > 1e6 ? Infinity : seen, top: air.mistTop ?? 400,
-                        color: hz.map((c, i) => (c * 0.74 + zn[i] * 0.26) * (1 + ((air.mistTint?.[i] ?? 1) - 1) * k) * day * under),
+                        color: inAir,
                         lift: air.mistLift ?? 0.25, banks: air.mistBanks ?? 0, drift: [totalWindDistance.x % 1e5, totalWindDistance.z % 1e5],
-                        glow: [light.x * sunK, light.y * sunK, light.z * sunK], direction: sky.uniforms.cloudLightDir.value, disc: sky._celestialModule?.angularRadius ?? 0,
+                        glow: [light.x * sunK * glows, light.y * sunK * glows, light.z * sunK * glows], direction: sky.uniforms.cloudLightDir.value, disc: sky._celestialModule?.angularRadius ?? 0,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
                     // The rain below a storm on its way, for the sky and all land.
@@ -2574,8 +2595,14 @@ import { makeSnowPaint } from './snow_paint.js';
                         const way = sandWay, foot = groundAt(camera.position.x, camera.position.z);
                         mist.uniforms.front.value.set(way.x, camera.position.x * way.x + camera.position.z * way.z - wall.ahead, way.z, dusty ? 1 : 0);
                         dustFront.uniforms.strength.value = wall.strength;
+                        // Dust runs ahead of its foot, low over the land, and the haze there loses its blue. It goes in surges, which the wall overtakes.
+                        const m = mist.uniforms, on = wall.strength * (wall.runs = Math.min(1, (wall.runs ?? 0) + (dusty ? motionDt / 4 : 0))) * (1 - ramp(-250, -540, wall.ahead));
+                        wall.fallen = (wall.fallen ?? 0) + Math.max(0, (wall.was ?? wall.ahead) - wall.ahead) * 0.4 + motionDt * 4; wall.was = wall.ahead;
+                        m.driven.value.set(3.912 / (wall.dust.visibility ?? 190) * 0.42 * on, 560, 14, 60);
+                        m.surge.value = wall.fallen / 112; m.head.value = 1.2 * on; m.dusk.value.set(0.92 * on, dustFront.uniforms.height.value * (0.35 + 0.65 * wall.strength));
                         dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
                         dustFront.place(camera, way, wall.ahead, foot);
+                        dustFront.feel(groundAt, camera);
                         dustFront.mesh.visible = wall.ahead > -20;
                         // Rain from before leaves with the old air. Grains reach the viewer
                         // with the wall, not before it.
@@ -2585,10 +2612,11 @@ import { makeSnowPaint } from './snow_paint.js';
                         }
                     } else if (dustFront) {
                         dustFront.mesh.visible = false;
-                        mist.uniforms.front.value.w = 0;
+                        mist.uniforms.front.value.w = mist.uniforms.driven.value.x = mist.uniforms.head.value = mist.uniforms.dusk.value.x = 0;
                     }
-                    dustDevils?.update(motionDt, camera, u.windVec.value,
-                        sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1 && !coming);
+                    // Dust devils ask for a high sun on bare, dry ground and hardly any wind.
+                    dustDevils?.update(motionDt, camera, u.windVec.value, !(sky.sunDir.y > 0.42) ? 'sun' : u.snowCover.value > 0.02 ? 'snow'
+                        : u.rainK.value * (1 - u.sandK.value) > 0.01 || u.wetness.value > 0.05 ? 'dry' : (w.windK ?? 0) >= 1 || coming || wall ? 'calm' : w.grey * k >= 0.3 ? 'clear' : null);
                     vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut, { toward: wind.origin === null ? null : wind.origin + Math.PI,
                         ...(sys._trans && { wished: (sys._trans.toDef.tornado ?? 0) * sys._trans.toK, seconds: sys._trans.dur }) });
                     cut = false;

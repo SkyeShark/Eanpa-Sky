@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {THREE as T, makeWorld, shaderOf, parts, faults, pretend} from './fixtures/real-shaders.mjs';
+import {THREE as T, makeWorld, shaderOf, parts, faults, strangers, pretend} from './fixtures/real-shaders.mjs';
 import {makeSpatialCloudPass} from '../src/cloudspatial.js';
 
 // The shaders that are really sent to the graphics card, read as text. A value that is
@@ -13,6 +13,7 @@ test('no shader of the sky or the weather reads a value before it is written', a
     for (const [i, mesh] of w.weather.pipelineWarmupObjects().entries()) shaders[`${mesh.name || 'weather mesh'} ${i}`] = shaderOf(w, mesh);
     assert.ok(Object.keys(shaders).some(name => name.startsWith('weather_tornado')) && Object.keys(shaders).length > 15);
     assert.deepEqual(faults(shaders), []);
+    assert.deepEqual(strangers(shaders), [], 'every uniform and every texture that a shader reads is its own');
     // Every cloud picture must come from the same bodies, or they would disagree.
     for (const name of ['clouds', 'clear way', 'shadow map', 'panorama', 'reflection bake'])
         assert.ok(shaders[name].textures.includes('eanpa_cloud_bodies') && shaders[name].textures.includes('eanpa_cloud_billows'), `${name} draws its own clouds`);

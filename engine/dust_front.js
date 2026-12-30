@@ -23,26 +23,35 @@
 // further away what throws them. The light is looked up where a ray enters dust,
 // once for every lobe that it meets, never at a distance in between.
 //
-// One upright card stands where the wall is. Land in front hides it, land behind
-// is hidden by it.
+// One upright card stands a little behind its foot. Land in front hides it, land behind
+// is hidden by it, and in between the mist has closed over the land already: nothing shows
+// where the two meet.
 import { cloudShapeTextures } from './cloud_shapes.js';
+import { FRONT_ARC as ARC, FRONT_LAND, frontLine } from './ground_mist.js';
 
 // Metres per repeat of the three looks. (How far the rolls have turned starts again at
 // 100 km, and every tile goes into that a whole number of times.)
 const LARGE = 1e5 / 56, SMALL = 800, FINE = 200;
 const MEAN = 0.27;                                  // of the square of a lump's own distance
 const ROUND = 1.6;                                  // 1 a straight ramp .. 2 an upright quarter of an ellipse
-const ARC = 30000;                                  // radius of the whole front, which runs ahead in its middle
 const REACH = 215, OUT = REACH + 260;               // how far lobes stand out of the plain body, and the wall in front of its plane
 const STEEP = 3;                                    // how fast the distance to the dust can change along a ray
 const SKIN = 12, DENSE = 0.11;                      // metres until the dust is thick, and what it takes away there per metre
 const AIRY = 14, THIN = 0.012;                      // the thin dust in front of it: metres over which it fades, and what it takes away at the surface
 const NOTES = 2;                                    // places where a ray can look up the light
+const BEHIND = 110;                                 // metres behind its foot at which the card stands
 
-/** How far the line of the wall bends forward and back at a place along it (m): `line` in the shader below, on plain numbers. */
+/** How far the line of the wall bends forward and back at a place along it (m): frontLine() of ground_mist.js, on plain numbers. */
 const bends = (side) => {
     const broad = Math.sin(side / 1190 + Math.sin(side / 2310) * 1.4), wide = Math.sin(side / 437 + broad + 2.1);
     return Math.sin(side / 1530 + Math.sin(side / 710) * 0.8 + 1) * 150 + wide * 30;
+};
+
+/** The places of the strip of land in the order in which they are visited: blocks of 16 first, each by its middle, then what lies between them, and at last every place by itself. [across, along, size of the block] */
+const visits = [];
+const plan = () => {
+    if (!visits.length) for (let b = 16; b >= 1; b >>= 1) for (let j = 0; j < FRONT_LAND.along; j += b) for (let i = 0; i < FRONT_LAND.across; i += b) if (b === 16 || b === 1 || i % (2 * b) || j % (2 * b)) visits.push([i, j, b]);
+    return visits;
 };
 
 /**
@@ -74,8 +83,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
      * the nearest place on its surface; own: the place itself; up: its height as a share of the crest's.
      */
     const body = (side, y, inside) => {
-        const broad = sin(side.div(1190).add(sin(side.div(2310)).mul(1.4))).toVar(), wide = sin(side.div(437).add(broad).add(2.1)).toVar();
-        const line = sin(side.div(1530).add(sin(side.div(710)).mul(0.8)).add(1)).mul(150).add(wide.mul(30)).sub(u.middle.y);
+        const { broad, wide, back: bent } = frontLine(T, side), line = bent.sub(u.middle.y);
         const top = tall().mul(broad.mul(0.13).add(wide.mul(0.05)).add(0.95)).toVar(), up = max(y, 0).div(top).toVar(), off = side.sub(u.middle.x).toVar(), face = deep().toVar();
         const nose = smoothstep(0, 0.26, up).oneMinus().mul(sin(side.div(171).add(wide.mul(1.3))).mul(36).add(44));
         const back = max(face.add(line).sub(nose).add(off.mul(off).div(2 * ARC)).sub(inside), 0).toVar(), lean = max(back.div(face), 1e-6).toVar(), rise = max(up, 1e-6).toVar();
@@ -298,9 +306,11 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             const front = u.color.mul(skylight.mul(0.62).add(shine.mul(clamp(toLight.z.mul(0.5).add(0.5), 0, 1).mul(0.55).add(0.10).add(forward.mul(0.5).mul(sunny)))));
             radiance.assign(mix(radiance, mix(su.horizon, front, exp(pow(away.div(su.hazeDist), 1.5).negate())), haze));
             cover.assign(through.mul(haze.oneMinus()).oneMinus());
-            // The mist takes over as the wall reaches the viewer: dust that is near lies in the mist's own light
-            // by then, and the wall goes only when the mist has closed over the sky behind it.
-            radiance.assign(mix(mist.light(dir).mul(cover), radiance.mul(su.solarSkyVisibility), smoothstep(10, 220, away)));
+            // Dust driven ahead over the land lies before its foot, the same layer that every material of the scene stands in: so
+            // the wall has no lower edge. And the mist takes over as it reaches the viewer: dust that is near lies in the
+            // mist's own light by then, and the wall goes only when the mist has closed over the sky behind it.
+            const own = mist.light(dir).toVar(), driven = mist.driven(org, dir, away);
+            radiance.assign(mix(own.mul(cover), radiance.mul(su.solarSkyVisibility), smoothstep(10, 220, away)).mul(driven.x).add(own.mul(driven.y).mul(cover)));
             out.assign(vec4(radiance, cover).mul(smoothstep(-20, 8, ahead)).mul(smoothstep(0, 0.6, u.strength)));
         });
         return out;
@@ -321,6 +331,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
     mesh.name = name;
     mesh.frustumCulled = mesh.visible = false;
     mesh.renderOrder = -11;
+    let known = 0;
     Object.assign(mesh.userData, { noWet: true, noSupportCheck: true, noCloudShadow: true, noSSR: true, noSSRSource: true });
     return {
         uniforms: u, mesh, material,
@@ -328,15 +339,37 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
         place(camera, way, ahead, ground) {
             u.ground.value = ground;
             // The wall is a thing of the world: its middle is where the viewer stood when it appeared.
-            if (!mesh.visible) { const side = camera.position.z * way.x - camera.position.x * way.z; u.middle.value.set(side, bends(side)); }
-            // A little in front of the plane, where the foot of the dust stands on the land, but no closer than
-            // the dust itself comes. What stands within 60 m of the viewer is never hidden: the mist
-            // that comes with the plane swallows it by and by.
-            const near = Math.max(ahead - 140, (ahead - 25) / 1.6, 60), x = camera.position.x - way.x * near, z = camera.position.z - way.z * near, high = u.height.value * 1.6;
+            // (Once it has passed it is not drawn any more, but it is the same wall still.)
+            if (!mesh.visible && ahead > -20) {
+                const side = camera.position.z * way.x - camera.position.x * way.z; u.middle.value.set(side, bends(side)); known = 0;
+                mist.uniforms.landFrame.value.set(way.x, way.z, side, camera.position.x * way.x + camera.position.z * way.z); mist.uniforms.landHere.value = ground;
+            }
+            mist.uniforms.line.value.copy(u.middle.value);
+            // Behind the plane, where the mist has swallowed the land. (In front of it the card would cut off the
+            // land in a line.) What stands within 60 m of the viewer is never hidden. It is as high as its crest and
+            // the lobes that lean out of it stand before the sky, and no higher.
+            const near = Math.max(ahead + BEHIND, 60), x = camera.position.x - way.x * near, z = camera.position.z - way.z * near, high = near * (u.height.value * 1.4 + 60) / Math.max(ahead - REACH, near / 12);
             mesh.position.set(x, ground + high / 2 - 30, z);
             mesh.rotation.set(0, Math.atan2(way.x, way.z), 0);
             mesh.scale.set(Math.max(9000, ahead * 9), high, 1);
             mesh.updateMatrixWorld();
+        },
+        /**
+         * Learns how high the land lies over which it comes, for the dust that is driven ahead of it: a little in every frame
+         * while the wall grows, first broadly and then finely, for a height may cost its host a ray. `share`: milliseconds a frame.
+         */
+        feel(groundAt, camera, share = 0.25) {
+            const m = mist.uniforms, { across, along, wide, behind, long } = FRONT_LAND, { image } = mist.land, f = m.landFrame.value;
+            m.landHere.value += (groundAt(camera.position.x, camera.position.z) - m.landHere.value) * 0.2;
+            const all = plan();
+            if (known >= all.length) return;
+            const until = performance.now() + share;
+            do {
+                const [i, j, block] = all[known++], side = f.z + ((i + block / 2) / across - 0.5) * wide, p = f.w + behind - (j + block / 2) / along * long;
+                const high = T.DataUtils.toHalfFloat(Math.max(-6e4, Math.min(6e4, groundAt(f.x * p - f.y * side, f.y * p + f.x * side))));
+                for (let y = j; y < j + block; y++) image.data.fill(high, y * across + i, y * across + i + block);
+            } while (known < all.length && performance.now() < until);
+            mist.land.needsUpdate = true;
         },
         dispose() { mesh.parent?.remove(mesh); mesh.geometry.dispose(); material.dispose(); },
     };
