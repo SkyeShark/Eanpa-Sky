@@ -1,9 +1,8 @@
 import { N8AONode } from './vendor/n8ao/N8AONode.js';
 
 // Occlusion is worked out as if everything around a place were black. In a hollow of something bright the walls throw light at each
-// other: snow in shade stays bright. The polynomial is fitted to path-traced hollows of every brightness (Jimenez, Wu, Pesce and
-// Jarabo, "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016). It counts for what is as bright as snow or white
-// paint; rock and sand keep the occlusion they have.
+// other: snow in shade stays bright. The polynomial is fitted to hollows of every brightness, traced ray by ray. It counts for what is as
+// bright as snow or white paint; rock and sand keep the occlusion they have.
 export const amongBright = (T, ao, colour) => {
     const bright = T.dot(colour, T.vec3(0.2126, 0.7152, 0.0722)).clamp(0, 0.93);
     const more = ao.mul(bright.mul(2.0404).sub(0.3324)).sub(bright.mul(4.7951).sub(0.6417)).mul(ao).add(bright.mul(2.7552).add(0.6903)).mul(ao);

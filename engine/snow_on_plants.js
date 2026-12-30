@@ -492,8 +492,9 @@ function* woodOf(T, wood, toPlant) {
     };
 }
 
+// (of leaves: how much was thrown off the plant they belong to. Several plants may wear one material)
+const shaken = new WeakMap();
 /** What wood carries at its vertices for the host's own shader. */
-const shaken = new WeakMap();             // leaves -> how much was thrown off the plant they belong to (several plants may wear one material)
 const ownOf = (g) => Object.entries(g.attributes).filter(([name, a]) => !['position', 'normal', 'uv', 'uv1', 'uv2', 'tangent', 'color', 'snowOpen'].includes(name) && !a.isInstancedBufferAttribute);
 
 /** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it; `each` vertices move as one piece. */
