@@ -113,8 +113,9 @@ export function makeGroundMist(T) {
                 const first = a.y.sub(edge).div(even), last = a.y.div(even), from = clamp(min(first, last), 0, 1).toVar(), to = clamp(max(first, last), 0, 1).toVar();
                 If(to.greaterThan(from), () => {
                     const y1 = mix(here.z, there.z, from).toVar(), y2 = mix(here.z, there.z, to).toVar(), full = pow(age, 1.5).mul(u.driven.w).add(u.driven.z).toVar();
-                    // where the ray comes through its back, or its nose
-                    const fall = y1.sub(y2).toVar(), into = select(y1.lessThan(full.mul(TOP)), float(0), clamp(y1.sub(full.mul(TOP)).div(select(abs(fall).lessThan(0.01), float(0.01), fall)), 0, 1));
+                    // where the ray comes through its back or its nose, and for one that runs level with its top the middle of the
+                    // stretch: at a horizon that place would leap from one end to the other between two pixels
+                    const fall = y1.sub(y2).toVar(), into = clamp(y1.sub(full.mul(TOP)).sub(fall.mul(0.5)).mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.12))).add(0.5), 0, 1);
                     const share = mix(from, to, into).toVar(), at = mix(here.xy, there.xy, share).toVar(), back = edge.sub(at.y).toVar();
                     // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean.
                     const held = distance.mul(share).mul(u.pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
