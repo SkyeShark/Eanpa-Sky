@@ -12,6 +12,7 @@ export const formulaField = () => {
     const piece = side => [4, side * 0.05, 4, side * -0.05, 1, 0, 1, 0, 2.5, 2.5, 1, 1, 1, 1, side, 0, side > 0 ? 2.5 : 0, side > 0 ? 2.5 : 0];
     return {
         top:T.Fn(([xz]) => T.vec2(T.select(roof(xz), 2.5, bumps(xz)).add(0.2), 0.2)),
+        slope:T.Fn(([xz, d]) => T.vec2(bumps(xz.add(T.vec2(d, 0))).sub(bumps(xz.sub(T.vec2(d, 0)))), bumps(xz.add(T.vec2(0, d))).sub(bumps(xz.sub(T.vec2(0, d))))).div(T.float(d).mul(2)).mul(T.select(roof(xz), 0, 1))),
         edge:T.Fn(([xz]) => { const d = T.min(T.float(2).sub(xz.x.sub(6).abs()), T.float(1.5).sub(xz.y.abs())).clamp(-0.4, 0.4); return T.vec4(d, d.negate(), 2.5, d.abs()); }),
         away:T.Fn(([xz]) => T.min(T.float(2).sub(xz.x.sub(6).abs()).abs(), 0.5)),
         hems:{data:new Float32Array([...piece(1), ...piece(-1)]), count:2, version:1},

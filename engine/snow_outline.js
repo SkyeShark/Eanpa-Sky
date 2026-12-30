@@ -263,7 +263,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         const a = pieces[i] * POINT, b = pieces[i + 1] * POINT;
         if (points[a + 8] + points[b + 8] > 1.5) continue;
         // (along a line that falls steeper than snow can lie there is none: a strip would hang down it like a tongue)
-        if (Math.abs(points[a + 7] - points[b + 7]) > 1.2 * Math.hypot(points[a] - points[b], points[a + 1] - points[b + 1]) + 0.03) continue;
+        if (Math.abs(points[a + 7] - points[b + 7]) > 1.2 * Math.hypot(points[a] - points[b], points[a + 1] - points[b + 1]) + 0.02) continue;
         const away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
         if (away < reach) list.push([away, a, b, pieces[i + 2], runsOn.has(pieces[i + 1]) ? 1 : runsInto.has(pieces[i + 1]) ? 2 : 0]);
     }

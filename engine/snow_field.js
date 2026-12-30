@@ -107,12 +107,13 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     });
     /** 1 where the fine picture of the marks counts, 0 where the coarse one does. */
     const nearby = Fn(([xz]) => { const d = abs(xz.sub(u.nearCenter)).div(nearRadius); return smoothstep(0.80, 0.97, max(d.x, d.y)).oneMinus(); });
-    // The window ends softly around the viewer, not around its own middle: nothing pops when it moves.
-    const share = Fn(([xz]) => smoothstep(radius * 0.70, radius * 0.79, length(xz.sub(u.viewer))).oneMinus().mul(u.ready));
+    // The window ends softly around the viewer, not around its own middle: nothing pops when it moves. The snow sinks to the painted
+    // ground over many metres, flatter than any ray of the eye falls there: over two metres it had a brow, a ring that went along.
+    const share = Fn(([xz]) => smoothstep(radius * 0.33, radius * 0.79, length(xz.sub(u.viewer))).oneMinus().mul(u.ready));
     const lying = Fn(([xz]) => {
         const raw = coverMap.sample(xz.sub(u.center).div(u.span).add(0.5)).level(0);
         const fine = nearMap.sample(xz.sub(u.nearCenter).div(nearRadius * 2).add(0.5)).level(0).mul(nearby(xz));
-        return vec4(settle(vec4(raw.x, raw.yzw.add(fine.yzw))), share(xz));
+        return vec4(settle(vec4(raw.x, raw.yzw.add(fine.yzw))), share(xz));          // (w: how much of all that the sheet still stands up)
     });
     /** Metres to the border of a cushion (positive on it), to the border of the ground beside things
      *  (positive on it), how deep it falls at the next edge, and how high the middle of that drop lies (for the outline alone). */
@@ -149,14 +150,20 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return out;
     });
     const height = Fn(([xz]) => support(xz).add(lying(xz).x));
-    /** x: how high the snow nobody has touched reaches, y: how thick it lies there. Both from the same
-     *  four texels, so that what the cover fills up and what stands below it cancel out: smooth. */
-    const top = Fn(([xz]) => {
+    /** The ground and the snow on it, both from the same four texels, so that what the cover fills up and what stands below it cancel out: smooth. */
+    const layers = Fn(([xz]) => {
         const p = clamp(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1)).sub(0.5), 0, cell).toVar();
         const i = floor(p).toVar(), f = fract(p).toVar();
         const at = (x, z) => { const q = ivec2(min(i.add(vec2(x, z)), cell)); return vec2(T.textureLoad(groundMap, q).level(0).r, T.textureLoad(coverMap, q).level(0).r); };
-        const both = mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y).toVar(), deep = both.y.mul(share(xz)).toVar();
-        return vec2(both.x.add(deep).add(u.floorY), deep);
+        return mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y);
+    });
+    /** x: how high the snow nobody has touched reaches, y: how thick it lies there. */
+    const top = Fn(([xz]) => { const both = layers(xz).toVar(), deep = both.y.mul(share(xz)).toVar(); return vec2(both.x.add(deep).add(u.floorY), deep); });
+    /** How it slopes there, between places `d` metres to either side. (That the whole sheet sinks toward its end is no slope of the
+     *  snow: shaded as one it would stand out against the paint that it passes into.) */
+    const slope = Fn(([xz, d]) => {
+        const whole = share(xz).toVar(), at = (x, z) => { const both = layers(xz.add(vec2(x, z).mul(d))).toVar(); return both.x.add(both.y.mul(whole)); };
+        return vec2(at(1, 0).sub(at(-1, 0)), at(0, 1).sub(at(0, -1))).div(float(d).mul(2));
     });
     // ---------------- passes ----------------
     const here = () => floor(T.screenUV.mul(size)), inUpper = () => floor(T.screenCoordinate.xy);          // (the picture for the paint has two halves)
@@ -759,7 +766,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
 
     const api = {
-        uniforms: u, support, seen, lying, height, share, top, edge, away, stats, texel,
+        uniforms: u, support, seen, lying, height, share, top, slope, edge, away, stats, texel,
         /** The outline of raised things, traced anew whenever the heights have changed: { data, count, version }. */
         hems: { data: new Float32Array(0), count: 0, version: 0 },
         /** Resolves when the outline fits what was last seen from above. */

@@ -101,7 +101,6 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const roundOf = (deep) => clamp(deep.mul(0.95), 0.012, 0.32);
     // Where the cover is thinner than a finger the sheet goes below what it lies on: there the paint is the snow.
     const dive = (deep) => smoothstep(0.004, 0.034, deep).oneMinus().mul(0.016);
-    const slopeAt = (xz, d) => vec2(field.top(xz.add(vec2(d, 0))).x.sub(field.top(xz.sub(vec2(d, 0))).x), field.top(xz.add(vec2(0, d))).x.sub(field.top(xz.sub(vec2(0, d))).x)).div(float(d).mul(2));
 
     const ring = T.attribute('snowRing', 'vec4');       // corner by x and z, size of a cell
     const netPlace = Fn(() => {
@@ -132,7 +131,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             });
         });
         const sunk = max(pressed, 0).mul(print.w).toVar();
-        vDeep.assign(lies.y); vSunk.assign(sunk); vSlope.assign(slopeAt(flat, clamp(size.mul(0.5), 0.05, 0.16).toVar()));
+        vDeep.assign(lies.y); vSunk.assign(sunk); vSlope.assign(field.slope(flat, clamp(size.mul(0.5), 0.05, 0.16)));
         vRim.assign(vec3(0, 1, 1)); vOut.assign(vec2(1, 0)); vFlat.assign(flat);
         vNet.assign(vec2(lies.x, size.mul(slide.add(1))));
         return vec3(flat.x, lies.x.sub(sunk).sub(dive(lies.y)).add(size.mul(slide.add(1)).mul(0.006)), flat.y);
@@ -214,7 +213,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         inside.mulAssign(min(wrong.oneMinus(), mix(float(1), open(from.add(into.mul(max(x, 0)))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x)))));
         const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
-        vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(slopeAt(look, float(0.055)), -1.4, 1.4), open(look)));
+        vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(field.slope(look, float(0.055)), -1.4, 1.4), open(look)));
         vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
         // Nothing is drawn where no snow lies on this side (there the paint is the snow), nor where the land falls away below the strip
         // (into something higher it runs on at its own level, and is hidden there); and whatever may still climb like a curtain a pixel throws away.
@@ -232,6 +231,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide });
         material.name = name; material.positionNode = place();
         const footprint = shading.pixel(), root = T.positionWorld.xz;
+        /** How far it is pressed there, as deep as the sheet stands up (its shading knows the whole depth, as the paint does farther out). */
+        const pressed = (xz) => { const l = field.lying(xz).toVar(); return l.y.mul(l.w); };
         /** x: how much lower than around here the place lies on the mean, y: how much has been pressed or pushed up near here */
         const around = Fn(() => {
             const own = field.lying(root).toVar(), mean = float(0).toVar(), marked = max(abs(own.y), own.z.mul(0.1)).toVar(), d = vec2(0.10, 0.045).toVar();
@@ -252,7 +253,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                     const step = around.y.add(0.035).div(raySteps).toVar(), sunk = float(-0.025).toVar(), before = float(-0.025).toVar();
                     const over = float(0.025).toVar();
                     Loop(raySteps + 1, () => {
-                        over.assign(field.lying(root.add(way.mul(sunk))).y.sub(sunk).sub(vSunk));
+                        over.assign(pressed(root.add(way.mul(sunk))).sub(sunk).sub(vSunk));
                         If(over.lessThan(0), () => { Break(); });
                         before.assign(sunk); sunk.addAssign(step);
                     });
@@ -261,7 +262,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                     If(over.lessThan(0), () => {
                         Loop(5, () => {
                             hit.assign(before.add(sunk).mul(0.5));
-                            If(field.lying(root.add(way.mul(hit))).y.sub(hit).sub(vSunk).lessThan(0), () => { sunk.assign(hit); }).Else(() => { before.assign(hit); });
+                            If(pressed(root.add(way.mul(hit))).sub(hit).sub(vSunk).lessThan(0), () => { sunk.assign(hit); }).Else(() => { before.assign(hit); });
                         });
                     });
                     at.assign(root.add(way.mul(hit).mul(near).mul(smoothstep(0.02, 0.09, falls))));
@@ -269,11 +270,13 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             }
             return at;
         })().toVar();
-        /** x: depth, y: how deep the place lies between its surroundings, z: trampled. (The net's corners stand too far apart to say where
-         *  a cover thins out: there the picture does, or its end would be a saw of cells.) */
+        /** x: how thick the sheet is there, y: how deep the place lies between its surroundings, z: trampled, w: how deep the snow is that it
+         *  stands for. (Toward its end the sheet grows thin, not the snow: shaded as thin snow, through which the ground shines, it ended
+         *  in a dark line all around the viewer. And the net's corners stand too far apart to say where a cover thins out: there the
+         *  picture does, or its end would be a saw of cells.) */
         const here = Fn(() => {
-            const l = field.lying(seat).toVar();
-            return vec3(max((sheet ? min(vDeep, l.x.add(l.y).mul(l.w)) : vDeep).sub(l.y), 0), smoothstep(0.03, 0.95, max(l.y.sub(around.x), 0).div(0.11)), l.z);
+            const l = field.lying(seat).toVar(), left = max((sheet ? min(vDeep, l.x.add(l.y).mul(l.w)) : vDeep).sub(l.y.mul(l.w)), 0).toVar();
+            return vec4(left, smoothstep(0.03, 0.95, max(l.y.sub(around.x), 0).div(0.11)), l.z, left.div(max(l.w, 0.02)));
         })().toVar();
         /** x y: slope that prints give the sheet, z: size of a pixel in metres */
         const shape = Fn(() => {
@@ -300,7 +303,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const outward = normalize(vOut).toVar(), rim = normalize(vRim.xy).toVar(), flat = vFlat.add(seat.sub(root)).toVar();
         const relief = shading.relief(flat, shape.z, here.z, windy).toVar();
         // Thin snow is soft on bumps of the ground below it and has little of its own shape.
-        const body = smoothstep(0.004, 0.05, here.x).toVar(), own = relief.xy.mul(body.mul(0.8).add(0.2)).toVar();
+        const body = smoothstep(0.004, 0.05, here.w).toVar(), own = relief.xy.mul(body.mul(0.8).add(0.2)).toVar();
         const slope = vSlope.add(shape.xy).toVar(), dip = relief.z.mul(body).toVar(), hollow = clamp(here.y.add(dip.mul(0.4)), 0, 1).toVar();
         // The face of a rim looks outward: the sheet bent over the edge, and its relief bent with it.
         const facing = Fn(() => {
@@ -311,7 +314,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const light = vRim.z;
         // From below, the underside of a cover that hangs over the eaves: a dark, blue line.
         const under = mix(vec3(0.36, 0.40, 0.45), vec3(1), smoothstep(-0.45, -0.05, rim.y)), shade = mix(vec3(0.52, 0.55, 0.60), vec3(1), smoothstep(0.25, 0.70, light));
-        material.colorNode = vec4(shading.colour({ slope: slope.add(own), depth: here.x, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(shade), 1);
+        material.colorNode = vec4(shading.colour({ slope: slope.add(own), depth: here.w, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(shade), 1);
         material.roughnessNode = shading.roughness;
         material.metalnessNode = shading.metalness;
         material.normalNode = shading.toView(facing);
@@ -334,7 +337,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             If(around.y.greaterThan(0.003).and(shape.z.lessThan(0.03)).and(l.y.greaterThan(0.005)), () => {
                 const flatWay = max(length(l.xz), 1e-3).toVar(), way = l.xz.div(flatWay).toVar(), over = float(0).toVar(), d = float(0.013).toVar();
                 // how fast the light rises above the slope that the snow lies on
-                const rise = l.y.div(flatWay).sub(dot(vSlope, way)).toVar(), low = vDeep.sub(here.x).toVar();
+                const rise = l.y.div(flatWay).sub(dot(vSlope, way)).toVar(), low = field.lying(seat).y.toVar();
                 Loop(shadowSteps, () => {
                     const wall = low.sub(field.lying(seat.add(way.mul(d))).y).sub(rise.mul(d));
                     over.assign(max(over, wall.div(d.mul(0.07).add(0.004))));

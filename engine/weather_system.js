@@ -1152,7 +1152,8 @@ import { makeSnowPaint } from './snow_paint.js';
                 }
                 const hot = Math.max(0, 1 - age / 1.4);
                 const fade = age <= 65 ? 1 : Math.max(0, 1 - (age - 65) / 25);
-                scorch.alpha.value = (0.62 - hot * 0.10) * fade;
+                // (snow does not burn black, and what falls covers the mark: left as it was, it lay on the white like a shadow of nothing)
+                scorch.alpha.value = (0.62 - hot * 0.10) * fade * (1 - u.snowCover.value);
                 scorch.color.value.set(
                     0.018 + scorch.strikeColor.r * 0.22 * hot,
                     0.011 + scorch.strikeColor.g * 0.18 * hot,
@@ -1413,21 +1414,21 @@ import { makeSnowPaint } from './snow_paint.js';
                 });
                 return masks;
             })();
-            // Between patches of snow the ground is wet from what melts.
-            // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures,
-            // z: metres above the ground that a steep face rises from
-            const thawed = Fn(() => {
+            // What the rain's own field knows about snow here, for beyond the window of the snow's pictures. x: how much of the sky it
+            // sees, y: metres above the ground that a steep face rises from, z w: how the land slopes, buried steps as one slope
+            const lying = Fn(() => {
                 const n = normalWorldGeometry.toVar();
-                const wet = vec3(0, 1, 1000).toVar();
+                const known = vec4(1, 1000, 0, 0).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    wet.yz.assign(surfaceField.snowAt(positionWorld, n));
+                    known.assign(surfaceField.snowAt(positionWorld, n));
                     // (Farther out than that picture reaches, whoever built the thing may know what lies below a place: a stair its steps.)
                     const floor = mat.userData?.snowFloor?.(positionWorld);
-                    if (floor) wet.z.assign(T3.select(wet.z.greaterThan(900), positionWorld.y.sub(floor), wet.z));
-                    wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
+                    if (floor) known.y.assign(T3.select(known.y.greaterThan(900), positionWorld.y.sub(floor), known.y));
                 });
-                return wet;
-            })().toVar(), thaw = thawed.x;
+                return known;
+            })().toVar();
+            // Between patches of snow the ground is wet from what melts.
+            const thaw = smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(lying.x);
             const upMask = max(wetMasks.x, thaw).toVar(), puddle = pools ? wetMasks.y.mul(float(1).sub(baseMetal)) : float(0);
             // Porous dielectric surfaces darken when filled with water: light that
             // would have left the dry surface is thrown back into it by the film
@@ -1461,9 +1462,9 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y,
-                // (up to where the sheet ends it buries by itself whatever is lower than it is deep)
-                above: thawed.z.add(snowDepth.near(positionWorld.xz).mul(1000)) }) : null;
+            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x,
+                // (the sheet buries by itself whatever is lower than it is deep; where it sinks toward its end the paint takes that over)
+                above: lying.y.div(max(smoothstep(0.5, 1, snowDepth.near(positionWorld.xz)).oneMinus(), 1e-3)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
             // Caps on smooth, rounded things far out. (Seen from above they are as high as they are without snow.)
             const caps = snows && !!mat.userData?.snowCaps, seenBare = caps && !mat.userData.rainCapturePositionNode;
@@ -2046,6 +2047,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     // hide itself.
                     fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * 1.2),
                     still: !(u.rainK.value > 0.001),          // (nothing falls: the ground only lies there wet or white)
+                    snow: white ? snowDepth.depth : 0,
                     ...captureOptions,
                 });
                 await accumulation.prepare(renderer,camera,u.time.value,{
