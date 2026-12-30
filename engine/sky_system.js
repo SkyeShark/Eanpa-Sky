@@ -915,6 +915,7 @@ function weatherMapValues() {
                 shaftCol.addAssign(u.cloudLightColor.mul(rainbow(dir)).mul(lit).mul(sunK).mul(0.034).mul(horizon));
             });
             // The rain of a coming storm stands in its shade: a slate curtain, as dark as the base it falls from.
+            const trail = float(0).toVar(), trailLight = vec3(0).toVar();
             If(coming.greaterThan(0.001).and(dir.y.greaterThan(0)), () => {
                 // (the land asks the same formula, see ground_mist.js: so no hill stands out of the curtain it is in)
                 const it = mist.rainBefore(org, dir, rainEnd(org, dir).toVar()), gain = trH.mul(it.cover).mul(horizon).toVar();
@@ -922,15 +923,17 @@ function weatherMapValues() {
                 const spark = clamp(u.lightningStrike.w, 0, 1.15).mul(exp(length(it.place.xz.sub(u.lightningStrike.xz)).div(-1900 * UNIT))).mul(it.dense.mul(0.8).add(0.4));
                 shaftCol.addAssign(it.color.add(u.lightningFlashColor.mul(spark.mul(flash).mul(0.40))).mul(gain));
                 trH.subAssign(gain);
+                // Behind its towers a storm trails a high grey deck: the light one sees under its base is no clear sky.
+                trail.assign(smoothstep(2500, 11000, it.way).mul(0.7).mul(coming)); trailLight.assign(vec3(0.86, 1.0, 1.14).mul(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))).mul(0.34));
             });
-            const coverT = float(1).sub(float(1).sub(cloudA).mul(trH));
+            const beyond = float(1).sub(cloudA).mul(trH).toVar(), coverT = float(1).sub(beyond.mul(trail.oneMinus()));
             // A premultiplied distance moment: filtering a straight depth against
             // empty texels pulls cloud edges toward zero and draws outlines.
             if (captureDistance) captureDistance.mulAssign(coverT);
             const dg2 = OUTPUT_DITHER > 0
                 ? hashScreen(screenCoordinate.xy.add(vec2(17.3, 41.7))).sub(0.5).mul(OUTPUT_DITHER).mul(coverT)
                 : float(0);
-            return vec4(cloudRgb.mul(trH).add(shaftCol).mul(u.solarSkyVisibility).add(vec3(dg2, dg2, dg2)), coverT);
+            return vec4(cloudRgb.mul(trH).add(shaftCol).add(trailLight.mul(beyond.mul(trail))).mul(u.solarSkyVisibility).add(vec3(dg2, dg2, dg2)), coverT);
         };
         // Mist lies between the viewer and everything above. It is laid over the
         // finished clouds, so a captured panorama never holds an old fog.

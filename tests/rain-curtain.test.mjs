@@ -28,6 +28,14 @@ test('land beyond the line fades into the same curtain, land in front of it is f
     weather.setWeather('fair', 1); weather.stormFront.clear(); weather.update(100, null); copy(); assert.ok(before(14000).every(it => it.cover.v === 0));
 });
 
+test('on a ring it stands between the land that rises before it, its base and the edge of the band', async () => {
+    const {see, numberMist:mist} = await numberSky(storm(800), {kind:'ringworld'}), on = mist.uniforms.curtain.value.w; assert.ok(on > 0.9);
+    // light with it against light without it
+    const share = (yaw, up) => { const with_ = Array.from({length:12}, (_, i) => luminance(see(yaw - 11 + i * 2, up))); mist.uniforms.curtain.value.w = 0; const without = Array.from({length:12}, (_, i) => luminance(see(yaw - 11 + i * 2, up))); mist.uniforms.curtain.value.w = on; return mean(with_) / mean(without); };
+    assert.ok(Math.abs(share(90, 3) - 1) < 1e-6, 'three degrees up there is land in front of the storm'); assert.ok(share(90, 11) < 0.97, `below the deck it is darker: ${share(90, 11).toFixed(3)}`);
+    assert.ok(Math.abs(share(0, 11) - 1) < 0.01, 'and beyond the wall of the band no rain falls');
+});
+
 test('every material of a scene asks for it, without a texture of its own', async () => {
     const w = await makeWorld('earth'), T = THREE, material = new T.MeshStandardNodeMaterial(), renderer = new T.WebGPURenderer(), {backend} = renderer;
     renderer.hasFeature = backend.hasFeature = () => true; backend.device = {limits:{maxUniformBufferBindingSize:65536, maxStorageBufferBindingSize:134217728}};

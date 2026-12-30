@@ -24,7 +24,7 @@ export function makeRainCurtain(T, { front, unit, time }) {
         /**
          * What a ray meets of it on its first `end` metres. depth: optical; distance: where the most of what is
          * seen of it hangs; dense: 0 in a gap .. 1.2 in the heart of a shaft; place: where that is; inside: 0 for
-         * somebody before the storm .. 1 for one who stands in the middle of its rain.
+         * somebody before the storm .. 1 for one who stands in the middle of its rain; way: metres of storm it goes through.
          */
         along(org, dir, end) {
             const slope = dot(dir.xz, front.xz).toVar(), steady = slope.lessThan(0).select(min(slope, -0.02), max(slope, 0.02)).toVar();
@@ -42,7 +42,7 @@ export function makeRainCurtain(T, { front, unit, time }) {
             const small = sin(across.div(160).add(middle.mul(1.5)).add(sin(across.div(610)).mul(2))).toVar();
             const thread = sin(across.div(52).add(small.mul(1.6)).add(high.div(900))).toVar(), fine = sin(across.div(19).add(thread.mul(2)).add(high.div(260)));
             const dense = clamp(broad.mul(0.42).add(middle.mul(0.24)).add(small.mul(0.13)).add(thread.mul(0.055)).add(fine.mul(0.03)).add(0.52), 0.02, 1.2).toVar();
-            return { depth: dense.mul(dense).mul(2.6).add(dense.mul(0.7)).mul(exp(way.div(-2600)).oneMinus()).mul(front.w), distance: at, dense, place, inside: smoothstep(0, 3200, first.negate().div(unit)).toVar() };
+            return { depth: dense.mul(dense).mul(2.6).add(dense.mul(0.7)).mul(exp(way.div(-2600)).oneMinus()).mul(front.w), distance: at, dense, place, way, inside: smoothstep(0, 3200, first.negate().div(unit)).toVar() };
         },
         /**
          * Its light, for `grey` = the brightness of the horizon: slate, as dark as the storm's base above it. The heart
