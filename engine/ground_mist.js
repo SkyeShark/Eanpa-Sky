@@ -123,12 +123,14 @@ export function makeGroundMist(T) {
                 const first = a.y.sub(edge).div(even), last = a.y.div(even), from = clamp(min(first, last), 0, 1).toVar(), to = clamp(max(first, last), 0, 1).toVar();
                 If(to.greaterThan(from), () => {
                     const y1 = mix(here.z, there.z, from).toVar(), y2 = mix(here.z, there.z, to).toVar(), full = pow(age, 1.5).mul(driven.w).add(driven.z).toVar();
-                    // where the ray comes through its back, or its nose
-                    const fall = y1.sub(y2).toVar(), into = select(y1.lessThan(full.mul(TOP)), float(0), clamp(y1.sub(full.mul(TOP)).div(select(abs(fall).lessThan(0.01), float(0.01), fall)), 0, 1));
+                    // where the ray comes through its back or its nose, and for one that runs level with its top the middle of the
+                    // stretch: at a horizon that place would leap from one end to the other between two pixels
+                    const fall = y1.sub(y2).toVar(), into = clamp(y1.sub(full.mul(TOP)).sub(fall.mul(0.5)).mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.12))).add(0.5), 0, 1);
                     const share = mix(from, to, into).toVar(), at = mix(here.xy, there.xy, share).toVar(), back = edge.sub(at.y).toVar();
-                    // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean.
+                    // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean,
+                    // and so do those of a back that the ray runs along instead of through.
                     const held = distance.mul(share).mul(pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
-                    const shown = vec4(1, seen(113), 1, seen(41)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
+                    const pierced = fall.mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
                     const high = full.mul(lump.add(0.35)).mul(exp(back.max(0).div(-38)).mul(-0.62).add(1)).toVar();
@@ -148,7 +150,7 @@ export function makeGroundMist(T) {
         return vec4(behind.add(head), T.log(max(through, 1e-6)).negate(), b.y, select(through.lessThan(0.9995), glow.div(max(through.oneMinus(), 5e-4)), float(1)));
     }).setLayout({ name: 'eanpaFront', type: 'vec4', inputs: [{ name: 'here', type: 'vec3' }, { name: 'there', type: 'vec3' }, { name: 'long_', type: 'float' }, { name: 'sun', type: 'vec2' }, { name: 'driven', type: 'vec4' }, { name: 'moment', type: 'vec3' }] });
     /** the same, for free as long as there is no front */
-    const cut = (origin, dir, distance, ground = u.landHere) => {
+    const ifAny = Fn(([origin, dir, distance, ground]) => {
         // (worked out before the branch: a value that is first needed inside one is zero everywhere else)
         const o = vec3(origin).toVar(), d = vec3(dir).toVar(), s = float(distance).toVar(), g = float(ground).toVar(), it = vec4(1, 0, 1e5, 1).toVar();
         If(u.front.w.greaterThan(0.001), () => {
@@ -157,7 +159,8 @@ export function makeGroundMist(T) {
             it.assign(met(here, there, s, sun, u.driven, vec3(u.surge, u.head, u.pixel)));
         });
         return it;
-    };
+    });
+    const cut = (origin, dir, distance, ground = u.landHere) => ifAny(origin, dir, distance, ground).toVar();
     // Banks that thin and thicken and drift with the wind. No texture, because every material
     // of the scene evaluates this and many have none to spare, and no steps along the ray:
     // they are plane waves, whose mean over a straight stretch is known exactly (the sine at

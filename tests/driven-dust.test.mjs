@@ -51,7 +51,7 @@ test('dust runs ahead of the wall, thicker toward it, and leaves the land before
 test('it takes in what stands in it: the foot before the top, the near before the far, and it lies on hills', async () => {
     const hill = (x, z) => 60 * Math.exp(-((x + Math.sin(.3) * -640) ** 2 + (z + Math.cos(.3) * 640) ** 2) / 260 ** 2);        // (640 m out, where the storm comes from)
     const w = await storm({land:hill}), s = w.until(800), {x, z} = w.real.front.value; assert.ok(hill(-x * 640, -z * 640) > 50, 'the hill stands before the wall');
-    const post = up => mean(sides.map(side => s.cover(s.place(560, side, up)))); assert.ok(post(0) > post(9) + .1 && post(9) > post(40) + .1, [0, 9, 40].map(u => post(u).toFixed(2)).join(' '));
+    const post = up => mean(sides.map(side => s.cover(s.place(560, side, up)))); assert.ok(post(0) > post(15) + .1 && post(15) > post(40) + .1, [0, 15, 40].map(u => post(u).toFixed(2)).join(' '));
     const near = mean(sides.map(side => s.cover(s.place(420, side)))), far = mean(sides.map(side => s.cover(s.place(640, side)))); assert.ok(far > near + .3 && far > .8, `${near} ${far} (the crest of the hill)`); w.end();
 });
 test('the haze before the wall is brown like the wall, and blue as ever on the other side', async () => {
