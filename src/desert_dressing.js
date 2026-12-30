@@ -202,9 +202,9 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
             fields.map(({ definition, field }) => [definition.species, { ...field.visible }]),
         );
     };
-    const update = (camera = globalThis._c, t = 0, force = false) => {
+    const update = (camera = globalThis._c, t = 0, force = false, wind = null) => {
         if (disposed) return;
-        for (const { field } of fields) field.setTime(t);
+        for (const { field } of fields) { field.setTime(t); if (wind) field.setWind(wind.way, wind.speed); }
         if (!camera?.position) return;
         pusher.x = camera.position.x;
         pusher.y = camera.position.y;

@@ -15,11 +15,16 @@ overhead and air takes contrast, blue first, from the first metre on.
 **A storm that rolls in.** The new weather `stormfront` stands on the horizon, comes
 closer and becomes `storm`: a wall of towers under an anvil, a shelf cloud at its
 foot, then a gust and the rain. It grows tower by tower out of a flat base, and one that
-is called off breaks up into bright shreds. `sky.stormOver(x, z)` says how much of it stands
+is called off breaks up into bright shreds. Its rain comes along: a slate curtain with shafts and gaps, into which the
+land behind it fades (`engine/rain_curtain.js`). `sky.stormOver(x, z)` says how much of it stands
 over a place and how high its base hangs.
 
+**One wind.** `weather.wind.from` says where it comes from, in degrees of the compass, and clouds, rain, snow, dust,
+storms and the desert's grass turn there; in the sample scene a slider in the panel does. Clouds move at the pace of a
+fresh wind now, and their lumps climb faster.
+
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
-turning base and is drawn by the same walk and light. The part in front of the
+turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the
@@ -27,6 +32,10 @@ largest clouds only and dim what stands behind them. A rainbow stands opposite a
 low sun. Lightning is a branching channel whose light reaches a few hundred metres
 instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
 show a halo. Rain, haze and mist take their light from the sky around them.
+
+**Sound.** Storms have voices, made from noise and not from recordings (`src/storm_sounds.js`): wind that rushes and howls in gusts,
+sand that hisses past, and the rumble of a tornado, which comes from where the funnel stands. Boots crunch in snow, the duller the
+deeper it is. Under a roof all of it is softer.
 
 **Snow with thickness.** Snow lies in real depth on whatever the sky can see, ends in round
 rims at eaves, wall tops and on cars, swallows stones and steps, takes
@@ -61,7 +70,11 @@ can have one: `makeEnergyShield()`). This is the Earth in a far future, and its 
 two thirds of the near side we know still stand, seas and all, plates of its crust drift off in a stream of rubble
 and dust, each with its piece of the map, it throws its shadow through that dust, and in the depth of the break the
 core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
-one, which marched forty steps through a cloud for every pixel. While it is up, pieces of it burn up on the shield:
+one, which marched forty steps through a cloud for every pixel. Nothing in it stands still: every loose piece is in an
+orbit of its own, so what is nearer to the Earth runs ahead and what is farther falls behind, they swing, overtake each
+other, some go round the body, and each turns and wobbles as a body of its shape does. It lives while one looks at it and
+goes on with the hours of the day, forward and back; the paths repeat themselves after twelve orbits, and a test proves
+for all that time that nothing touches anything (`moon.update(seconds, camera, height, hours)`). While it is up, pieces of it burn up on the shield:
 a trail, a flash, a front of cells that runs outward, and a wound that closes cell by cell.
 
 For hosts: `makeRingworld()` takes `settlementLights` (0 turns the towns off, also later), `climates` and `footVeil`, and no

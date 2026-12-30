@@ -16,6 +16,8 @@
 // seen: a function that gets `beyond` and the size of a pixel on the ground and returns what snow.seen() says.
 // gate: 0 where a mesh wants none. above: metres from the ground before a steep face up to this place: what is
 // lower than the snow is deep lies in it, whatever its shape (steps, stones, the foot of a wall).
+// slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
+// both shaded as that. Without it a buried face is shaded as a gentle slope.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
@@ -33,16 +35,15 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     };
     const windy = wind ? clamp(length(wind).div(9), 0, 1) : float(0);
 
-    /** One size of lumps, turned by (c, s) against the others: x how high (0..1), y z its slope in lumps a metre. */
-    // The snow fills the hollows first, while tufts and stones stand out of it. The steeper a surface, the less
-    // holds on to it: at 45 degrees it is closed, at 60 it lies in patches and streaks where the rest has slid off,
-    // near 75 only a dusting is left. The same four sizes of lumps give the pattern and the relief: three always,
-    // the fourth close by a crumb and farther off a clump, as large as a pixel can still show.
-    // (One function for all materials: whatever it needs is handed in.)
+    // The first flakes lie apart, as fine as salt; they gather into crumbs and clumps, and those grow together. So how much of a place is
+    // white is one smooth number (it grows fast at first and slowly toward the end: more and more flakes fall on white), and lumps of
+    // all sizes, down to the grain, decide where the white is: as far as a pixel can show them, beyond that the number itself is seen. From a steep surface snow slides as a whole: at 48 degrees it is closed, from
+    // 54 on only a dusting is left. Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
+    // clump. (One function for all materials: whatever it needs is handed in.)
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null } = {}) => Fn(() => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null } = {}) => Fn(() => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
         const out = vec4(0).toVar(), n = normalWorldGeometry.toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
@@ -53,7 +54,10 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
             });
             if (rises) {
                 const lost = smoothstep(0.92, 1.12, rises).oneMinus().mul(smoothstep(-0.45, -0.2, rises)).mul(smoothstep(0.55, 0.80, n.y).oneMinus()).mul(smoothstep(0.03, 0.08, deep)).mul(rest ?? 1).toVar();
-                out.assign(vec4(out.xy, mix(out.z, -1, lost), max(out.w, lost)));
+                // what is buried has the slope of the snow over it, and so have the treads between buried risers
+                let over = n.xz.mul(lost.mul(-0.6));
+                if (slopes) { const off = slopes.add(n.xz.div(max(n.y, 0.3))).toVar(); over = mix(off.mul(smoothstep(0.10, 0.25, length(off)).mul(smoothstep(0.6, 0.7, n.y)).mul(smoothstep(0.05, 0.10, deep))), slopes, lost); }
+                out.assign(vec4(out.xy.add(over), mix(out.z, -1, lost), max(out.w, lost)));
             }
             out.w.mulAssign(gate);
         });
@@ -61,8 +65,8 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     })().toVar();
     /** Fresh snow; in a track it is pressed, and deep between its walls (as the sheet has it, snow_surface.js). */
     const colour = (l = null) => (l ? mix(shading.uniforms.fresh, shading.uniforms.crushed.mul(shading.uniforms.deep), max(l.z, 0)) : shading.uniforms.fresh).mul(echo);
-    /** in view space; what is buried has the slope of the snow over it */
-    const normal = (l) => shading.normal(l.xy, mix(normalWorldGeometry, vec3(normalWorldGeometry.x.mul(0.6), 1, normalWorldGeometry.z.mul(0.6)), max(l.z.negate(), 0)));
+    /** in view space; what is buried has the slope of the snow over it (in l.xy) */
+    const normal = (l) => shading.normal(l.xy, mix(normalWorldGeometry, vec3(0, 1, 0), max(l.z.negate(), 0)));
     /** The cap that a smooth, rounded thing wears where the sheet does not reach (a cactus, a statue, a round post): whatever faces
      *  up is lifted by most of the snow's depth, for the material's positionNode. near: 1 where the sheet lays a cap of its own, a
      *  function of x and z. Only for shapes whose faces agree about the normal at every seam; others would tear open there. */
@@ -89,7 +93,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
         material.needsUpdate = true;
         return l;
     };
-    return { lies, colour, normal, capped, light, fills, roughness: shading.roughness, coat };
+    return { lies, colour, normal, capped, light, fills, roughness: shading.roughness, coat, pattern: laid };
 }
 
 const paintOf = oncePerPage((T) => {
@@ -99,21 +103,23 @@ const paintOf = oncePerPage((T) => {
         return vec3(v.x, turned(v.yz, c, s.negate()).div(metres));
     }).setLayout({ name: 'snowLump', type: 'vec3', inputs: ['xz', 'metres', 'c', 's', 'seed', 'push'].map((name, i) => ({ name, type: i ? 'float' : 'vec2' })) });
     const laid = Fn(([at, n, foot, cover, windy]) => {
-        const xz = at.xz, up = n.y, flat = smoothstep(0.55, 0.80, up).toVar(), [first, second, clump, third, crumb] = sizes, gone = ([metres], a = 0.12, b = 0.45) => smoothstep(metres * a, metres * b, foot);
+        const xz = at.xz, up = n.y, [first, second, clump, third, crumb] = sizes, gone = ([metres], a = 0.12, b = 0.45) => smoothstep(metres * a, metres * b, foot);
         const near = step(foot, 0.012).toVar(), of = (i) => mix(float(clump[i]), float(crumb[i]), near);
         const a = lump(xz, first[0], first[1], first[2], first[3], 0).toVar(), k1 = gone(second).oneMinus().toVar(), k2 = gone(third).oneMinus().toVar();
         const b = lump(xz, second[0], second[1], second[2], second[3], a.x.sub(0.5).mul(second[5])).toVar(), c = lump(xz, third[0], third[1], third[2], third[3], b.x.sub(0.5).mul(third[5])).toVar();
         const k3 = mix(gone(clump).oneMinus().mul(smoothstep(0.012, 0.018, foot)), gone(crumb).oneMinus().mul(smoothstep(0.008, 0.012, foot).oneMinus()), near).toVar();
         const d = lump(xz, of(0), of(1), of(2), of(3), mix(b.x, c.x, near).sub(0.5).mul(of(5))).toVar();
-        const rough = mix(float(0.5), c.x, k2).add(mix(float(0.5), d.x, k3)).toVar(), ground = a.x.mul(0.42).add(mix(float(0.5), b.x, k1).mul(0.33)).add(rough.mul(0.125)).toVar();
-        If(flat.lessThan(0.999), () => {
-            // On a steep face the pattern lies in the face, in patches a little longer than wide; what is seen from above runs
-            // down it in streaks.
-            const on = (v, seed) => noise(turned(vec2(v, at.y), 0.87, -0.5).mul(vec2(13, 7.5)).add(c.x), float(seed)).x;
-            const patches = mix(on(at.x, 44), on(at.z, 45), n.x.mul(n.x).div(max(dot(n.xz, n.xz), 1e-4)));
-            ground.assign(mix(mix(float(0.5), patches.mul(0.6).add(rough.mul(0.2)), k2), ground, flat));
+        const holds = smoothstep(0.585, 0.665, up.add(b.x.sub(0.5).mul(0.04))), much = cover.mul(float(2).sub(cover)).mul(mix(smoothstep(0.10, 0.45, up).mul(0.2), 1, holds)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
+        If(much.lessThan(0.97), () => {
+            // Which places are white first, the lumps by their share: each size is pushed aside by the one before, or the squares of the noise
+            // would show like a cloth. And how soft the border between white and bare is: sharp where all of them can be seen,
+            // as wide as what is too small to be seen farther off.
+            // (metres of the three finest: 0.17, 0.052, 0.013; shares: 0.14, 0.22, 0.28, 0.42)
+            const sharp = vec4(k1, foot.negate().add(vec3(0.068, 0.0208, 0.0052)).mul(vec3(19.6, 64.1, 256)).clamp()).toVar();
+            const e = noise(xz.div(0.17).add(b.yz.mul(0.35)), 44).toVar(), f = noise(xz.div(0.052).add(e.zy.mul(0.35)), 45).toVar(), g = noise(xz.div(0.013).add(f.zy.mul(0.45)), 46).x;
+            const last = dot(vec4(b.x, e.x, f.x, g).sub(0.5), sharp.mul(vec4(0.14, 0.22, 0.28, 0.42))).add(a.x.mul(0.14)).sub(0.07), soft = T.sqrt(dot(vec4(0.0196, 0.0484, 0.0784, 0.1764), sharp.mul(sharp).oneMinus())).mul(0.42).add(0.035);
+            covers.assign(smoothstep(-1, 1, much.mul(T.abs(much).mul(0.6).add(0.4)).mul(smoothstep(0.6, 1, much).mul(0.35).add(0.42)).sub(last).div(soft)).mul(cover.mul(30).min(1)));
         });
-        const reaches = mix(float(-0.14), 1, cover.mul(mix(smoothstep(0.24, 0.72, up), 1, smoothstep(0.66, 0.74, up)))), covers = smoothstep(-1, 1, reaches.sub(ground).div(flat.mul(0.05).add(0.07))).toVar();
         const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(of(4))));
         return vec4(slope.mul(flat.mul(0.8).add(0.2)).mul(smoothstep(0.5, 1, covers.mul(cover)).mul(0.8).add(0.2)), 0, covers);
     }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }] });

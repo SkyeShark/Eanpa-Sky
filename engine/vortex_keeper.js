@@ -59,33 +59,43 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
         dismiss() { if (live && live.ending === null) live.ending = time; },
         /** takes it away at once, for a cut */
         clear() { live = storm = null; quietUntil = 0; f.storm.value.w = 0; rest(); },
-        /** wanted: 0..1, how much the weather asks for one. `cut`: it was set at once and not blended. */
-        update(dt, camera, wanted, cut = false) {
+        /**
+         * wanted: 0..1, how much the weather asks for one now. `cut`: it was set at once and not blended.
+         * wished: how much the weather that is on its way will ask for, seconds: how long the change to it takes.
+         * toward: radians, where the wind drives a new one; null: across the view.
+         */
+        update(dt, camera, wanted, cut = false, { wished = wanted, seconds = Infinity, toward = null } = {}) {
             const now = time += dt;
             if (camera) { eye.x = camera.position.x; eye.z = camera.position.z; }
-            // the weather's own one goes with it, one that was placed by hand stays
-            if (wanted < 0.2) {
+            // The weather's own one goes with it, one that was placed by hand stays. It goes first, as soon as the change
+            // begins: its storm is to stand closed above it until it has thinned out.
+            if (wished < 0.2) {
                 quietUntil = 0;
-                if (live && !live.placed) { if (cut) api.clear(); else live.ending ??= now; }
+                if (live && !live.placed) { if (cut) api.clear(); else if (live.ending === null) { live.ending = now; live.roping = Math.min(ROPING, Math.max(3, seconds * 0.5)); } }
             }
-            if (!live && wanted > 0.35 && now >= quietUntil && camera) {
+            if (!live && Math.min(wanted, wished) > 0.35 && now >= quietUntil && camera) {
                 // ahead of the viewer, off to one side, crossing the view
                 camera.getWorldDirection(view);
                 const ahead = Math.atan2(view.z, view.x), n = count + 1;
                 const at = ahead + (pick(n, 1) - 0.5) * 0.7, away = 1050 + pick(n, 2) * 500;
                 const side = pick(n, 3) < 0.5 ? -1 : 1;
+                // (it goes with the wind, but passes the viewer at a distance)
+                let heading = at + side * (Math.PI / 2 - 0.12);
+                if (toward !== null) { const off = Math.atan2(Math.sin(toward - at - Math.PI), Math.cos(toward - at - Math.PI)); heading = Math.abs(off) < 0.65 ? at + Math.PI + (Math.sign(off) || side) * 0.65 : toward; }
                 api.spawn({
                     x: camera.position.x + Math.cos(at) * away, z: camera.position.z + Math.sin(at) * away,
-                    radius: (15 + pick(n, 4) * 15) * (0.4 + 0.6 * unit), heading: at + side * (Math.PI / 2 - 0.12), speed: 6 + pick(n, 5) * 5,
+                    radius: (15 + pick(n, 4) * 15) * (0.4 + 0.6 * unit), heading, speed: 6 + pick(n, 5) * 5,
                     life: 190 + pick(n, 6) * 140,
                 }).placed = false;
             }
-            if (!live && wanted < 0.05) storm = null;
-            f.storm.value.w = storm ? ease(0.30, 0.95, wanted) : 0;
+            // Its storm closes before it comes, and breaks up when it has gone, not before.
+            const asked = ease(0.30, 0.95, wanted), was = f.storm.value.w;
+            f.storm.value.w = !storm ? 0 : cut ? asked : Math.max(asked, live ? was : was - dt / Math.min(18, Math.max(2, seconds * 0.4)));
+            if (!live && wanted < 0.05 && f.storm.value.w <= 0) { storm = null; f.storm.value.w = 0; }
             if (!live) return rest();
             const age = now - live.born;
             if (live.ending === null && age > live.life) live.ending = now;
-            const form = Math.max(0, Math.min(1, age / FORMING)), rope = live.ending === null ? 0 : ease(0, ROPING, now - live.ending);
+            const form = Math.max(0, Math.min(1, age / FORMING)), rope = live.ending === null ? 0 : ease(0, live.roping ?? ROPING, now - live.ending);
             if (rope >= 1) { live = null; quietUntil = now + 45; return rest(); }
             // it wanders around its heading
             const way = live.heading + Math.sin(now * 0.043 + live.seed * 2.1) * 0.5;
@@ -145,7 +155,7 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
 
 /**
  * Dust devils: hot, dry, nearly still days lift one off the ground now and then, within a short walk of the viewer and
- * where he can see it. It wanders with the breeze for half a minute or so and falls apart. They belong to dry, flat,
+ * where they can see it. It wanders with the breeze for half a minute or so and falls apart. They belong to dry, flat,
  * open land only, so nobody gets them unasked: `enabled` is off at first.
  *
  *   weather.dustDevils.enabled = true        the first one rises within a few seconds, if the day is right for it

@@ -4,12 +4,13 @@ import {THREE as T} from './fixtures/real-shaders.mjs';
 import {traceOutlines, PIECE} from '../engine/snow_outline.js';
 
 const SIZE = 160, CELL = 0.0625, LEFT = -5, TOP = -5;
-/** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls. */
+/** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls, and how
+ *  high the middle of the drop lies (the upper side stands at nought unless told otherwise). */
 const picture = distance => {
     const data = new Uint16Array(SIZE * SIZE * 4), half = T.DataUtils.toHalfFloat;
     for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
-        const [cushion, ground = -cushion, falls = 0.9] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
-        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(Math.abs(near(cushion)));
+        const [cushion, ground = -cushion, falls = 0.9, mid = -falls / 2] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
+        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(mid);
     }
     return data;
 };
@@ -117,4 +118,27 @@ test('what is far from the viewer is left out, the nearest first', () => {
     const few = pieces(traceOutlines({...all, most:10}));
     assert.equal(few.length, 10); assert.ok(few.every(p => p.a[0] < -1), 'on the near side');
     assert.equal(traceOutlines({...all, picture:picture(() => [0.4, 0.4, 0])}).count, 0, 'open ground has no outline');
+});
+
+test('a corner stays a corner: along a wall with ribs no point leaves the true edge, or strips would read their ground from the wrong side', () => {
+    // half a metre of rib, a third of a metre deep, and as much wall between them
+    const rib = (x, z) => { const u = ((x % 0.96) + 0.96) % 0.96, out = u < 0.48 ? 0.33 : 0, side = Math.min(u, 0.48 - u), front = out - z; if (u < 0.48) return z < 0 ? Math.min(front, Math.hypot(Math.max(0, -z), Math.max(0, 0)) + side) : Math.min(front, side); const near = Math.min(u - 0.48, 0.96 - u); return z < 0 ? -z : -Math.min(z, z < 0.33 ? near : Math.hypot(near, z - 0.33)); };
+    const edge = (x, z) => { const u = ((x % 0.96) + 0.96) % 0.96, d = [u < 0.48 ? Math.abs(z - 0.33) : 9, u >= 0.48 ? Math.abs(z) : 9]; for (const c of [0, 0.48, 0.96]) d.push(Math.hypot(u - c, Math.max(0, -z, z - 0.33))); return Math.min(...d); };
+    const all = trace((x, z) => [rib(x, z)]).filter(p => Math.max(...[p.a, p.b].map(e => Math.abs(e[0]))) < 4); assert.ok(all.length > 150, `${all.length} pieces`);
+    const off = all.flatMap(p => [edge(...p.a), edge(...p.b)]); assert.ok(Math.max(...off) < 0.036, `${Math.max(...off).toFixed(3)} m off the edge`);
+});
+
+test('a line ends where its own ground jumps to another level, and every piece says how high its ground lies', () => {
+    // the edge of a roof, five metres up on the left, one metre up on the right; the land below rises gently
+    const land = x => 0.2 * x, picture5 = (x, z) => { const top = x < 0 ? 5 : 1, falls = top - land(x); return [z, -z, falls, land(x) + falls / 2]; };
+    const {data, count} = traceOutlines({picture:picture(picture5), size:SIZE, cell:CELL, left:LEFT, top:TOP, base:100}); assert.ok(count > 200);
+    for (let i = 0; i < count; i++) { const p = data.subarray(i * PIECE, (i + 1) * PIECE), upper = p[14] > 0; assert.ok(Math.abs(p[16] - p[17]) < 0.2, `one piece from ${p[16]} to ${p[17]}`);
+        for (const [x, own] of [[p[0], p[16]], [p[2], p[17]]]) if (Math.abs(x) > 0.7) assert.ok(Math.abs(own - 100 - (upper ? (x < 0 ? 5 : 1) : land(x))) < 0.05, `${own} at ${x}`); }
+});
+
+test('no strip is laid where its side is too steep for snow, nor down a line steeper than snow can lie', () => {
+    const count1 = (falls, lie = () => 0) => pieces(traceOutlines({picture:picture((x, z) => [z, -z, falls(x, z), lie(x)]), size:SIZE, cell:CELL, left:LEFT, top:TOP}));
+    const both = count1(() => 0.9), bare = count1((x, z) => (z > 0 ? -0.9 : 0.9)); assert.ok(both.some(p => p.side === 1) && both.some(p => p.side === -1));
+    assert.ok(bare.every(p => p.side === -1), 'the upper side holds none'); assert.ok(Math.abs(bare.length - both.length / 2) < 4, 'the lower one is as it was');
+    assert.equal(count1(() => 0.9, x => x * 1.9).length, 0); assert.ok(count1(() => 0.9, x => x * 0.6).length > 200);
 });

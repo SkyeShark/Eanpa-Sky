@@ -10,6 +10,8 @@
 // `visibility` is the meteorological range: the distance at which a dark
 // object keeps 2 % of its contrast. Infinity switches the mist off.
 
+import { makeRainCurtain } from './rain_curtain.js';
+
 /**
  * The page's one mist, shared by the sky, the weather and the host's fog. A page with
  * two skies at a time gives each its own: makeSkySystem({ opts: { mist: makeGroundMist(THREE) } }).
@@ -57,6 +59,9 @@ export function makeGroundMist(T) {
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
+        // The rain of a storm that is on its way (rain_curtain.js): its line as in `front`, how bright the horizon is that
+        // lights it, the light of the shaded air before it, over how many metres that air turns pale, and the size of clouds here.
+        curtain: shared(new T.Vector4(1, 0, 0, 0)), curtainGrey: shared(0.5), curtainAir: shared(new T.Vector3(0.2, 0.2, 0.2)), curtainHaze: shared(34000), curtainUnit: shared(1), curtainTime: shared(0),
         line: shared(new T.Vector2(0, 0)),          // the front is no straight line (frontLine): where along it its middle lies, and how far it runs back there (m)
         // Dust that is driven ahead of it over the land, one surge behind the other. x: what a surge takes away per metre, y: metres
         // ahead of the front at which they are born, z: how high they are there, w: and how much higher when the front swallows them
@@ -67,6 +72,12 @@ export function makeGroundMist(T) {
         landHere: shared(0),                        // height of the land under the viewer (m)
         pixel: shared(0.0011),                      // how wide a pixel is, in metres a metre away
         landFrame: shared(new T.Vector4(1, 0, 0, 0)),   // how the strip of FRONT_LAND lies. x, y: unit direction (x z) in which the front moves, z: its middle across that, w: where along it the viewer stood
+    };
+    const curtain = makeRainCurtain(T, { front: u.curtain, unit: u.curtainUnit, time: u.curtainTime });
+    /** The rain of a coming storm before something at a distance: how much it covers, and its colour as it is seen through the air in front of it. */
+    const rainBefore = (origin, dir, distance) => {
+        const it = curtain.along(origin, dir, distance), clear = exp(vec3(0.62, 0.86, 1.40).mul(it.distance.div(u.curtainHaze)).negate()).toVar();
+        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainGrey, it.inside).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
     };
     const land = new T.DataTexture(new Uint16Array(FRONT_LAND.across * FRONT_LAND.along), FRONT_LAND.across, FRONT_LAND.along, T.RedFormat, T.HalfFloatType);
     Object.assign(land, { name: 'eanpa_front_land', minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, needsUpdate: true });
@@ -86,7 +97,9 @@ export function makeGroundMist(T) {
     };
     /**
      * What a front makes of a segment. x: the share of it that lies behind the front (more than that, where it runs through the thick head of the storm), y: optical depth of the dust driven ahead
-     * of it, z: metres that the segment's end lies ahead of the front, w: how bright that dust is, 1 = as the mist. `ground`: height of the land below its end.
+     * of it, z: metres that the segment's end lies ahead of the front, w: how bright that dust is, 1 = as the mist.
+     * here, there: its two ends as metres along the front, ahead of it and above the land. sun: the way to the sun in the frame of the front.
+     * (A function with a layout is written once for all materials of a page, with the names that uniforms have in the first of them: so it is handed all of them.)
      *
      * The driven dust is a train of surges. Each has an edge that bulges forward in lobes, a round nose and a lumpy back, is a
      * little higher and thicker than the one before it, and reaches from its edge to the front. What a ray meets of a surge is
@@ -95,31 +108,28 @@ export function makeGroundMist(T) {
      * should, whatever they are, and it costs a material no picture.
      */
     const SURGES = 5, SOFT = 0.14, TOP = 0.66, HEAD = 150;
-    const met = Fn(([origin, dir, distance, ground]) => {
-        const a = fromFront(origin).toVar(), b = fromFront(origin.add(dir.mul(distance))).toVar(), change = a.y.sub(b.y).toVar();
+    const met = Fn(([here, there, long_, sun, driven, moment]) => {
+        const a = here.xy, b = there.xy, change = a.y.sub(b.y).toVar(), distance = long_, surge = moment.x, thicker = moment.y, pixel = moment.z;
         const even = select(abs(change).lessThan(0.01), float(0.01), change).toVar(), crossing = clamp(a.y.div(even), 0, 1).toVar(), out = a.y.greaterThan(0).toVar(), ends = b.y.greaterThan(0).toVar();
         const behind = select(out, select(ends, float(0), crossing.oneMinus()), select(ends, crossing, float(1))).toVar(), through = float(1).toVar(), glow = float(0).toVar();
-        If(behind.lessThan(0.999).and(min(a.y, b.y).lessThan(u.driven.y.mul(1.3))).and(u.driven.x.greaterThan(1e-6)), () => {
-            // both ends of it: metres along the front, ahead of it, above the land
-            const here = vec3(a, max(origin.y.sub(u.landHere), 0)).toVar(), there = vec3(b, max(origin.y.add(dir.y.mul(distance)).sub(ground), 0)).toVar();
-            const sun = vec2(u.glowDir.z.mul(u.front.x).sub(u.glowDir.x.mul(u.front.z)), u.glowDir.x.mul(u.front.x).add(u.glowDir.z.mul(u.front.z))).toVar();
-            const gone = u.surge.floor().toVar(), step = u.surge.sub(gone).toVar();
+        If(behind.lessThan(0.999).and(min(a.y, b.y).lessThan(driven.y.mul(1.3))).and(driven.x.greaterThan(1e-6)), () => {
+            const gone = surge.floor().toVar(), step = surge.sub(gone).toVar();
             T.Loop({ start: 0, end: SURGES, type: 'int' }, ({ i }) => {
-                const age = float(i).add(step).div(SURGES).toVar(), own = float(i).sub(gone).toVar(), lead = pow(age.oneMinus(), 1.4).mul(u.driven.y).toVar();
+                const age = float(i).add(step).div(SURGES).toVar(), own = float(i).sub(gone).toVar(), lead = pow(age.oneMinus(), 1.4).mul(driven.y).toVar();
                 // its edge bulges forward in lobes, with clefts between them
                 const side = mix(here.x, there.x, clamp(a.y.sub(lead).div(even), 0, 1)).toVar();
                 const bulge = cos(vec2(side.div(61), side.div(23)).add(own.mul(vec2(1.9, 0.7))).add(sin(vec2(side.div(143), side.div(37)).add(own.mul(vec2(2.6, 1)))).mul(vec2(1.1, 0.9)))).toVar(), lobes = dot(sqrt(bulge.mul(bulge).add(0.05)), vec2(0.65, 0.35));
                 const edge = lead.mul(lobes.mul(0.62).add(0.60)).toVar();
                 const first = a.y.sub(edge).div(even), last = a.y.div(even), from = clamp(min(first, last), 0, 1).toVar(), to = clamp(max(first, last), 0, 1).toVar();
                 If(to.greaterThan(from), () => {
-                    const y1 = mix(here.z, there.z, from).toVar(), y2 = mix(here.z, there.z, to).toVar(), full = pow(age, 1.5).mul(u.driven.w).add(u.driven.z).toVar();
+                    const y1 = mix(here.z, there.z, from).toVar(), y2 = mix(here.z, there.z, to).toVar(), full = pow(age, 1.5).mul(driven.w).add(driven.z).toVar();
                     // where the ray comes through its back or its nose, and for one that runs level with its top the middle of the
                     // stretch: at a horizon that place would leap from one end to the other between two pixels
                     const fall = y1.sub(y2).toVar(), into = clamp(y1.sub(full.mul(TOP)).sub(fall.mul(0.5)).mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.12))).add(0.5), 0, 1);
                     const share = mix(from, to, into).toVar(), at = mix(here.xy, there.xy, share).toVar(), back = edge.sub(at.y).toVar();
                     // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean,
                     // and so do those of a back that the ray runs along instead of through.
-                    const held = distance.mul(share).mul(u.pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
+                    const held = distance.mul(share).mul(pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
                     const pierced = fall.mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
@@ -128,7 +138,7 @@ export function makeGroundMist(T) {
                     const under = (y) => { const x = y.div(high).sub(TOP).div(SOFT); return y.sub(high.mul(SOFT).mul(T.log(exp(min(x, 30)).add(1)).add(max(x.sub(30), 0)))); };
                     const flat = abs(fall).lessThan(high.mul(0.03)).toVar(), mean = clamp(select(flat, exp(min(y1.add(y2).mul(0.5).div(high).sub(TOP).div(SOFT), 40)).add(1).reciprocal(), under(y1).sub(under(y2)).div(select(flat, float(1), fall))), 0, 1);
                     const long = to.sub(from).mul(distance).toVar();
-                    const left = exp(u.driven.x.mul(long).mul(long.div(long.add(45))).mul(mean).mul(smoothstep(0, 0.22, age)).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
+                    const left = exp(driven.x.mul(long).mul(long.div(long.add(45))).mul(mean).mul(smoothstep(0, 0.22, age)).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
                     // light from the sun's side on its lumps, less in the creases between them and at their feet
                     const slope = sin(way).mul(wave).div(round).mul(shown).mul(sizes).toVar(), lit = slope.x.add(slope.z).mul(sun.x).sub(slope.y.add(slope.w).mul(sun.y));
                     glow.addAssign(gain.mul(lump.mul(0.42).add(0.66).add(lit.mul(0.6)).add(clamp(mix(y1, y2, into).div(high), 0, 1).mul(0.10))));
@@ -136,14 +146,18 @@ export function makeGroundMist(T) {
                 });
             });
         });
-        const enters = a.y.div(even), leaves = a.y.add(HEAD).div(even), head = clamp(max(enters, leaves), 0, 1).sub(clamp(min(enters, leaves), 0, 1)).mul(u.head);
+        const enters = a.y.div(even), leaves = a.y.add(HEAD).div(even), head = clamp(max(enters, leaves), 0, 1).sub(clamp(min(enters, leaves), 0, 1)).mul(thicker);
         return vec4(behind.add(head), T.log(max(through, 1e-6)).negate(), b.y, select(through.lessThan(0.9995), glow.div(max(through.oneMinus(), 5e-4)), float(1)));
-    }).setLayout({ name: 'eanpaFront', type: 'vec4', inputs: [{ name: 'origin', type: 'vec3' }, { name: 'dir', type: 'vec3' }, { name: 'distance', type: 'float' }, { name: 'ground', type: 'float' }] });
+    }).setLayout({ name: 'eanpaFront', type: 'vec4', inputs: [{ name: 'here', type: 'vec3' }, { name: 'there', type: 'vec3' }, { name: 'long_', type: 'float' }, { name: 'sun', type: 'vec2' }, { name: 'driven', type: 'vec4' }, { name: 'moment', type: 'vec3' }] });
     /** the same, for free as long as there is no front */
     const ifAny = Fn(([origin, dir, distance, ground]) => {
         // (worked out before the branch: a value that is first needed inside one is zero everywhere else)
         const o = vec3(origin).toVar(), d = vec3(dir).toVar(), s = float(distance).toVar(), g = float(ground).toVar(), it = vec4(1, 0, 1e5, 1).toVar();
-        If(u.front.w.greaterThan(0.001), () => { it.assign(met(o, d, s, g)); });
+        If(u.front.w.greaterThan(0.001), () => {
+            const here = vec3(fromFront(o), max(o.y.sub(u.landHere), 0)), there = vec3(fromFront(o.add(d.mul(s))), max(o.y.add(d.y.mul(s)).sub(g), 0));
+            const sun = vec2(u.glowDir.z.mul(u.front.x).sub(u.glowDir.x.mul(u.front.z)), u.glowDir.x.mul(u.front.x).add(u.glowDir.z.mul(u.front.z)));
+            it.assign(met(here, there, s, sun, u.driven, vec3(u.surge, u.head, u.pixel)));
+        });
         return it;
     });
     const cut = (origin, dir, distance, ground = u.landHere) => ifAny(origin, dir, distance, ground).toVar();
@@ -153,13 +167,16 @@ export function makeGroundMist(T) {
     // they are plane waves, whose mean over a straight stretch is known exactly (the sine at
     // its middle, times sin x / x for half the phase it crosses). The mean goes into an
     // exponent, which makes clear gaps and thick banks of what would be even ripples.
+    // A real bank ends after a few of its own widths. A plane wave does not: whoever looks along its crests sees it
+    // undiminished, and every wave would draw one straight line through land and sky, all from one point overhead.
     const waves = (lengths, sizes, turn) => {
         const way = lengths.map((length, i) => [Math.cos(turn + i * 2.4) * 2 * Math.PI / length, Math.sin(turn + i * 2.4) * 2 * Math.PI / length]);
-        const kx = T.vec4(...way.map((w) => w[0])), kz = T.vec4(...way.map((w) => w[1])), size = T.vec4(...sizes), phase = T.vec4(0.4, 2.7, 4.9, 1.6);
+        const kx = T.vec4(...way.map((w) => w[0])), kz = T.vec4(...way.map((w) => w[1])), size = T.vec4(...sizes), phase = T.vec4(0.4, 2.7, 4.9, 1.6), across = T.vec4(...lengths.map((length) => 1 / (1.1 * length)));
         return (origin, dir, distance) => {
             const half = kx.mul(dir.x).add(kz.mul(dir.z)).mul(distance.mul(0.5)), wide = abs(half).add(1e-3);
             const middle = kx.mul(origin.x.sub(u.drift.x)).add(kz.mul(origin.z.sub(u.drift.y))).add(phase).add(half);
-            return dot(T.sin(middle).mul(T.sin(wide).div(wide)), size);
+            const ends = across.mul(distance).toVar();
+            return dot(T.sin(middle).mul(T.sin(wide).div(wide)).div(ends.mul(ends).add(1)), size);
         };
     };
     const broad = waves([330, 214, 139, 88], [0.62, 0.55, 0.50, 0.42], 0.3), patches = waves([83, 51, 34, 21], [0.66, 0.60, 0.50, 0.40], 1.1);
@@ -262,14 +279,19 @@ export function makeGroundMist(T) {
             const both = throughHaze.mul(throughMist);
             // The mist lies on the ground around the viewer, so it hides the haze
             // of the distance behind it, not the other way round.
-            const far = throughHaze.oneMinus().mul(throughMist), near = throughMist.oneMinus();
-            const tint = air.mul(far).add(veil.rgb), weight = far.add(near);
-            return vec4(tint.div(max(weight, 1e-4)), both.oneMinus());
+            const far = throughHaze.oneMinus().mul(throughMist);
+            const tint = air.mul(far).add(veil.rgb).toVar(), left = both.toVar();
+            // (what lies behind the rain of a storm goes with its own haze)
+            T.If(u.curtain.w.greaterThan(1e-3), () => {
+                const it = rainBefore(T.cameraPosition, dir, distance);
+                tint.assign(mix(tint, it.color, it.cover)); left.mulAssign(it.cover.oneMinus());
+            });
+            return vec4(tint.div(max(left.oneMinus(), 1e-4)), left.oneMinus());
         })().toVar();
         return T.fog(amount.rgb, amount.a);
     };
     return {
-        uniforms: u, land, depth, skyDepth, light, veil, overSky, fogNode,
+        uniforms: u, land, depth, skyDepth, light, veil, overSky, fogNode, rainBefore,
         /** The dust driven ahead of a front, alone. x: what comes through it, y: its brightness times what it hides, for the colour light() of the mist. */
         driven: (origin, dir, distance) => { const front = cut(origin, dir, distance, landAt(origin.xz.add(dir.xz.mul(distance)))), clear = exp(front.y.negate()).toVar(); return vec2(clear, clear.oneMinus().mul(front.w)).toVar(); },
         /** visibility in metres (Infinity = none), top in metres, colour as [r, g, b] */
@@ -297,7 +319,7 @@ export function makeGroundMist(T) {
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
         /** Clear air again. The host's own haze passes through here too, so no shade may stay behind. */
         reset() {
-            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = u.driven.value.x = u.head.value = u.dusk.value.x = 0;
+            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = u.curtain.value.w = u.driven.value.x = u.head.value = u.dusk.value.x = 0;
             u.shadeLight.value = 1;
             u.glow.value.set(0, 0, 0);
             u.flash.value.set(0, 0, 0);

@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {THREE as T} from './fixtures/real-shaders.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
+import {makeSnowField} from '../engine/snow_field.js';
+import {makeSnowSurface} from '../engine/snow_surface.js';
+import {snowShading} from '../engine/snow_shading.js';
+
+// Snow on a wall with ribs, whose foot is a slanted plinth and whose top is bevelled: seven metres high, half a metre between one level
+// and the next. All passes, the outline, the strips and the net are computed here as the graphics card computes them.
+const DEEP = 0.25;
+/** a stretch of wall from x0 to x1 that stands out so far */
+const panel = (x0, x1, out, top) => {
+    const s = new T.Shape(); [[0, 0], [out, 0], [out, 0.84], [out - 0.65, 1.81], [out - 0.65, top - 0.4], [out - 0.82, top], [0, top]].forEach(([z, y], i) => (i ? s.lineTo(z, y) : s.moveTo(z, y)));
+    const half = new T.ExtrudeGeometry(s, {depth:x1 - x0, bevelEnabled:false}).rotateY(-Math.PI / 2).translate(x1, 0, 0), other = half.clone().rotateY(Math.PI).translate(x0 + x1, 0, 0); return [half, other];
+};
+const wall = () => {
+    const g = new T.Group(), stone = new T.MeshStandardNodeMaterial({side:T.DoubleSide});
+    // (off the round numbers, as a wall in a scene stands)
+    for (let i = -3; i < 3; i++) { const x = i * 2.13 + 0.317; for (const [a, b, out, top] of [[0, 0.48, 1.62, 6.84], [0.48, 0.96, 1.95, 6.84], [0.96, 1.44, 1.62, 6.84], [1.44, 2.13, 1.33, 6.65]]) for (const half of panel(x + a, x + b, out, top)) g.add(new T.Mesh(half, stone)); }
+    g.position.z = -3.41; return g;
+};
+const snowOver = async (thing, {deep = DEEP, eye = [0.3, 1.82, 0]} = {}) => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(120, 1, 0.1, 500), cpu = new Cpu(), shading = snowShading(T);
+    scene.add(new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial()), thing); camera.position.set(...eye); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const field = makeSnowField(T, {scene, radius:14, resolution:768, nearResolution:256}), surface = makeSnowSurface(T, {field, shading, quality:{cell:0.05, side:12, levels:4}}); cpu.floorY = () => field.uniforms.floorY.value;
+    field.set(deep); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    // (every strip and square is asked for, also what lies behind the viewer)
+    const over = camera.clone(); over.position.y += 40; over.up.set(0, 0, -1); over.lookAt(over.position.x, 0, over.position.z); over.updateMatrixWorld(true); surface.update(over);
+    return {field, surface, cpu, camera, at(name, x, z, c = 0) { const p = cpu.picture(field.pictures[name].texture), {center, span} = field.uniforms, i = Math.floor(((x - center.value.x) / span.value + 0.5) * p.w), j = Math.floor(((z - center.value.y) / span.value + 0.5) * p.w); return p.d[(j * p.w + i) * p.c + c]; }};
+};
+const SPOTS = [[1 / 3, 1 / 3], [0.6, 0.2], [0.2, 0.6], [0.2, 0.2], [0.45, 0.45], [0.1, 0.45], [0.45, 0.1], [0.85, 0.08], [0.08, 0.85], [0.07, 0.07]];
+/** The triangles of a mesh that are drawn and taller than `most`: its own pixel shader is asked at ten places of each. (`few`: so many of
+ *  them may be there: at its ends, where a cell still lies on the snow of either level.) */
+const tall = ({cpu, camera}, mesh, most, few = 0) => {
+    const c = cpu.corners(mesh, camera), f = c.program.fragment, W = c.width, a = c.all, y = c.at.v_positionWorld[0], whole = c.at.vSnowWhole[0], names = f.inputs.filter(i => !i.builtin).map(i => ({o:c.at[i.name][0], n:i.n})), found = []; let drawn = 0;
+    for (let i = 0; i < c.many; i++) for (let t = 0; t < c.index.length; t += 3) {
+        const v = [0, 1, 2].map(k => (i * c.n + c.index[t + k]) * W); if (v.some(o => !(a[o + whole] > 0))) continue; drawn++;
+        const p = v.map(o => [a[o + y], a[o + y + 1], a[o + y + 2]]), high = Math.max(...p.map(q => q[1])) - Math.min(...p.map(q => q[1])), wide = Math.max(...[0, 1, 2].map(k => Math.hypot(p[k][0] - p[(k + 1) % 3][0], p[k][2] - p[(k + 1) % 3][2])));
+        if (!(high > most(wide))) continue; const e = new T.Triangle(...p.map(q => new T.Vector3(...q))); if (e.getArea() < 1e-5) continue;
+        const at = (o, s, t1) => a[v[0] + o] * (1 - s - t1) + a[v[1] + o] * s + a[v[2] + o] * t1;
+        if (SPOTS.filter(([s, t1]) => { const args = []; for (const {o, n} of names) for (let j = 0; j < n; j++) args.push(at(o + j, s, t1)); for (const {o, n} of names) for (const [ds, dt] of [[0.02, 0], [0, 0.02]]) for (let j = 0; j < n; j++) args.push(at(o + j, s + ds, t1 + dt) - at(o + j, s, t1)); f.main(...args); return !f.gone; }).length > few) found.push(`${high.toFixed(2)} m at ${p[0].map(q => q.toFixed(2))}`);
+    }
+    return {found, drawn, strips:c.many};
+};
+
+test('nothing stands up along a wall with ribs, plinth and bevel: no strip and no cell of the net climbs from one level to the next', async () => {
+    for (const deep of [DEEP, 0.1]) {
+        const w = await snowOver(wall(), {deep}), strips = tall(w, w.surface.hem, () => deep * 1.05 + 0.12), net = tall(w, w.surface.mesh, wide => Math.max(0.7, 2.6 * wide + 0.12), 3);
+        assert.ok(strips.drawn > 2000 && net.drawn > 50000, `${strips.drawn} and ${net.drawn} triangles are drawn`);
+        assert.deepEqual(strips.found.slice(0, 5), [], `${strips.found.length} triangles of strips at ${deep} m`); assert.deepEqual(net.found.slice(0, 5), [], `${net.found.length} triangles of the net at ${deep} m`);
+        w.surface.dispose(); w.field.dispose();
+    }
+});
+
+test('a plinth too steep for snow carries none, up to its very edge, and nothing hangs in the air before it; the top and the ground do', async () => {
+    const w = await snowOver(wall()), rib = 0.317 + 0.72, bay = 0.317 + 1.78;          // middle of a rib that stands out most, and of the wall between two
+    for (const [x, out] of [[rib, 1.95], [bay, 1.33]]) {
+        const foot = -3.41 + out;
+        for (let d = 0.04; d < 0.6; d += 0.04) { const cover = w.at('cover', x, foot - d), over = w.at('ground', x, foot - d) - w.at('heights', x, foot - d); assert.ok(cover < 0.01, `${cover} m of snow ${d.toFixed(2)} m inside its edge`); assert.ok(over < 0.03, `the ground of the snow stands ${over} m before the plinth`); }
+        assert.ok(w.at('cover', x, foot + 0.5) > 0.2, 'deep on the ground before it'); assert.ok(w.at('cover', x, -3.41) > 0.2, 'and on the wall');
+    }
+    w.surface.dispose(); w.field.dispose();
+});
+
+test('the cover of a wall top is closed up to where it thins out: no gap between the net and the rim', async () => {
+    const w = await snowOver(wall(), {eye:[0.3, 1.82, 0]}), into = {d:new Float32Array(400 * 400 * 4), w:400, h:400, c:4, type:T.FloatType}, eye = new T.OrthographicCamera(-2, 2, 2, -2, 0.1, 60); eye.up.set(0, 0, -1); eye.position.set(1, 30, -3.41); eye.lookAt(1, 0, -3.41); eye.coordinateSystem = T.WebGPUCoordinateSystem; eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
+    const depth = new Float32Array(400 * 400).fill(1); for (const mesh of [w.surface.mesh, w.surface.hem]) w.cpu.mesh(mesh, eye, into, {depth});
+    // wherever snow more than five centimetres deep lies, the sheet is seen from above
+    let bare = 0, white = 0; for (let j = 0; j < 400; j++) for (let i = 0; i < 400; i++) { const x = 1 + (i + 0.5) / 100 - 2, z = -3.41 + (j + 0.5) / 100 - 2; if (w.at('heights', x, z) - 300 < 5 || Math.min(w.at('cover', x - 0.05, z), w.at('cover', x + 0.05, z), w.at('cover', x, z - 0.05), w.at('cover', x, z + 0.05), w.at('cover', x, z)) < 0.05) continue; white++; if (depth[j * 400 + i] === 1) bare++; }
+    assert.ok(white > 20000, `${white}`); assert.ok(bare / white < 0.015, `${(bare / white * 100).toFixed(2)} % of it shows the wall`);
+    w.surface.dispose(); w.field.dispose();
+});

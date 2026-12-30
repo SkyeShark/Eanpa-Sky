@@ -41,6 +41,7 @@ import { makeWeatherListener } from './weather_listener.js';
 import { makeRainAccumulationField } from './rain_accumulation_field.js';
 import { makeImpactSmoke } from './impact_smoke.js';
 import { sharedGroundMist } from './ground_mist.js';
+import { makeWind } from './wind.js';
 import { makeGroundDrift } from './ground_drift.js';
 import { makeDustPass, makeTornadoPass } from './column_pass.js';
 import { makeFunnel, makeFunnelUniforms } from './funnel.js';
@@ -1152,7 +1153,8 @@ import { makeSnowPaint } from './snow_paint.js';
                 }
                 const hot = Math.max(0, 1 - age / 1.4);
                 const fade = age <= 65 ? 1 : Math.max(0, 1 - (age - 65) / 25);
-                scorch.alpha.value = (0.62 - hot * 0.10) * fade;
+                // (snow does not burn black, and what falls covers the mark: left as it was, it lay on the white like a shadow of nothing)
+                scorch.alpha.value = (0.62 - hot * 0.10) * fade * (1 - u.snowCover.value);
                 scorch.color.value.set(
                     0.018 + scorch.strikeColor.r * 0.22 * hot,
                     0.011 + scorch.strikeColor.g * 0.18 * hot,
@@ -1413,21 +1415,21 @@ import { makeSnowPaint } from './snow_paint.js';
                 });
                 return masks;
             })();
-            // Between patches of snow the ground is wet from what melts.
-            // x: how wet, y: how much of the sky the rain's own field sees here, for the snow beyond the window of its pictures,
-            // z: metres above the ground that a steep face rises from
-            const thawed = Fn(() => {
+            // What the rain's own field knows about snow here, for beyond the window of the snow's pictures. x: how much of the sky it
+            // sees, y: metres above the ground that a steep face rises from, z w: how the land slopes, buried steps as one slope
+            const lying = Fn(() => {
                 const n = normalWorldGeometry.toVar();
-                const wet = vec3(0, 1, 1000).toVar();
+                const known = vec4(1, 1000, 0, 0).toVar();
                 T3.If(u.snowCover.greaterThan(0.002), () => {
-                    wet.yz.assign(surfaceField.snowAt(positionWorld, n));
+                    known.assign(surfaceField.snowAt(positionWorld, n));
                     // (Farther out than that picture reaches, whoever built the thing may know what lies below a place: a stair its steps.)
                     const floor = mat.userData?.snowFloor?.(positionWorld);
-                    if (floor) wet.z.assign(T3.select(wet.z.greaterThan(900), positionWorld.y.sub(floor), wet.z));
-                    wet.x.assign(smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(wet.y));
+                    if (floor) known.y.assign(T3.select(known.y.greaterThan(900), positionWorld.y.sub(floor), known.y));
                 });
-                return wet;
-            })().toVar(), thaw = thawed.x;
+                return known;
+            })().toVar();
+            // Between patches of snow the ground is wet from what melts.
+            const thaw = smoothstep(0, 0.25, u.snowCover).mul(0.85).mul(wetGate).mul(incidence().pow(0.75)).mul(lying.x);
             const upMask = max(wetMasks.x, thaw).toVar(), puddle = pools ? wetMasks.y.mul(float(1).sub(baseMetal)) : float(0);
             // Porous dielectric surfaces darken when filled with water: light that
             // would have left the dry surface is thrown back into it by the film
@@ -1461,9 +1463,9 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: thawed.y,
-                // (up to where the sheet ends it buries by itself whatever is lower than it is deep)
-                above: thawed.z.add(snowDepth.near(positionWorld.xz).mul(1000)) }) : null;
+            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x,
+                // (the sheet buries by itself whatever is lower than it is deep; where it sinks toward its end the paint takes that over)
+                above: lying.y.div(max(smoothstep(0.5, 1, snowDepth.near(positionWorld.xz)).oneMinus(), 1e-3)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);
             // Caps on smooth, rounded things far out. (Seen from above they are as high as they are without snow.)
             const caps = snows && !!mat.userData?.snowCaps, seenBare = caps && !mat.userData.rainCapturePositionNode;
@@ -1764,7 +1766,7 @@ import { makeSnowPaint } from './snow_paint.js';
         const stormFront = sky ? makeStormFront(T3, { sky, along: opts.frontAlong ? V(...opts.frontAlong) : null }) : null;
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
         if (dustFront) scene.add(dustFront.mesh);
-        const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0);
+        const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0), wind = makeWind({ unit: sky?.cloudUnit ?? 1, start: opts.windFrom ?? null });
         let lastCamera = null, cut = false;      // cut: set at once, not blended
         // A storm line lays its numbers over those of the weather below it. These are kept and
         // put back before anything else changes them, so the storm leaves without a trace.
@@ -1809,7 +1811,7 @@ import { makeSnowPaint } from './snow_paint.js';
         const passing = { sun: 1, sky: 1 }, ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
         const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
-            mist, tornado: vortices, stormFront, dustFront, dustDevils,
+            mist, tornado: vortices, stormFront, dustFront, dustDevils, wind,
             uniforms: u, state, rain: rainInst, splashes:splashInst, bolt, WEATHER, diagnostics,
             rainCellAt,
             getSurfaceNodes(material){return wrappedRoots.get(material)?.response??null;},
@@ -1956,25 +1958,27 @@ import { makeSnowPaint } from './snow_paint.js';
                 }
                 u.rainK.value = w.rain * k;
                 u.wetTarget.value = w.wet * k;
-                u.windVec.value.set(1.0, 0, 0.22).normalize();
+                let way = wind.heading();
                 // A sandstorm comes from where the viewer is looking, a little to
-                // one side, so nobody misses the wall.
+                // one side, so nobody misses the wall. (Or from where the wind is asked to come from.)
                 if (w.sand && lastCamera) {
                     if (!standing) {
                         lastCamera.getWorldDirection(frontWay);
-                        const from = Math.atan2(frontWay.z, frontWay.x) + 0.30;
+                        const from = wind.origin ?? Math.atan2(frontWay.z, frontWay.x) + 0.30;
                         sandWay.set(-Math.cos(from), 0, -Math.sin(from));
                         // on a ring it can only come along the land
                         if (opts.frontAlong) { const along = V(...opts.frontAlong); sandWay.copy(along).multiplyScalar(sandWay.dot(along) < 0 ? -1 : 1); }
                     }
-                    u.windVec.value.copy(sandWay);
+                    way = [sandWay.x, sandWay.z];
                 }
-                u.windVec.value.multiplyScalar(w.windK * 3.2);
+                const blows = w.windK * 3.2;
+                u.windVec.value.set(way[0] * blows, 0, way[1] * blows);
                 u.denseA.value = w.dense ?? 1;
                 if (sky && sky.uniforms.skyWind) {
                     // ONE wind: clouds aloft move with the surface wind (faster),
                     // so rain shear, cell drift, and cloud motion agree
-                    sky.uniforms.skyWind.value.set(u.windVec.value.x * 1.6 + 2, 0, u.windVec.value.z * 1.6 + 6);
+                    const [x, z] = wind.aloft(blows, way);
+                    sky.uniforms.skyWind.value.set(x, 0, z);
                 }
                 u.streakLen.value = w.len;
                 u.fallMul.value = w.fall;
@@ -2050,6 +2054,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     // hide itself.
                     fallSpeed: Math.max(u.fallSpeed.value * u.fallMul.value, u.windVec.value.length() * 1.2),
                     still: !(u.rainK.value > 0.001),          // (nothing falls: the ground only lies there wet or white)
+                    snow: white ? snowDepth.depth : 0,
                     ...captureOptions,
                 });
                 await accumulation.prepare(renderer,camera,u.time.value,{
@@ -2124,6 +2129,10 @@ import { makeSnowPaint } from './snow_paint.js';
                     ? 0
                     : Math.max(0, Math.min(finiteT - lastMotionT, 0.1));
                 lastMotionT = finiteT;
+                // (the wind of now, and the two that a change of weather leads from and to)
+                const change = sys._trans, high = sky ? [sky.uniforms.skyWind.value, ...(change ? [change.snap.v[1], change.target.v[1]] : [])] : [];
+                wind.aim(motionDt, [u.windVec.value, ...(change ? [change.snap.v[0], change.target.v[0]] : [])], high);
+                if (stormFront) stormFront.origin = wind.origin;
                 // A storm line brings its weather with it: as it passes, the numbers of the
                 // storm take over from those of the air in front of it.
                 const front = state.k > 0 ? state.def.front ?? 0 : 0;
@@ -2131,6 +2140,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 coming = stormFront?.update(motionDt, camera, front, cut, sys._trans ? sys._trans.dur * (sys._trans.bare ? 0.62 : 1) : undefined) ?? null;
                 hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
                 if (hold > 0) layStorm();
+                wind.note(u.windVec.value);
                 if (!sys._trans || u.rainK.value > 0.001) {
                     rainInst.visible = u.rainK.value > 0.001;
                     splashInst.visible = rainInst.visible && N_SPLASH > 0;
@@ -2563,6 +2573,11 @@ import { makeSnowPaint } from './snow_paint.js';
                         glow: [light.x * sunK * glows, light.y * sunK * glows, light.z * sunK * glows], direction: sky.uniforms.cloudLightDir.value, disc: sky._celestialModule?.angularRadius ?? 0,
                     });
                     sky.uniforms.hazeDist.value = 38000 + ((w.hazeDist ?? 38000) - 38000) * k;
+                    // The rain below a storm on its way, for the sky and all land.
+                    const rainy = mist.uniforms, grey = hz[0] * 0.2126 + hz[1] * 0.7152 + hz[2] * 0.0722;
+                    rainy.curtain.value.copy(sky.uniforms.front.value);
+                    rainy.curtainGrey.value = grey; rainy.curtainAir.value.set(...hz.map((c) => (c * 0.55 + grey * 0.45) * 0.34));
+                    rainy.curtainHaze.value = sky.uniforms.hazeDist.value; rainy.curtainUnit.value = sky.cloudUnit ?? 1; rainy.curtainTime.value = finiteT;
                     // Rain is water, not paint: it carries that same light, plus
                     // whatever lightning adds. The colour override multiplies last.
                     const sand = Number(u.sandK.value), grain = [1.05, 0.74, 0.46], rc = COLOR.rain;
@@ -2602,7 +2617,8 @@ import { makeSnowPaint } from './snow_paint.js';
                     // Dust devils ask for a high sun on bare, dry ground and hardly any wind.
                     dustDevils?.update(motionDt, camera, u.windVec.value, !(sky.sunDir.y > 0.42) ? 'sun' : u.snowCover.value > 0.02 ? 'snow'
                         : u.rainK.value * (1 - u.sandK.value) > 0.01 || u.wetness.value > 0.05 ? 'dry' : (w.windK ?? 0) >= 1 || coming || wall ? 'calm' : w.grey * k >= 0.3 ? 'clear' : null);
-                    vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut);
+                    vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut, { toward: wind.origin === null ? null : wind.origin + Math.PI,
+                        ...(sys._trans && { wished: (sys._trans.toDef.tornado ?? 0) * sys._trans.toK, seconds: sys._trans.dur }) });
                     cut = false;
                     sky.fitLayer?.();
                 }

@@ -159,7 +159,8 @@ export async function makeShieldworld({
             return weatherAttachment.setWeather(state, onTransitionStart);
         },
         preloadWeather(){return weatherAttachment.preloadWeather();},
-        weatherWarmupObjects(){return weatherAttachment.weatherWarmupObjects();},
+        // (and the moon: by day it is hidden, and its shaders would be built as it comes up)
+        weatherWarmupObjects(){return [moon,...weatherAttachment.weatherWarmupObjects()];},
         update(t) {
             // moon rides its celestial arc OUTSIDE the 21k shield at every
             // point; rises 22.3h, transits in 6.2h
@@ -222,7 +223,8 @@ export async function makeShieldworld({
             moonFade.value = visibility;
             moon.visible = visibility > 0.001;
             mu.gain.value = 2.0 * extEase;
-            if (moon.visible) moonSys.update(t, camera);
+            // (its pieces go on with the hours of the day too, counted from when it stands highest: so the day begins anew while it is down)
+            if (moon.visible) moonSys.update(t, camera, undefined, (curHours - 25.4 + 60) % 24 - 12);
             // Apply the live weather attenuation after the wrapper restores
             // red-giant/shield-specific lighting, so neither update silently
             // overwrites the other.

@@ -52,6 +52,12 @@ and no external license terms. Runtime plays them only for strikes
 within 150 m; distant strikes keep the CC0 recordings and their
 speed-of-sound start delay.
 
+## Voices of storms
+
+The rush and howl of a storm's wind, the hiss of blown sand and the rumble of a tornado have no files here:
+`src/storm_sounds.js` makes them from noise while they are heard. Steps in snow are the gravel steps below, which were
+recorded on gravel under snow, played slower and duller the deeper the snow is.
+
 ## Real CC0 stone footsteps
 
 `footstep_stone_01.ogg` through `footstep_stone_04.ogg` are dedicated

@@ -96,8 +96,9 @@ low one.
 `setWeather('stormfront')` puts a storm on the horizon where the viewer looks, a
 little to one side: a wall of towers that spreads into an anvil, with a flat dark
 base and a shelf cloud at its foot. With `transitionTo` it grows there within nine
-seconds, tower by tower. It comes closer, the shelf passes overhead with
-a gust, the rain follows a few hundred metres behind, and after about five minutes
+seconds, tower by tower. From its base a slate curtain of rain hangs down to the land, in shafts
+with gaps between them, and hills behind its line fade into it. It comes closer, the shelf passes overhead with
+a gust, the first drops fall under the line and the curtain a few hundred metres behind it, and after about five minutes
 (three on a ring) the weather is `storm`. With the sun behind the viewer its towers are lit; against
 the sun it is a dark mass with a bright rim.
 
@@ -114,12 +115,30 @@ can be chosen again at any time. A storm that is still to come goes on from wher
 whose rain has already reached the viewer leaves, and a new one comes from the horizon.
 `setWeather` with any other weather takes it away at once.
 
+### The wind
+
+One wind drives rain, snow, sand, clouds, the storms that roll in, and whatever a host moves with it. Each
+weather brings its strength. Its direction is a westerly unless you ask for another:
+
+```js
+weather.wind.from = 90;      // it comes from the east: degrees of the compass, north is -z and east +x, as the sun goes
+weather.wind.from = null;    // as each weather has it again
+weather.wind.way;            // now, at the ground: unit vector [x, z] it blows to ...
+weather.wind.speed;          // ... and m/s, for your own grass, flags and smoke
+```
+
+At the ground it turns there within some five seconds, aloft it takes fifteen: a sky must not swing round like a
+flag. The next `stormfront` and the next `sandstorm` come from there, instead of from where the viewer looks; one
+that is on its way keeps its course. A tornado goes with the wind, but passes the viewer at a distance. The trails of
+the high ice keep their direction while they can be seen. To begin with a wind, give the weather `opts.windFrom`.
+
 ### Tornado
 
 `setWeather('tornado')` lets one form 1 to 1.5 km ahead of the viewer. A block of
 the storm's base sinks and turns, the funnel grows down out of it in about half a
 minute, crosses the view, and after three to five minutes thins to a rope and lifts.
-A change with `transitionTo` ends it the same way; `setWeather` takes it away at once.
+A change with `transitionTo` ends it the same way, and first of all: its storm stays closed above it until it is gone,
+whatever clouds the new weather brings. `setWeather` takes it away at once.
 
 No two are alike: chance makes it a `rope`, a `trunk`, a `pipe`, a `cone` or a
 `wedge`. The viewer stands under its storm: the base runs across the whole view, and beyond
@@ -136,7 +155,8 @@ weather.tornado.dismiss();
 ```
 
 One that you place with `spawn` lives its life in any weather. It hangs from the low
-clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, under `clear` nothing shows.
+clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, among the cumulus of `fair` it brings a dark base of its
+own, under `clear` nothing shows.
 
 It is a picture and a position: it does not move your objects. `position` is
 there for a game to act on.
@@ -240,7 +260,8 @@ r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps
   in front of the land; both share one density, so there is no edge between them.
 - **Ground mist** (`engine/ground_mist.js`): one formula for the sky and for your
   objects, so a hill fades into the grey that stands behind it. Its banks are plane
-  waves with a known mean along a ray: no steps, no noise. The dust that a storm drives ahead of it belongs to the same
+  waves with a known mean along a ray: no steps, no noise. The rain of a coming storm
+  (`engine/rain_curtain.js`) goes the same way, through your `scene.fogNode`. The dust that a storm drives ahead of it belongs to the same
   formula: five surges, one behind the other, whose share of a ray is known exactly. How high the land lies under a thing is
   looked up at its corners, in a small map that is filled while the wall grows.
 - **Rain and snow** are one mesh of soft strokes, each as long as a drop travels while
