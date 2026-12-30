@@ -32,7 +32,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 
 ## Still to fix
 
-**Repaired, and still to be looked at in the running scene**
+**Repaired, and still to be looked at in the running scene** (the playable page above still shows the state before these repairs)
 - [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
 - [x] No straight lines run together overhead any more, in any weather.
 - [x] The storm that rolls in brings its rain, and the tornado keeps its cloud as long as it can be seen.
@@ -41,7 +41,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them.
 
 **Snow**
-- [ ] A small gap shows in the snow at the front corner of each terrace of the temple.
+- [ ] Where a terrace of the temple meets the stairs, a slit as wide as a finger can show in the snow.
 
 **Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.

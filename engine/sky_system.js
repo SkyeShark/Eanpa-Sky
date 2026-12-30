@@ -604,7 +604,7 @@ function weatherMapValues() {
             : min(shellFar(org, dir, u.frontBase.add(150)), float(26000));
         const cloudVolume = makeCloudVolume(T3, {
             u, weatherMap: weatherNode, altitude: atmoHeight,
-            thickness: RING_R ? float(RING_THICK) : u.cloudHeight,
+            thickness: RING_R ? RING_THICK : u.cloudHeight,
             shear: ringZShear, containment: ringStrip, within: ringInside, unit: UNIT,
             // a star many degrees wide lights a cloud from all over its disc
             soften: opts.cloudPhaseSoften ?? 0,
@@ -1938,7 +1938,7 @@ function weatherMapValues() {
             tslCoverage(xz) {
                 const uvW = vec2(xz.y.add(u.cloudDisplacement.z.negate()), xz.x.add(u.cloudDisplacement.x.negate())).mul(float(-0.00005).mul(u.wScale)).add(u.mapShift);
                 // the cover of the deck itself (`deepens` in cloud_volume.js): one of rolls goes by the broad regions
-                const map = weatherNode.sample(uvW).level(0), broad = max(smoothstep(900 * UNIT, 2600 * UNIT, RING_R ? float(RING_THICK) : u.cloudHeight).mul(0.6), u.rollK);   // EANPA: explicit LOD
+                const map = weatherNode.sample(uvW).level(0), broad = max(RING_R ? float(ramp(900 * UNIT, 2600 * UNIT, RING_THICK) * 0.6) : smoothstep(900 * UNIT, 2600 * UNIT, u.cloudHeight).mul(0.6), u.rollK);   // EANPA: explicit LOD
                 return clamp(mix(map.r, map.b, broad).sub(u.largeT).mul(u.largeA), 0, 2);
             },
             // TSL: 0..1, do the showers that the sky draws under its cumulus fall on this

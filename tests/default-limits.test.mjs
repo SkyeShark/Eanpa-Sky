@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {wholePage} from './fixtures/whole-page.mjs';
+import {plainSteps} from './fixtures/real-shaders.mjs';
 
 // A browser gives a shader sixteen textures unless the page asks for more. A plain material keeps to that with everything on: rain,
 // snow, cloud shadow, sun shadow, contact shadow, reflections. (Whoever brings maps of his own asks for more, see engine/WEATHER.md.)
@@ -9,4 +10,6 @@ for (const sky of ['earth', 'ringworld', 'shieldworld']) test(`${sky}: a plain m
     assert.ok(stone.length > 10, `the scene is drawn with everything on (${stone.length} textures: ${names})`);
     assert.ok(stone.length <= 16, `${stone.length} textures: ${names}`);
     assert.ok(page.pictures('chrome').length <= 16); assert.deepEqual(page.said.filter(s => s.startsWith('error')), []);
+    // and none of its shaders holds what Firefox refuses
+    const {vertex, fragment} = page.renderer._pipelines.programs, texts = [...vertex.keys(), ...fragment.keys()]; assert.ok(texts.length > 30, `${texts.length} shaders`); assert.deepEqual(texts.flatMap(plainSteps), []);
 });

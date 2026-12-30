@@ -47,9 +47,10 @@ export function snowShading(T, { glints = true } = {}) {
     /** The paint: what a level white sheet of this snow would throw back. */
     const colour = ({ slope = 0, depth = 0.2, trampled = 0, hollow = 0, footprint = 0 } = {}) => {
         // A thin cover lets the ground shine through, before it frays out.
-        const thick = smoothstep(0.0, 0.035, float(depth));
+        // (a depth that is a plain number is worked out here: some compilers refuse a smoothstep of nothing but fixed numbers)
+        const part = Math.min(Math.max(depth / 0.035, 0), 1), thick = typeof depth === 'number' ? float(0.80 + 0.20 * part * part * (3 - 2 * part)) : mix(float(0.80), float(1), smoothstep(0.0, 0.035, float(depth)));
         const white = mix(uniforms.fresh, uniforms.crushed, clamp(float(trampled), 0, 1));
-        return white.mul(mix(vec3(1), uniforms.deep, clamp(float(hollow), 0, 1))).mul(mix(float(0.80), float(1), thick));
+        return white.mul(mix(vec3(1), uniforms.deep, clamp(float(hollow), 0, 1))).mul(thick);
     };
 
     /** slope: how the height grows by x and by z. base: normal of the surface it lies on, in the world */

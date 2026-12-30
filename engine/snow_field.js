@@ -455,11 +455,13 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     strips.instanceCount = 0;
     const besidePass = pass('Snow: beside the outline', null);
     {
-        const ends = T.attribute('pieceEnds', 'vec4'), ways = T.attribute('pieceWays', 'vec4'), rooms = T.attribute('pieceRoom', 'vec4'), shape = T.attribute('pieceShape', 'vec4'), here1 = T.positionGeometry.x, side = T.positionGeometry.y;
+        const ends = T.attribute('pieceEnds', 'vec4'), ways = T.attribute('pieceWays', 'vec4'), rooms = T.attribute('pieceRoom', 'vec4'), shape = T.attribute('pieceShape', 'vec4'), side = T.positionGeometry.y;
+        // (at the end that runs into something the mark stops a cell of the net sooner than the strip, or a cell across that end would be missing)
+        const less = min(float(0.07).div(max(length(ends.zw.sub(ends.xy)), 0.01)), 0.6), here1 = clamp(T.positionGeometry.x, select(rooms.w.greaterThan(2.5), less, 0), select(rooms.w.greaterThan(1.5).and(rooms.w.lessThan(2.5)), less.oneMinus(), 1));
         const p = mix(ends.xy, ends.zw, here1), way = normalize(mix(ways.xy, ways.zw, here1)), upper = rooms.z.greaterThan(0), into = way.mul(rooms.z), free = select(upper, mix(shape.z, shape.w, here1), mix(rooms.x, rooms.y, here1));
         const stays = d => bedMap.sample(p.add(into.mul(d)).sub(u.center).div(u.span).add(0.5)).level(0).r, near1 = min(select(upper, texel * 2.2, texel * 3.2), free.mul(0.5));
         const lies = min(stays(near1).mul(1.35), stays(min(near1.add(0.10), free.mul(0.9)))).mul(u.depth);          // (as snow_surface.js has it)
-        const xz = p.add(way.mul(side.mul(HALF)).mul(select(abs(rooms.w.sub(1)).lessThan(0.5).or(lies.lessThan(0.012)), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
+        const xz = p.add(way.mul(side.mul(HALF)).mul(select(abs(rooms.w.sub(1)).lessThan(0.5).or(fract(rooms.w).greaterThan(0.1)).or(lies.lessThan(0.012)), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
         besidePass.vertexNode = vec4(ndc.x, ndc.y.negate(), 0.5, 1); besidePass.fragmentNode = vec4(abs(T.varying(side)), 0, 0, 1);
         Object.assign(besidePass, { side: T.DoubleSide, forceSinglePass: true, transparent: true, blending: T.CustomBlending, blendEquation: T.MinEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendEquationAlpha: T.MinEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor });
     }
@@ -789,7 +791,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         if (!asked) return;
         api.traced = asked.then(picture => {
             if (run !== traces || disposed) return;
-            const began = performance.now(), found = traceOutlines({ picture, size: lines, stride: Math.ceil(lines * 8 / 256) * 128, cell: wide, left, top: up, base, deep, viewer, reach: radius * 1.1 });
+            const began = performance.now(), found = traceOutlines({ picture, size: lines, stride: Math.ceil(lines * 8 / 256) * 128, cell: wide, left, top: up, base, deep, viewer, reach: radius * 1.1, coarse: away => api.cellAt(away) });
             api.hems = { ...found, version: run }; stats.outlines = found.count; stats.traceMs = performance.now() - began;
         }).catch(error => { stats.traceError = String(error); });
     };
@@ -798,6 +800,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         uniforms: u, support, seen, lying, height, share, top, slope, edge, away, stats, texel,
         /** The outline of raised things, traced anew whenever the heights have changed: { data, count, version }. */
         hems: { data: new Float32Array(0), count: 0, version: 0 },
+        /** How wide a cell of the net over the open snow is, so many metres from the viewer (snow_surface.js says it). */
+        cellAt: () => 0.05,
         /** Resolves when the outline fits what was last seen from above. */
         traced: Promise.resolve(),
         pictures, materials: [lowPass, solidPass, movedPass, keepPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, holdPass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, wipePass, probePass, markMaterial, besidePass], markMesh, stripMesh,

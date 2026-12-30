@@ -5,6 +5,14 @@ Two kinds of test guard the sky and the weather.
 `npm test` needs no graphics card. It covers the arithmetic, the order of events, and the
 text of the shaders as they are really generated (`tests/real-shaders.test.mjs`).
 
+Whether a compiler takes those shaders can be asked without a graphics card, too. The first command writes out all that
+the page builds, through every weather, the second lets the compiler of Firefox read them (with [Deno](https://deno.com)):
+
+```sh
+node qa/write-shaders.mjs .artifacts/shaders earth      # or ringworld, shieldworld; then balanced, high or performance
+deno run --unstable-webgpu --no-config --allow-read qa/read-shaders.js .artifacts/shaders
+```
+
 What only a graphics card can answer is asked by the contracts, `qa/*-contract.js`: do the
 shadows belong to the clouds, does a picture hold a ghost of the one before, can the rain
 be seen. One command runs them all in a hidden browser of its own and prints a line for each:

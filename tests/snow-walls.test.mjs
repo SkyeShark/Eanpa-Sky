@@ -73,3 +73,24 @@ test('the cover of a wall top is closed up to where it thins out: no gap between
     assert.ok(white > 20000, `${white}`); assert.ok(bare / white < 0.015, `${(bare / white * 100).toFixed(2)} % of it shows the wall`);
     w.surface.dispose(); w.field.dispose();
 });
+
+/** a terrace three metres high under a cornice, and stairs that rise along its right end from the ground to its level (they stand half a metre under that end); its front right corner is half a metre beside x, at z */
+const terrace = (x, z) => {
+    const g = new T.Group(), stone = new T.MeshStandardNodeMaterial(), box = (x0, x1, y0, y1, z0, z1) => { const m = new T.Mesh(new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), stone); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); g.add(m); };
+    box(-7, 0.5, 2.6, 3, -8, 0); box(-6.7, 0.2, 0, 2.6, -8, -0.3); for (let k = 0; k < 20; k++) box(0, 6, 0, 3 - k * 0.15, -8, -2 + (k + 1) * 0.224);
+    g.position.set(x, 0, z); return g;
+};
+test('where a terrace grows level with the stairs beside it no notch is left in the snow, and the rim of the stairs runs straight in below the cornice', async () => {
+    let bare = 0, turn = 0, rims = 0; const N = 300, wide = 1.8;
+    for (const [x, z] of [[0.29, -3.387], [0.34, -3.44]]) {
+        const w = await snowOver(terrace(x, z), {eye:[3, 4.2, -2.5]}), into = {d:new Float32Array(N * N * 4), w:N, h:N, c:4, type:T.FloatType}, depth = new Float32Array(N * N).fill(1), cx = x + 0.5, cz = z - 1.6;
+        const eye = new T.OrthographicCamera(-wide / 2, wide / 2, wide / 2, -wide / 2, 0.1, 60); eye.up.set(0, 0, -1); eye.position.set(cx, 30, cz); eye.lookAt(cx, 0, cz); eye.coordinateSystem = T.WebGPUCoordinateSystem; eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
+        // the end of the terrace's right edge from above: square centimetres that neither the net nor a strip covers
+        for (const mesh of [w.surface.mesh, w.surface.hem]) w.cpu.mesh(mesh, eye, into, {depth});
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (depth[j * N + i] === 1 && w.at('cover', cx + ((i + 0.5) / N - 0.5) * wide, cz + ((j + 0.5) / N - 0.5) * wide) > 0.06) bare += (wide / N) ** 2 * 1e4;
+        // the rim along the flank of the stairs: how far it turns from its way before it reaches the front of the terrace
+        const {data, count} = w.field.hems; for (let i = 0; i < count; i++) { const q = data.subarray(i * 18, i * 18 + 18); if (q[14] < 0 || q[16] > 2.5 || Math.hypot(q[0] - x, q[1] - z) > 0.5) continue; rims++; for (const [a, b] of [[q[4], q[5]], [q[6], q[7]]]) turn = Math.max(turn, Math.abs(Math.atan2(b, a)) * 180 / Math.PI); }
+        w.surface.dispose(); w.field.dispose();
+    }
+    assert.ok(bare < 16, `${bare.toFixed(0)} cm2 of stone show through the snow`); assert.ok(rims > 8 && turn < 16, `the rim of the stairs turns by ${turn.toFixed(0)} degrees`);
+});
