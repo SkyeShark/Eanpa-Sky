@@ -133,7 +133,8 @@ export function makeGroundMist(T) {
                     const pierced = dives.mul(dives).div(dives.mul(dives).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
-                    const high = full.mul(lump.add(0.35)).mul(exp(back.max(0).div(-38)).mul(-0.62).add(1)).toVar();
+                    // (it is low over its nose: how far behind that the ray runs, on the whole)
+                    const high = full.mul(lump.add(0.35)).mul(exp(edge.sub(mix(a.y, b.y, from.add(to).mul(0.5))).max(0).div(-38)).mul(-0.62).add(1)).toVar();
                     // its mean between two heights: whole below, nothing above, with a soft step between
                     const under = (y) => { const x = y.div(high).sub(TOP).div(SOFT); return y.sub(high.mul(SOFT).mul(T.log(exp(min(x, 30)).add(1)).add(max(x.sub(30), 0)))); };
                     const flat = abs(fall).lessThan(high.mul(0.03)).toVar(), mean = clamp(select(flat, exp(min(y1.add(y2).mul(0.5).div(high).sub(TOP).div(SOFT), 40)).add(1).reciprocal(), under(y1).sub(under(y2)).div(select(flat, float(1), fall))), 0, 1);
