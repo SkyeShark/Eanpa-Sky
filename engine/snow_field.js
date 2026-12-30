@@ -407,16 +407,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const bareAt = q => load(ownHeights, floor(q.add(0.5).mul(CELL))).r;
         const p = cellHere().toVar(), h = bareAt(p).toVar(), near = atCell(outlineMap, p).toVar(), xz = p.add(0.5).div(lines).sub(0.5).mul(u.span).add(u.center).toVar();
         // Before a face that falls away too steep for snow the cover thins out, to a round shoulder, and ends in the paint. (Else it would end in
-        // the air, a hand above that edge, and one could look in below it. Where the ground jumps there is a rim, and no shoulder; and a face
-        // shorter than two steps of this search the snow bridges.)
+        // the air, a hand above that edge, and one could look in below it. Where the ground jumps there is a rim, and no shoulder; and a steep
+        // place shorter than two steps of this search the snow bridges, unless a cliff follows that one may look up at.)
         const thins = float(1).toVar();
         for (const ray of rays) {
             let before = h, gone = 0, last = null; const goesOn = float(1).toVar();
             for (const [x, z] of ray) {
                 const far = Math.hypot(x, z) * wide, q = p.add(vec2(x, z)), next = bareAt(q).toVar(), falls = h.sub(next).toVar(), holds = atCell(holdMap, q).r.toVar();
-                goesOn.mulAssign(step(before.sub(next), 2.7 * (far - gone) + 0.04));
-                if (last) thins.assign(min(thins, select(last.falls.greaterThan(gone * 0.3).and(goesOn.greaterThan(0.5)), max(last.holds, holds).add(max(float(gone).sub(last.falls.mul(0.5)), 0).div(SHOULDER)), 1)));
-                before = next; gone = far; last = { falls, holds };
+                const drops = before.sub(next).toVar(), on = step(drops, 2.7 * (far - gone) + 0.04).toVar();
+                if (last) thins.assign(min(thins, select(last.falls.mul(goesOn).greaterThan(gone * 0.3), max(last.holds, select(drops.greaterThan(1), 0, mix(1, holds, on))).add(max(float(gone).sub(last.falls.mul(0.5)), 0).div(SHOULDER)), 1)));
+                goesOn.mulAssign(on); before = next; gone = far; last = { falls, holds };
             }
         }
         // around a trunk or along a wall lies a shallow well
