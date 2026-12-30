@@ -816,17 +816,18 @@ def dust(x, y, z, big, bend, across, over, b):
     bx, by, bz = x - b[0] * 1.20, y - b[1] * 1.20 + 0.10, z - b[2] * 1.05; r2 = (bx * bx * 0.8 + by * by * 1.5 + bz * bz) / 0.34
     if r2 < 6:
         c = 0.34; wx, wy, wz = x + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 321), y + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 322), z + c * haze(x * 2.4, y * 2.4, z * 2.4, 3, 323); f = haze(wx * 1.9, wy * 1.9, wz * 1.9, 8, 325); ridge = 1 - abs(haze(wx * 4.2, wy * 4.2, wz * 4.2, 5, 331)) * 4.2
-        # flung out of the break: long rays from its middle, stirred by the smaller eddies
-        ex, ey, ez = wx - b[0] * 0.12, wy - b[1] * 0.12, wz - b[2] * 0.12; far = math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-6; ex, ey, ez = ex / far, ey / far, ez / far
-        ray = haze(ex * 9.5 + far * 0.35, ey * 9.5 - far * 0.30, ez * 9.5 + 4, 6, 351); fine = 1 - abs(swirl(ex * 21 + far * 0.6, ey * 21, ez * 21, 361)) * 2
-        d += math.exp(-r2) * max(0.0, -0.05 + 1.25 * f + 0.95 * ray + 0.16 * ridge + 0.05 * fine) * 0.95 * (0.55 + 0.75 * math.exp(-far * 0.9))
+        # flung out of the break: long rays from its middle, stirred by the smaller eddies only (or they are lost among the billows)
+        ex, ey, ez = x + 0.10 * swirl(x * 3, y * 3, z * 3, 361) - b[0] * 0.12, y + 0.10 * swirl(x * 3, y * 3, z * 3, 362) - b[1] * 0.12, z + 0.10 * swirl(x * 3, y * 3, z * 3, 363) - b[2] * 0.12; far = math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-6; ex, ey, ez = ex / far, ey / far, ez / far
+        ray = haze(ex * 8.0 + far * 0.35, ey * 8.0 - far * 0.30, ez * 8.0 + 4, 6, 351); fine = 1 - abs(swirl(ex * 21 + far * 0.6, ey * 21, ez * 21, 361)) * 2
+        d += math.exp(-r2) * max(0.0, -0.17 + 0.80 * f + 1.75 * ray + 0.12 * ridge + 0.15 * fine) * 1.08 * (0.55 + 0.75 * math.exp(-far * 0.9))
     veil = 0.0
     for k in range(big.shape[0]):
         ex, ey, ez = x - big[k, 0], y - big[k, 1], z - big[k, 2]; e = (ex * ex + ey * ey + ez * ez) / (big[k, 3] ** 2)
         if e < 7: veil += math.exp(-e * 0.9) * big[k, 4]
+    veil *= 0.25 + 0.75 * smooth(0.35, 1.15, math.sqrt((x - b[0] * 0.12) ** 2 + (y - b[1] * 0.12) ** 2 + (z - b[2] * 0.12) ** 2))          # (before the break the rays stand alone)
     if veil > 0.01:          # (folded, thin with dense folds, and drawn out along the path: noise of one size, cut off at nothing, stood in it like spots)
         c = 0.8; ax, ay, az = x + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 342), y + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 343), z + c * haze(x * 1.7, y * 1.7, z * 1.7, 4, 344)
-        d += 0.64 * veil * max(0.0, 0.20 + haze(ax * 1.9, ay * 3.04, az * 3.04, 8, 341)) ** 1.7
+        d += 1.05 * veil * max(0.0, 0.11 + haze(ax * 1.9, ay * 3.04, az * 3.04, 8, 341)) ** 1.7
     return d * smooth(DY1 - 0.05, DY1 - 0.40, y) * smooth(DY0 + 0.05, DY0 + 0.40, y)          # (or the cloud ends in a straight line where its picture does)
 @wide
 def dust_grid(n, big, bend, across, over, b, box):
