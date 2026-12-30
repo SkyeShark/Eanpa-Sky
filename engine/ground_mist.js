@@ -117,9 +117,10 @@ export function makeGroundMist(T) {
                     // stretch: at a horizon that place would leap from one end to the other between two pixels
                     const fall = y1.sub(y2).toVar(), into = clamp(y1.sub(full.mul(TOP)).sub(fall.mul(0.5)).mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.12))).add(0.5), 0, 1);
                     const share = mix(from, to, into).toVar(), at = mix(here.xy, there.xy, share).toVar(), back = edge.sub(at.y).toVar();
-                    // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean.
+                    // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean,
+                    // and so do those of a back that the ray runs along instead of through.
                     const held = distance.mul(share).mul(u.pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
-                    const shown = vec4(1, seen(113), 1, seen(41)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
+                    const pierced = fall.mul(fall).div(fall.mul(fall).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
                     const high = full.mul(lump.add(0.35)).mul(exp(back.max(0).div(-38)).mul(-0.62).add(1)).toVar();
