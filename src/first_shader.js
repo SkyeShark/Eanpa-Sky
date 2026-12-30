@@ -19,6 +19,11 @@ export function firstThing(T) {
 }
 
 export async function compileFirst(T, renderer, scene, camera) {
-    const thing = firstThing(T);
-    try { await renderer.compileAsync(thing, camera, scene); } finally { thing.geometry.dispose(); thing.material.dispose(); }
+    // (into something small, or a buffer as large as the screen would be made for it)
+    const thing = firstThing(T), target = new T.RenderTarget(4, 4), before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    try { await renderer.compileAsync(thing, camera, scene); } finally {
+        renderer.setRenderTarget(before);
+        target.dispose(); thing.geometry.dispose(); thing.material.dispose();
+    }
 }
