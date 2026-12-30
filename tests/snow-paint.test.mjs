@@ -5,6 +5,7 @@ import {snowShading} from '../engine/snow_shading.js';
 import {makeSnowPaint} from '../engine/snow_paint.js';
 import {makeSnow} from '../engine/snow.js';
 import {dressPlant} from '../engine/snow_on_plants.js';
+import {Cpu} from './fixtures/real-passes.mjs';
 
 const box = (w, material) => { const mesh = new T.Mesh(new T.BoxGeometry(), material); w.scene.add(mesh); return mesh; };
 /** What in the functions of a shader reaches past what they are handed. three writes such a function once and gives it
@@ -96,4 +97,15 @@ test('the first flakes are as fine as salt and grow together; near and far the s
     assert.ok(states[3].grain < 0.045, `${states[3].grain.toFixed(3)} m from one border to the next`);
     for (const c of [0.2, 0.35, 0.5]) { const near = look(c, 2.5).share, far = look(c, 40).share; assert.ok(Math.abs(near - far) < 0.13, `${near.toFixed(2)} near, ${far.toFixed(2)} far`); }
     assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.001, 'a plinth of 56 degrees is bare'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
+});
+
+test('a thin thing that shows both its sides is white above and bare below, one of a picture\'s leaves is not', async () => {
+    const w = await makeWorld('earth'), {weather} = w, look = (material, y) => {
+        const mesh = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2 + 0.2).translate(0, 2, 0), material), cpu = new Cpu(), camera = new T.PerspectiveCamera(40, 1, 0.1, 50), side = 24, into = {d:new Float32Array(side * side * 4), w:side, h:side, c:4, type:T.FloatType}, sky = new T.HemisphereLight(0xffffff, 0xffffff, 3);
+        const log = console.log; console.log = () => {}; try { weather.wrapMaterial(material, mesh); } finally { console.log = log; }
+        weather.uniforms.snowCover.value = 1; weather.snow.uniforms.depth.value = 0.1; weather.uniforms.pixelWorldScale.value = 0.02; camera.position.set(0, y, 0.6); camera.lookAt(0, 2, 0); camera.updateMatrixWorld(true); mesh.updateMatrixWorld(true); cpu.camera = camera; cpu.wide = cpu.tall = side; sky.updateMatrixWorld(true);
+        cpu.mesh(mesh, camera, into, {world:{lit:true, lights:[sky], scene:new T.Scene(), camera}}); return into.d[(12 * side + 12) * 4 + 1];
+    };
+    const tin = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide}), above = look(tin(), 4), below = look(tin(), 0.4); assert.ok(above > 0.3, `${above}`); assert.ok(below < above * 0.15, `${below} from below, ${above} from above`);
+    const leaf = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide, alphaTest:0.4}); assert.ok(look(leaf(), 0.4) > above * 0.5, 'the normals of cut-out leaves are those of the crown, on both sides'); w.dispose();
 });

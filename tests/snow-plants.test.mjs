@@ -80,7 +80,7 @@ test('the snow of one plant lies on all its copies, turned and sized with each o
     const w = await makeWorld('earth'), model = new T.Group(), leaves = new T.Mesh(g, new T.MeshStandardNodeMaterial()), planting = new T.Group(); Object.assign(leaves.userData, {snowSoft:true, snowSeats:Float32Array.from(seats)}); model.add(leaves); w.scene.add(planting);
     const stands = (x, turn, size) => new T.Matrix4().compose(new T.Vector3(x, 0, 0), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), turn), new T.Vector3(size, size, size)), places = [stands(10, 0, 1), stands(20, 0.7, 1.5)];
     const handle = dressPlant(T, model, {snow:snowOf(0.25), cell:0.08, copies:40, into:planting}); handle.lay(0, places);
-    assert.deepEqual(model.children, [leaves], 'the model itself gets nothing'); const [body] = planting.children; assert.ok(body.isInstancedMesh && body.visible); assert.equal(body.count, 2);
+    assert.deepEqual(model.children, [leaves], 'the model itself gets nothing'); const shown = planting.children.filter(m => m.visible), [body] = shown; assert.equal(shown.length, 1); assert.ok(body.isInstancedMesh); assert.equal(body.count, 2);
     const m = new T.Matrix4(), {snowWay:way, snowTurn:turn} = body.geometry.attributes, v = new T.Vector3(); body.getMatrixAt(1, m); m.elements.forEach((e, i) => assert.ok(Math.abs(e - places[1].elements[i]) < 1e-6)); m.setPosition(0, 0, 0);
     const [c, up, s] = [turn.getX(1), turn.getY(1), turn.getZ(1)];
     for (let i = 0; i < way.count; i++) {        // (what the shader does with the three numbers is what the matrix does)
@@ -115,7 +115,7 @@ test('a fence wears a ridge on every rail and a cap on every post, and a wide ta
 
 test('without snow nothing is built or drawn, and it comes with the first flakes', () => {
     const root = plant(), snow = snowOf(0), handle = dressPlant(T, root, {snow});
-    assert.equal(handle.meshes.length, 0); assert.equal(root.children.length, 2);
+    assert.equal(handle.meshes.length, 0); assert.equal(root.children.filter(m => m.visible).length, 2);
     snow.uniforms.depth.value = 0.03; handle.update(); assert.ok(handle.meshes.length >= 2 && handle.meshes.every(m => m.visible));
     snow.uniforms.depth.value = 0; handle.update(); assert.ok(handle.meshes.every(m => !m.visible));
     handle.dispose();

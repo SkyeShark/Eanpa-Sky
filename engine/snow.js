@@ -103,8 +103,8 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         },
         /** 1 where the sheet with thickness lies around the viewer, 0 beyond. */
         near(xz) { return field?.share ? field.share(xz) : T.float(0); },
-        /** What will be drawn once snow lies, for compiling ahead. */
-        meshes() { return surface ? [surface.mesh, surface.hem].filter(Boolean) : []; },
+        /** What will be drawn once snow lies, for compiling ahead: the sheet, and of the snow on the plants dressed so far one of each kind. */
+        meshes() { const kinds = new Map(); for (const { early = [] } of plants.values()) for (const mesh of early) kinds.set(mesh.material.uuid + Object.keys(mesh.geometry.attributes), mesh); return surface ? [surface.mesh, surface.hem, ...kinds.values()].filter(Boolean) : []; },
         /**
          * Processor only, once a frame. fall 0..1: how hard it snows; thaw 0..1: how warm it is
          * while it does not; limit: how deep this weather may lay it.

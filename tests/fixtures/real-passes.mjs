@@ -80,7 +80,7 @@ export class Cpu {
     }
     bind(program, mesh, camera) {
         const frame = { renderer: this, camera, object: mesh, material: mesh.material, scene: this.scene, time: 0, deltaTime: 0, frameId: ++this.late, renderId: this.late, updateMap: new WeakMap() };
-        for (const n of program.updates) { try { n.update?.(frame); } catch (e) { if (!this.told) { this.told = true; console.log('an update failed:', String(e).slice(0, 200)); } } }
+        for (const n of program.updates) { try { n.updateReference?.(frame); n.update?.(frame); } catch (e) { if (!this.told) { this.told = true; console.log('an update failed:', String(e).slice(0, 200)); } } }
         for (const p of [program.vertex, program.fragment]) {
             const U = {}, X = {}; for (const [n, u] of p.uniformOf) if (u) { const v = numbers(u.node.value ?? u.node.array); if (v) U[n] = v; } for (const [n, u] of p.textureOf) if (u?.node?.value?.isTexture) X[n] = this.picture(u.node.value);
             p.bind(U, X);
@@ -95,7 +95,8 @@ export class Cpu {
     scene1(scene, camera) {
         const target = this.target, p = this.picture(target.texture, target); scene.updateMatrixWorld();
         if (/rain-surface/.test(target.texture.name)) { this.rain(scene, camera, target, p); return; }
-        if (/crowns/.test(target.texture.name)) { p.d.fill(1); return; }
+        // (leaves and stems take their share of the light one after the other)
+        if (/crowns/.test(target.texture.name)) { p.d.fill(1); const list = []; scene.traverseVisible((o) => { if (o.isMesh && !o.isInstancedMesh && /^snow-crowns/.test(o.material?.name ?? '')) list.push(o); }); for (const o of list) this.mesh(o, camera, p, {}); return; }
         const below = camera.up.z > 0, tri = trianglesOf(scene, (o) => /^snow-heights/.test((Array.isArray(o.material) ? o.material.find((m) => /^snow-heights/.test(m.name)) : o.material)?.name ?? '')), span = camera.right - camera.left, size = p.w;
         const h = heightsFrom(tri, { cx: camera.position.x, cz: camera.position.z, span, size, below });
         for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const v = h[y * size + x], to = (below ? size - 1 - y : y) * size + x; p.d[to] = Number.isNaN(v) ? 0 : v - this.floorY(); }
@@ -151,7 +152,7 @@ export class Cpu {
                 if (slopes) { const lx = share(x + 1.5, y + 0.5), ly = share(x + 0.5, y + 1.5); for (const n of names) if (!n.builtin) for (const s1 of [lx, ly]) for (let j = 0; j < n.n; j++) args[k++] = at(s1, n.o + j) - at(l, n.o + j); }
                 f.main(...args); if (peek) peek(i, f.gone, args, z); if (f.gone) continue; pixels++;
                 const out = f.out; if (keep) { if (keep(i, out, args) === false) continue; }
-                for (let j = 0; j < ch; j++) { const v = round(out[j]), e = i * ch + j; d[e] = op === T.MaxEquation ? Math.max(d[e], v) : op === T.MinEquation ? Math.min(d[e], v) : blend ? (j < 3 ? d[e] * (1 - out[3]) + v * out[3] : Math.max(d[e], out[3])) : v; }
+                for (let j = 0; j < ch; j++) { const v = round(out[j]), e = i * ch + j; d[e] = op !== null && m.blendDst === T.SrcColorFactor ? d[e] * v : op === T.MaxEquation ? Math.max(d[e], v) : op === T.MinEquation ? Math.min(d[e], v) : blend ? (j < 3 ? d[e] * (1 - out[3]) + v * out[3] : Math.max(d[e], out[3])) : v; }
                 if (depth && m.depthWrite !== false) depth[i] = z;
             }
         };
