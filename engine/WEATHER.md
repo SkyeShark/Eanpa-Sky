@@ -194,8 +194,10 @@ scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` i
 ### Snow with thickness
 
 Snow is painted first: projected from above, like the puddles, on everything the sky can see,
-also on steep, narrow and small things (a sill, a rail, the flank of a stone, where it thins
-out to patches). Out of that paint grows a sheet with real depth wherever there is room for
+also on narrow and small things (a sill, a rail, the flank of a stone). The first flakes lie apart
+as fine as salt, gather into clumps and close within half a minute. From a face steeper than some fifty
+degrees it slides as a whole: up to there it is closed, from there on only a dusting is left. Out of that
+paint grows a sheet with real depth wherever there is room for
 it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
 car's roof it ends in a round rim; toward steep places it dives back into the paint. What is
 hardly higher than the snow is deep is swallowed: stones become mounds, steps become waves.
@@ -216,10 +218,11 @@ snow.depthAt(x, z); snow.standAt(x, z);        // how deep it lies, how high a b
 snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 ```
 
-The sheet reaches about 17 m around the viewer; beyond it only the paint lies on your
+The sheet stands at its full depth for some 8 m around the viewer and sinks slowly to the paint until 19 m;
+beyond it only the paint lies on your
 materials (`wrapScene`), where it takes one texture. The two have the same lumps, colour and
 light. Tracks and prints go on in the paint for another 40 m, and what is lower than the snow is
-deep lies in it there too: steps turn into a slope, small stones vanish, a wall stands in the snow
+deep lies in it there too: steps turn into a slope and are lit as one, small stones vanish, a wall stands in the snow
 and not on it (as far as the rain's picture from above reaches, some 70 m). A material with
 `userData.snowCaps = true` wears caps out there as well: for smooth, rounded things (a cactus, a
 statue), whose faces agree about their normals at every seam. Beyond the picture from above

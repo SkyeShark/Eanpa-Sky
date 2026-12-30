@@ -80,16 +80,16 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         if (there !== undefined) return there;
         const k = j * stride + i * 4 + c, next = along ? stride : 4, a = value[picture[k]], b = value[picture[k + next]], t = a === b ? 0.5 : a / (a - b);
         const x = i + (along ? 0 : t), z = j + (along ? t : 0);
-        let gx = slope(c, x, z, 1, 0), gz = slope(c, x, z, 0, 1); const l = Math.hypot(gx, gz);
         // (which way it rises between the two texels is certain)
-        if (l < cell * 0.2 || (along ? gz : gx) * (b - a) < 0) { gx = along ? 0 : Math.sign(b - a); gz = along ? Math.sign(b - a) : 0; } else { gx /= l; gz /= l; }
+        let gx = slope(c, x, z, 1, 0), gz = slope(c, x, z, 0, 1); if (along && gz * (b - a) < 0) gz = 0; if (!along && gx * (b - a) < 0) gx = 0;
+        const l = Math.hypot(gx, gz); if (l < cell * 0.2) { gx = along ? 0 : Math.sign(b - a); gz = along ? Math.sign(b - a) : 0; } else { gx /= l; gz /= l; }
         grow();
         // for the ground the distance grows away from the thing: turn it round, so that it always points to the higher side
         const s = c ? -1 : 1, q = n * POINT;
         points[q] = left + (x + 0.5) * cell; points[q + 1] = top + (z + 0.5) * cell; points[q + 2] = gx * s; points[q + 3] = gz * s;
         points[q + 4] = Math.max(Math.abs(value[picture[k + 2 - c]]), Math.abs(value[picture[k + next + 2 - c]]));
         // (told by the texel on its own side)
-        const own = k - c + (a > 0 ? 0 : next), falls = value[picture[own + 2]]; points[q + 7] = base + value[picture[own + 3]] + (c ? -0.5 : 0.5) * Math.abs(falls); points[q + 8] = falls < 0 ? 1 : 0;
+        const own = k - c + (picture[k] >> 15 ? next : 0); points[q + 7] = base + value[picture[own + 3]]; points[q + 8] = value[picture[own + 2]] < 0 ? 1 : 0;
         known.set(key, n); sideOf.push(c); return n++;
     };
     // Which side every texel lies on, for both lines at once: nearly all cells are done with one look at that.
@@ -107,8 +107,8 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
             if ((a ^ d) & bit && near(k, k + stride)) found[f++] = end(c, i, j, 1);
             for (let g = 0; g + 1 < f; g += 2) {
                 const p = found[g], q = found[g + 1], a1 = p * POINT, b1 = q * POINT, long = Math.hypot(points[a1] - points[b1], points[a1 + 1] - points[b1 + 1]);
-                // Its own ground lies on one level (as steep as snow holds at most), and one side of it is the higher one.
-                if (Math.abs(points[a1 + 7] - points[b1 + 7]) > 0.07 + 1.3 * long + Math.abs(points[a1 + 7] - base) / 600 || points[a1 + 2] * points[b1 + 2] + points[a1 + 3] * points[b1 + 3] < -0.3) continue;
+                // Its own ground lies on one level (as steep as snow holds at most, and over a step that the snow buries it runs on), and one side of it is the higher one.
+                if (Math.abs(points[a1 + 7] - points[b1 + 7]) > Math.max(0.07, deep * 0.9) + 1.3 * long + Math.abs(points[a1 + 7] - base) / 600 || points[a1 + 2] * points[b1 + 2] + points[a1 + 3] * points[b1 + 3] < -0.3) continue;
                 pieces.push(p, q, c);
                 links[links[p * 2] < 0 ? p * 2 : p * 2 + 1] = q; links[links[q * 2] < 0 ? q * 2 : q * 2 + 1] = p;
             }
@@ -257,13 +257,44 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
             pieces.push(before, n, c); before = n++;
         }
     }
+    // Where a side holds no snow there are no strips. That is decided for a foot and a half of line at a time: a shorter stretch of holding
+    // ground between bare faces, the side of a rib, gets no rim, for its ends would gape; and a short bare one does not part a rim.
+    const bare = new Uint8Array(n), runOf = new Int32Array(n).fill(-1), runs = [];
+    for (let p = 0; p < n; p++) bare[p] = points[p * POINT + 8] > 0.7 ? 1 : 0;
+    for (let p = 0; p < n; p++) if (runOf[p] < 0) {
+        const run = { bare: bare[p], long: 0, beside: [] }, id = runs.push(run) - 1; runOf[p] = id;
+        for (const way of [0, 1]) for (let before = p, on = links[p * 2 + way] ?? -1; ;) {
+            if (on === undefined || on < 0) { run.beside.push(-1); break; }
+            if (runOf[on] === id) break;                    // (once around)
+            if (bare[on] !== run.bare) { run.beside.push(on); break; }
+            run.long += Math.hypot(points[on * POINT] - points[before * POINT], points[on * POINT + 1] - points[before * POINT + 1]); runOf[on] = id;
+            const next = links[on * 2] === before ? links[on * 2 + 1] : links[on * 2]; before = on; on = next;
+        }
+    }
+    for (const run of runs) {
+        const others = run.beside.filter(q => q >= 0).map(q => runs[runOf[q]].long);
+        run.turns = run.beside.length === 2 && others.length > (run.bare ? 1 : 0) && run.long < (run.bare ? 0.3 : 0.45) && others.every(l => l >= run.long);
+    }
+    for (let p = 0; p < n; p++) if (runs[runOf[p]].turns) bare[p] ^= 1;
+    /** Does a line fall steeper there than snow can lie? Asked over a foot and a half, as snow_field.js asks what holds it. */
+    const steep = (a, b) => {
+        let long = Math.hypot(points[a * POINT] - points[b * POINT], points[a * POINT + 1] - points[b * POINT + 1]);
+        const go = (from, before) => {
+            for (let way = 0; way < 0.2;) {
+                const next = links[from * 2] === before ? links[from * 2 + 1] : links[from * 2]; if (next === undefined || next < 0 || next === a || next === b) break;
+                const l = Math.hypot(points[from * POINT] - points[next * POINT], points[from * POINT + 1] - points[next * POINT + 1]); way += l; long += l; before = from; from = next;
+            }
+            return points[from * POINT + 7];
+        };
+        return Math.abs(go(a, b) - go(b, a)) > 1.2 * long + 0.02;
+    };
     let list = [];
     for (let i = 0; i < pieces.length; i += 3) {
         if (stray[pieces[i]]) continue;
         const a = pieces[i] * POINT, b = pieces[i + 1] * POINT;
-        if (points[a + 8] + points[b + 8] > 1.5) continue;
+        if (bare[pieces[i]] && bare[pieces[i + 1]]) continue;
         // (along a line that falls steeper than snow can lie there is none: a strip would hang down it like a tongue)
-        if (Math.abs(points[a + 7] - points[b + 7]) > 1.2 * Math.hypot(points[a] - points[b], points[a + 1] - points[b + 1]) + 0.02) continue;
+        if (steep(pieces[i], pieces[i + 1])) continue;
         const away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
         if (away < reach) list.push([away, a, b, pieces[i + 2], runsOn.has(pieces[i + 1]) ? 1 : runsInto.has(pieces[i + 1]) ? 2 : 0]);
     }
