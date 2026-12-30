@@ -42,9 +42,10 @@ export function makeWind({ unit = 1, start = null } = {}) {
         get origin() { return from === null ? null : (from - 90) * RAD; },
         /** unit vector [x, z] a new weather's wind blows to */
         heading: () => blowsTo(from ?? OWN),
-        /** what drives the clouds [x, z] over a wind of `speed` at the ground that blows along [x, z] */
+        /** What drives the clouds [x, z] over a wind of `speed` at the ground that blows along [x, z]: some 14 m/s on a fair
+         *  day. (Slower ones are as true, but one who looks up for a moment takes them for a painting.) */
         aloft(speed, [x, z] = api.heading()) {
-            const fast = (8.5 + 2.1 * Math.min(speed, 9) + Math.max(speed - 9, 0)) * (0.4 + 0.6 * unit), c = Math.cos(VEER * RAD), s = Math.sin(VEER * RAD);
+            const fast = (11 + 2.1 * Math.min(speed, 9) + Math.max(speed - 9, 0)) * (0.4 + 0.6 * unit), c = Math.cos(VEER * RAD), s = Math.sin(VEER * RAD);
             return [(x * c - z * s) * fast, (z * c + x * s) * fast];
         },
         /** Turns the winds of now, and those a change of weather leads to, to where it is asked to come from. */

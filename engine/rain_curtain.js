@@ -23,7 +23,8 @@ export function makeRainCurtain(T, { front, unit, time }) {
     return {
         /**
          * What a ray meets of it on its first `end` metres. depth: optical; distance: where the most of what is
-         * seen of it hangs; dense: 0 in a gap .. 1.2 in the heart of a shaft; place: where that is.
+         * seen of it hangs; dense: 0 in a gap .. 1.2 in the heart of a shaft; place: where that is; inside: 0 for
+         * somebody before the storm .. 1 for one who stands in the middle of its rain.
          */
         along(org, dir, end) {
             const slope = dot(dir.xz, front.xz).toVar(), steady = slope.lessThan(0).select(min(slope, -0.02), max(slope, 0.02)).toVar();
@@ -41,12 +42,13 @@ export function makeRainCurtain(T, { front, unit, time }) {
             const small = sin(across.div(160).add(middle.mul(1.5)).add(sin(across.div(610)).mul(2))).toVar();
             const thread = sin(across.div(52).add(small.mul(1.6)).add(high.div(900))).toVar(), fine = sin(across.div(19).add(thread.mul(2)).add(high.div(260)));
             const dense = clamp(broad.mul(0.42).add(middle.mul(0.24)).add(small.mul(0.13)).add(thread.mul(0.055)).add(fine.mul(0.03)).add(0.52), 0.02, 1.2).toVar();
-            return { depth: dense.mul(dense).mul(2.6).add(dense.mul(0.7)).mul(exp(way.div(-2600)).oneMinus()).mul(front.w), distance: at, dense, place };
+            return { depth: dense.mul(dense).mul(2.6).add(dense.mul(0.7)).mul(exp(way.div(-2600)).oneMinus()).mul(front.w), distance: at, dense, place, inside: smoothstep(0, 3200, first.negate().div(unit)).toVar() };
         },
         /**
          * Its light, for `grey` = the brightness of the horizon: slate, as dark as the storm's base above it. The heart
-         * of a shaft gets the least, the foot a little from the open land in front.
+         * of a shaft gets the least, the foot a little from the open land in front. Whoever stands in it sees no
+         * dark wall any more: there it is lighter all around, and greyer.
          */
-        light: (dense, rise, grey) => vec3(0.80, 1.0, 1.30).mul(grey).mul(mix(float(0.20), float(0.082), smoothstep(0.15, 1.0, dense))).mul(exp(max(rise, 0).mul(-10)).mul(0.35).add(0.80)),
+        light: (dense, rise, grey, inside) => mix(vec3(0.80, 1.0, 1.30), vec3(1.55, 1.7, 1.9), inside).mul(grey).mul(mix(float(0.20), float(0.082), smoothstep(0.15, 1.0, dense))).mul(exp(max(rise, 0).mul(-10)).mul(0.35).add(0.80)),
     };
 }

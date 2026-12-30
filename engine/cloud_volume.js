@@ -148,7 +148,7 @@ export function makeCloudVolume(T, {
         const face = front.div(sqrt(slope.mul(slope).add(1))).sub(gone).toVar();
         const crown = top.sub(alt).sub(top.sub(low).mul(young)).add(crest.mul(unequal)).sub(gone).toVar();
         // (it ends some ten kilometres behind its line, and under its base one sees the light land beyond)
-        const rear = ahead.add(wide.mul(7000)).add(10500).sub(gone).mul(0.8);
+        const rear = ahead.add(wide.mul(7000)).add(u.frontDepth).sub(gone).mul(0.8);
         const main = min(min(min(under, crown), face), rear).toVar();
         // shelf: a flat tongue that runs ahead of the foot, in smooth layers
         const run = ahead.sub(foot).add(700).toVar(), nose = sin(across.div(1700)).mul(130).add(sin(across.div(730).add(2.3)).mul(70)).add(1500).toVar();

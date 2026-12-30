@@ -17,7 +17,7 @@ const quietly = async work => { const log = console.log; console.log = () => {};
 await quietly(async () => { await import('../../engine/sky_system.js'); await import('../../engine/weather_system.js'); await import('../../engine/redgiant.js'); });
 
 /** What the three hosts in src/ ask of the sky, as far as it changes a shader. */
-const HOSTS = {
+export const HOSTS = {
     earth: {},
     ringworld: {ringCurve:5000, moonAngularDeg:16, noonAzimuth:Math.PI / 2, moonLightColor:[1, .92, .82]},
     shieldworld: {paletteTint:{zen:[.72, .32, .20], hor:[1, .42, .22], sun:[1, .62, .35]}, moonLightColor:[1, .62, .35]},

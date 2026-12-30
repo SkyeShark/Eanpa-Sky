@@ -55,7 +55,7 @@ export function makeGroundMist(T) {
     /** The rain of a coming storm before something at a distance: how much it covers, and its colour as it is seen through the air in front of it. */
     const rainBefore = (origin, dir, distance) => {
         const it = curtain.along(origin, dir, distance), clear = exp(vec3(0.62, 0.86, 1.40).mul(it.distance.div(u.curtainHaze)).negate()).toVar();
-        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainGrey).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
+        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainGrey, it.inside).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
     };
     /** the part of a segment that lies behind the front, 0..1 */
     const behind = (origin, dir, distance) => {

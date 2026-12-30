@@ -72,6 +72,8 @@ export function makeStormFront(T, { sky, along = null }) {
             const speed = distance > 0 ? Math.max(30, Math.min(300, distance / 62)) : 30 - distance * 0.022;
             place += speed * api.pace * dt;
             put();
+            // (its light end is for those in front of it: over a viewer who stands below it the next deck closes first)
+            u.frontDepth.value = 10500 + 2.2 * Math.max(0, -distance / unit);
             // It is called off by a weather that takes its place, not by one that is still on
             // its way in: a change to the storm front begins with a small `wanted` too.
             if (falling) { dropped = true; leaving ||= wanted <= 0.5; haste = Math.max(1, 26 / seconds); }

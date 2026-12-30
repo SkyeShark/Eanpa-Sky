@@ -329,6 +329,7 @@ function weatherMapValues() {
             // is where it stands along that way. frontBase/frontTop: metres.
             front: uniform(new T3.Vector4(1, -30000, 0, 0)), frontBase: uniform(720), frontTop: uniform(8200),
             frontCalm: uniform(0),     // 1: the air in front of the line clears of small clouds
+            frontDepth: uniform(10500),        // how far behind its line the storm ends (metres on Earth)
             frontGrown: uniform(0),    // 0..1: how tall this storm has grown at the most
             fadeDist: uniform(opts.cloudFadeDist ?? 42000),   // farthest low cloud drawn (m)
             hazeDist: uniform(opts.cloudHazeDist ?? 38000),   // distance at which clear air has mostly swallowed a cloud (m)
