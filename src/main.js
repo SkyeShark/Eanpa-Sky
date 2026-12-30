@@ -1499,6 +1499,9 @@ async function buildSkybox() {
             document.getElementById('boot').textContent = 'loading weather engine…';
             await yieldForBootPaint();
             await active.preloadWeather();
+            // (The plants are dressed for the snow of this weather now: their leaves get their last shader, and what will lie on
+            // them the light of the sky and the clouds' shadows with everything else below.)
+            vegetation.update(camera, 0, true);
             document.getElementById('boot').textContent = 'building skybox…';
         }
         // Shieldworld synchronizes the red giant and hides its placeholder sun

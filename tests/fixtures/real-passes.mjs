@@ -80,7 +80,7 @@ export class Cpu {
     }
     bind(program, mesh, camera) {
         const frame = { renderer: this, camera, object: mesh, material: mesh.material, scene: this.scene, time: 0, deltaTime: 0, frameId: ++this.late, renderId: this.late, updateMap: new WeakMap() };
-        for (const n of program.updates) { try { n.update?.(frame); } catch (e) { if (!this.told) { this.told = true; console.log('an update failed:', String(e).slice(0, 200)); } } }
+        for (const n of program.updates) { try { n.updateReference?.(frame); n.update?.(frame); } catch (e) { if (!this.told) { this.told = true; console.log('an update failed:', String(e).slice(0, 200)); } } }
         for (const p of [program.vertex, program.fragment]) {
             const U = {}, X = {}; for (const [n, u] of p.uniformOf) if (u) { const v = numbers(u.node.value ?? u.node.array); if (v) U[n] = v; } for (const [n, u] of p.textureOf) if (u?.node?.value?.isTexture) X[n] = this.picture(u.node.value);
             p.bind(U, X);
