@@ -652,7 +652,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         }
         // (a lump rests higher than what was named if there are blades on two sides of it)
         const held = (x, y, z) => { let n = 0; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (blades.has(key(x + a * 0.06, y, z + b * 0.06)) || blades.has(key(x + a * 0.06, y + 0.06, z + b * 0.06))) n++; return n > 1; };
-        return Object.assign(said, { onWood, onLeaves, near, open, openAt: shade.openAt, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held }) });
+        return Object.assign(said, { onWood, onLeaves, near, open, openAt: shade.openAt, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held, wood: (x, y, z) => near(x, y, z) < 0.119 }) });
     }
 
     /** Snow for one level of detail: `coarse` 1 near, more for farther ones */
