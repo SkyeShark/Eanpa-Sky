@@ -21,10 +21,10 @@ over a place and how high its base hangs.
 
 **One wind.** `weather.wind.from` says where it comes from, in degrees of the compass, and clouds, rain, snow, dust,
 storms and the desert's grass turn there; in the sample scene a slider in the panel does. Clouds move at the pace of a
-fresh wind now, and their lumps climb faster.
+fresh wind now, and their lumps climb faster. Grass and bushes keep their length as they sway, and lie over with the wind in a storm.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
-turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it. The part in front of the
+turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it; called back, the same one grows down again. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the

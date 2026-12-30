@@ -38,6 +38,22 @@ const {
 
 const ASSET_DIR = './assets/grass/';
 
+/**
+ * A stalk bends and keeps its length: its tip goes round on an arc, and what it goes sideways it also comes down.
+ * push: metres [x, z] that the wind would shift a place on it, high: its height above the root, most: the farthest it bends, as a
+ * share of that. Gives the way aside, and how far the place sinks. (Works on nodes and is tested on numbers.)
+ */
+export const bentStalk = (T, push, high, most) => {
+    const wide = push.length().max(1e-5).toVar(), over = T.tanh(wide.div(high.mul(most))).mul(most).toVar();
+    return { aside: push.div(wide).mul(over).mul(high).toVar(), sinks: high.mul(T.sqrt(over.mul(over).oneMinus()).oneMinus()).toVar() };
+};
+/** What a wind of `speed` m/s does to a plant whose sway is `base` metres in a light air. lean: how far it is held over, most: the
+ *  farthest it bends, both as shares of its height, more: how much stronger it sways. Stiff ones give way less: grass lies over in a gale, a bush only leans. */
+export const windOnPlant = (speed, base = 0.28) => {
+    const hard = Math.min(1, speed / 19);
+    return { lean: 1.2 * hard ** 1.5 * Math.sqrt(Math.min(1, base / 0.28)), most: 0.42 + 0.50 * hard, more: Math.min(1.2, Math.max(0.7, 0.82 + speed * 0.11)) };
+};
+
 // grass colours — the seasonal palette from the grasstest bench, one word
 // each. Values are LUMINANCE-PRESERVING vs the blade atlas mean — a hue swap,
 // not a darkening. galleta_dry uses `straw`.
@@ -1153,10 +1169,11 @@ export async function createFloraField(opts = {}) {
     // too would apply it twice and square the colour toward black)
 
     const uT = uniform(0);
-    const uWindDir = uniform(new T3.Vector2(windDir[0], windDir[1]).normalize());
+    const uWindDir = uniform(new T3.Vector2(windDir[0], windDir[1]).normalize()), uRun = uniform(uWindDir.value.clone());
     const uBase = uniform(spec.wind.base * (opts.wind ?? 1));
     const uGust = uniform(spec.wind.gust * (opts.wind ?? 1));
     const uGustFreq = uniform(spec.wind.gustFreq);
+    const uLean = uniform(0), uBend = uniform(0.45);          // how far the wind holds them over, and the most they bend: both as shares of their height
     // What differs from species to species is a value, never a number in the shader's text: written into it, each
     // species would have a shader of its own (150 000 characters) for the driver to compile.
     const own = (v) => uniform(Array.isArray(v) ? new T3.Vector3(...v) : v);
@@ -1184,10 +1201,10 @@ export async function createFloraField(opts = {}) {
 
         const hF = aHgt, h2 = hF.mul(hF);
         // layer 1 — global sway
-        const gPhase = dot(world.xz, uWindDir).mul(0.5).add(uT.mul(1.2));
+        const gPhase = dot(world.xz, uRun).mul(0.5).add(uT.mul(1.2));
         const gSway = uWindDir.mul(sin(gPhase)).mul(uBase).toVar();
         // layer 2 — gust fronts rolled by a noise envelope
-        const gustPhase = dot(world.xz, uWindDir).mul(uGustFreq).add(uT.mul(2.5));
+        const gustPhase = dot(world.xz, uRun).mul(uGustFreq).add(uT.mul(2.5));
         const env = smoothstep(0.3, 0.7,
             texNode(gustTex(), world.xz.mul(0.02).add(vec2(uT.mul(0.3 / 8)))).r);
         const gustSway = uWindDir.mul(sin(gustPhase)).mul(uGust).mul(env).toVar();
@@ -1195,7 +1212,9 @@ export async function createFloraField(opts = {}) {
         const tPhase = uT.mul(3.0).add(aPh.x);
         const turb = vec2(sin(tPhase), cos(tPhase.mul(0.7))).mul(uFlutter).toVar();
 
-        const windXZ = gSway.add(gustSway).add(turb).mul(h2).toVar();
+        // (in a strong wind it is held over and shakes about that, instead of swinging to both sides)
+        const high = tmax(world.y.sub(aPR.y), 0.01).toVar();
+        const { aside: windXZ, sinks } = bentStalk(T3, gSway.add(gustSway).add(turb).mul(h2).add(uWindDir.mul(uLean).mul(hF).mul(high)), high, uBend);
 
         // pushers — quadratic falloff ×h² (CK42BB layout), evaluated PER
         // INSTANCE from the plant's root so the whole plant leans coherently
@@ -1223,7 +1242,7 @@ export async function createFloraField(opts = {}) {
         // low branches pinned through a character's legs mid-crossing
         const pushH = hF.mul(0.7).add(0.3);
         const disp = windXZ.add(pushCapped.mul(pushH));
-        return world.add(vec3(disp.x, float(0), disp.y));
+        return world.add(vec3(disp.x, sinks.negate(), disp.y));
     })();
 
     // per-instance yaw-rotated normals — the geometry turns in positionNode,
@@ -1376,8 +1395,8 @@ export async function createFloraField(opts = {}) {
     const setTime = (t) => { uT.value = t || 0; };
     /** way: unit vector [x, z] the wind blows to, speed: m/s at the ground; a light air moves them as they were authored */
     const setWind = ([x, z], speed = 1.6) => {
-        const more = Math.min(3, Math.max(0.7, 0.82 + speed * 0.11));
-        uWindDir.value.set(x, z);
+        const { lean, most, more } = windOnPlant(speed, spec.wind.base);
+        uWindDir.value.set(x, z); uLean.value = lean; uBend.value = most;
         uBase.value = spec.wind.base * (opts.wind ?? 1) * more; uGust.value = spec.wind.gust * (opts.wind ?? 1) * more;
     };
     const setPushers = (list = []) => {

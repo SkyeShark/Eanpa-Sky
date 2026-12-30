@@ -164,7 +164,7 @@ there for a game to act on.
 ### Dust storm
 
 With `transitionTo('sandstorm')` it comes as a wall from where the viewer looks, a little to one side, or from where the wind
-comes if you have asked for one, and reaches the viewer after about four fifths of the change. Dust is torn off the ground before it and runs ahead in low surges, up to some
+comes if you have asked for one, and reaches the viewer after about three quarters of the change. Dust is torn off the ground before it and runs ahead in low surges, up to some
 500 m, a few metres high far out and tens of metres at the wall. They lie on your land (`strikeHeightAt`) and take in
 whatever stands there by its distance and its height: the foot of a tree before its top. So the wall has no lower edge. The
 haze of the land before it turns from the blue of the sky to dust, the nearer the storm the more, a wall that

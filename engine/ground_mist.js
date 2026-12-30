@@ -82,6 +82,7 @@ export function makeGroundMist(T) {
     const land = new T.DataTexture(new Uint16Array(FRONT_LAND.across * FRONT_LAND.along), FRONT_LAND.across, FRONT_LAND.along, T.RedFormat, T.HalfFloatType);
     Object.assign(land, { name: 'eanpa_front_land', minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, needsUpdate: true });
     const landMap = T.texture(land);
+    landMap.updateMatrix = false;               // (it is asked by place, so no object has to carry a matrix for it)
     /** height of the land at a place of that strip (m) */
     const landAt = (xz) => {
         const side = xz.y.mul(u.landFrame.x).sub(xz.x.mul(u.landFrame.y)).sub(u.landFrame.z), along = u.landFrame.w.sub(dot(xz, u.landFrame.xy));

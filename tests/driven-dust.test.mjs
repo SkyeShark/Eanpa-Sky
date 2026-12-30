@@ -61,7 +61,8 @@ test('the haze before the wall is brown like the wall, and blue as ever on the o
     const toward = tint(800), away = tint(-800); assert.ok(toward[0] > toward[2] * 1.3, `toward the storm ${toward.map(v => v.toFixed(2))}`); assert.ok(away[2] > away[0] * 1.2, `behind the viewer ${away.map(v => v.toFixed(2))}`); w.end();
 });
 test('from far off until it has passed, and when it is called off, nothing about the dust jumps', async () => {
-    for (const off of [null, 700]) {
+    // (called off while it comes, and just after its head has passed)
+    for (const off of [null, 700, -20, -250]) {
         const w = await storm(), u = w.real, felt = () => [u.driven.value.x * 200, u.head.value, u.dusk.value.x, w.weather.sunDim(), w.weather.hemiDim(), ...u.color.value.toArray().map(v => v * 2), ...u.glow.value.toArray()]; let last = null, dark = 1, called = false;
         for (let k = 0; k < 2800; k++) {
             w.step(1 / 50); if (off && !called && w.ahead() < off) { called = true; w.weather.transitionTo('fair', 1, 45); }

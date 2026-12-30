@@ -1363,7 +1363,7 @@ let active = null;      // { sky, update(t, dt), dispose() }
 let building = false;
 let rebuildQueued = false;
 let inFlight = false;   // declared here: buildSkybox runs before the frame-loop section
-let cycleHours = Number(document.getElementById('tod').value);
+let cycleHours = Number(document.getElementById('tod').value), t = 0;         // t: seconds of the page, which a new sky goes on with
 const weatherReflectionTimers = new Set();
 const clearWeatherReflectionTimers = () => {
     for (const timer of weatherReflectionTimers) clearTimeout(timer);
@@ -1503,7 +1503,7 @@ async function buildSkybox() {
         }
         // Shieldworld synchronizes the red giant and hides its placeholder sun
         // in update(); initialize that state before baking the first reflection.
-        active.update?.(0, 0);
+        active.update?.(t, 0);
         document.getElementById('boot').textContent = 'preparing rain and cloud shadows…';
         await active.prepareFrame?.(renderer,camera);
         await globalThis._weather?.prepareFrame?.(renderer, camera, { force: true });
@@ -1863,7 +1863,7 @@ await buildSkybox();
 // frame path is FULLY serialized on renderAsync: an unawaited offscreen
 // pass interleaving with the main render corrupts render-target state
 // (black skies, vanished layers — found the hard way)
-let last = performance.now(), emaMs = 16.7, t = 0;
+let last = performance.now(), emaMs = 16.7;
 const benchmark = new URLSearchParams(location.search).get('benchmark') === '1'
     ? new FrameMetrics() : null;
 if (benchmark) globalThis._benchmark = benchmark;

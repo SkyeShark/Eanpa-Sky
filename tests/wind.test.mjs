@@ -32,6 +32,16 @@ test('clouds drift with it at the pace of a real wind', async () => {
     assert.ok(way.length() > 10 && way.length() < 16, `${way.length().toFixed(1)} m/s`); assert.ok(along(way, blowsTo(205)) > 0.99); w.dispose();
 });
 
+test('things that turn with it are told a way that never leaps, also when it falls calm', async () => {
+    const w = await makeWorld('earth'); w.weather.setWeather('rain', 1); let t = 1, last = null, most = 0; const step = n => { for (let i = 0; i < n; i++) { t += 1 / 30; w.sky.update(t, w.camera); w.weather.update(t, w.camera); const [x, z] = w.weather.wind.way; if (last) most = Math.max(most, Math.acos(Math.min(1, x * last[0] + z * last[1])) * 180 / Math.PI); last = [x, z]; } };
+    step(60); w.weather.wind.from = 100; step(200); w.weather.setWeather('clear', 1); step(60); w.weather.wind.from = 280; step(260); assert.ok(most < 3, `${most.toFixed(1)} degrees in one frame`); assert.ok(Math.hypot(last[0] - Math.sin(100 * Math.PI / 180), last[1] + Math.cos(100 * Math.PI / 180)) < 0.1); w.weather.dispose(); w.sky.dispose();
+});
+
+test('a sky that begins with ice has it along the wind', async () => {
+    const w = await makeWorld('earth', {clouds:'cirrus'}), u = w.sky.uniforms; w.weather.WEATHER.none = {...w.weather.WEATHER.clear, clouds:'cirrus', over:{}}; w.weather.setWeather('none', 1); for (let i = 1; i < 60; i++) { w.sky.update(1 + i / 30, w.camera); w.weather.update(1 + i / 30, w.camera); }
+    const {x, z} = u.skyWind.value, along = (u.iceWay.value.x * x + u.iceWay.value.y * z) / Math.hypot(x, z); assert.ok(along > 0.97, `${(Math.acos(along) * 180 / Math.PI).toFixed(0)} degrees across it`); w.weather.dispose(); w.sky.dispose();
+});
+
 test('trails of ice keep their direction while they can be seen', async () => {
     const w = await world(), {weather, sky} = w, {iceWay, wispOn, wispOpacity} = sky.uniforms; weather.setWeather('clear', 1); sky.setClouds('cirrus'); w.step(1 / 30, 10); assert.ok(wispOn.value * wispOpacity.value > 0.1);
     const lies = iceWay.value.clone(); weather.wind.from = 90; w.step(1 / 30, 600); assert.ok(iceWay.value.distanceTo(lies) < 1e-9); w.dispose();

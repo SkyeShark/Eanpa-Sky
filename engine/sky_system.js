@@ -1302,9 +1302,11 @@ function weatherMapValues() {
         };
         const cloudMotion = createCloudMotion(), patternDrift = createPatternDrift(UNIT);
         const scales = () => ({ wScale: u.wScale.value, cellScale: u.cellScale.value, dScale: u.dScale.value, cellK: u.cellK.value });
+        let laid = 0;
+        /** The trails of high ice lie along the wind they formed in, and turn only while nobody sees them. (In its first frames a new sky does not know the wind yet.) */
         const layIce = () => {
             const { x, z } = u.skyWind.value, fast = Math.hypot(x, z);
-            if (fast > 0.01 && u.wispOn.value * u.wispOpacity.value < 0.01) u.iceWay.value.set(x / fast, z / fast);
+            if (fast > 0.01 && (laid < 3 || u.wispOn.value * u.wispOpacity.value < 0.01)) { u.iceWay.value.set(x / fast, z / fast); laid++; }
             return u.iceWay.value;
         };
         let cloudShadowMap = null;

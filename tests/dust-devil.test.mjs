@@ -68,6 +68,11 @@ test('none rises behind a hill or among buildings, and none walks into a wall', 
 });
 
 // The sample scene's panel, without a browser: the piece of the page that reads the box and says what is missing.
+test('in the middle of a town, or on a steep hillside, none rises at all', () => {
+    for (const land of [{clearAt:(x, z) => Math.hypot(x, z) > 150, groundAt:() => 0}, {groundAt:(x, z) => z * .5}]) {
+        const {devils, run} = keeper(land); devils.enabled = true; run(120, null, () => assert.equal(devils.active, false));
+    }
+});
 test('the box in the panel is the switch, survives a new weather, and says in words what the day lacks', async () => {
     const {readFileSync} = await import('node:fs'), page = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
     const from = page.indexOf('const DEVILS_LACK'), code = page.slice(from, page.indexOf('\n}\n', from) + 2); assert.ok(from > 0 && code.includes('function keepDustDevils'));
