@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as WebGPU from '../vendor/three/three.webgpu.js';
+import {T as Numbers, Vec, Num, num, screen} from './fixtures/shader-numbers.mjs';
+import {makeGroundMist} from '../engine/ground_mist.js';
+
+// The foot of a dust storm: what lies between the viewer and its wall. The real weather brings the wall, then the engine's
+// own shader code says, on plain numbers, how much dust hides a place.
+const THREE = globalThis.THREE = {...WebGPU, ...WebGPU.TSL}; globalThis.EANPA_NO_MRT = true;
+const log = console.log; console.log = () => {}; await import('../engine/sky_system.js'); await import('../engine/weather_system.js');
+const cirrus = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+
+async function storm({land = () => 0, frontAlong = null, hours = 14, toward = null} = {}) {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1.6, .18, 60000); camera.position.set(0, land(0, 0) + 1.7, 0); camera.updateMatrixWorld(true);
+    const sky = await globalThis.makeSkySystem({scene, textures:{cirrus}, opts:{skySamples:32}}), weather = await globalThis.makeWeatherSystem({scene, sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:land, ...(frontAlong && {frontAlong})}});
+    const real = weather.mist.uniforms; let t = 1; sky.setTime(hours);
+    const step = (dt = .1) => { t += dt; sky.update(t, camera); weather.update(t, camera); }; weather.setWeather('fair', 1); step();
+    if (toward) { const sun = sky.uniforms.cloudLightDir.value; camera.rotation.y = Math.atan2(-sun.x * toward, -sun.z * toward); camera.updateMatrixWorld(true); step(); }       // (1: he looks to the sun's side, -1: away from it)
+ weather.transitionTo('sandstorm', 1, 45); step();
+    const w = {weather, sky, camera, step, real, wall:() => weather.dustFront.mesh, ahead:() => real.front.value.w ? -real.front.value.y : 2600,
+        /** goes on until the wall is so many metres away, and gives the mist of that moment in numbers */
+        until(metres) {
+            while (w.ahead() > metres) step(Math.min(.1, Math.max(.004, (w.ahead() - metres) / 900)));
+            const mist = makeGroundMist(Numbers), u = mist.uniforms; for (const [name, node] of Object.entries(real)) if (node.value?.copy) u[name].value.copy(node.value); else u[name].value = node.value;
+            mist.land.image.data.set(weather.mist.land.image.data); const {x, z} = real.front.value;
+            /** a place, \`d\` metres out toward the storm, \`side\` metres beside that line and \`up\` metres above the land */
+            const place = (d, side = 0, up = 0) => { const px = -x * d - z * side, pz = -z * d + x * side; return [px, land(px, pz) + up, pz]; };
+            /** what the mist does before it: [red, green, blue, cover], for an eye so many metres above the viewer's ground */
+            const veil = (at, eye = 1.7) => { const o = [0, land(0, 0) + eye, 0], d = at.map((v, i) => v - o[i]), l = Math.hypot(...d); return mist.veil(new Vec(o), new Vec(d.map(v => v / l)), new Num(l), new Num(land(at[0], at[2]))).d; };
+            return {mist, place, veil, cover:(at, eye) => veil(at, eye)[3]};
+        },
+        end() { weather.dispose(); sky.dispose(); }};
+    return w;
+}
+const mean = list => list.reduce((a, b) => a + b, 0) / list.length, sides = [-190, -120, -70, -20, 40, 90, 150, 210];
+
+test('where the card of the wall cuts the land, the dust has closed over it: no line shows there', async () => {
+    const w = await storm();
+    for (const metres of [1500, 500, 200, 70]) {
+        const s = w.until(metres), {x, z} = w.real.front.value, card = -(w.wall().position.x * x + w.wall().position.z * z);
+        for (const eye of [1.7, 24, 80]) { const least = Math.min(...sides.map(side => s.cover(s.place(card, side), eye))); assert.ok(least > .95, `${metres} m, seen from ${eye} m up: ${(100 - least * 100).toFixed(1)} % of the land is left there`); }
+    }
+    w.end();
+});
+test('dust runs ahead of the wall, thicker toward it, and leaves the land before that alone', async () => {
+    const w = await storm(), s = w.until(900), at = ahead => mean(sides.map(side => s.cover(s.place(900 - ahead, side)))), steps = [760, 420, 300, 200, 120, 60].map(at);
+    assert.ok(steps[0] < .02, `${steps[0]} at 760 m`); assert.ok(steps[2] > .15 && steps[2] < .85, `${steps[2]} at 300 m`); assert.ok(steps.every((v, i) => !i || v > steps[i - 1]), steps.map(v => v.toFixed(2)).join(' '));
+    // ragged: not the same all along
+    const line = sides.map(side => s.cover(s.place(900 - 300, side))); assert.ok(Math.max(...line) - Math.min(...line) > .15, line.map(v => v.toFixed(2)).join(' ')); w.end();
+});
+test('it takes in what stands in it: the foot before the top, the near before the far, and it lies on hills', async () => {
+    const hill = (x, z) => 60 * Math.exp(-((x + Math.sin(.3) * -640) ** 2 + (z + Math.cos(.3) * 640) ** 2) / 260 ** 2);        // (640 m out, where the storm comes from)
+    const w = await storm({land:hill}), s = w.until(800), {x, z} = w.real.front.value; assert.ok(hill(-x * 640, -z * 640) > 50, 'the hill stands before the wall');
+    const post = up => mean(sides.map(side => s.cover(s.place(560, side, up)))); assert.ok(post(0) > post(9) + .1 && post(9) > post(40) + .1, [0, 9, 40].map(u => post(u).toFixed(2)).join(' '));
+    const near = mean(sides.map(side => s.cover(s.place(420, side)))), far = mean(sides.map(side => s.cover(s.place(640, side)))); assert.ok(far > near + .3 && far > .8, `${near} ${far} (the crest of the hill)`); w.end();
+});
+test('the haze before the wall is brown like the wall, and blue as ever on the other side', async () => {
+    const w = await storm(), s = w.until(1000), {x, z} = w.real.front.value, blue = new Vec([.30, .38, .50]);
+    const tint = d => { screen.eye.d = [0, 1.7, 0]; screen.at.d = [-x * d, 12, -z * d]; const {c, a} = s.mist.fogNode({color:blue, density:new Num(.00105)}); return [...c.d, num(a)]; };
+    const toward = tint(800), away = tint(-800); assert.ok(toward[0] > toward[2] * 1.3, `toward the storm ${toward.map(v => v.toFixed(2))}`); assert.ok(away[2] > away[0] * 1.2, `behind the viewer ${away.map(v => v.toFixed(2))}`); w.end();
+});
+test('from far off until it has passed, and when it is called off, nothing about the dust jumps', async () => {
+    for (const off of [null, 700]) {
+        const w = await storm(), u = w.real, felt = () => [u.driven.value.x * 200, u.head.value, u.dusk.value.x, w.weather.sunDim(), w.weather.hemiDim(), ...u.color.value.toArray().map(v => v * 2), ...u.glow.value.toArray()]; let last = null, dark = 1, called = false;
+        for (let k = 0; k < 2800; k++) {
+            w.step(1 / 50); if (off && !called && w.ahead() < off) { called = true; w.weather.transitionTo('fair', 1, 45); }
+            const now = u.front.value.w ? felt() : null; if (last && now) now.forEach((v, i) => assert.ok(Math.abs(v - last[i]) < .03, `number ${i} goes from ${last[i].toFixed(3)} to ${v.toFixed(3)}, the wall at ${w.ahead() | 0} m`)); last = now;
+        }
+        assert.equal(u.front.value.w, 0); for (const left of [u.driven, u.dusk]) assert.equal(left.value.x, 0); assert.equal(u.head.value, 0); w.end();
+    }
+});
+test('the head of the storm is its darkest part, and the land before it lies in the shade of a wall that hides the sun', async () => {
+    const w = await storm(), light = [], u = w.real; let far = null;
+    for (const metres of [1500, 300, 20, -200, -520]) { while (w.ahead() > metres) w.step(.05); const c = u.color.value; light.push(c.x + c.y + c.z); far ??= w.weather.sunDim(); }
+    assert.ok(light[2] < light[0] * .85 && light[2] < light[4] * .7, light.map(v => v.toFixed(2)).join(' ')); w.end();
+    // the sun low behind the wall, or in front of it
+    const dims = []; for (const toward of [1, -1]) { const s = await storm({hours:16.6, toward}); while (s.ahead() > 600) s.step(.1); dims.push(s.weather.sunDim()); s.end(); }
+    assert.ok(dims[0] < dims[1] * .5, `behind the wall ${dims[0].toFixed(2)}, before it ${dims[1].toFixed(2)}`);
+});

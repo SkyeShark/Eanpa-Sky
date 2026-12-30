@@ -196,7 +196,7 @@ export const T = {
     atan: (y, x) => x === undefined ? op1(Math.atan, y) : op2(Math.atan2, y, x), atan2: (y, x) => op2(Math.atan2, y, x),
     step: (edge, x) => op2((e, v) => v >= e ? 1 : 0, edge, x), select: (c, a, b) => val(c) ? wrap(a) : wrap(b),
     texture, texture3D: texture, uv: () => screen.uv, screenUV: screen.uv, screenSize: screen.size, screenCoordinate: new Vec([480, 270]), cameraPosition: screen.eye, positionWorld: screen.at,
-    getViewPosition, context: () => ({}), fog: (c, a) => ({ c, a }), property: () => new Num(0), outputStruct: (...a) => a,
+    getViewPosition, context: () => ({}), fog: (c, a) => ({ c, a }), varying: (x) => x, property: () => new Num(0), outputStruct: (...a) => a,
     frameGroup: { name: 'frame' }, renderGroup: { name: 'render' }, sharedUniformGroup: () => ({}),
 };
 export const num = val;

@@ -36,7 +36,8 @@ renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for 
 ```
 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
-and the dust wall stand on it. Without it they use y = 0.
+and the dust wall stand on it, and the dust that a storm drives ahead of it follows it over hills and
+through hollows. Without it they use y = 0.
 
 Wetness, snow, mist and cloud shadow add six pictures to a material (`material.userData.noPuddles` and
 `noSnow` save one each). A browser gives a page 16 a shader unless it asks for more, and rich bark or
@@ -140,6 +141,36 @@ clouds, so it needs some: `storm`, `darkstorm` and `rain` suit it, under `clear`
 It is a picture and a position: it does not move your objects. `position` is
 there for a game to act on.
 
+### Dust storm
+
+With `transitionTo('sandstorm')` it comes as a wall from where the viewer looks, a little to one side, and is over him
+after about four fifths of the change. Dust is torn off the ground before it and runs ahead in low surges, up to some
+500 m, a few metres high far out and tens of metres at the wall. They lie on your land (`strikeHeightAt`) and take in
+whatever stands there by its distance and its height: the foot of a tree before its top. So the wall has no lower edge. The
+haze of the land before it turns from the blue of the sky to dust, the nearer the storm the more, a wall that
+hides the sun throws its shade on the viewer, and the head of the storm is its darkest part. All of this is one formula with the
+mist: every material whose fog is the mist's (`scene.fogNode` above) has it, without a further picture in its pixels.
+`setWeather('sandstorm')` puts the viewer into the dust at once.
+
+### Dust devils
+
+A turning column of dust, 15 to 40 m high, that lifts off hot, dry ground, wanders with the breeze for half a minute or so and
+falls apart. They belong to dry, flat, open land, so your scene says once whether it is one, and then there is a switch,
+off at first:
+
+```js
+const weather = await makeWeatherSystem({ scene, sky, opts: { strikeHeightAt, dustDevils: true } });    // builds what draws them
+weather.dustDevils.enabled = true;     // the first one rises within a few seconds, in view; later ones every minute or two
+weather.dustDevils.enabled = false;    // one that stands falls apart as it always does
+weather.dustDevils.missing;            // null, or what the day lacks for one:
+```
+
+`'sun'` (it is lower than 25°), `'snow'` (it lies on the ground), `'dry'` (it rains, or the ground is wet), `'calm'` (too much
+wind, or a storm is coming), `'clear'` (the sky is grey). Where things are built, say so:
+`dustDevils: { clearAt: (x, z) => true or false }`; none rises there or walks into it. `weather.dustDevils.spawn(camera, { x, z })`
+sets one yourself, also while the switch is off, if the day allows it. `opts.dustColor` is the colour of the dust. In the sample
+scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` in the address.
+
 ### Snow with thickness
 
 Snow is painted first: projected from above, like the puddles, on everything the sky can see,
@@ -209,7 +240,9 @@ r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps
   in front of the land; both share one density, so there is no edge between them.
 - **Ground mist** (`engine/ground_mist.js`): one formula for the sky and for your
   objects, so a hill fades into the grey that stands behind it. Its banks are plane
-  waves with a known mean along a ray: no steps, no noise.
+  waves with a known mean along a ray: no steps, no noise. The dust that a storm drives ahead of it belongs to the same
+  formula: five surges, one behind the other, whose share of a ray is known exactly. How high the land lies under a thing is
+  looked up at its corners, in a small map that is filled while the wall grows.
 - **Rain and snow** are one mesh of soft strokes, each as long as a drop travels while
   a shutter is open; close ones are out of focus. `engine/ground_drift.js` adds what
   a gale drives along the ground.
