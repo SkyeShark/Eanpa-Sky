@@ -196,12 +196,13 @@ scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` i
 Snow is painted first: projected from above, like the puddles, on everything the sky can see,
 also on narrow and small things (a sill, a rail, the flank of a stone). The first flakes lie apart
 as fine as salt, gather into clumps and close within half a minute. From a face steeper than some fifty
-degrees it slides as a whole: up to there it is closed, from there on it is bare. Out of that
+degrees it slides as a whole: up to there it is closed, from there on it is bare. A thin thing whose material shows
+both its sides (a tin roof, a blade) is white above and stays bare below. Out of that
 paint grows a sheet with real depth wherever there is room for
 it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
 car's roof it ends in a round rim; toward steep places it dives back into the paint. What is
 hardly higher than the snow is deep is swallowed: stones become mounds, steps become waves.
-Under a roof the ground stays bare. `lightsnow` lays about 1 cm, `snow` 25 cm, `blizzard` 45 cm.
+Under a roof the ground stays bare, and around the stem of a dressed tree lies a shallow well. `lightsnow` lays about 1 cm, `snow` 25 cm, `blizzard` 45 cm.
 Afterwards it melts, in three minutes to a quarter of an hour.
 ```js
 const { snow } = weather;
@@ -233,10 +234,18 @@ those of [SeedThree](https://github.com/SkyeShark/SeedThree). A planting of inst
 of snow too: `const wood = snow.dressPlant(model, { copies: 500, into: group })` for a model that nobody
 draws, then `wood.lay(level, matrices)` whenever other copies show that level. Far ones get the paint. Leaves whose own shape says little about where snow rests (a head of single
 spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
-function that gives them. On a trunk an empty list means that nothing rests on it (a ribbed cactus, whose snow
-lies on its spines). It takes a fence, a railing or a bench as well: every level top narrower than
+function that gives them; one to three centimetres apart is right. Such a plant wears closed bodies of snow there and nothing anywhere else, so name
+the places on its wood too: within a hand's breadth of wood they become loaves along the boughs, which run into each other in the forks,
+elsewhere single lumps between the blades. (`engine/snow_bodies.js` makes both from the points alone.) On a trunk an empty list means that nothing
+rests on it (a ribbed cactus, whose snow lies on its spines). It takes a fence, a railing or a bench as well: every level top narrower than
 22 cm gets a ridge about as high as it is wide, which the snow on the ground would leave out. Without snow
-it draws nothing. (SeedThree asks three for a class that
+it draws nothing.
+
+Dress plants before you compile shaders and before you hand out light. At that moment their leaves get the shader that can turn white, and
+`snow.meshes()` holds a stand-in, one tiny hidden face, for every kind of body to come. A host that walks through its scene once, to give every material an
+`envMap` or the shadows of the clouds, meets the snow on plants there; all plants wear the same material. (A plant dressed later takes its
+`envMap` from the snow on the ground.)
+ (SeedThree asks three for a class that
 r186 no longer exports: `qa/three-for-trees.mjs` shows the import map that helps.)
 `opts.snow` sets its size (`engine/quality_presets.js`), `limit`, `rate` and `thaw`;
 `opts.snow.enabled = false` leaves only the paint.
