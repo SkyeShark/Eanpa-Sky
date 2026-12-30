@@ -1613,6 +1613,7 @@ import { makeSnowPaint } from './snow_paint.js';
         let lastMotionT = null;
         let totalFallDistance = 0;
         const totalWindDistance = V(0, 0, 0);
+        let blown = 0;                          // metres the wind has gone in all, whichever way
         const drawingBufferSize = new T3.Vector2();
         const diagnostics = {
             version: 'weather-acceptance-v3',
@@ -1864,7 +1865,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     wall = { ahead: 5000, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
                     wall.from = wall.ahead;
                     if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
-                } else if (standing?.ahead > 0) wall = { ...standing, coming: false };
+                } else if (standing) wall = { ...standing, coming: false, passed: !(standing.ahead > 0) };
                 const target = _capture();
                 const toDef = { ...state.def }, toName = state.name;
                 const toPreset = sky?.state?.preset ?? toDef.clouds ?? null;
@@ -2141,7 +2142,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 coming = stormFront?.update(motionDt, camera, front, cut, sys._trans ? sys._trans.dur * (sys._trans.bare ? 0.62 : 1) : undefined) ?? null;
                 hold = !coming ? 0 : sys._trans ? sys._trans.held + ((sys._trans.toDef.front ?? 0) - sys._trans.held) * sys._transS : front;
                 if (hold > 0) layStorm();
-                wind.note(u.windVec.value);
+                wind.note(u.windVec.value, motionDt);
                 if (!sys._trans || u.rainK.value > 0.001) {
                     rainInst.visible = u.rainK.value > 0.001;
                     splashInst.visible = rainInst.visible && N_SPLASH > 0;
@@ -2172,6 +2173,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 totalFallDistance += fallVelocity * motionDt;
                 totalWindDistance.x += u.windVec.value.x * motionDt;
                 totalWindDistance.z += u.windVec.value.z * motionDt;
+                blown = (blown + u.windVec.value.length() * motionDt) % 1e6;
                 u.fallPhase.value = totalFallDistance % HGT;
                 u.fallPhaseSmall.value = (totalFallDistance * 0.72) % HGT;
                 u.windOffset.value.x = (
@@ -2539,6 +2541,7 @@ import { makeSnowPaint } from './snow_paint.js';
                         wall.strength = Math.max(wall.strength, Math.min(1, sys._transS * 12));
                         ownAir = Math.min(ownAir, 1 - wall.strength);
                     } else if (wall?.coming) { wall = null; ownAir = 1; }       // it has passed: the dust is everywhere
+                    else if (wall?.passed) { wall.ahead -= 90 * motionDt; if (wall.ahead < -600) wall = null; }      // (called off just after it passed: the dusk under its head goes on with it)
                     else if (wall) { wall.strength -= motionDt / 6; if (wall.strength <= 0) wall = null; }
                     if (!wall?.coming && (!wall || ownAir > 0)) ownAir = Math.min(1, ownAir + motionDt / 6);
                     const dusty = wall !== null && ownAir <= 0, air = dusty ? wall.dust : wall?.coming ? wall.air : w;
@@ -2560,8 +2563,8 @@ import { makeSnowPaint } from './snow_paint.js';
                         // how high its crest stands before the sun, for the viewer and for the land at its foot
                         const crest = (metres) => { const c = -facing / flat; return c > 0 ? ramp(0, 0.2, c) * ramp(0.10, -0.16, Math.atan2(to.y, flat) - Math.atan2(810 * wall.strength, Math.max(60, metres + 450) / c)) : 0; };
                         const shade = crest(180) * wall.strength, sunlit = [light.x, light.y, light.z].map((c) => c * sunK * (0.10 + 0.52 * Math.max(0, 0.5 + 0.5 * facing)) * (1 - 0.8 * shade));
-                        if (dusty) inAir.forEach((c, i) => { const driven = tone[i] * ((hz[i] * 0.6 + zn[i] * 0.4) * [1.045, 0.893, 0.722][i] * 0.46 * day + sunlit[i] + hz[i] * 0.05 * day); inAir[i] = (driven + (c - driven) * inside) * (1 - 0.34 * head); });
-                        if (dusty) glows = (1 - 0.85 * shade * (1 - inside)) * (1 - 0.4 * head);
+                        if (dusty || wall.passed) inAir.forEach((c, i) => { const driven = tone[i] * ((hz[i] * 0.6 + zn[i] * 0.4) * [1.045, 0.893, 0.722][i] * 0.46 * day + sunlit[i] + hz[i] * 0.05 * day); inAir[i] = (driven + (c - driven) * inside) * (1 - 0.34 * head); });
+                        if (dusty || wall.passed) glows = (1 - 0.85 * shade * (1 - inside)) * (1 - 0.4 * head);
                         passing.sun = 1 - 0.8 * crest(Math.max(0, from)) * wall.strength * (1 - ramp(-120, -540, from)); passing.sky = 1 - 0.30 * head;
                     }
                     mist.set({
@@ -2601,7 +2604,7 @@ import { makeSnowPaint } from './snow_paint.js';
                         wall.fallen = (wall.fallen ?? 0) + Math.max(0, (wall.was ?? wall.ahead) - wall.ahead) * 0.4 + motionDt * 4; wall.was = wall.ahead;
                         m.driven.value.set(3.912 / (wall.dust.visibility ?? 190) * 0.42 * on, 560, 14, 60);
                         m.surge.value = wall.fallen / 112; m.head.value = 1.2 * on; m.dusk.value.set(0.92 * on, dustFront.uniforms.height.value * (0.35 + 0.65 * wall.strength));
-                        dustFront.uniforms.roll.value = totalWindDistance.length() * 0.8 % 1e5;
+                        dustFront.uniforms.roll.value = blown * 0.8 % 1e5;
                         dustFront.place(camera, way, wall.ahead, foot);
                         dustFront.feel(groundAt, camera);
                         dustFront.mesh.visible = wall.ahead > -20;

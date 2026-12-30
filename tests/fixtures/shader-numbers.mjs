@@ -14,7 +14,7 @@ const F2 = {
     max: (a, b) => Math.max(a, b), min: (a, b) => Math.min(a, b), pow: (a, b) => Math.pow(a, b), mod: (a, b) => a - b * Math.floor(a / b),
 };
 const F1 = {
-    negate: (a) => -a, oneMinus: (a) => 1 - a, abs: Math.abs, exp: Math.exp, log: Math.log, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan,
+    negate: (a) => -a, oneMinus: (a) => 1 - a, abs: Math.abs, exp: Math.exp, log: Math.log, sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan, tanh: Math.tanh,
     asin: Math.asin, acos: Math.acos, floor: Math.floor, ceil: Math.ceil, round: Math.round, fract: (a) => a - Math.floor(a), sign: Math.sign, reciprocal: (a) => 1 / a,
 };
 const op2 = (f, a, b) => {

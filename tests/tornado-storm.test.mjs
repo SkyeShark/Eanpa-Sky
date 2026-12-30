@@ -29,6 +29,13 @@ test('when it comes, its storm has closed before it; and one placed by hand amon
     w.weather.setWeather('fair', 1); w.step(); w.weather.tornado.spawn({x:900, z:700, life:90}); const {least} = watch(w, 80); assert.ok(least > 0.85, `${(least * 100).toFixed(0)} %`); w.dispose();
 });
 
+test('chosen again while it leaves, the same one comes back, without a leap', async () => {
+    const w = await numberSky(({weather, step}) => { weather.setWeather('tornado', 1); step(0.1, 500); }); const {radius} = w.weather.tornado.position;
+    w.weather.transitionTo('fair', 1, 45); w.step(0.1, 150); const left = strength(w); assert.ok(left < 0.999, 'it has begun to leave');
+    w.weather.transitionTo('tornado', 1, 45); let last = strength(w), most = 0; for (let i = 0; i < 250; i++) { w.step(0.1); most = Math.max(most, Math.abs(strength(w) - last)); last = strength(w); assert.ok(w.weather.tornado.active, `gone after ${i / 10} s`); }
+    assert.ok(last > 0.99, `strength ${last.toFixed(2)}`); assert.ok(most < 0.06, `leaps by ${most.toFixed(2)}`); assert.ok(Math.abs(w.weather.tornado.position.radius / radius - 1) < 0.3); assert.ok(roof(w) > 0.85); w.dispose();
+});
+
 test('in a short change it hurries, and a cut takes it at once', async () => {
     const w = await numberSky(({weather, step}) => { weather.setWeather('tornado', 1); step(0.1, 500); }); w.weather.transitionTo('fair', 1, 8); assert.ok(watch(w, 14, 1).gone < 8);
     w.weather.setWeather('tornado', 1); w.step(0.1, 500); w.weather.setWeather('fair', 1); w.step(); assert.equal(strength(w), 0); w.dispose();

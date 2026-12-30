@@ -21,10 +21,10 @@ over a place and how high its base hangs.
 
 **One wind.** `weather.wind.from` says where it comes from, in degrees of the compass, and clouds, rain, snow, dust,
 storms and the desert's grass turn there; in the sample scene a slider in the panel does. Clouds move at the pace of a
-fresh wind now, and their lumps climb faster.
+fresh wind now, and their lumps climb faster. Grass and bushes keep their length as they sway, and lie over with the wind in a storm.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
-turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it. The part in front of the
+turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it; called back, the same one grows down again. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the
@@ -100,6 +100,11 @@ being written, up to sixteen at a time (`renderer.overlapCompilations()`, a smal
 materials are built with the still empty picture of the sky, which is drawn once its own large shader is ready
 (`sky.prepareBake()`). Plants and metals that differed only by a number in their shader's text share one now. Together
 this takes another third off the start: 19.5 seconds instead of 28.8 on the test machine.
+
+**Another quality without compiling the land again.** Sky and weather are still built anew for another quality or world, but the
+shaders of rocks, walls and plants come out letter for letter the same in all three qualities, and under Shieldworld's star as on
+the Earth, and the finished ones are kept until the new sky stands (`hold()` in `src/rebuild_resource_cache.js`, `src/first_shader.js`).
+What a quality changes about snow and rain is a number they are given, not one written into them.
 
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a

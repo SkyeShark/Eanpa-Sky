@@ -71,8 +71,8 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             // begins: its storm is to stand closed above it until it has thinned out.
             if (wished < 0.2) {
                 quietUntil = 0;
-                if (live && !live.placed) { if (cut) api.clear(); else if (live.ending === null) { live.ending = now; live.roping = Math.min(ROPING, Math.max(3, seconds * 0.5)); } }
-            }
+                if (live && !live.placed) { if (cut) api.clear(); else if (live.ending === null) { live.ending = now; live.sent = true; live.roping = Math.min(ROPING, Math.max(3, seconds * 0.5)); } }
+            } else if (live?.sent) { live.ending = null; live.sent = false; live.roping = ROPING; }        // (its weather has been called back: so is it)
             if (!live && Math.min(wanted, wished) > 0.35 && now >= quietUntil && camera) {
                 // ahead of the viewer, off to one side, crossing the view
                 camera.getWorldDirection(view);
@@ -95,8 +95,11 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             if (!live) return rest();
             const age = now - live.born;
             if (live.ending === null && age > live.life) live.ending = now;
-            const form = Math.max(0, Math.min(1, age / FORMING)), rope = live.ending === null ? 0 : ease(0, live.roping ?? ROPING, now - live.ending);
-            if (rope >= 1) { live = null; quietUntil = now + 45; return rest(); }
+            // It leaves as it came: thins to a rope and lifts. One that is called back grows down again from where it is.
+            live.out = Math.max(0, Math.min(1, (live.out ?? 0) + (live.ending === null ? -dt / 8 : dt / (live.roping ?? ROPING))));
+            const form = Math.max(0, Math.min(1, age / FORMING)), rope = ease(0, 1, live.out);
+            // (the next one takes its time, unless this one was sent away with its weather)
+            if (live.ending !== null && rope >= 1) { quietUntil = live.sent ? 0 : now + 45; live = null; return rest(); }
             // it wanders around its heading
             const way = live.heading + Math.sin(now * 0.043 + live.seed * 2.1) * 0.5;
             live.x += Math.cos(way) * live.speed * dt;
@@ -186,12 +189,13 @@ export function makeDustDevils(T, { pass, sky = null, groundAt = () => 0, clearA
             const n = ++count;
             camera.getWorldDirection(view);
             const ahead = Math.atan2(view.z, view.x), half = Math.min(0.55, 0.75 * Math.atan(Math.tan((camera.fov ?? 60) * Math.PI / 360) * (camera.aspect ?? 1)));
-            let at = ahead, away = 90;
+            let at = ahead, away = 90, room = x !== undefined;
             // in view if there is room for it, else as near to it as there is
             for (let i = 0; i < 40; i++) {
                 at = ahead + (pick(n, 11 + i * 3) - 0.5) * 2 * half * (1 + Math.max(0, i - 16) * 0.22); away = 48 + pick(n, 12 + i * 3) * 80;
-                if (x !== undefined || fits(camera.position, camera.position.x + Math.cos(at) * away, camera.position.z + Math.sin(at) * away)) break;
+                if (room ||= fits(camera.position, camera.position.x + Math.cos(at) * away, camera.position.z + Math.sin(at) * away)) break;
             }
+            if (!room) { next = now + 10; return; }
             live = {
                 x: x ?? camera.position.x + Math.cos(at) * away, z: z ?? camera.position.z + Math.sin(at) * away, placed: x !== undefined,
                 born: now, life: 28 + pick(n, 13) * 26, size: 0.7 + pick(n, 14) * 0.8, seed: n,

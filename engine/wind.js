@@ -20,6 +20,8 @@ const compass = (degrees) => degrees === null || degrees === undefined || degree
  */
 export function makeWind({ unit = 1, start = null } = {}) {
     let from = compass(start), back = false;
+    // which way it blows, also in calm air: for things that turn with it
+    const [x0, z0] = blowsTo(from ?? OWN), vane = { x: x0, z: z0 };
     const turn = (v, degrees, most, share) => {
         const speed = Math.hypot(v.x, v.z);
         if (speed < 1e-6) return 0;
@@ -59,7 +61,12 @@ export function makeWind({ unit = 1, start = null } = {}) {
             if (left < 0.01) back = false;
         },
         /** once a frame, with the wind at the ground as it is now */
-        note(v) { api.speed = Math.hypot(v.x, v.z); if (api.speed > 0.01) api.way = [v.x / api.speed, v.z / api.speed]; else api.way = api.heading(); },
+        note(v, dt = 0) {
+            api.speed = Math.hypot(v.x, v.z);
+            const [x, z] = api.speed > 0.01 ? [v.x / api.speed, v.z / api.speed] : api.heading();
+            turn(vane, Math.atan2(-x, z) / RAD, dt * 0.9, 1 - Math.exp(-dt / 0.4));
+            api.way = [vane.x, vane.z];
+        },
     };
     return api;
 }

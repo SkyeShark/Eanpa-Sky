@@ -20,6 +20,7 @@ import { installShadowMaterialCache } from './shadow_material_cache.js';
 import { makeShadowRefreshPolicy } from './shadow_refresh.js';
 import { makeReflectionEnvironment } from './reflection_environment.js';
 import { installRebuildResourceCache } from './rebuild_resource_cache.js';
+import { compileFirst } from './first_shader.js';
 import { makeFirstPersonViewmodel } from './first_person_viewmodel.js?v=20260722-armlight-isolation';
 import {
     MAX_WALK_STEP_RISE,
@@ -1363,7 +1364,7 @@ let active = null;      // { sky, update(t, dt), dispose() }
 let building = false;
 let rebuildQueued = false;
 let inFlight = false;   // declared here: buildSkybox runs before the frame-loop section
-let cycleHours = Number(document.getElementById('tod').value);
+let cycleHours = Number(document.getElementById('tod').value), t = 0;         // t: seconds of the page, which a new sky goes on with
 const weatherReflectionTimers = new Set();
 const clearWeatherReflectionTimers = () => {
     for (const timer of weatherReflectionTimers) clearTimeout(timer);
@@ -1423,12 +1424,15 @@ async function buildSkybox() {
     // From the first large shader of the sky on, all of them are asked for one after the other while the driver
     // works; this waits for the last one.
     let shadersReady = null;
+    // Finished shaders stay until the new scene stands: another quality, or the Earth's land under Shieldworld's star, has the same.
+    let letShadersGo = null;
     // never dispose the scene while a frame is mid-flight on the device —
     // that's a renderAsync hang (Chrome freeze on settings change)
     while (inFlight) await new Promise((r) => setTimeout(r, 16));
     while (pipelineWarmup) await pipelineWarmup;
     try {
         clearWeatherReflectionTimers();
+        letShadersGo = rebuildResources.hold();
         rebuildResources.clear();
         if (reflectionPipeline) {
             if (pipelineWarmupReadyOwner === reflectionPipeline) {
@@ -1506,7 +1510,7 @@ async function buildSkybox() {
         }
         // Shieldworld synchronizes the red giant and hides its placeholder sun
         // in update(); initialize that state before baking the first reflection.
-        active.update?.(0, 0);
+        active.update?.(t, 0);
         document.getElementById('boot').textContent = 'preparing rain and cloud shadows…';
         await active.prepareFrame?.(renderer,camera);
         await globalThis._weather?.prepareFrame?.(renderer, camera, { force: true });
@@ -1692,6 +1696,7 @@ async function buildSkybox() {
         document.getElementById('boot').textContent = 'skybox build failed: ' + e.message;
         console.error(e);
     }
+    letShadersGo?.();
     building = false;
     if (rebuildQueued) {
         rebuildQueued = false;
@@ -1859,6 +1864,8 @@ document.getElementById('tod').addEventListener('input', () => {
     }
 });
 
+// (what lasts as long as the page is made before the first sky: then the land keeps its shaders when another sky is built)
+await compileFirst(THREE, renderer, scene, camera).catch((error) => console.warn('[boot] first shader', error));
 await buildSkybox();
 
 // ---- frame loop: try/catch + unconditional re-arm (a bad submit must
@@ -1866,7 +1873,7 @@ await buildSkybox();
 // frame path is FULLY serialized on renderAsync: an unawaited offscreen
 // pass interleaving with the main render corrupts render-target state
 // (black skies, vanished layers — found the hard way)
-let last = performance.now(), emaMs = 16.7, t = 0;
+let last = performance.now(), emaMs = 16.7;
 const benchmark = new URLSearchParams(location.search).get('benchmark') === '1'
     ? new FrameMetrics() : null;
 if (benchmark) globalThis._benchmark = benchmark;
