@@ -66,3 +66,18 @@ test('none rises behind a hill or among buildings, and none walks into a wall', 
     for (let n = 0; n < 12; n++) { hill.devils.spawn(hill.camera); const {x, z} = hill.devils.position; assert.ok(wall(z) || x < 0, `${x.toFixed(0)} ${z.toFixed(0)}: built ground`); assert.ok(!(x > 6 * z / -40 * 1.6 && z < -40), `${x.toFixed(0)} ${z.toFixed(0)}: behind the hill`); }
     const free = (x, z) => Math.hypot(x, z + 60) < 40, yard = keeper({clearAt:free}); yard.devils.enabled = true; let out = 0; yard.run(240, null, () => { const at = yard.devils.position; if (at && !free(at.x, at.z)) out++; }); assert.equal(out, 0);
 });
+
+// The sample scene's panel, without a browser: the piece of the page that reads the box and says what is missing.
+test('the box in the panel is the switch, survives a new weather, and says in words what the day lacks', async () => {
+    const {readFileSync} = await import('node:fs'), page = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const from = page.indexOf('const DEVILS_LACK'), code = page.slice(from, page.indexOf('\n}\n', from) + 2); assert.ok(from > 0 && code.includes('function keepDustDevils'));
+    assert.match(html, /<input id="dust-devils" type="checkbox"(?![^>]*checked)/, 'the box is there and empty'); assert.match(html, /id="dust-devils-status"[^>]*hidden/); assert.match(page, /launchSettings\.get\('dust-devils'\)/);
+    assert.ok(page.indexOf('keepDustDevils();') > page.indexOf('async function tick('), 'the page looks at the box in every frame');
+    const box = {checked:false}, says = {textContent:'', hidden:true}, scene = {_weather:null}, ids = {'dust-devils':box, 'dust-devils-status':says};
+    const keep = new Function('document', 'globalThis', `${code}\nreturn keepDustDevils;`)({getElementById:id => ids[id]}, scene);
+    keep(); const first = keeper(), second = keeper(); scene._weather = {system:{dustDevils:first.devils}}; keep(); assert.equal(first.devils.enabled, false); assert.equal(says.hidden, true);
+    box.checked = true; keep(); assert.equal(first.devils.enabled, true); assert.equal(says.hidden, false); assert.match(says.textContent, /way/); first.run(5); keep(); assert.match(says.textContent, /out there/);
+    scene._weather.system.dustDevils = second.devils; keep(); assert.equal(second.devils.enabled, true, 'another sky or quality builds a new weather: the switch stays on');
+    const words = new Set(); for (const lacks of ['sun', 'snow', 'dry', 'calm', 'clear']) { second.run(.1, lacks); keep(); words.add(says.textContent); assert.ok(says.textContent.length > 8 && says.textContent.length < 40, says.textContent); } assert.equal(words.size, 5);
+    box.checked = false; keep(); assert.equal(second.devils.enabled, false); assert.equal(says.hidden, true); scene._weather = null; keep();
+});
