@@ -1,23 +1,25 @@
 // The outline of everything that stands out of the ground, as short pieces of a smooth line.
 //
-//   const { data, count } = traceOutlines({ picture, size, stride, cell, left, top, deep, viewer, reach });
+//   const { data, count } = traceOutlines({ picture, size, stride, cell, left, top, base, deep, viewer, reach });
 //
 // picture: four half floats a texel, as snow_field.js draws them. x: metres to the border of a cushion
 // (positive on it), y: metres to the border of the ground beside things (positive on it), z: how deep
-// it falls there. Both are smooth, so the line where one of them is zero is known to a few millimetres,
-// though a texel measures centimetres. What is left of the texels, a slow wave of some millimetres, is
-// smoothed away along the line. Along it snow_surface.js builds the round end of the snow. deep: metres of
-// snow, for a short edge that is hardly deeper than that is none.
+// it falls there, negative where that side is too steep for snow, w: how high the middle of that drop lies, above `base`. The first two are smooth, so the line where
+// one of them is zero is known to a few millimetres, though a texel measures centimetres. What is left of the texels, a
+// slow wave of some millimetres, is smoothed away along the line, but a corner stays a corner: no point leaves its place by
+// more than a third of a texel, or strips along the line would read their ground from the wrong side of it. For the same reason a
+// line ends where its own ground jumps: there it has slipped from one edge onto another. Along it snow_surface.js builds
+// the round end of the snow. deep: metres of snow, for a short edge that is hardly deeper than that is none.
 //
-// data: 16 numbers a piece, two ends each:
+// data: 18 numbers a piece, two ends each:
 //   x z of both ends | the way toward the higher side, x z of both | drop of both, how round the rim
 //   may be of both (metres to the middle of a narrow thing) | room of both, 1 a cushion's rim or -1 the
 //   ground's, 1 for a piece that runs on beyond the end of an edge, 2 (3) for one that runs into something
-//   higher: the snow there is as it is at its first (second) end
+//   higher: the snow there is as it is at its first (second) end | height of its own ground at both, in the world, good to a few centimetres
 // On the ground's side "round" is half the width of the thing it runs up to. Room: how far a strip may
 // go on over the ground of its side until something else begins.
 // All pieces run so that strips laid from the line into their own ground look upward.
-export const PIECE = 16;
+export const PIECE = 18;
 
 let table = null;
 const halves = () => {
@@ -30,10 +32,10 @@ const halves = () => {
     return table;
 };
 
-// what is kept of a point: x z in the world, way toward the higher side, drop, round, room
-const POINT = 7;
+// what is kept of a point: x z in the world, way toward the higher side, drop, round, room, height of its own ground, 1 if no snow holds there
+const POINT = 9;
 
-export function traceOutlines({ picture, size, stride = size * 4, cell, left, top, deep = 0.1, viewer = null, reach = Infinity, most = 12000, far = 1, smoothing = 9 }) {
+export function traceOutlines({ picture, size, stride = size * 4, cell, left, top, base = 0, deep = 0.1, viewer = null, reach = Infinity, most = 12000, far = 1, smoothing = 9 }) {
     // (over one cell a distance changes by one cell at most; more is a jump, past the middle between two things)
     const value = halves(), last = size - 1.001, jump = cell * 1.3;
     /** the picture between its texels; x and z in texels, channel 0 or 1 */
@@ -85,7 +87,9 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         // for the ground the distance grows away from the thing: turn it round, so that it always points to the higher side
         const s = c ? -1 : 1, q = n * POINT;
         points[q] = left + (x + 0.5) * cell; points[q + 1] = top + (z + 0.5) * cell; points[q + 2] = gx * s; points[q + 3] = gz * s;
-        points[q + 4] = Math.max(value[picture[k + 2 - c]], value[picture[k + next + 2 - c]]);
+        points[q + 4] = Math.max(Math.abs(value[picture[k + 2 - c]]), Math.abs(value[picture[k + next + 2 - c]]));
+        // (told by the texel on its own side)
+        const own = k - c + (a > 0 ? 0 : next), falls = value[picture[own + 2]]; points[q + 7] = base + value[picture[own + 3]] + (c ? -0.5 : 0.5) * Math.abs(falls); points[q + 8] = falls < 0 ? 1 : 0;
         known.set(key, n); sideOf.push(c); return n++;
     };
     // Which side every texel lies on, for both lines at once: nearly all cells are done with one look at that.
@@ -102,18 +106,22 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
             if ((d ^ e) & bit && near(k + stride, k + stride + 4)) found[f++] = end(c, i, j + 1, 0);
             if ((a ^ d) & bit && near(k, k + stride)) found[f++] = end(c, i, j, 1);
             for (let g = 0; g + 1 < f; g += 2) {
-                const p = found[g], q = found[g + 1]; pieces.push(p, q, c);
+                const p = found[g], q = found[g + 1], a1 = p * POINT, b1 = q * POINT, long = Math.hypot(points[a1] - points[b1], points[a1 + 1] - points[b1 + 1]);
+                // Its own ground lies on one level (as steep as snow holds at most), and one side of it is the higher one.
+                if (Math.abs(points[a1 + 7] - points[b1 + 7]) > 0.07 + 1.3 * long + Math.abs(points[a1 + 7] - base) / 600 || points[a1 + 2] * points[b1 + 2] + points[a1 + 3] * points[b1 + 3] < -0.3) continue;
+                pieces.push(p, q, c);
                 links[links[p * 2] < 0 ? p * 2 : p * 2 + 1] = q; links[links[q * 2] < 0 ? q * 2 : q * 2 + 1] = p;
             }
         }
     }
     // Every point moves toward the middle of its two neighbours, some times over; what belongs to it goes along.
     const drawn = points.slice(0, n * POINT);          // (as the picture has them)
-    let from = points, to = points.slice();
+    let from = points, to = points.slice(); const leash = cell * 0.3;
     for (let t = 0; t < smoothing; t++) {
         for (let p = 0; p < n; p++) {
-            const a = links[p * 2], b = links[p * 2 + 1]; if (b < 0) continue;
-            for (let k = 0; k < POINT; k++) to[p * POINT + k] = from[p * POINT + k] * 0.5 + (from[a * POINT + k] + from[b * POINT + k]) * 0.25;
+            const a = links[p * 2], b = links[p * 2 + 1], q = p * POINT; if (b < 0) continue;
+            for (let k = 0; k < POINT; k++) to[q + k] = from[q + k] * 0.5 + (from[a * POINT + k] + from[b * POINT + k]) * 0.25;
+            const dx = to[q] - drawn[q], dz = to[q + 1] - drawn[q + 1], l = Math.hypot(dx, dz); if (l > leash) { to[q] = drawn[q] + dx * leash / l; to[q + 1] = drawn[q + 1] + dz * leash / l; }
         }
         [from, to] = [to, from];
     }
@@ -252,7 +260,11 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
     let list = [];
     for (let i = 0; i < pieces.length; i += 3) {
         if (stray[pieces[i]]) continue;
-        const a = pieces[i] * POINT, b = pieces[i + 1] * POINT, away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
+        const a = pieces[i] * POINT, b = pieces[i + 1] * POINT;
+        if (points[a + 8] + points[b + 8] > 1.5) continue;
+        // (along a line that falls steeper than snow can lie there is none: a strip would hang down it like a tongue)
+        if (Math.abs(points[a + 7] - points[b + 7]) > 1.2 * Math.hypot(points[a] - points[b], points[a + 1] - points[b + 1]) + 0.03) continue;
+        const away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
         if (away < reach) list.push([away, a, b, pieces[i + 2], runsOn.has(pieces[i + 1]) ? 1 : runsInto.has(pieces[i + 1]) ? 2 : 0]);
     }
     if (list.length > most) list = list.sort((p, q) => p[0] - q[0]).slice(0, most);
@@ -262,7 +274,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         const p = points, side = (p[b] - p[a]) * (p[a + 3] + p[b + 3]) - (p[b + 1] - p[a + 1]) * (p[a + 2] + p[b + 2]); if (side < 0 !== (c === 1)) { [a, b] = [b, a]; if (on === 2) on = 3; }
         const o = i * PIECE;
         data[o] = p[a]; data[o + 1] = p[a + 1]; data[o + 2] = p[b]; data[o + 3] = p[b + 1]; data[o + 4] = p[a + 2]; data[o + 5] = p[a + 3]; data[o + 6] = p[b + 2]; data[o + 7] = p[b + 3];
-        data[o + 8] = p[a + 4]; data[o + 9] = p[b + 4]; data[o + 10] = p[a + 5]; data[o + 11] = p[b + 5]; data[o + 12] = p[a + 6]; data[o + 13] = p[b + 6]; data[o + 14] = c ? -1 : 1; data[o + 15] = on;
+        data[o + 8] = p[a + 4]; data[o + 9] = p[b + 4]; data[o + 10] = p[a + 5]; data[o + 11] = p[b + 5]; data[o + 12] = p[a + 6]; data[o + 13] = p[b + 6]; data[o + 14] = c ? -1 : 1; data[o + 15] = on; data[o + 16] = p[a + 7]; data[o + 17] = p[b + 7];
     }
     return { data, count: list.length };
 }

@@ -4,12 +4,13 @@ import {THREE as T} from './fixtures/real-shaders.mjs';
 import {traceOutlines, PIECE} from '../engine/snow_outline.js';
 
 const SIZE = 160, CELL = 0.0625, LEFT = -5, TOP = -5;
-/** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls. */
+/** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls, and how
+ *  high the middle of the drop lies (the upper side stands at nought unless told otherwise). */
 const picture = distance => {
     const data = new Uint16Array(SIZE * SIZE * 4), half = T.DataUtils.toHalfFloat;
     for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
-        const [cushion, ground = -cushion, falls = 0.9] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
-        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(Math.abs(near(cushion)));
+        const [cushion, ground = -cushion, falls = 0.9, mid = -falls / 2] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
+        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(mid);
     }
     return data;
 };

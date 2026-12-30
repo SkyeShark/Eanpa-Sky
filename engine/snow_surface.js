@@ -80,7 +80,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     hems.setAttribute('hemFoot', new T.Float32BufferAttribute(FOOT.flatMap((r) => [...r, ...r]), 3));
     hems.setIndex(turn);
     const pieces = new T.InstancedInterleavedBuffer(new Float32Array(mostHems * PIECE), PIECE); pieces.setUsage(T.DynamicDrawUsage);
-    ['hemEnds', 'hemWays', 'hemShape', 'hemRoom'].forEach((name, i) => hems.setAttribute(name, new T.InterleavedBufferAttribute(pieces, 4, i * 4)));
+    ['hemEnds', 'hemWays', 'hemShape', 'hemRoom', 'hemOwn'].forEach((name, i) => hems.setAttribute(name, new T.InterleavedBufferAttribute(pieces, Math.min(4, PIECE - i * 4), i * 4)));
     hems.instanceCount = 0;
 
     // ---- what both hand to their pixels
@@ -92,7 +92,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const vOut = pass('vec2', 'vSnowOut');          // which way outward is
     const vFlat = pass('vec2', 'vSnowFlat');        // the place on the snow, its round faces rolled out flat
     const vWhole = pass('float', 'vSnowWhole');     // 1 at a corner that counts, far below zero at one that does not: so no pixel of a cell with such a corner is drawn, not even on its far edge
-    const vNet = pass('vec3', 'vSnowNet');          // of the net: the top of the snow nobody touched, how far the ground climbs within a step or two, and the size of a cell
+    const vNet = pass('vec2', 'vSnowNet');          // the top of the snow nobody touched; of the net the size of a cell, of a strip how far it has left its own level
     /** 1 where the eye follows its ray down into prints, 0 where they are only shaded */
     const closeBy = (xz) => (raySteps > 0 ? smoothstep(13, 17, length(xz.sub(eye))).oneMinus() : float(0));
     /** Is it an edge for snow of this thickness? 0: it falls no deeper than the snow is thick, only a wave; 1: a rim. */
@@ -134,13 +134,12 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const sunk = max(pressed, 0).mul(print.w).toVar();
         vDeep.assign(lies.y); vSunk.assign(sunk); vSlope.assign(slopeAt(flat, clamp(size.mul(0.5), 0.05, 0.16).toVar()));
         vRim.assign(vec3(0, 1, 1)); vOut.assign(vec2(1, 0)); vFlat.assign(flat);
-        const uphill = vSlope.div(max(length(vSlope), 1e-3)).mul(0.35).toVar();
-        vNet.assign(vec3(lies.x, abs(field.support(flat.add(uphill)).sub(field.support(flat.sub(uphill)))), size.mul(slide.add(1))));
+        vNet.assign(vec2(lies.x, size.mul(slide.add(1))));
         return vec3(flat.x, lies.x.sub(sunk).sub(dive(lies.y)).add(size.mul(slide.add(1)).mul(0.006)), flat.y);
     });
 
     const hemPlace = Fn(() => {
-        const ends = T.attribute('hemEnds', 'vec4'), ways = T.attribute('hemWays', 'vec4'), shape = T.attribute('hemShape', 'vec4'), rooms = T.attribute('hemRoom', 'vec4');
+        const ends = T.attribute('hemEnds', 'vec4'), ways = T.attribute('hemWays', 'vec4'), shape = T.attribute('hemShape', 'vec4'), rooms = T.attribute('hemRoom', 'vec4'), owns = T.attribute('hemOwn', 'vec2');
         const here = T.positionGeometry.x, upper = rooms.z.greaterThan(0).toVar();
         const p = mix(ends.xy, ends.zw, here).toVar(), n = normalize(mix(ways.xy, ways.zw, here)).toVar();
         const drop = mix(shape.x, shape.y, here).toVar(), round = mix(shape.z, shape.w, here).toVar(), room = mix(rooms.x, rooms.y, here).toVar();
@@ -153,19 +152,22 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const free = select(upper, round, room).toVar(), clear = select(upper, float(texel * 2.2), float(texel * 3.2)).toVar();
         const near1 = min(clear, free.mul(0.5)).toVar(), near2 = min(near1.add(texel * 2.5), free.mul(0.95).add(0.01)).toVar();
         const g1 = field.support(from.add(into.mul(near1))).toVar(), g2 = field.support(from.add(into.mul(near2))).toVar();
-        // Never from the other side: whatever lies beyond the height halfway down this edge belongs to something else.
-        const brink = field.brink(from, n).toVar(), known = brink.y.greaterThan(0.01).toVar(), own = select(upper, float(1), float(-1)).toVar();
-        const strays = (h) => known.and(h.sub(brink.x).mul(own).lessThan(0));
+        // The outline knows on which level the ground of this side lies. Whatever the pictures say farther along, a strip never
+        // leaves it: 1 and more is where the ground at so many metres from the edge belongs to something else.
+        const own = mix(owns.x, owns.y, here).toVar(), strays = (h, level, d) => abs(h.sub(level)).div(max(min(drop.mul(0.5), d.mul(0.8).add(0.12)), 0.09));
         // Beside a riser the picture climbs, beside a brink it falls: 1 where a place of this side is free of both.
         const open = (xz) => { const e = field.edge(xz).toVar(); return smoothstep(0, 0.03, select(upper, e.x, e.y)); };
-        g1.assign(select(strays(g1), select(strays(g2), brink.x.add(own.mul(brink.y).mul(0.5)), g2), g1)); g2.assign(select(strays(g2), g1, g2));
+        const lost1 = strays(g1, own, near1).greaterThan(1).toVar(), lost2 = strays(g2, own, near2).greaterThan(1).toVar();
+        g1.assign(select(lost1, select(lost2, own, g2), g1)); g2.assign(select(lost2, g1, g2));
         const lean = clamp(g2.sub(g1).div(max(near2.sub(near1), 0.01)), -0.9, 0.9).toVar();
         // What it runs into may be no riser but a slope, a car's rear window: then the ground has risen partway already.
         const climbs = float(0).toVar();
         If(rooms.w.greaterThan(1.5), () => { const long = length(p.sub(from)).toVar(); climbs.assign(clamp(field.support(mix(from, p, 0.4).add(into.mul(near1))).sub(g1).mul(2.5), long.mul(-1.8), long.mul(1.8))); });
         const swell = shading.noise(p.div(0.74), float(31)).x.sub(0.5).mul(1.5).add(shading.noise(p.div(0.27), float(32)).x.sub(0.5).mul(0.5)).toVar();
         // On something narrow the snow lies as a loaf, hardly higher than it is wide.
-        const lies = field.top(from.add(into.mul(min(near1.add(0.10), free.mul(0.9))))).y.toVar();
+        // (And no thicker than close to the edge: what shed its snow there has no rim, though farther in it may lie deep.)
+        const well = min(near1.add(0.10), free.mul(0.9)).toVar(), within = field.top(from.add(into.mul(well))).toVar(), beside = field.top(from.add(into.mul(near1))).y.toVar();
+        const lies = select(strays(within.x.sub(within.y), own, well).greaterThan(1), beside, min(within.y, beside.mul(1.35))).mul(smoothstep(0.15, 0.4, field.top(from.add(into.mul(texel * 1.1))).y.div(max(beside, 1e-3)))).toVar();
         const slim = select(upper, min(round.mul(2.2).div(max(lies, 0.01)), 1), float(1)).toVar(), deep = lies.mul(slim).toVar();
         // Where it falls less deep than the snow is thick there is no rim, only a wave.
         const rim = rimOf(drop, deep).toVar();
@@ -174,7 +176,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // It goes on below the net: that begins at latest one and a half of its cells beyond the first corner that counts.
         const far = max(abs(p.x.sub(middle.x)), abs(p.y.sub(middle.y))).add(largest).toVar();
         const cells = float(cell).mul(T.exp2(clamp(T.ceil(T.log2(far.div(cell * SQUARE * side / 2 * 0.7))), 0, levels - 1))).toVar();
-        const last = min(max(cells.mul(0.75).add(0.03), select(upper, wide.mul(1.35), float(0))).add(cells.mul(1.6)).add(0.05), room).toVar();
+        // (which keeps away as far as the snow is round where it lies deepest near here, though it may be thinner right at the edge)
+        const last = min(max(cells.mul(0.75).add(0.03), select(upper, max(wide, roundOf(within.y)).mul(1.35), float(0))).add(cells.mul(1.6)).add(0.05), room).toVar();
         const s = sin(a).toVar(), c = cos(a).toVar(), arc = wide.add(out).add(deep).sub(belly).mul(0.5).toVar();
         const x = float(0).toVar(), cut = float(0).toVar(), face = vec2(0, 1).toVar(), rolled = float(0).toVar();
         If(upper, () => {
@@ -203,17 +206,19 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // The height of the untouched snow: some way in as the net has it, close to the edge from the ground of its own side
         // (and level below the thing, however the ground may rise toward it).
         const inside = mix(float(1), smoothstep(clear.sub(texel * 0.7), clear.add(texel), x), rim).toVar(), spot = p.add(into.mul(x)).toVar(), top = field.top(from.add(into.mul(max(x, 0)))).toVar();
-        // (All of it softly: two strips that share an end must not decide differently about it. The next lower tread of a
-        // stair is no other side yet.)
-        const wrong = select(known, smoothstep(0.42, 0.26, top.x.sub(top.y).sub(brink.x).mul(own).div(max(brink.y, 0.01)).negate()).oneMinus(), float(0)).toVar();
+        // (All of it softly: two strips that share an end must not decide differently about it.)
+        const there = top.x.sub(top.y).toVar(), here1 = own.add(lean.mul(max(x, 0))).toVar(), past = strays(there, here1, max(x, 0)).toVar(), wrong = smoothstep(0.8, 1.2, past).toVar();
         // Below, what rises suddenly above the level of this side is the ramp of a texel at the thing.
         const level = g1.add(lean.mul(select(upper, x, max(x, 0)).sub(near1))).add(deep).toVar(), snowed = top.x.sub(top.y.mul(slim.oneMinus())).toVar();
         wrong.assign(max(wrong, select(upper, float(0), smoothstep(0.03, 0.07, snowed.sub(level).sub(max(x.sub(clear), 0).mul(0.35))))));
-        inside.mulAssign(mix(float(1), min(wrong.oneMinus(), open(from.add(into.mul(max(x, 0))))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x))));
+        inside.mulAssign(min(wrong.oneMinus(), mix(float(1), open(from.add(into.mul(max(x, 0)))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x)))));
         const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(slopeAt(look, float(0.055)), -1.4, 1.4), open(look)));
-        vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled))); vWhole.assign(float(1)); vNet.assign(vec3(0));
+        vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
+        // Nothing is drawn where no snow lies on this side (there the paint is the snow), nor where the land falls away below the strip
+        // (into something higher it runs on at its own level, and is hidden there); and whatever may still climb like a curtain a pixel throws away.
+        vWhole.assign(select(deep.greaterThan(0.012).and(past.lessThan(1.2).or(x.lessThan(clear.add(texel))).or(there.greaterThan(here1))), float(1), float(-20000))); vNet.assign(vec2(full, full.sub(level)));
         // (what carries no cushion is hidden well below the paint, for its edge may be rounder than the outline; where an edge
         // fades out, what went on below the thing goes under the snow; and the last row dives below the net)
         const under = clamp(x.negate(), 0, 0.06).mul(select(upper, float(0), rim.oneMinus())), last1 = select(select(upper, part.greaterThan(1.5), part.greaterThan(0.5)).and(a.greaterThan(0.99)), 0.010, 0);
@@ -223,7 +228,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     // ---- what a pixel sees
     const windy = clamp(length(field.uniforms.wind ?? vec2(0)).div(9), 0, 1);
     const quarterTurn = (d) => d.assign(vec2(d.y.negate(), d.x));
-    const dress = (name, place) => {
+    const dress = (name, place, sheet) => {
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide });
         material.name = name; material.positionNode = place();
         const footprint = shading.pixel(), root = T.positionWorld.xz;
@@ -264,10 +269,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             }
             return at;
         })().toVar();
-        /** x: depth, y: how deep the place lies between its surroundings, z: trampled */
+        /** x: depth, y: how deep the place lies between its surroundings, z: trampled. (The net's corners stand too far apart to say where
+         *  a cover thins out: there the picture does, or its end would be a saw of cells.) */
         const here = Fn(() => {
             const l = field.lying(seat).toVar();
-            return vec3(max(vDeep.sub(l.y), 0), smoothstep(0.03, 0.95, max(l.y.sub(around.x), 0).div(0.11)), l.z);
+            return vec3(max((sheet ? min(vDeep, l.x.add(l.y).mul(l.w)) : vDeep).sub(l.y), 0), smoothstep(0.03, 0.95, max(l.y.sub(around.x), 0).div(0.11)), l.z);
         })().toVar();
         /** x y: slope that prints give the sheet, z: size of a pixel in metres */
         const shape = Fn(() => {
@@ -279,11 +285,18 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             });
             return vec3(clamp(sum.div(e.mul(2)), -4, 4), pixel);
         })().toVar();
-        // A wall that leans back is no edge for the picture from above but a steep ramp, and the net would hang before it from the
-        // ground to its top. How steep it climbs here follows from what neighbouring pixels see of the same cell.
+        // Between two levels a cell would hang like a curtain. How steep it climbs here follows from what neighbouring pixels see of
+        // the same cell. Where the net is steep every pixel of it has to lie on the snow of its own place, as the picture has it: so
+        // it ends along the edge below and not along its cells. A strip reaches over its edge and cannot ask that: it is cut where it
+        // climbs away from its own level, steeper than any slope that snow thins out on.
         const right = T.dFdx(T.positionWorld).toVar(), down = T.dFdy(T.positionWorld).toVar(), climb = vec2(T.dFdx(vNet.x), T.dFdy(vNet.x)).toVar(), turned = right.x.mul(down.z).sub(right.z.mul(down.x)).toVar();
         const steep = length(vec2(climb.x.mul(down.z).sub(climb.y.mul(right.z)), climb.y.mul(right.x).sub(climb.x.mul(down.x)))).div(max(abs(turned), 1e-9)).toVar();
-        const hangs = steep.greaterThan(1.7).and(max(vNet.y, steep.mul(vNet.z)).greaterThan(max(vDeep.mul(1.2), 0.2))).toVar();
+        const hangs = Fn(() => {
+            const out = float(0).toVar();
+            if (!sheet) out.assign(select(steep.greaterThan(1.9).and(abs(vNet.y).greaterThan(0.12)), 1, 0));
+            else If(steep.greaterThan(1.2), () => { const l = field.lying(root).toVar(); out.assign(select(abs(field.support(root).add(l.x.add(l.y).mul(l.w)).sub(vNet.x)).greaterThan(vNet.y.mul(smoothstep(2, 3, steep).oneMinus()).mul(0.5).add(0.04)), 1, 0)); });
+            return out;
+        })().toVar();
         const outward = normalize(vOut).toVar(), rim = normalize(vRim.xy).toVar(), flat = vFlat.add(seat.sub(root)).toVar();
         const relief = shading.relief(flat, shape.z, here.z, windy).toVar();
         // Thin snow is soft on bumps of the ground below it and has little of its own shape.
@@ -312,7 +325,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                 const tuft = shading.noise(seat.mul(13), float(21)).x.mul(0.6).add(shading.noise(seat.mul(41), float(22)).x.mul(0.4));
                 grain.assign(mix(tuft, float(0.5), smoothstep(0.01, 0.04, shape.z)));
             });
-            return vWhole.greaterThan(0).and(hangs.not()).and(here.x.greaterThan(grain.mul(0.022).add(0.002)));
+            return vWhole.greaterThan(0).and(hangs.lessThan(0.5)).and(here.x.greaterThan(grain.mul(0.022).add(0.002)));
         })();
         // Prints, tracks and heaps throw their own shadow: a short walk toward the sun over the
         // snow. Walls and roofs are left to the shadow map.
@@ -334,7 +347,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         shading.light(material, { sunlit: shadowSteps > 0 ? sunlit : null, dip, footprint: shape.z });
         return material;
     };
-    const material = dress('snow with thickness', netPlace), hemMaterial = dress('snow along edges', hemPlace);
+    const material = dress('snow with thickness', netPlace, true), hemMaterial = dress('snow along edges', hemPlace, false);
 
     const mesh = new T.Mesh(geometry, material), hem = new T.Mesh(hems, hemMaterial);
     mesh.name = 'snow'; hem.name = 'snow along edges'; mesh.add(hem);
