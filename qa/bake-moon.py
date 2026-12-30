@@ -471,14 +471,21 @@ def at_way(angle, edge, w, s, n, e, f, planes, c, thick):
 @jit
 def lumps(x, y, z, k): o = 13.7 * k; return 0.050 * blocks(x / 0.13 + o, y / 0.13, z / 0.13, 31, 12.0) + 0.024 * fbm(x * 9 + o, y * 9, z * 9, 2, 61)          # (what the corners themselves follow)
 @jit
-def cracks(x, y, z, k): f1, f2, own = cells(x / 0.34, y / 0.34, z / 0.34, 91 + k); return 1 - smooth(0.0, 0.05, f2 - f1)
+def cracks(x, y, z, k):
+    """Cracks in the old surface of piece k, 0 to 1, of the same kind as those of the body (crust): they wander down to a few pixels, swell and peter out, their rims crumble, and finer ones branch off."""
+    o = 3.1 * k; e = 0.15; ax, ay, az = x + e * fbm(x * 3.7 + o, y * 3.7, z * 3.7, 7, 71), y + e * fbm(x * 3.7 + o, y * 3.7, z * 3.7, 7, 76), z + e * fbm(x * 3.7 + o, y * 3.7, z * 3.7, 7, 171)
+    crumbs = max(1 + 1.0 * noise(x * 31 + o, y * 31, z * 31, 181) + 0.7 * noise(x * 83 + o, y * 83, z * 83, 182), 0.25); much = smooth(-0.62, 0.42, noise(x * 2.9 + 4 + o, y * 2.9, z * 2.9, 176))
+    f1, f2, own = cells(ax / 0.34, ay / 0.34, az / 0.34, 91 + k); wide_ = much * (1 - smooth(0.0, (0.010 + 0.055 * much) * crumbs, f2 - f1))
+    g1, g2, small = cells(ax / 0.125, ay / 0.125, az / 0.125, 291 + k); thin = smooth(0.18, 0.70, noise(x * 4.3 + 9 + o, y * 4.3, z * 4.3, 186)); return max(wide_, 0.45 * thin * (1 - smooth(0.0, 0.040 * crumbs, g2 - g1)))
 @jit
-def strata(x, y, z): return math.sqrt(x * x + y * y + z * z) * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51) + 0.3 * noise(x * 9, y * 9, z * 9, 52)
+def strata(x, y, z):
+    """The layers it was built of: which one, counted from its middle. Their edges wander, down to the finest grain (bent by broad waves only they ran over a boulder like a weld)."""
+    return math.sqrt(x * x + y * y + z * z) * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51) + 0.3 * noise(x * 9, y * 9, z * 9, 52) + 0.75 * fbm(x * 12, y * 12, z * 12, 6, 63)
 @jit
 def rock(x, y, z):
-    """height of broken rock: as broken(), the face of the body, but for its largest blocks. So both have the same grain"""
-    a = strata(x, y, z); q = a - math.floor(a); hard = hsh(int(math.floor(a)), 5, 7, 111); wx, wy, wz = x + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 11), y + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 14), z + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 17)
-    return 0.105 * blocks(wx / 0.125, wy / 0.125, wz / 0.125, 31, 13.0) + 0.045 * blocks(wx / 0.052, wy / 0.052, wz / 0.052, 41, 11.0) + 0.035 * (hard - 0.3) * (smooth(0.0, 0.10, q) - smooth(0.70, 0.98, q)) + 0.012 * (1 - abs(noise(wx * 9, wy * 9, wz * 9, 53)) * 2) + 0.022 * fbm(x * 17, y * 17, z * 17, 4, 61)
+    """height of broken rock: as broken(), the face of the body, but for its largest blocks. So both have the same grain. A layer ends in a steep step here and in a slope there"""
+    a = strata(x, y, z); q = a - math.floor(a); hard = hsh(int(math.floor(a)), 5, 7, 111); wx, wy, wz = x + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 11), y + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 14), z + 0.06 * fbm(x * 3.1, y * 3.1, z * 3.1, 3, 17); steep = smooth(-0.35, 0.45, noise(x * 7, y * 7, z * 7, 64))
+    return 0.105 * blocks(wx / 0.125, wy / 0.125, wz / 0.125, 31, 13.0) + 0.045 * blocks(wx / 0.052, wy / 0.052, wz / 0.052, 41, 11.0) + (0.010 + 0.025 * steep) * (hard - 0.3) * (smooth(0.0, 0.42 - 0.30 * steep, q) - smooth(0.62, 0.98, q)) + 0.012 * (1 - abs(noise(wx * 9, wy * 9, wz * 9, 53)) * 2) + 0.022 * fbm(x * 17, y * 17, z * 17, 4, 61)
 @jit
 def look_at(p, n, old, k, size, c, turned, e, km, skin, out):
     """normal and colour of a place of the plain shape. Lengths as they are on the moon, whatever the size of the piece. e: half a pixel"""
@@ -487,7 +494,7 @@ def look_at(p, n, old, k, size, c, turned, e, km, skin, out):
         # the old surface: the very place it broke out of, relief and colour (a copy shows another place)
         def spot_(s, t): x, y, z = X + (ax * s + bx * t) * e, Y + (ay * s + by * t) * e, Z + (az * s + bz * t) * e; l = math.sqrt(x * x + y * y + z * z); x, y, z = x / l, y / l, z / l; return turned[0, 0] * x + turned[0, 1] * y + turned[0, 2] * z, turned[1, 0] * x + turned[1, 1] * y + turned[1, 2] * z, turned[2, 0] * x + turned[2, 1] * y + turned[2, 2] * z
         def high(q): return relief(km, *q) / 1737.4 * 3.0 - 0.012 * cracks(*q, k)
-        q = spot_(0.0, 0.0); h = high(q); s, t = (high(spot_(2.0, 0.0)) - h) / (2 * e) * old, (high(spot_(0.0, 2.0)) - h) / (2 * e) * old; gx, gy, gz = ax * s + bx * t, ay * s + by * t, az * s + bz * t; worn = (0.97 + 0.10 * fbm(q[0] * 6, q[1] * 6, q[2] * 6, 5, 101)) * (1 - 0.45 * cracks(*q, k)) * old * 0.25
+        q = spot_(0.0, 0.0); h = high(q); s, t = (high(spot_(2.0, 0.0)) - h) / (2 * e) * old, (high(spot_(0.0, 2.0)) - h) / (2 * e) * old; gx, gy, gz = ax * s + bx * t, ay * s + by * t, az * s + bz * t; worn = (0.97 + 0.10 * fbm(q[0] * 6, q[1] * 6, q[2] * 6, 5, 101)) * (1 - 0.62 * cracks(*q, k)) * old * 0.25
         for i in range(4): m0, m1, m2 = face_of(skin, *spot_(-0.5 + (i & 1), -0.5 + (i >> 1))); r += m0 * worn; g += m1 * worn; b += m2 * worn
     if old < 0.998:
         # broken rock: where the relief cuts into the layers their outlines show, dust lies where it is level, hollows are darker
@@ -701,7 +708,7 @@ def filled(n, half, r, h, b, bu, bv, span, far, near_, over_):
                 x, y, z = ((i + 0.5) / n * 2 - 1) * half, ((j + 0.5) / n * 2 - 1) * half, ((k + 0.5) / n * 2 - 1) * half
                 l = math.sqrt(x * x + y * y + z * z)
                 if l > 1.14: continue
-                flat = math.sqrt(x * x + y * y) + 1e-9; round_ = math.atan2(flat, z) / far; w = round_ / flat; up = max(tap(r, x / (l + 1e-9), y / (l + 1e-9), z / (l + 1e-9)), net(near_, x * w, y * w) if round_ < 1 else 0.0)
+                flat = math.sqrt(x * x + y * y) + 1e-9; round_ = on_round(math.atan2(flat, z), far); w = round_ / flat; up = max(tap(r, x / (l + 1e-9), y / (l + 1e-9), z / (l + 1e-9)), net(near_, x * w, y * w) if round_ < 1 else 0.0)
                 u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]; s[k, j, i] = l < up and x * b[0] + y * b[1] + z * b[2] < max(tapped(h, u, v, span), net(over_, u / span, v / span))
     return s
 STEPS = 36
@@ -848,10 +855,15 @@ def along_view(g, light, box, sigma, depths):
 FAR = math.radians(118); SIDES = 8; GRID = 96; EDGE = 0.04             # the old surface's map reaches so far round; horizons; cells of the body's two grids; range of the cut
 @jit
 def polar(s, t, far):
-    """a round map of the side turned to us: how far from its middle = how far round"""
-    l = math.sqrt(s * s + t * t); a = min(l, 1.0) * far
+    """A round map of the side turned to us. It always is, so up to 64 degrees from its middle every pixel covers as much of what we see (some 390 on a radius);
+    farther out they stand as far apart on the surface as there."""
+    l = math.sqrt(s * s + t * t); even = 1.117; rim = math.sin(even); q = min(l, 1.0) * (rim + math.cos(even) * (far - even)); a = math.asin(q) if q < rim else even + (q - rim) / math.cos(even)
     if l < 1e-9: return 0.0, 0.0, 1.0
     return math.sin(a) * s / l, math.sin(a) * t / l, math.cos(a)
+@jit
+def on_round(a, far):
+    """how far from the middle of that map, 0 to 1, lies what is so far round"""
+    even = 1.117; rim = math.sin(even); return (math.sin(a) if a < even else rim + (a - even) * math.cos(even)) / (rim + math.cos(even) * (far - even))
 @jit
 def place(side, s, t, r, h, b, bu, bv, span, far):
     if side == 0: x, y, z = polar(s, t, far); k = tap(r, x, y, z); return x * k, y * k, z * k
@@ -870,14 +882,79 @@ def rises(side, x, y, z, ax, ay, az, r, h, b, bu, bv, span):
         if rr <= 0: break
         best = max(best, math.atan2(min(tapped(h, U_, V_, span), math.sqrt(rr)) - t, q)); q += 0.004 + q * 0.05
     return best
+@jit
+def longest(a, b, c, x, y, z):
+    """how long the longer side of the patch is that these two edges span"""
+    E, F, G = a * a + b * b + c * c, a * x + b * y + c * z, x * x + y * y + z * z; return math.sqrt((E + G) / 2 + math.sqrt((E - G) * (E - G) / 4 + F * F))
+@jit
+def shape_of(grid, span, far, normals, walls):
+    """for every corner of the body's two nets: which way it faces, and how far the cells round it are drawn out over a cliff (0: not at all, 1: more than three times as long)"""
+    n = grid.shape[1] - 1; normals[:] = 0; walls[:] = 0
+    for side in range(2):
+        for j in range(n):
+            for i in range(n):
+                s, t, e = (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, 1.0 / n
+                if side == 0:
+                    if s * s + t * t > 1: continue
+                    p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2])
+                else: plain = 2 * span / n
+                a, b, c, d = grid[side, j, i], grid[side, j, i + 1], grid[side, j + 1, i], grid[side, j + 1, i + 1]
+                for half in range(2):
+                    u, v = (b - a, d - b) if half == 0 else (d - c, c - a); w = smooth(1.7, 3.0, longest(u[0], u[1], u[2], v[0], v[1], v[2]) / plain); x, y, z = v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]
+                    for J, I in ((j, i), (j, i + 1), (j + 1, i + 1)) if half == 0 else ((j, i), (j + 1, i + 1), (j + 1, i)): normals[side, J, I, 0] += x; normals[side, J, I, 1] += y; normals[side, J, I, 2] += z; walls[side, J, I] = max(walls[side, J, I], w)
+    return plain
+@jit
+def drawn(side, s, t, grid, normals, walls, out):
+    """what the engine's net makes of a place of the map: where it is drawn, which way it faces, how much of a cliff it is, and how long a step of 1 on the map is there"""
+    n = grid.shape[1] - 1; x, y = min(max((s + 1) / 2 * n, 0.0), n - 1e-6), min(max((t + 1) / 2 * n, 0.0), n - 1e-6); i, j = int(x), int(y); x -= i; y -= j
+    J, I, wa, wb, wd = (j, i + 1, 1 - x, x - y, y) if x >= y else (j + 1, i, 1 - y, y - x, x)
+    for k in range(3): out[k] = wa * grid[side, j, i, k] + wb * grid[side, J, I, k] + wd * grid[side, j + 1, i + 1, k]; out[3 + k] = wa * normals[side, j, i, k] + wb * normals[side, J, I, k] + wd * normals[side, j + 1, i + 1, k]
+    out[6] = wa * walls[side, j, i] + wb * walls[side, J, I] + wd * walls[side, j + 1, i + 1]; a, c, d = grid[side, j, i], grid[side, J, I], grid[side, j + 1, i + 1]; u, v = (c - a, d - c) if x >= y else (d - c, c - a); out[7] = longest(u[0], u[1], u[2], v[0], v[1], v[2]) * n / 2
 @wide
-def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin):
-    col, nor, sky = np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 8), np.float32)
+def ease(maps, long):
+    """A pixel that is drawn over a long piece of a cliff shows what lies round it, on the average, as far as it is long: a single place of it would stand there as a streak."""
+    n, w, m = maps.shape; out = maps.copy()
     for j in nb.prange(n):
+        s = np.empty(m)
+        for i in range(w):
+            R = min(0.5 * (long[j, i] - 1.5), 10.0)
+            if R < 0.3: continue
+            q = int(math.ceil(R * 1.5)); first = i // n * n; all_ = 0.0; s[:] = 0
+            for y in range(max(0, j - q), min(n, j + q + 1)):
+                for x in range(max(first, i - q), min(first + n, i + q + 1)):
+                    d = ((x - i) * (x - i) + (y - j) * (y - j)) / (R * R)
+                    if d > 2.25: continue
+                    g = math.exp(-1.2 * d) * long[y, x]; all_ += g
+                    for k in range(m): s[k] += g * maps[y, x, k]
+            for k in range(m): out[j, i, k] = s[k] / all_
+    return out
+@wide
+def cliffs(col, nor, grid, normals, walls, b, km, skin):
+    """Where a single cell of the engine's net spans a cliff, its pixels are worked out where they are drawn: broken rock, in the same grain as everywhere (the level ground above ran down the cliff in streaks)."""
+    n = col.shape[0]
+    for j in nb.prange(n):
+        here, rocky, none, same = np.empty(8), np.empty(6), np.zeros(3), np.eye(3)
+        for i in range(2 * n):
+            side = 0 if i < n else 1; drawn(side, ((i % n) + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, grid, normals, walls, here); w = here[6]
+            if w < 0.001: continue
+            x, y, z, nx, ny, nz = here[0], here[1], here[2], here[3], here[4], here[5]; l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12
+            if (nx * x + ny * y + nz * z if side == 0 else nx * b[0] + ny * b[1] + nz * b[2]) < 0: l = -l
+            look_at((x, y, z), (nx / l, ny / l, nz / l), 0.0, 0, 1.0, none, same, min(here[7] / n, 0.012), km, skin, rocky)
+            for k in range(3): col[j, i, k] = col[j, i, k] * (1 - w) + rocky[3 + k] * w; rocky[k] = nor[j, i, k] * (1 - w) + rocky[k] * w
+            l = math.sqrt(rocky[0] ** 2 + rocky[1] ** 2 + rocky[2] ** 2) + 1e-12
+            for k in range(3): nor[j, i, k] = rocky[k] / l
+@wide
+def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin, grid, normals, walls):
+    """colour and where the cut is, normal and heat, horizons; and how long each pixel is drawn, against one on the smooth ball or the straight cut"""
+    col, nor, sky, long = np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 8), np.float32), np.ones((n, 2 * n), np.float32)
+    for j in nb.prange(n):
+        here = np.empty(8)
         for i in range(2 * n):
             side = 0 if i < n else 1; s, t = ((i % n) + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1; e = 1.0 / n
             x, y, z = place(side, s, t, r, h, b, bu, bv, span, far); p = place(side, s + e, t, r, h, b, bu, bv, span, far); q = place(side, s - e, t, r, h, b, bu, bv, span, far); f = place(side, s, t + e, r, h, b, bu, bv, span, far); g = place(side, s, t - e, r, h, b, bu, bv, span, far)
             ax, ay, az, cx, cy, cz = p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]; nx, ny, nz = ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx; l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12; nx, ny, nz = nx / l, ny / l, nz / l
+            p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]) if side == 0 else 2 * span / n
+            drawn(side, s, t, grid, normals, walls, here); long[j, i] = here[7] * 2 / n / max(plain, 1e-3) if side or s * s + t * t < 0.98 else 1.0
             rho = math.sqrt(x * x + y * y + z * z); ux, uy, uz = (x / rho, y / rho, z / rho) if side == 0 else (b[0], b[1], b[2])
             if nx * ux + ny * uy + nz * uz < 0: nx, ny, nz = -nx, -ny, -nz
             a = colour(x, y, z, rho, nx, ny, nz, side, km, bites, skin); u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]
@@ -886,7 +963,7 @@ def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin):
             fr = frame(ux, uy, uz) if side == 0 else (bu[0], bu[1], bu[2], uy * bu[2] - uz * bu[1], uz * bu[0] - ux * bu[2], ux * bu[1] - uy * bu[0])
             for k in range(8):
                 w = k * math.pi / 4; cs, sn = math.cos(w), math.sin(w); sky[j, i, k] = rises(side, x, y, z, fr[0] * cs + fr[3] * sn, fr[1] * cs + fr[4] * sn, fr[2] * cs + fr[5] * sn, r, h, b, bu, bv, span)
-    return col, nor, sky
+    return col, nor, sky, long
 def quaternion(R):
     w = math.sqrt(max(0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2; x = math.copysign(math.sqrt(max(0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2]); y = math.copysign(math.sqrt(max(0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0]); z = math.copysign(math.sqrt(max(0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
     q = np.array([x, y, z, w]); return q / np.linalg.norm(q)
@@ -964,12 +1041,14 @@ if __name__ == '__main__':
         before = np.array([gaussian_filter(a, 2.0) for a in before]) + 1e-5 * np.array([0.2, 0.5, 0.8, 1.0])[:, None, None]; np.savez(f'{W}/dust.npz', maps=maps, through=through, share=before[:3] / before[3])          # (where there is none: something in between)
         print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
     if what == 'bake':                                                      # bake <body>: the slow part, kept in baked.npz
-        n = int(sys.argv[2]); q = np.load(f'{W}/body_{n}.npz'); col, nor, sky = bake_body(1024, q['r'], q['h'], km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, n=n); print(f'baked in {time.time() - t:.0f} s')
+        n = int(sys.argv[2]); q = dict(np.load(f'{W}/body_{n}.npz')); grid = np.array([[[place(side, i / GRID * 2 - 1, j / GRID * 2 - 1, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR) for i in range(GRID + 1)] for j in range(GRID + 1)] for side in (0, 1)]); normals, walls = np.empty_like(grid), np.empty(grid.shape[:3]); shape_of(grid, SPAN, FAR, normals, walls)
+        col, nor, sky, long = bake_body(1024, q['r'], q['h'], km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin, grid, normals, walls); print(f'the body: {time.time() - t:.0f} s', flush=True); cliffs(col, nor, grid, normals, walls, vec(B), km, skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, long=long, n=n); print(f'baked in {time.time() - t:.0f} s; drawn more than twice as long: {(long > 2).mean():.1%} of the pixels')
     if what == 'write':                                                     # write <folder> [pieces]: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
         import json, base64
         from PIL import Image
         from scipy.ndimage import zoom
         out = sys.argv[2]; os.makedirs(out, exist_ok=True); k = np.load(f'{W}/baked.npz'); col, nor, sky = (k[a] for a in ('col', 'nor', 'sky')); q = np.load(f'{W}/body_{int(k["n"])}.npz'); r, h = q['r'], q['h']; e, s = (dict(np.load(f'{W}/{a}.npz')) for a in ('chunks_256', 'sheets')); only = sys.argv[3:]          # (dict: or every look would read the file again)
+        sky = ease(sky, k['long'])
         srgb = lambda a: np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(np.maximum(a, 0), 1 / 2.4) - 0.055); two = lambda a: a.reshape(512, 2, 1024, 2, -1).mean(axis=(1, 3))
         def save(a, name, quality=93):
             if only and not any(name.startswith(a) for a in only): return

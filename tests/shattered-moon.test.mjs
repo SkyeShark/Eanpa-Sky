@@ -78,6 +78,10 @@ test('every piece is as fine as the body beside it, on every side: no pixel larg
     // all large pieces together, each at its own size (450 pixels to a radius of the moon; the body's broken face has 457)
     const large = loose.filter(p => p.rank).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))), even = share(large, x => Math.abs(x.dense / 450 - 1) <= 0.25);
     assert.ok(Math.abs(body - 457) < 1 && even > 0.95, `${(even * 100).toFixed(1)} % of their surface lies within a quarter of 450`);
+    // and the body's old surface comes near to that: its map gives every part of what we see of it the same share, up to 64 degrees from the middle
+    const grid = data.grid, spot = (i, j) => numbers('bodies').subarray((j * (grid + 1) + i) * 3, (j * (grid + 1) + i) * 3 + 2), cell = 1024 / grid, seen = [];
+    for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) for (const far of [10, 20, 30]) { const i = Math.round(a * far), j = Math.round(b * far), [x, y] = spot(grid / 2 + i, grid / 2 + j); seen.push(Math.hypot(i, j) * cell / Math.hypot(x, y)); }
+    assert.ok(Math.min(...seen) > 350 && Math.max(...seen) < 520, `the body has ${Math.min(...seen).toFixed(0)} to ${Math.max(...seen).toFixed(0)} pixels to a radius`);
     assert.ok(share(large, x => x.long <= 1.6) > 0.99, 'no pixel is much longer one way than the other');
     // the small ones may be finer, never coarser
     const small = loose.filter(p => !p.rank && p.size > 0.05).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))); assert.ok(share(small, x => x.dense > 337) > 0.995);
