@@ -1339,7 +1339,8 @@ import { makeSnowPaint } from './snow_paint.js';
             // gets a shader without any.
             const snows = !(mat.userData?.noSnow || mat.userData?.noWet);
             const spared = (object) => { for (let o = object; o; o = o.parent) if (o.userData.noSnow) return true; return object.userData.noWet === true; };
-            const snowGate = uniform(1).onObjectUpdate(({ object }) => mat.userData?.noSnow || mat.userData?.noWet || spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
+            // (snowPaint: the leaves of a dressed plant take their snow from it)
+            const snowGate = uniform(1).onObjectUpdate(({ object }) => mat.userData?.noSnow || mat.userData?.noWet || spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)) * (mat.userData?.snowPaint ?? 1));
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
@@ -1463,7 +1464,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x,
+            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x, sheet: mat.side === T3.DoubleSide && !(mat.alphaTest > 0 || mat.alphaTestNode || mat.alphaMap),
                 // (the sheet buries by itself whatever is lower than it is deep; where it sinks toward its end the paint takes that over)
                 above: lying.y.div(max(smoothstep(0.5, 1, snowDepth.near(positionWorld.xz)).oneMinus(), 1e-3)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);

@@ -68,7 +68,7 @@ test('a plant that knows where snow rests on it gets its cushions there', () => 
     leaves.userData.snowSoft = true; leaves.position.set(3, 0.5, 0); root.add(leaves);
     for (const given of [Float32Array.from(seats), () => Float32Array.from(seats)]) {
         leaves.userData.snowSeats = given;
-        const handle = dressPlant(T, root, {snow:snowOf(0.25), cell:0.08}), {position} = handle.meshes.find(m => m.name === 'snow pillows').geometry.attributes;
+        const handle = dressPlant(T, root, {snow:snowOf(0.25), cell:0.08}), {position} = handle.meshes.find(m => m.name === 'snow bodies').geometry.attributes;
         for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 2.5) < 0.2 && position.getX(i) > 2.3 && position.getX(i) < 3.7, 'on the places named, in the plant\'s own space');
         handle.dispose();
     }

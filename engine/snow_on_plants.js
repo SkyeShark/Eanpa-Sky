@@ -24,20 +24,10 @@
 //
 // The wood of a dressed plant counts as crown for the snow on the ground (userData.snowSoft):
 // a twig overhead shelters the ground a little, it is no floor of its own.
+import { clumpsOf, HIDDEN, loavesOf, lumps, lumpsOn, scatter } from './snow_bodies.js';
+
 const FULL = 0.25;                       // depth on open ground at which a pillow has its stored thickness
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-const scatter = (x, y, z) => {
-    let n = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
-    n = Math.imul(n ^ (n >>> 13), 1103515245); n = Math.imul(n ^ (n >>> 16), 2246822519);
-    return ((n ^ (n >>> 13)) >>> 0) / 4294967296;
-};
-const lumps = (x, y, z) => {
-    const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), s = (v) => v * v * (3 - 2 * v);
-    const u = s(x - i), v = s(y - j), w = s(z - k), mix = (a, b, t) => a + (b - a) * t;
-    const at = (a, b, c) => scatter(i + a, j + b, k + c);
-    return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), u), mix(at(0, 1, 0), at(1, 1, 0), u), v),
-        mix(mix(at(0, 0, 1), at(1, 0, 1), u), mix(at(0, 1, 1), at(1, 1, 1), u), v), w);
-};
 
 const WOOD = 'wood';
 const finish = (work) => { let r; do r = work.next(); while (!r.done); return r.value; };
@@ -481,15 +471,35 @@ function* layLoaves(T, wood, { finest = 0, piece = 0.12, openAt = null, toPlant 
 
 /** Normals of sheets at full thickness */
 function normalsOf(rest, way, index) {
-    const N = new Float32Array(rest.length), at = (i) => [0, 1, 2].map((c) => rest[i * 3 + c] + way[i * 3 + c]);
+    const N = new Float32Array(rest.length), P = new Float32Array(rest.length); for (let i = 0; i < P.length; i++) P[i] = rest[i] + way[i];
     for (let f = 0; f < index.length; f += 3) {
-        const [i, j, k] = [index[f], index[f + 1], index[f + 2]], a = at(i), b = at(j), c = at(k);
-        const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], g = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        const v = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]];
-        for (const o of [i, j, k]) { N[o * 3] += v[0]; N[o * 3 + 1] += v[1]; N[o * 3 + 2] += v[2]; }
+        const i = index[f] * 3, j = index[f + 1] * 3, k = index[f + 2] * 3, ax = P[j] - P[i], ay = P[j + 1] - P[i + 1], az = P[j + 2] - P[i + 2], bx = P[k] - P[i], by = P[k + 1] - P[i + 1], bz = P[k + 2] - P[i + 2];
+        const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const o of [i, j, k]) { N[o] += x; N[o + 1] += y; N[o + 2] += z; }
     }
     for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
     return N;
+}
+
+/** Points all over the wood, three centimetres apart, and how far a place is from the nearest of them: `near(x, y, z)`, at most REACH. */
+function* woodOf(T, wood, toPlant) {
+    const REACH = 0.12, cells = new Map(), v = [0, 1, 2].map(() => new T.Vector3()), e = new T.Vector3(), g = new T.Vector3(), key = (x, y, z) => ((Math.floor(x / REACH) + 1024) * 2048 + Math.floor(y / REACH) + 1024) * 2048 + Math.floor(z / REACH) + 1024; let n = 0;
+    for (const mesh of wood) {
+        const p = mesh.geometry.attributes.position, index = mesh.geometry.index?.array, count = (index ? index.length : p.count) / 3, m = toPlant(mesh); if (mesh.isInstancedMesh || mesh.isSkinnedMesh) continue;
+        for (let t = 0; t < count; t++) {
+            for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, index ? index[t * 3 + k] : t * 3 + k).applyMatrix4(m);
+            const area = e.subVectors(v[1], v[0]).cross(g.subVectors(v[2], v[0])).length() / 2, each = Math.max(1, Math.min(64, Math.round(area / 0.0009)));
+            for (let k = 0; k < each; k++) {
+                let r = (0.5 + (k + t) * 0.7548776662) % 1, s = (0.5 + (k + t) * 0.5698402910) % 1; if (r + s > 1) { r = 1 - r; s = 1 - s; }
+                const q = 1 - r - s, x = v[0].x * q + v[1].x * r + v[2].x * s, y = v[0].y * q + v[1].y * r + v[2].y * s, z = v[0].z * q + v[1].z * r + v[2].z * s, c = key(x, y, z), list = cells.get(c); if (list) list.push(x, y, z); else cells.set(c, [x, y, z]);
+            }
+            if (++n % 3000 === 0) yield;
+        }
+    }
+    return (x, y, z) => {
+        let best = REACH * REACH;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const list = cells.get(key(x + a * REACH, y + b * REACH, z + c * REACH)); if (list) for (let i = 0; i < list.length; i += 3) { const d = (list[i] - x) ** 2 + (list[i + 1] - y) ** 2 + (list[i + 2] - z) ** 2; if (d < best) best = d; } }
+        return Math.sqrt(best);
+    };
 }
 
 /** What the wood carries at its vertices for its movement (sway weights and the like), for the snow beside it; `each` vertices move as one piece. */
@@ -530,10 +540,11 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     const thrown = T.uniform(0), stats = { triangles: 0, meshes: 0, bytes: 0, milliseconds: 0, levels: [] }, made = [], undo = [], marked = [];
     // Twice as much snow on the ground is not twice as much on a bough: it slides and drops.
     const laid = depth.div(FULL).max(0).pow(0.7).min(1.45);
-    const white = (d) => shade?.colour({ depth: d }) ?? vec3(0.93, 0.935, 0.94);
+    // (as bright as the snow on the ground: under a closed cover light goes to and fro between white land and cloud)
+    const white = (d) => { const own = shade?.colour({ depth: d }) ?? vec3(0.93, 0.935, 0.94); return snow.echo ? own.mul(snow.echo) : own; };
 
-    /** Both kinds of bodies: `lies` metres of snow at a pixel, `edge` 0 at the rim .. 1 */
-    const snowMaterial = ({ lies, edge, open, position }) => {
+    /** All kinds of bodies: `lies` metres of snow at a pixel, `edge` 0 at the rim .. 1. whole: a closed body, whose lower border frays out on the bark */
+    const snowMaterial = ({ lies, edge, open, position, whole = false }) => {
         // (only the side turned away from the light throws the shadow: the lit one would throw it on itself, as a pattern of dots)
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, shadowSide: T.BackSide, metalness: 0, roughness: 0.92 });
         const at = varying(T.positionGeometry), xz = at.xz.add(at.y.mul(vec3(0.71, 0, 0.37).xz)), size = shade ? shade.pixel() : float(0.01);
@@ -542,14 +553,16 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const clumps = (metres, high, seed) => shade.noise(xz.div(metres), float(seed)).yz.mul(high / metres).mul(smoothstep(metres * 0.12, metres * 0.45, size).oneMinus());
         const crumbs = shade ? shade.noise(xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(xz.div(0.014), float(23)).x.mul(0.4)) : float(0.5);
         // The rim frays out between the needles instead of ending in a line.
-        material.maskNode = lies.greaterThan(mix(float(0.004), float(0.016), crumbs));
-        const up = T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, 0.18, 0)));
+        const there = lies.greaterThan(mix(float(0.004), float(0.016), crumbs)), lobes = whole && shade ? shade.noise(xz.div(0.075), float(25)).x : null;
+        material.maskNode = lobes ? there.and(edge.greaterThan(lobes.mul(0.30).add(crumbs.mul(0.22)).add(HIDDEN))) : there;
+        // (little snow lies flatter than much)
+        const flat = laid.clamp(0.25, 1), up = whole ? T.normalize(T.normalWorldGeometry.mul(vec3(flat, 1, flat))) : T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, whole ? 0.08 : 0.18, 0)));
         const slope = shade ? clumps(0.062, 0.011, 51).add(clumps(0.024, 0.0045, 52)).add(clumps(0.009, 0.0016, 53)) : T.vec2(0);
         material.normalNode = (shade ? shade.normal(slope, soft) : T.normalView).mul(T.faceDirection);
-        // Less light below and at the rim, where it comes through snow or from under the bough.
-        const low = smoothstep(0, 0.75, edge).mul(0.6).add(open.mul(0.4)).clamp();
-        const under = T.select(T.frontFacing, float(1), float(0.8));      // (light comes through)
-        material.colorNode = vec4(white(float(0.05)).mul(mix(vec3(0.66, 0.77, 0.90), vec3(1), low)).mul(under), 1);
+        // Below and at the rim light comes through snow or from under the bough: a little less of it, and bluer. Never grey: what one flake does
+        // not send to the eye it sends to the next. (What stands around takes its light away in the scene's own ambient occlusion.)
+        const low = smoothstep(0, 0.75, edge).mul(0.55).add(open.mul(0.45)).clamp();
+        material.colorNode = vec4(white(float(0.05)).mul(mix(vec3(0.84, 0.90, 0.97), vec3(1), low)), 1);
         material.positionNode = position;
         shade?.light(material, { glints: false });
         return material;
@@ -582,10 +595,36 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         return g;
     };
     /** A body whose vertices know where they rest and how they rise; it sways as `place` says. */
-    const bodyMaterial = (place) => {
+    const bodyMaterial = (place, whole = false) => {
         const lie = attribute('snowLie', 'vec4'), stays = smoothstep(thrown.sub(0.02), thrown.add(0.02), lie.w);
-        return snowMaterial({ lies: lie.x.mul(laid).mul(stays).toVarying('snowRise'), edge: varying(lie.y), open: varying(lie.z), position: place.add(turned(attribute('snowWay', 'vec3').mul(laid).mul(stays))) });
+        return snowMaterial({ lies: lie.x.mul(laid).mul(stays).toVarying('snowRise'), edge: varying(lie.y), open: varying(lie.z), position: place.add(turned(attribute('snowWay', 'vec3').mul(laid).mul(stays))), whole });
     };
+
+    /**
+     * What a plant says about where snow comes to rest on it, sorted: on its wood, or among its leaves, and there the lumps that lie on it. All levels
+     * of detail say the same, as a rule: then it is worked out once, on the nearest, and the snow does not change as one walks up.
+     */
+    let said = null;
+    function* placesOf(leaves, wood, toPlant) {
+        const parts = []; for (const o of [...leaves, ...wood]) if (o.userData.snowSeats) parts.push((yield* leafPoints(T, o, toPlant(o), 0)).points);
+        const points = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { points.set(p, o); o += p.length; }
+        if (said?.points.length === points.length && said.points.every((v, i) => Math.abs(v - points[i]) < 1e-4)) return said;
+        said = { points }; if (!points.length) return said;
+        const covered = new Set(); for (let i = 0; i < points.length; i += 3) covered.add((Math.floor(points[i] / 0.1) + 4096) * 8192 + Math.floor(points[i + 2] / 0.1));
+        const key = (x, y, z) => ((Math.floor(x / 0.06) + 1024) * 2048 + Math.floor(y / 0.06) + 1024) * 2048 + Math.floor(z / 0.06) + 1024, near = yield* woodOf(T, wood, toPlant), shade = yield* pillowsOf(points, { cell: 0.07, bough: 0.24, sheet: false });
+        const onWood = [], onLeaves = [], sides = new Map(), open = (x, y, z) => shade.openAt(x, y + 0.02, z), blades = new Set(), v = new T.Vector3();
+        for (let i = 0; i < points.length; i += 3) {
+            const [x, y, z] = [points[i], points[i + 1], points[i + 2]], k = key(x, y, z); let far = sides.get(k); if (far === undefined) sides.set(k, far = near(x, y, z));
+            (far < 0.095 ? onWood : onLeaves).push(x, y, z); if (i % 6000 === 5997) yield;
+        }
+        if (onLeaves.length) for (const mesh of leaves) {
+            const p = mesh.geometry.attributes.position, m = toPlant(mesh); if (mesh.isInstancedMesh || materialOf(mesh).side !== T.DoubleSide) continue;
+            for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m); blades.add(key(v.x, v.y, v.z)); if (i % 12000 === 11999) yield; }
+        }
+        // (a lump rests higher than what was named if there are blades on two sides of it)
+        const held = (x, y, z) => { let n = 0; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (blades.has(key(x + a * 0.06, y, z + b * 0.06)) || blades.has(key(x + a * 0.06, y + 0.06, z + b * 0.06))) n++; return n > 1; };
+        return Object.assign(said, { onWood, onLeaves, near, open, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held }) });
+    }
 
     /** Snow for one level of detail: `coarse` 1 near, more for farther ones */
     function* dressLevel(level, coarse) {
@@ -596,6 +635,19 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const trunk = wood.reduce((a, b) => (!a || b.geometry.attributes.position.count > a.geometry.attributes.position.count ? b : a), null);
         const report = { name: level.userData.lodName ?? level.name, pillows: 0, ridges: 0 };
         let bed = null;
+        // A plant that names the places where snow comes to rest on it wears it there and nowhere else.
+        const said = yield* placesOf(leaves, wood, toPlant);
+        if (said.points.length && pillows) {
+            const step = cell ?? said.step, { near, open } = said;
+            for (const make of [loavesOf(said.onWood, { cell: step * (coarse > 1 ? 1.6 : 1), stride: coarse > 2 ? 2 : 1, wall: (x, y, z) => near(x, y, z) < 0.045, open }), clumpsOf(said.lies, coarse > 2 ? { cell: 0.082, least: 0.5 } : coarse > 1 ? { cell: 0.07, least: 0.2 } : {})]) {
+                const made2 = yield* make; if (!made2?.index.length) continue;
+                const body = { rest: Float32Array.from(made2.rest), way: Float32Array.from(made2.way), lie: Float32Array.from(made2.lie), index: (made2.rest.length / 3 > 65535 ? Uint32Array : Uint16Array).from(made2.index) }; yield;
+                body.normal = normalsOf(body.rest, body.way, body.index); yield;
+                const moved = trunk?.material.positionNode && !copies ? takeAlong(T, trunk, toPlant(trunk), body.rest) : {};
+                add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal, true), 'snow bodies', coarse < 3);
+                report.pillows += body.index.length / 3; yield;
+            }
+        }
         if (leaves.length) {
             const box = new T.Box3(); for (const o of leaves) { o.isInstancedMesh ? o.computeBoundingBox() : o.geometry.computeBoundingBox(); box.union((o.boundingBox ?? o.geometry.boundingBox).clone().applyMatrix4(toPlant(o))); }
             const size = box.getSize(new T.Vector3()), area = Math.max(0.01, size.x * size.z);
@@ -604,10 +656,10 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const all = new Float32Array(parts.reduce((s, p) => s + p.points.length, 0)); let o = 0;
             for (const p of parts) { all.set(p.points, o); o += p.points.length; }
             const tall = Math.min(0.24, Math.max(step * 1.6, size.y * 0.06)), sprays = leaves.filter((mesh) => isSprays(T, mesh));
-            bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length });
+            bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length && !said.points.length });
             yield;
             // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
-            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh), sprays.includes(mesh) ? 0.30 : 0.50));
+            if (dust && bed) leaves.forEach((mesh, i) => powder(mesh, parts[i].middles, bed, toPlant(mesh), sprays.includes(mesh) ? 0.30 : said.points.length ? 0.72 : 0.50));
             if (pillows && bed) {
                 const bodies = bed.index.length ? [bed] : [];
                 for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
@@ -623,7 +675,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         // the snow on the ground, and lifted off a box a face would leave the box open.)
         const sides = (mesh) => (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3;
         const built = !leaves.length && wood.length > 0 && wood.every((mesh) => !mesh.geometry.attributes.aStemCenter && sides(mesh) <= 600);
-        if (ridges && built) {
+        if (said.points.length) { /* (it has all its snow) */ } else if (ridges && built) {
             const body = layLedges(T, wood.flatMap((mesh) => ledgesOf(T, mesh, toPlant(mesh))));
             if (body.index.length) { add(level, geometryOf(body, {}), bodyMaterial(T.positionLocal), 'snow ridges'); report.ridges += body.index.length / 3; yield; }
         } else if (ridges) for (const mesh of wood) {
@@ -671,14 +723,18 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const alpha = before ? base.a : m.map ? T.texture(m.map).a : float(1);
         // (Leaves that are geometry share one picture among many: neither a leaf's middle nor its grain can be read off that.)
         const solid = !mesh.isInstancedMesh && mesh.userData.snowSoft === true, at = T.positionGeometry;
-        const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))).div(0.42) : T.uv(), grain = shade ? shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4)) : float(0.5);
+        const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))) : T.uv(), pixel = shade?.pixel() ?? float(0.01), speck = (size, seed) => mix(float(0.5), shade.noise(uv.div(size), float(seed)).x, shade.seen(size, pixel));
+        const grain = !shade ? float(0.5) : solid ? speck(0.034, 41).mul(0.6).add(speck(0.012, 43).mul(0.4)) : shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4));
         // (one number for the whole picture would draw its outline in white)
         const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
-        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(most)).mul(inside).mul(thrown.oneMinus()).mul(stays);
+        // (a blade that is geometry has an upper side and a lower one: snow rests on the upper, seen from below it stays green)
+        const lies = solid ? smoothstep(0.1, 0.7, T.normalWorldGeometry.y.mul(T.faceDirection)).mul(1.15) : float(1);
+        const share = attribute('snowOpen', 'float').mul(laid.min(1).mul(most)).mul(inside).mul(thrown.oneMinus()).mul(stays).mul(lies);
         const flecks = smoothstep(grain.sub(0.1), grain.add(0.1), share), mine = vec4(mix(base.rgb, white(float(0.03)), flecks.mul(0.85)), alpha);
         m.colorNode = mine; m.needsUpdate = true;
         // Somebody may have wrapped the leaf anew since then: then the snow on it is only switched off.
-        m.userData.snowDusted = { users: 1, restore: () => { stays.value = 0; if (m.colorNode === mine) { m.colorNode = before; m.needsUpdate = true; } delete m.userData.snowDusted; } };
+        if (solid) m.userData.snowPaint = 0;
+        m.userData.snowDusted = { users: 1, restore: () => { stays.value = 0; delete m.userData.snowPaint; if (m.colorNode === mine) { m.colorNode = before; m.needsUpdate = true; } delete m.userData.snowDusted; } };
         undo.push(leave);
     };
 

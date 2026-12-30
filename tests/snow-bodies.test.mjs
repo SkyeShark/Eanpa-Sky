@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {THREE as T} from './fixtures/real-shaders.mjs';
+import {diskLoader, loadPlants} from './fixtures/real-plants.mjs';
+import {clumpsOf, HIDDEN, loavesOf, lumpsOn} from '../engine/snow_bodies.js';
+import {dressPlant} from '../engine/snow_on_plants.js';
+import {snowShading} from '../engine/snow_shading.js';
+
+const all = work => { let r; do r = work.next(); while (!r.done); return r.value; };
+const corner = (b, i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c]);
+/** Edges that do not lie between two faces, above the border that frays out on the bark: somebody could look in there. */
+const holes = ({index, lie}) => {
+    const faces = new Map(); for (let f = 0; f < index.length; f += 3) for (let k = 0; k < 3; k++) { const a = index[f + k], b = index[f + (k + 1) % 3], key = Math.min(a, b) * 1e6 + Math.max(a, b); faces.set(key, (faces.get(key) ?? 0) + 1); }
+    let n = 0; for (const [key, many] of faces) if (many % 2 && Math.min(lie[Math.floor(key / 1e6) * 4 + 1], lie[key % 1e6 * 4 + 1]) > HIDDEN) n++; return n;
+};
+/** The upper side of round boughs, as points: each from a to b, r thick. */
+const boughs = list => {
+    const out = [], up = new T.Vector3(0, 1, 0); for (const [from, to, r] of list) {
+        const a = new T.Vector3(...from), b = new T.Vector3(...to), way = b.clone().sub(a), long = way.length(), side = new T.Vector3().crossVectors(way, up).normalize(), top = new T.Vector3().crossVectors(side, way).normalize();
+        for (let s = 0; s <= long; s += 0.014) for (let t = -1.15; t <= 1.15; t += 0.014 / r) out.push(...a.clone().addScaledVector(way, s / long).addScaledVector(side, Math.sin(t) * r).addScaledVector(top, Math.cos(t) * r));
+    } return Float32Array.from(out);
+};
+
+test('a loaf follows its bough: closed, as wide as what carries it, half as high as wide, level and up a slope', () => {
+    for (const rise of [0, 0.5, 1]) {
+        const r = 0.11, points = boughs([[[-1, 2 - rise, 0], [1, 2 + rise, 0], r]]), b = all(loavesOf(points)); assert.equal(holes(b), 0, `rise ${rise}`);
+        let left = 0, right = 0, high = 0, n = 0; const tops = new Map();
+        for (let i = 0; i < b.rest.length / 3; i++) { const [x, y, z] = corner(b, i); if (Math.abs(x) > 0.7) continue; left = Math.min(left, z); right = Math.max(right, z); if (Math.abs(z) < 0.03) { const h = y - (2 + x * rise) - r * Math.hypot(1, rise); high += h; n++; const k = Math.round(x / 0.1); tops.set(k, Math.max(tops.get(k) ?? 0, h)); } }
+        const wide = right - left; high = [...tops.values()].reduce((s, h) => s + h, 0) / tops.size;
+        assert.ok(wide > r * 1.5 && wide < r * 2.7, `${wide.toFixed(3)} m wide on a bough of ${r * 2} (rise ${rise})`); assert.ok(high / wide > 0.3 && high / wide < 0.75, `${(high / wide).toFixed(2)} of its width high (rise ${rise})`);
+        for (const [k, h] of tops) assert.ok(h > high * 0.6 && h < high * 1.5, `even: ${h.toFixed(3)} at ${k / 10}, ${high.toFixed(3)} on the mean`);
+    }
+});
+
+test('a loaf is round: no two of its faces above the border meet in a sharp edge', () => {
+    const b = all(loavesOf(boughs([[[-1, 2, 0], [1, 2.6, 0.2], 0.11]]))), of = new Map(), normal = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).normalize(); };
+    for (let f = 0; f < b.index.length; f += 3) for (let k = 0; k < 3; k++) { const i = b.index[f + k], j = b.index[f + (k + 1) % 3], key = Math.min(i, j) * 1e6 + Math.max(i, j); (of.get(key) ?? of.set(key, []).get(key)).push(f); }
+    const size = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).length() / 2; };
+    const turns = []; let sharp = 0; for (const [key, pair] of of) { if (pair.length !== 2 || Math.min(b.lie[Math.floor(key / 1e6) * 4 + 1], b.lie[key % 1e6 * 4 + 1]) < 0.8) continue; const turn = normal(pair[0]).angleTo(normal(pair[1])) * 180 / Math.PI; turns.push(turn); if (turn > 60 && Math.min(size(pair[0]), size(pair[1])) > 2e-4) sharp++; }
+    turns.sort((p, q) => p - q); assert.ok(turns.length > 500); assert.ok(turns[Math.floor(turns.length * 0.95)] < 36, `19 of 20 edges turn less than ${turns[Math.floor(turns.length * 0.95)].toFixed(0)} degrees`); assert.equal(sharp, 0, 'between faces that one could see');
+});
+
+test('snow in a fork is one body and runs into the limb that stands upright there', () => {
+    const points = boughs([[[0, 2, 0], [1.2, 2.5, 0], 0.1], [[0, 2, 0], [-0.9, 2.7, 0.3], 0.1]]), wall = (x, y, z) => Math.hypot(x, z) < 0.1 && y > 2, b = all(loavesOf(points, {wall})); assert.equal(holes(b), 0);
+    // everything hangs together
+    const of = Array.from({length:b.rest.length / 3}, (_, i) => i), root = i => { while (of[i] !== i) i = of[i] = of[of[i]]; return i; }; for (let f = 0; f < b.index.length; f += 3) { of[root(b.index[f + 1])] = root(b.index[f]); of[root(b.index[f + 2])] = root(b.index[f]); }
+    const sizes = new Map(); for (const i of b.index) sizes.set(root(i), (sizes.get(root(i)) ?? 0) + 1); assert.ok(Math.max(...sizes.values()) > b.index.length * 0.98, 'one body');
+    let middle = 0; for (let i = 0; i < b.rest.length / 3; i++) { const [x, y, z] = corner(b, i); if (Math.hypot(x, z) < 0.06) middle = Math.max(middle, y); } assert.ok(middle > 2.16, `${middle.toFixed(2)} m in the fork`);
+});
+
+test('nothing lies on steep wood, and a loaf ends there without a step', () => {
+    const b = all(loavesOf(boughs([[[0, 1, 0], [0.5, 1.5, 0], 0.1], [[0.5, 1.5, 0], [0.75, 2.6, 0], 0.1]]))); assert.equal(holes(b), 0); let high = 0; for (const i of b.index) high = Math.max(high, corner(b, i)[1]); assert.ok(high > 1.55 && high < 2.1, `up to ${high.toFixed(2)} m`);
+    assert.equal(all(loavesOf(new Float32Array(0))), null);
+});
+
+test('among leaves lie single round lumps, the same ones at every distance, on a flower as on blades', () => {
+    const dome = []; for (let x = -0.28; x <= 0.28; x += 0.014) for (let z = -0.28; z <= 0.28; z += 0.014) if (Math.hypot(x, z) < 0.28) dome.push(x, 3 - 1.4 * (x * x + z * z), z);
+    const points = Float32Array.from(dome), lies = all(lumpsOn(points)), low = all(lumpsOn(points, {held:() => false})); assert.ok(lies.length > 6 && lies.length < 26, `${lies.length} lumps on a head`); assert.equal(low.length, lies.length);
+    lies.forEach((o, i) => assert.ok(o.y > low[i].y + 0.02, 'blades carry it higher than a flower does')); for (const o of low) assert.ok(o.y - o.tall < 3, 'it touches what it lies on');
+    for (const [cell, least, most] of [[0.042, 0, 3200], [0.07, 0.2, 1400], [0.082, 0.5, 900]]) { const b = all(clumpsOf(lies, {cell, least})); assert.equal(holes(b), 0); assert.ok(b.index.length / 3 < most, `${b.index.length / 3} triangles`); for (let i = 1; i < b.lie.length; i += 4) assert.ok(b.lie[i] > 0.6, 'whole below as well'); }
+    const shrinks = all(clumpsOf(lies)); for (let i = 0; i < shrinks.rest.length / 3; i++) assert.ok(Math.hypot(...[0, 1, 2].map(c => shrinks.way[i * 3 + c])) < 0.2);
+});
+
+test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {
+    const kinds = await loadPlants(diskLoader()), snow = {uniforms:{depth:T.uniform(0.25)}, shading:snowShading(T)};
+    for (const [kind, name, most] of [['joshua', 'joshua_tree_grown', [44000, 19000, 9500]], ['joshua', 'joshua_tree_young', [13000, 5500, 3000]], ['saguaro', 'saguaro_grown', [6500, 2800, 1000]], ['saguaro', 'saguaro_young', [1000, 400, 120]]]) {
+        const from = kinds[kind].getObjectByName(name), lod = new T.LOD(); let levels = null; from.updateWorldMatrix(true, true); from.traverse(o => { if (o.isLOD) levels ??= o.levels; });
+        levels.slice(0, 3).forEach(({object, distance}) => { const group = new T.Group(); object.traverse(o => { if (!o.isMesh) return; const m = new T.Mesh(o.geometry, o.material); Object.assign(m.userData, o.userData); group.add(m); }); lod.addLevel(group, distance); });
+        const handle = dressPlant(T, lod, {snow}), triangles = [0, 0, 0]; assert.ok(handle.meshes.length >= 3, name);
+        for (const mesh of handle.meshes) {
+            const level = lod.levels.findIndex(l => l.object === mesh.parent), g = mesh.geometry, b = {index:g.index.array, lie:g.attributes.snowLie.array, rest:g.attributes.position.array, way:g.attributes.snowWay.array}; triangles[level] += b.index.length / 3;
+            assert.equal(holes(b), 0, `${name}, level ${level}`); for (const v of [...b.rest, ...b.way, ...b.lie, ...g.attributes.normal.array]) assert.ok(Number.isFinite(v));
+            for (const i of b.index) assert.ok(corner(b, i)[1] > 1, `${name}, level ${level}: snow at ${corner(b, i).map(v => v.toFixed(2))}, on the flare of the stem`);
+        }
+        triangles.forEach((n, i) => assert.ok(n > 0 && n < most[i], `${name}, level ${i}: ${n} triangles`)); handle.dispose();
+    }
+});
