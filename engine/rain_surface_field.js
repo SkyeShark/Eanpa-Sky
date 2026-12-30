@@ -31,6 +31,45 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     for(const node of Object.values(u))node.setGroup(T3.renderGroup);
     const depth = texture(target.depthTexture,T3.screenUV);
     const normals = texture(target.texture,T3.screenUV);
+    // Steps lower than the snow is deep lie in it and make a slope. Where snow is only paint, treads and risers would each be lit as what
+    // they are: stripes, and farther off a shimmer. So while snow lies the picture of normals is made once more: how the land slopes over
+    // a metre and a half to either side, as far as it goes on without a jump higher than that snow. (Nobody reads a texture more: this
+    // one takes the place of the other, and is read as that one is, without a filter.)
+    const eased = new T3.RenderTarget(resolution, resolution, { type: T3.UnsignedByteType, minFilter: T3.NearestFilter, magFilter: T3.NearestFilter, generateMipmaps: false, depthBuffer: false, samples: 0 });
+    eased.texture.name = 'rain-surface-eased-normal'; eased.texture.colorSpace = T3.NoColorSpace;
+    // (steps meet the texels in ever another way: a straight line through seventeen of them hardly feels it)
+    const buried = uniform(0), easeState = {}, REACH = Math.max(4, Math.min(8, Math.round(1.5 / texelMeters))); let easedFor = 0, easeQuad = null;
+    const easing = () => Fn(() => {
+        const here = T3.screenUV, seen = texture(target.texture, here).level(0).toVar(), own = seen.rgb.mul(2).sub(1).toVar(), top = texture(target.depthTexture, here).level(0).r.toVar(), slope = vec2(0).toVar();
+        for (const [axis, way] of [['x', vec2(1, 0)], ['y', vec2(0, 1)]]) {
+            // a straight line through what can be reached: places, their squares, heights, heights by place
+            const n = float(1).toVar(), at = vec2(0).toVar(), high = vec2(0).toVar();
+            for (const side of [-1, 1]) {
+                const whole = float(1).toVar(), before = top.toVar();
+                for (let k = 1; k <= REACH; k++) {
+                    const next = texture(target.depthTexture, here.add(way.mul(side * k / resolution))).level(0).r.toVar();
+                    whole.mulAssign(T3.step(T3.abs(next.sub(before)).mul(span - 0.1), T3.max(buried.mul(1.08), 0.05))); before.assign(next);
+                    n.addAssign(whole); at.addAssign(vec2(side * k, k * k).mul(whole)); high.addAssign(vec2(1, side * k).mul(top.sub(next)).mul(whole));
+                }
+            }
+            slope[axis].assign(n.mul(high.y).sub(at.x.mul(high.x)).div(T3.max(n.mul(at.y).sub(at.x.mul(at.x)), 1)).mul((span - 0.1) / texelMeters));
+        }
+        const other = T3.smoothstep(0.10, 0.25, T3.length(slope.add(own.xz.div(T3.max(own.y, 0.1))))).mul(T3.step(0.6, own.y));
+        return vec4(normalize(mix(own, normalize(vec3(slope.x.negate(), 1, slope.y.negate())), other)).mul(0.5).add(0.5), seen.a);
+    })();
+    /** deep: metres of snow; looked: the land has just been drawn anew */
+    const ease = (renderer, deep, looked, warm) => {
+        if (!(deep > 0.05) && !warm) { if (easedFor) { easedFor = 0; normals.value = target.texture; eased.dispose(); } return; }
+        if (!looked && !warm && Math.abs(deep - easedFor) < Math.max(0.01, easedFor * 0.08)) return;
+        if (!easeQuad) {
+            const material = new T3.MeshBasicNodeMaterial({ toneMapped: false, fog: false, depthTest: false, depthWrite: false });
+            material.name = 'rain-surface: steps under snow'; material.fragmentNode = easing(); easeQuad = new T3.QuadMesh(material);
+        }
+        T3.RendererUtils.saveRendererState(renderer, easeState);
+        try { renderer.setMRT(null); renderer.setRenderObjectFunction(null); renderer.setScissorTest(false); renderer.setRenderTarget(eased); buried.value = deep; easeQuad.render(renderer); }
+        finally { T3.RendererUtils.restoreRendererState(renderer, easeState); }
+        if (deep > 0.05) { easedFor = deep; normals.value = eased.texture; }
+    };
     const project = Fn(([world]) => {
         const clip = u.viewProjection.mul(vec4(world, 1));
         return vec3(clip.x.mul(0.5).add(0.5), float(0.5).sub(clip.y.mul(0.5)), clip.z);
@@ -63,7 +102,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
      *  narrower than some sixty centimetres: a bough, a wire, a rail.
      *  A steep face is asked a step before it: that is the ground it rises from.
      *  x: 1 where the sky sees the place, y: metres above the ground there; a thousand where nobody knows, or where it is no
-     *  ground but an eave or a narrow ledge, with the land far below just beyond it. */
+     *  ground but an eave or a narrow ledge, with the land far below just beyond it. z w: how the land slopes there by x and by
+     *  z, steps that lie in the snow as the slope they make; where nobody knows, as the thing itself, a steep face as level ground. */
     const snowAt = Fn(([place, normal]) => {
         const steep = T3.smoothstep(0.45, 0.75, normal.y).oneMinus().toVar(), out = vec3(normal.x, 0, normal.z).div(T3.max(T3.length(normal.xz), 0.1)).mul(steep).toVar();
         const world = place.add(out.mul(0.16)).toVar(), p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
@@ -84,7 +124,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();
-        return vec2(mix(float(1), open, known), mix(float(1000), above, T3.step(0.5, known)));
+        const n = seen.rgb.mul(2).sub(1), leans = mix(normal.xz.mul(T3.step(0.6, normal.y)).div(T3.max(normal.y, 0.6)), n.xz.div(T3.max(n.y, 0.3)), known);
+        return vec4(mix(float(1), open, known), mix(float(1000), above, T3.step(0.5, known)), leans.negate());
     });
     const impactAt = Fn(([world]) => {
         const p = project(world).toVar();
@@ -180,7 +221,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     return {
         uniforms: u, target, camera, stats, project, visibilityAt, snowAt, impactAt, normalAt,
         invalidate() { lastUpdate = lastLook = -Infinity; },
-        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, still = false } = {}) {
+        /** snow: metres of it that lie, seen from straight above */
+        async prepareFrame(renderer, viewCamera, { time = 0, active = true, wind, fallSpeed = 9, force = false, still = false, snow = 0 } = {}) {
             if (disposed || !viewCamera || (!active && !force)) return false;
             direction.set(-(wind?.x ?? 0), Math.max(1, fallSpeed), -(wind?.z ?? 0)).normalize();
             viewCamera.getWorldPosition(center);
@@ -195,6 +237,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             const recenter = !u.enabled.value || center.distanceToSquared(lastCenter) > (radius * .2) ** 2;
             if (!recenter) center.copy(lastCenter);
             if (!force && u.enabled.value && time >= lastUpdate && !recenter && direction.dot(lastDirection) > 0.999) {
+                ease(renderer, snow, false);
                 if (time - lastLook < 1 / stats.refreshHz) return false;
                 lastLook = time;
                 // While nothing falls the same land would be drawn again and again: only when something has moved,
@@ -246,6 +289,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                 renderer.setScissorTest(false);
                 renderer.autoClear = true;
                 await renderer.renderAsync(scene, camera);
+                ease(renderer, snow, true, force);
                 u.enabled.value = 1;
                 lastUpdate = lastLook = time; stood = still ? standing(viewCamera) : null;
                 lastCenter.copy(center);
@@ -280,8 +324,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             materials.clear();
             sourceDisposals.clear();
             sourceVersions.clear();
-            invisible.dispose();
-            target.dispose();
+            invisible.dispose(); easeQuad?.material.dispose();
+            target.dispose(); eased.dispose();
         },
     };
 

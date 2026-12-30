@@ -82,3 +82,18 @@ test('where snow lies, the shade baked for the cracks of the ground is gone, and
     assert.deepEqual(faults({ground:shaderOf(w, w.scene.children.find(o => o.material === material), {lit:true})}), []);
     w.weather.dispose(); assert.equal(material.aoNode, own); w.sky.dispose();
 });
+
+test('the first flakes are as fine as salt and grow together; near and far the same share is white, and a steep smooth face stays bare', async () => {
+    const {Cpu} = await import('./fixtures/real-passes.mjs'), N = 256, cpu = new Cpu(), cover = T.uniform(0), size = T.uniform(1), foot = T.uniform(0.002), up = T.uniform(1), target = new T.RenderTarget(N, N, {type:T.FloatType, depthBuffer:false});
+    const paint = makeSnowPaint(T, {shading:snowShading(T), cover, pixelWorldScale:T.uniform(0.001)}), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), eye = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    material.fragmentNode = T.Fn(() => paint.pattern(T.vec3(T.screenUV.x.mul(size), 0, T.screenUV.y.mul(size)), T.vec3(T.sqrt(up.mul(up).oneMinus()), up, 0), foot, cover, T.float(0)))();
+    const look = (c, metres = 0.5, steep = 1) => { Object.assign(cover, {value:c}); size.value = metres; foot.value = metres / N; up.value = steep; cpu.setRenderTarget(target); cpu.render(quad, eye); const d = cpu.picture(target.texture).d; let white = 0, turns = 0;
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { white += d[(j * N + i) * 4 + 3]; if (i && (d[(j * N + i) * 4 + 3] > 0.5) !== (d[(j * N + i - 1) * 4 + 3] > 0.5)) turns++; } return {share:white / N / N, grain:turns ? metres * N / turns / 1 : Infinity}; };
+    assert.equal(look(0).share, 0); assert.ok(look(1).share > 0.9999, 'in the end it is closed');
+    const states = [0.05, 0.1, 0.2, 0.35, 0.5, 0.7].map(c => look(c)); states.forEach((s, i) => assert.ok(!i || s.share > states[i - 1].share, `it only grows: ${states.map(s => s.share.toFixed(3))}`));
+    assert.ok(states[2].share > 0.08 && states[2].share < 0.45 && states[5].share > 0.85, `${states.map(s => s.share.toFixed(3))}`);
+    // on every line there is white and bare in turn every few centimetres: speckle, no blot
+    assert.ok(states[3].grain < 0.045, `${states[3].grain.toFixed(3)} m from one border to the next`);
+    for (const c of [0.2, 0.35, 0.5]) { const near = look(c, 2.5).share, far = look(c, 40).share; assert.ok(Math.abs(near - far) < 0.13, `${near.toFixed(2)} near, ${far.toFixed(2)} far`); }
+    assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.12, 'a plinth of 56 degrees keeps a dusting'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
+});

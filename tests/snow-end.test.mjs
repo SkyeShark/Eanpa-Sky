@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {THREE as T, makeWorld} from './fixtures/real-shaders.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
+import {makeSnowField} from '../engine/snow_field.js';
+import {makeSnowSurface} from '../engine/snow_surface.js';
+import {makeSnowPaint} from '../engine/snow_paint.js';
+import {snowShading} from '../engine/snow_shading.js';
+import {makeRainSurfaceField} from '../engine/rain_surface_field.js';
+
+// Where the snow with thickness ends and the painted snow goes on, computed as the graphics card computes it.
+const quietly = async work => { const log = console.log; console.log = () => {}; try { return await work(); } finally { console.log = log; } };
+const RADIUS = 24, DEEP = 0.25, EYE = 1.82;
+
+test('the sheet sinks into the paint without a brow and as white as the paint: no ring around the viewer', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), shading = snowShading(T), land = new T.Mesh(new T.PlaneGeometry(80, 80, 1, 1).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial({roughness:0.9}));
+    scene.add(land); camera.position.set(0, EYE, 0); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const field = makeSnowField(T, {scene, radius:RADIUS, resolution:384, nearResolution:128}), surface = makeSnowSurface(T, {field, shading, quality:{cell:0.08, side:8, levels:4}}); cpu.floorY = () => field.uniforms.floorY.value; field.set(DEEP); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    camera.lookAt(0, 0, -9); camera.updateMatrixWorld(true); surface.update(camera);
+    // how high the net stands along the way ahead
+    const c = cpu.corners(surface.mesh, camera), at = c.at.v_positionWorld[0], rows = new Map();
+    for (let i = 0; i < c.n * c.many; i++) { const [x, y, z] = c.all.subarray(i * c.width + at, i * c.width + at + 3), r = Math.hypot(x, z), k = Math.round(r); if (Math.abs(r - k) < 0.2 && r < RADIUS * 0.79) { const row = rows.get(k) ?? [0, 0]; row[0] += y; row[1]++; rows.set(k, row); } }
+    const high = r => rows.get(r)[0] / rows.get(r)[1], last = Math.floor(RADIUS * 0.79) - 1; assert.ok(high(2) > DEEP * 0.9 && high(last) < 0.02, `${high(2)} m at the feet, ${high(last)} m at its end`);
+    for (let r = 3; r <= last; r++) { const falls = high(r - 1) - high(r), ray = (EYE - high(r)) / r; assert.ok(falls < ray * 0.6, `at ${r} m it falls ${falls.toFixed(3)} on a metre, the eye's ray ${ray.toFixed(3)}`); }
+    // the same even light on both: as bright at its feet, where it ends, and beyond
+    const paint = makeSnowPaint(T, {shading, cover:T.uniform(1), deep:T.uniform(DEEP), pixelWorldScale:T.uniform(0.004)}); paint.coat(land.material, {});
+    const sky = new T.HemisphereLight(0xffffff, 0xffffff, 2); sky.position.set(0, 1, 0); sky.updateMatrixWorld(true); const world = {lit:true, lights:[sky], scene:new T.Scene(), camera}, N = 256, into = {d:new Float32Array(N * N * 4), w:N, h:N, c:4, type:T.FloatType}, depth = new Float32Array(N * N).fill(1);
+    for (const mesh of [surface.mesh, land]) cpu.mesh(mesh, camera, into, {depth, world});
+    const inverse = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert(), rings = new Map(), p = new T.Vector3();
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i; if (depth[k] === 1) continue; p.set((i + 0.5) / N * 2 - 1, 1 - (j + 0.5) / N * 2, depth[k]).applyMatrix4(inverse); const r = Math.round(Math.hypot(p.x, p.z)); if (r > 30) continue; const q = rings.get(r) ?? [0, 0]; q[0] += into.d[k * 4 + 1]; q[1]++; rings.set(r, q); }
+    const bright = [...rings].filter(([, q]) => q[1] > 12).map(([r, q]) => [r, q[0] / q[1]]).sort((a, b) => a[0] - b[0]), mean = bright.reduce((s, b) => s + b[1], 0) / bright.length; assert.ok(bright.some(b => b[0] > 22) && bright.some(b => b[0] === 18), 'on both sides of its end');
+    const say = bright.map(b => `${b[0]}:${(b[1] / mean).toFixed(3)}`).join(' '); for (const [i, [r, v]] of bright.entries()) if (r > 5) { assert.ok(Math.abs(v / mean - 1) < 0.03, `${r} m: ${say}`); assert.ok(Math.abs(v / bright[i - 1][1] - 1) < 0.012, `a step at ${r} m: ${say}`); }
+    surface.dispose(); field.dispose();
+});
+
+test('stairs lower than the snow is deep are lit as the slope they make, treads and risers alike; higher ones as they are', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial(), RISE = 0.2, RUN = 0.3, STEPS = 40;
+    scene.add(new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone)); for (let k = 0; k < STEPS; k++) { const step = new T.Mesh(new T.BoxGeometry(8, (k + 1) * RISE, RUN), stone); step.position.set(0.13, (k + 1) * RISE / 2, -k * RUN - 0.07); scene.add(step); }
+    camera.position.set(0, EYE, 4); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const field = makeRainSurfaceField(T, scene, {radius:72, resolution:768}), place = T.uniform(new T.Vector3()), normal = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
+    material.fragmentNode = T.Fn(() => T.vec4(field.snowAt(place, normal)))(); const ask = (at, n) => { place.value.set(...at); normal.value.set(...n); cpu.setRenderTarget(target); cpu.render(quad, camera); return [...cpu.picture(target.texture).d]; };
+    const all = []; for (let k = 6; k < STEPS - 7; k++) for (const x of [-2.9, 0.4, 3.1]) { const y = (k + 1) * RISE, front = -k * RUN - 0.07 + RUN / 2; all.push([[x, y, front - 0.12], [0, 1, 0]], [[x, y - 0.03, front + 0.001], [0, 0, 1]], [[x, y - 0.17, front + 0.001], [0, 0, 1]]); }
+    const slopes = async snow => { await field.prepareFrame(cpu, camera, {time:snow * 100, still:true, snow}); return all.map(([at, n]) => ask(at, n)); };
+    for (const [open, above, x, z] of await slopes(DEEP)) { assert.ok(open > 0.99 && above < RISE + 0.03, `${open}, ${above}`); assert.ok(Math.abs(x) < 0.03 && Math.abs(z + RISE / RUN) < 0.07, `it slopes ${x.toFixed(3)}, ${z.toFixed(3)}`); }
+    // under thinner snow every tread is level
+    for (const [i, [,, x, z]] of (await slopes(0.1)).entries()) if (i % 3 === 0) assert.ok(Math.hypot(x, z) < 0.03, `a tread slopes ${x.toFixed(3)}, ${z.toFixed(3)}`);
+    field.dispose();
+});
+
+test('snow covers the mark that lightning burnt', async () => {
+    const w = await makeWorld('earth'), {weather, camera} = w, uniformOf = node => (!node ? null : node.isUniformNode ? node : uniformOf(node.node) ?? uniformOf(node.bNode) ?? uniformOf(node.aNode)); let t = 2; const run = s => { for (let i = 0; i < s * 20; i++) weather.update(t += 0.05, camera); };
+    const strike = async () => quietly(() => { const {localImpact} = weather.diagnostics.lightning, n = localImpact.strikes; for (let i = 0; i < 40 && localImpact.strikes === n; i++) { weather.debugForceLocalStrike(); run(1); } return localImpact.strikes > n; });
+    const marks = () => weather.pipelineWarmupObjects().filter(m => /scorch/.test(m.name) && m.visible).map(m => uniformOf(m.material.opacityNode).value);
+    weather.setWeather('darkstorm', 1); assert.ok(await strike(), 'it strikes close by'); run(3); assert.ok(Math.max(...marks()) > 0.5, `on bare ground a mark stays: ${marks()}`);
+    weather.snow.thaw = 0; weather.snow.set(0.2); weather.uniforms.snowCover.value = 1; run(0.1); assert.ok(marks().every(a => a < 0.01), `under snow: ${marks()}`); w.dispose();
+});
