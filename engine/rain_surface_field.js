@@ -40,7 +40,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     // (steps meet the texels in ever another way: a straight line through seventeen of them hardly feels it)
     const buried = uniform(0), easeState = {}, REACH = Math.max(4, Math.min(8, Math.round(1.5 / texelMeters))); let easedFor = 0, easeQuad = null;
     const easing = () => Fn(() => {
-        const here = T3.screenUV, seen = texture(target.texture, here).level(0).toVar(), own = seen.rgb.mul(2).sub(1).toVar(), top = texture(target.depthTexture, here).level(0).r.toVar(), slope = vec2(0).toVar();
+        const here = T3.screenUV, seen = texture(target.texture, here).level(0).toVar(), own = seen.rgb.mul(2).sub(1).toVar(), top = texture(target.depthTexture, here).level(0).r.toVar(), slope = vec2(0).toVar(), reached = float(REACH * 2).toVar();
         for (const [axis, way] of [['x', vec2(1, 0)], ['y', vec2(0, 1)]]) {
             // a straight line through what can be reached: places, their squares, heights, heights by place
             const n = float(1).toVar(), at = vec2(0).toVar(), high = vec2(0).toVar();
@@ -52,9 +52,11 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                     n.addAssign(whole); at.addAssign(vec2(side * k, k * k).mul(whole)); high.addAssign(vec2(1, side * k).mul(top.sub(next)).mul(whole));
                 }
             }
+            reached.assign(T3.min(reached, n));
             slope[axis].assign(n.mul(high.y).sub(at.x.mul(high.x)).div(T3.max(n.mul(at.y).sub(at.x.mul(at.x)), 1)).mul((span - 0.1) / texelMeters));
         }
-        const other = T3.smoothstep(0.10, 0.25, T3.length(slope.add(own.xz.div(T3.max(own.y, 0.1))))).mul(T3.step(0.6, own.y));
+        // (A steep face stays what it is, unless the land goes on far enough to either side: then it is only the rounded nose of a step.)
+        const other = T3.smoothstep(0.10, 0.25, T3.length(slope.add(own.xz.div(T3.max(own.y, 0.1))))).mul(T3.max(T3.step(0.6, own.y), T3.step(7, reached)));
         return vec4(normalize(mix(own, normalize(vec3(slope.x.negate(), 1, slope.y.negate())), other)).mul(0.5).add(0.5), seen.a);
     })();
     /** deep: metres of snow; looked: the land has just been drawn anew */
@@ -120,11 +122,12 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         const above = away.y.toVar(), n = seen.rgb.mul(2).sub(1).toVar(), tilt = n.xz.div(T3.max(n.y, 0.3)).toVar();
         T3.If(steep.greaterThan(0.5), () => {
             const farther = clamp(project(place.add(out.mul(0.5))).xy, 0, 1).toVar();
-            // Beside a flight of steps the snow's line on a wall runs straight: as the land slopes, through the mean of half a step to either side.
-            above.addAssign(T3.dot(tilt, away.xz));
+            // Beside a flight of steps the snow's line on a wall runs straight: as the land slopes along it, through the mean of half a step to
+            // either side. (Along the wall only: before a riser the ground is its tread and no slope.)
+            const along = vec2(out.z, out.x.negate()).toVar(), leans = T3.dot(tilt, along).toVar(); above.addAssign(leans.mul(T3.dot(away.xz, along)));
             for (const s of [0.15, -0.15]) {
-                const beside = spotAt(T3.floor(clamp(project(world.add(vec3(out.z, 0, out.x.negate()).mul(s))).xy, 0, 0.999).mul(resolution)).add(0.5).div(resolution)).toVar();
-                const less = world.y.sub(beside.y).add(T3.dot(tilt, world.xz.sub(beside.xz))).sub(above).toVar(); above.addAssign(less.mul(T3.step(T3.abs(less), 0.3)).mul(0.25));
+                const beside = spotAt(T3.floor(clamp(project(world.add(vec3(along.x, 0, along.y).mul(s))).xy, 0, 0.999).mul(resolution)).add(0.5).div(resolution)).toVar();
+                const less = world.y.sub(beside.y).add(leans.mul(T3.dot(world.xz.sub(beside.xz), along))).sub(above).toVar(); above.addAssign(less.mul(T3.step(T3.abs(less), 0.3)).mul(0.25));
             }
             above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
         });
