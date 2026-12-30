@@ -39,7 +39,6 @@ export function makeFunnelUniforms(T) {
         handover: shared(110),                      // depth over which one pass gives way to the other
         dust: shared(0), dustRadius: shared(140), dustHeight: shared(190),
         bush: shared(0.5),                          // its debris: 0 a plume, widest on the ground .. 1 thrown outward into a bush
-        column: shared(0),                          // 0 debris in a bowl round a tornado's foot, 1 a dust devil that widens upward
         dustColor: shared(new T.Vector3(0.27, 0.23, 0.19)),
     };
 }
@@ -156,32 +155,70 @@ export function makeFunnel(T, { f, billows, detail }) {
         const y = p.y.sub(f.foot.y).toVar(), up = y.div(f.dustHeight).toVar();
         // the bush stands on the ground and leans only a little after the funnel, whose lower end sways
         const along = p.xz.sub(shape.axis(y.div(f.height))).toVar(), size = f.dustRadius;
-        const from = mix(p.xz.sub(f.foot.xz), along, max(smoothstep(0, 1.7, up), f.column)).toVar();
+        const from = mix(p.xz.sub(f.foot.xz), along, smoothstep(0, 1.7, up)).toVar();
         // it climbs in a spiral, so its lumps lean
-        const slow = f.spin.mul(0.42).add(y.div(size).mul(mix(float(0.9), float(0), f.column))).toVar(), c = cos(slow), s = sin(slow);
-        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(mix(float(0.7), float(1), f.column)), from.x.mul(s).add(from.y.mul(c))).toVar();
+        const slow = f.spin.mul(0.42).add(y.div(size).mul(0.9)).toVar(), c = cos(slow), s = sin(slow);
+        const turned = vec3(from.x.mul(c).sub(from.y.mul(s)), y.mul(0.7), from.x.mul(s).add(from.y.mul(c))).toVar();
         // (its climb is added after the division, or it would race up and down whenever the column breathes)
-        const climbs = (slowly, fast) => vec3(0, f.time.mul(mix(float(slowly / 3600), float(fast / 3600), f.column)), 0);
-        const large = billows.sample(turned.div(size.mul(3.1)).sub(climbs(174, 1306))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3)).sub(climbs(415, 3115))).level(0).toVar();
+        const climbs = (tiles) => vec3(0, f.time.mul(tiles / 3600), 0);
+        const large = billows.sample(turned.div(size.mul(3.1)).sub(climbs(174))).level(0).toVar(), small = detail.sample(turned.div(size.mul(1.3)).sub(climbs(415))).level(0).toVar();
         // wide on the ground, ragged above it, a narrow sheath around the funnel at the top
         const plume = exp(up.max(0).mul(-2.4)).mul(0.66).add(0.40), thrown = mix(float(0.72), float(0.96), smoothstep(-0.05, 0.35, up)).sub(smoothstep(0.40, 1.35, up).mul(0.50));
-        const bowl = mix(plume, thrown, f.bush);
-        const wide = size.mul(mix(bowl, smoothstep(0, 1.3, up).mul(0.66).add(0.34), f.column)).toVar();
+        const wide = size.mul(mix(plume, thrown, f.bush)).toVar();
         const lumps = large.a.mul(0.45).add(large.r.oneMinus().mul(0.33)).add(small.r.oneMinus().mul(0.22)).toVar();
-        const crumbs = small.g.oneMinus().sub(0.5).mul(0.34).add(small.b.oneMinus().sub(0.5).mul(0.20)).mul(f.column.oneMinus());
+        const crumbs = small.g.oneMinus().sub(0.5).mul(0.34).add(small.b.oneMinus().sub(0.5).mul(0.20));
         const near = float(1).sub(length(from).div(wide));
-        const bush = smoothstep(mix(float(0), float(0.08), f.column), mix(float(0.80), float(0.72), f.column), near.add(lumps.sub(0.56).mul(mix(float(2.5), float(1.5), f.column))).add(crumbs))
-            .mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(mix(float(1.1), float(0.5), f.column)))).oneMinus());
+        const bush = smoothstep(0, 0.80, near.add(lumps.sub(0.56).mul(2.5)).add(crumbs))
+            .mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(1.1))).oneMinus());
         // and it winds up along the funnel itself, in torn puffs that grow rarer with height
         const wrap = float(1).sub(length(along).div(shape.radius(y.div(f.height)).mul(1.15).add(size.mul(0.15))));
-        const sheath = smoothstep(0, 0.75, wrap.add(lumps.sub(0.56).mul(2.2)).add(crumbs).sub(up.max(0).mul(0.22))).mul(smoothstep(1.1, 2.5, up.add(lumps.sub(0.5).mul(1.8))).oneMinus()).mul(f.column.oneMinus());
+        const sheath = smoothstep(0, 0.75, wrap.add(lumps.sub(0.56).mul(2.2)).add(crumbs).sub(up.max(0).mul(0.22))).mul(smoothstep(1.1, 2.5, up.add(lumps.sub(0.5).mul(1.8))).oneMinus());
         // (all of it ends below the cloud base, where the pass in front of the land ends)
-        const amount = max(bush, sheath).mul(max(smoothstep(0.66, 0.97, y.div(f.height)).oneMinus(), f.column));
-        // a dust devil is densest where it lifts the dust, and thins out as it widens
-        // (a tornado's debris is thickest near the ground too, where it is torn loose)
-        const across = mix(size.mul(up.clamp(0, 1.2).mul(0.95).add(0.36)), wide.mul(up.clamp(0, 1).mul(0.9).add(0.75)), f.column);
-        return vec2(amount.mul(f.dust).mul(mix(float(1.9), float(2.1), f.column)).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
+        const amount = max(bush, sheath).mul(smoothstep(0.66, 0.97, y.div(f.height)).oneMinus());
+        // (it is thickest near the ground, where it is torn loose)
+        const across = size.mul(up.clamp(0, 1.2).mul(0.95).add(0.36));
+        return vec2(amount.mul(f.dust).mul(1.9).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
     };
+
+    /**
+     * A dust devil. Thin threads wind up around a clearer middle, each half a turn or so before it frays out, and where it
+     * tears the dust off the ground it stands in a ragged skirt, denser than anything above it.
+     * x: what it takes away per metre, y: 0 in a crease .. 1 on a thread, z: how far to the side of the light the place lies, -1 .. 1.
+     */
+    const whirl = (p, pixel) => {
+        const y = p.y.sub(f.foot.y).toVar(), size = f.dustRadius, up = y.div(f.dustHeight).toVar(), climb = y.div(size).toVar();
+        const from = p.xz.sub(shape.axis(y.div(f.height))).toVar(), r = length(from).toVar(), slow = f.spin.mul(0.42).toVar(), c = cos(slow), s = sin(slow);
+        // Shreds that turn with it, in metres. (Their climb is added after the division, or it would race up and down whenever the column breathes.)
+        const k = size.mul(1.25).toVar(), b = detail.sample(vec3(from.x.mul(c).sub(from.y.mul(s)).div(k), y.div(k.mul(1.6)).sub(f.time.mul(1558 / 3600)), from.x.mul(s).add(from.y.mul(c)).div(k))).level(0).oneMinus().sub(0.5).toVar();
+        const shred = b.r.mul(0.55).add(b.g.mul(0.30).mul(seen(size.mul(0.11), pixel))).add(b.b.mul(0.15).mul(seen(size.mul(0.054), pixel))).toVar();
+        // Threads: whole turns along x, so that they close around it, and drawn out along their way.
+        const wide = size.mul(smoothstep(0, 1.25, up).mul(0.52).add(0.40)).toVar();
+        const a = billows.sample(vec3(T.atan(from.y, from.x).add(slow).div(TAU).add(climb.mul(0.13)), climb.mul(0.075).sub(f.time.mul(576 / 3600)), r.div(wide).mul(0.20).add(0.31))).level(0).toVar();
+        const strand = a.g.oneMinus().mul(0.62).add(a.b.oneMinus().mul(0.38)).toVar();
+        const out = r.div(wide).sub(shred.mul(0.8)).sub(strand.sub(0.5).mul(0.45)).toVar();
+        const tube = smoothstep(0.55, 1.30, out).oneMinus().mul(smoothstep(0.10, 0.80, out).mul(0.58).add(0.42));
+        const column = tube.mul(clamp(strand.sub(0.56).mul(1.9).add(0.55), 0.12, 1.8)).mul(smoothstep(0.50, 1.50, up.add(shred.mul(0.9))).oneMinus()).mul(up.clamp(0, 1).mul(-0.55).add(1));
+        const low = climb.max(0).div(0.9).toVar(), torn = smoothstep(-0.25, 1.30, r.div(size.mul(1.15)).mul(low.mul(0.35).add(1)).sub(shred.mul(1.1)).add(a.a.sub(0.5).mul(0.9))).oneMinus().toVar();
+        const skirt = torn.mul(torn).mul(exp(low.mul(low.mul(0.5).add(0.8)).negate()));
+        return vec3(column.mul(1.9).add(skirt.mul(2.6)).mul(f.dust).div(size).mul(smoothstep(-0.10, 0.02, up)), clamp(strand.mul(0.6).add(shred.mul(0.4)).add(0.2), 0, 1), clamp(dot(from, f.glow).div(wide), -1, 1));
+    };
+    /**
+     * The stretch of a ray that can meet a dust devil, begin and end; end < begin where it passes by. It lies evenly about the
+     * place where the ray comes closest to the leaning axis, so however few looks are taken along it, none of them steps over
+     * the narrow foot and neighbouring rays look at the same places. (Cut out of all the air around, the foot was a stack of plates.)
+     */
+    const whirlSpan = Fn(([org, dir]) => {
+        const flat = max(dot(dir.xz, dir.xz), 1e-5).toVar(), rise = org.y.sub(f.foot.y).toVar(), steep = T.select(T.abs(dir.y).lessThan(1e-4), float(1e-4), dir.y);
+        const low = f.dustHeight.mul(-0.12).sub(rise).div(steep), high = f.dustHeight.mul(1.8).sub(rise).div(steep), first = max(min(low, high), 0).toVar(), last = max(low, high).toVar();
+        const y = f.dustHeight.mul(0.5).toVar(), t = float(0).toVar(), beside = vec2(0).toVar();
+        T.Loop({ start: 0, end: 4, type: 'int' }, () => {
+            beside.assign(shape.axis(y.div(f.height)).sub(org.xz));
+            t.assign(clamp(dot(beside, dir.xz).div(flat), first, last));
+            y.assign(rise.add(dir.y.mul(t)));
+        });
+        const off = shape.axis(y.div(f.height)).sub(org.xz).sub(dir.xz.mul(t)), left = f.dustRadius.mul(1.9).pow(2).sub(dot(off, off)).toVar(), half = sqrt(max(left, 0).div(flat)).mul(1.1);
+        return left.greaterThan(0).select(vec2(max(t.sub(half), first), min(t.add(half), last)), vec2(0, -1));
+    });
 
     /** a stride that cannot step over the tube or over the debris */
     const stride = (p, d, pixel) => {
@@ -195,5 +232,5 @@ export function makeFunnel(T, { f, billows, detail }) {
         return min(toTube, f.dust.greaterThan(0.001).select(toDust, float(1e5)));
     };
 
-    return { uniforms: f, shape, around, span, distance, body, extinction, lee, debris, stride };
+    return { uniforms: f, shape, around, span, distance, body, extinction, lee, debris, stride, whirl, whirlSpan };
 }

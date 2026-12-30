@@ -133,9 +133,10 @@ test('dust devils rise only on hot dry days, wander, and fall apart', async () =
     let t = 0, seen = 0, apart = 0, was = false;
     const run = seconds => { for (let k = 0; k < seconds * 10; k++) { t += .1; sky.update(t, camera); weather.update(t, camera);
         const now = weather.dustDevils.active; if (now) seen++; if (was && !now) apart++; was = now; } };
-    sky.setTime(12); weather.setWeather('clear', 1); run(240);
+    sky.setTime(12); weather.setWeather('clear', 1); run(120); assert.equal(seen, 0, 'nobody has asked for one'); weather.dustDevils.enabled = true; run(240);
     assert.ok(seen > 200 && apart >= 1, `${seen} steps with one, ${apart} fell apart`);
-    weather.setWeather('rain', 1); run(8); seen = 0; run(150); assert.equal(seen, 0, 'none in the rain');
+    weather.setWeather('rain', 1); run(9); seen = 0; run(150); assert.equal(seen, 0, 'none in the rain'); assert.equal(weather.dustDevils.missing, 'dry');
+    for (const [name, hours, lacks] of [['clear', 6, 'sun'], ['sandstorm', 12, 'calm'], ['snow', 12, 'snow']]) { sky.setTime(hours); weather.setWeather(name, 1); weather.uniforms.wetness.value = 0; run(name === 'snow' ? 20 : 1); assert.equal(weather.dustDevils.missing, lacks, name); }
     weather.dispose(); sky.dispose();
 });
 // Changing the weather changes the wind, and some weathers bring theirs from a side of their

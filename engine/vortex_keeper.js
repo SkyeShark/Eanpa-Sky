@@ -144,37 +144,62 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
 }
 
 /**
- * Dust devils: hot, dry, nearly still days lift one off the ground now and then,
- * within a short walk of the viewer. It wanders with the breeze for half a
- * minute or so and falls apart.
+ * Dust devils: hot, dry, nearly still days lift one off the ground now and then, within a short walk of the viewer and
+ * where he can see it. It wanders with the breeze for half a minute or so and falls apart. They belong to dry, flat,
+ * open land only, so nobody gets them unasked: `enabled` is off at first.
+ *
+ *   weather.dustDevils.enabled = true        the first one rises within a few seconds, if the day is right for it
+ *   weather.dustDevils.missing               what the day lacks: 'sun', 'snow', 'dry', 'calm', 'clear' (see WEATHER.md), or null
+ *
+ * `clearAt(x, z)`: false where something is built. None rises there, and none walks into it.
  */
-export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
+export function makeDustDevils(T, { pass, sky = null, groundAt = () => 0, clearAt = null }) {
     const u = pass.uniforms, view = new T.Vector3();
-    let live = null, count = 0, now = 0, next = 18;
-    u.column.value = 1;
-    return {
+    let live = null, count = 0, now = 0, next = 0, enabled = false, missing = null;
+    const open = (x, z) => !clearAt || clearAt(x, z) !== false;
+    /** can the viewer see dust that rises here, and does it stand on open, level ground? */
+    const fits = (eye, x, z) => {
+        const y = groundAt(x, z), top = y + 6, free = open(eye.x, eye.z);       // (who stands on a building looks over it)
+        if (!open(x, z) || Math.abs(groundAt(x + 7, z) - y) > 2.5 || Math.abs(groundAt(x, z + 7) - y) > 2.5) return false;
+        for (let i = 1; i < 12; i++) { const k = i / 12, px = eye.x + (x - eye.x) * k, pz = eye.z + (z - eye.z) * k; if (groundAt(px, pz) > eye.y + (top - eye.y) * k || (free && !open(px, pz))) return false; }
+        return true;
+    };
+    const api = {
+        /** The switch. Turned off while one stands, that one falls apart as it always does. */
+        get enabled() { return enabled; },
+        set enabled(on) { if (on && !enabled) next = now + 1; enabled = Boolean(on); },
+        get missing() { return missing; },
         get active() { return live !== null; },
         get position() { return live ? { x: live.x, z: live.z, radius: u.dustRadius.value } : null; },
-        /** lets one rise now, at x, z or a little ahead of the viewer */
+        /** lets one rise now, at x, z or a little ahead of the viewer, also while the switch is off */
         spawn(camera, { x, z } = {}) {
             const n = ++count;
             camera.getWorldDirection(view);
-            const at = Math.atan2(view.z, view.x) + (pick(n, 11) - 0.5) * 0.9, away = 55 + pick(n, 12) * 85;
+            const ahead = Math.atan2(view.z, view.x), half = Math.min(0.55, 0.75 * Math.atan(Math.tan((camera.fov ?? 60) * Math.PI / 360) * (camera.aspect ?? 1)));
+            let at = ahead, away = 90;
+            // in view if there is room for it, else as near to it as there is
+            for (let i = 0; i < 40; i++) {
+                at = ahead + (pick(n, 11 + i * 3) - 0.5) * 2 * half * (1 + Math.max(0, i - 16) * 0.22); away = 48 + pick(n, 12 + i * 3) * 80;
+                if (x !== undefined || fits(camera.position, camera.position.x + Math.cos(at) * away, camera.position.z + Math.sin(at) * away)) break;
+            }
             live = {
-                x: x ?? camera.position.x + Math.cos(at) * away, z: z ?? camera.position.z + Math.sin(at) * away,
+                x: x ?? camera.position.x + Math.cos(at) * away, z: z ?? camera.position.z + Math.sin(at) * away, placed: x !== undefined,
                 born: now, life: 28 + pick(n, 13) * 26, size: 0.7 + pick(n, 14) * 0.8, seed: n,
                 heading: at + (pick(n, 15) < 0.5 ? -1 : 1) * (1.2 + pick(n, 16) * 0.7),
             };
         },
-        update(dt, camera, wind, allowed) {
-            now += dt;
-            if (!live && allowed && camera && now >= next) this.spawn(camera);
+        /** `lacks`: what the day is missing, or null */
+        update(dt, camera, wind, lacks = null) {
+            now += dt; missing = lacks;
+            if (!live && enabled && !lacks && camera && now >= next) api.spawn(camera);
             if (!live) { pass.mesh.visible = false; u.dust.value = 0; return; }
-            const age = now - live.born, left = (allowed ? live.life : Math.min(live.life, age + 3)) - age;
-            if (!allowed) live.life = Math.min(live.life, age + 3);
+            const allowed = !lacks && (enabled || live.placed), age = now - live.born;
+            if (!allowed) live.life = Math.min(live.life, age + 8);             // (the time it always takes to fall apart: any less would cut it)
+            const left = live.life - age;
             if (left <= 0) { live = null; next = now + 45 + pick(count, 17) * 70; return; }
             const strong = ease(0, 5, age) * ease(0, 8, left);
-            const way = live.heading + Math.sin(now * 0.21 + live.seed) * 0.9 + Math.sin(now * 0.53 + live.seed * 2) * 0.4;
+            let way = live.heading + Math.sin(now * 0.21 + live.seed) * 0.9 + Math.sin(now * 0.53 + live.seed * 2) * 0.4;
+            if (!open(live.x + Math.cos(way) * 14, live.z + Math.sin(way) * 14)) { live.heading += dt * 1.6; way += dt * 1.6; }       // (it turns away from walls)
             live.x += (Math.cos(way) * 2.4 + wind.x * 0.5) * dt;
             live.z += (Math.sin(way) * 2.4 + wind.z * 0.5) * dt;
             const swell = 1 + Math.sin(now * 0.8 + live.seed) * 0.12;
@@ -182,16 +207,19 @@ export function makeDustDevils(T, { pass, groundAt = () => 0 }) {
             u.height.value = 60;
             u.strength.value = 0;
             u.rGround.value = u.rTop.value = 1;
-            u.dust.value = 0.5 * strong;
+            u.dust.value = strong;
             u.dustRadius.value = live.size * 4.4 * swell * (0.5 + 0.5 * strong);
             u.dustHeight.value = live.size * 25 * (0.35 + 0.65 * strong);
             u.lean.value.set(Math.sin(now * 0.31 + live.seed) * 9 * live.size, Math.cos(now * 0.23 + live.seed) * 9 * live.size);
             u.sway.value.set(Math.sin(now * 0.9) * 1.3, Math.cos(now * 0.7) * 1.3);
             u.spin.value = (u.spin.value - dt * 5.5) % (Math.PI * 2000);
             u.time.value = now % 3600;
+            const sun = sky?.uniforms.cloudLightDir.value, flat = sun ? Math.max(1e-3, Math.hypot(sun.x, sun.z)) : 1;
+            if (sun) u.glow.value.set(sun.x / flat, sun.z / flat);
             pass.mesh.visible = strong > 0.002 && (!camera || pass.place(camera, u.dustHeight.value * 1.8));
         },
-        clear() { live = null; pass.mesh.visible = false; },
+        clear() { live = null; next = Math.max(next, now + 1); pass.mesh.visible = false; },
         dispose() { live = null; },
     };
+    return api;
 }

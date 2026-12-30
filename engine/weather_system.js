@@ -1754,12 +1754,12 @@ import { makeSnowPaint } from './snow_paint.js';
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
         const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt, dustColor: opts.groundColor ?? opts.dustColor }) : null;
-        // Only where the host asks for them: they belong to dry open land.
+        // Only where the host says that its land is of that kind (dry, flat, open), and then only once weather.dustDevils.enabled is set.
         const devil = sky && opts.dustDevils ? makeDustPass(T3, { sky, mist, funnel: makeFunnel(T3, {
             f: makeFunnelUniforms(T3), billows: T3.texture3D(sky.cloudVolume.shapes.billows), detail: T3.texture3D(sky.cloudVolume.shapes.detail),
         }) }) : null;
         if (devil) scene.add(devil.mesh);
-        const dustDevils = devil ? makeDustDevils(T3, { pass: devil, groundAt }) : null;
+        const dustDevils = devil ? makeDustDevils(T3, { pass: devil, sky, groundAt, clearAt: opts.dustDevils.clearAt }) : null;
         if (devil && opts.dustColor) devil.uniforms.dustColor.value.set(...opts.dustColor);
         const stormFront = sky ? makeStormFront(T3, { sky, along: opts.frontAlong ? V(...opts.frontAlong) : null }) : null;
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
@@ -2572,8 +2572,9 @@ import { makeSnowPaint } from './snow_paint.js';
                         dustFront.mesh.visible = false;
                         mist.uniforms.front.value.w = 0;
                     }
-                    dustDevils?.update(motionDt, camera, u.windVec.value,
-                        sky.sunDir.y > 0.42 && u.wetness.value < 0.05 && u.snowCover.value < 0.02 && u.rainK.value < 0.01 && w.grey * k < 0.3 && (w.windK ?? 0) < 1 && !coming);
+                    // Dust devils ask for a high sun on bare, dry ground and hardly any wind.
+                    dustDevils?.update(motionDt, camera, u.windVec.value, !(sky.sunDir.y > 0.42) ? 'sun' : u.snowCover.value > 0.02 ? 'snow'
+                        : u.rainK.value * (1 - u.sandK.value) > 0.01 || u.wetness.value > 0.05 ? 'dry' : (w.windK ?? 0) >= 1 || coming || wall ? 'calm' : w.grey * k >= 0.3 ? 'clear' : null);
                     vortices?.update(motionDt, camera, (w.tornado ?? 0) * k, cut);
                     cut = false;
                     sky.fitLayer?.();
