@@ -147,6 +147,7 @@ export function makeGroundMist(T) {
         return it;
     });
     const cut = (origin, dir, distance, ground = u.landHere) => ifAny(origin, dir, distance, ground).toVar();
+    const noFront = vec4(1, 0, 1e5, 1);             // (for the part of the mist that lies in the shade of a deck, which has no front)
     // Banks that thin and thicken and drift with the wind. No texture, because every material
     // of the scene evaluates this and many have none to spare, and no steps along the ray:
     // they are plane waves, whose mean over a straight stretch is known exactly (the sine at
@@ -225,12 +226,12 @@ export function makeGroundMist(T) {
     /** Mist in front of something at a distance: premultiplied colour and coverage. `ground`: height of the land under it, for the dust before a storm. */
     const veil = (origin, dir, distance, ground = u.landHere) => {
         const front = cut(origin, dir, distance, ground).toVar(), own = light(dir).toVar();
-        return lit(dir, depth(origin, dir, min(distance, u.shade)), depth(origin, dir, distance, front), own).add(vec4(own.mul(relief(front)), 0));
+        return lit(dir, depth(origin, dir, min(distance, u.shade), noFront), depth(origin, dir, distance, front), own).add(vec4(own.mul(relief(front)), 0));
     };
     /** Mist over the sky: premultiplied colour and coverage, for a ray that never lands. */
     const overSky = (origin, dir) => {
         const front = cut(origin, dir, float(FAR)).toVar(), own = light(dir).toVar();
-        return lit(dir, depth(origin, dir, u.shade.div(max(dir.xz.length(), 0.05))), skyDepth(origin, dir, front), own).add(vec4(own.mul(relief(front)), 0)).mul(smoothstep(-0.02, 0.0, dir.y));
+        return lit(dir, depth(origin, dir, u.shade.div(max(dir.xz.length(), 0.05)), noFront), skyDepth(origin, dir, front), own).add(vec4(own.mul(relief(front)), 0)).mul(smoothstep(-0.02, 0.0, dir.y));
     };
     /**
      * Fog for ordinary materials: a host's own exponential-squared haze (colour

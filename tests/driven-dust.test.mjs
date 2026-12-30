@@ -35,12 +35,13 @@ async function storm({land = () => 0, frontAlong = null, hours = 14, toward = nu
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length, sides = [-190, -120, -70, -20, 40, 90, 150, 210];
 
 test('where the card of the wall cuts the land, the dust has closed over it: no line shows there', async () => {
-    const w = await storm();
-    for (const metres of [1500, 500, 200, 70]) {
+    // (on a ring it can only come along the land)
+    for (const frontAlong of [null, [0, 0, 1]]) { const w = await storm({frontAlong}); if (frontAlong) assert.equal(Math.abs(w.weather.dustFront.mesh.position.x), 0);
+    for (const metres of frontAlong ? [500] : [1500, 500, 200, 70]) {
         const s = w.until(metres), {x, z} = w.real.front.value, card = -(w.wall().position.x * x + w.wall().position.z * z);
         for (const eye of [1.7, 24, 80]) { const least = Math.min(...sides.map(side => s.cover(s.place(card, side), eye))); assert.ok(least > .95, `${metres} m, seen from ${eye} m up: ${(100 - least * 100).toFixed(1)} % of the land is left there`); }
     }
-    w.end();
+    w.end(); }
 });
 test('dust runs ahead of the wall, thicker toward it, and leaves the land before that alone', async () => {
     const w = await storm(), s = w.until(900), at = ahead => mean(sides.map(side => s.cover(s.place(900 - ahead, side)))), steps = [760, 420, 300, 200, 120, 60].map(at);
