@@ -59,9 +59,9 @@ export function makeGroundMist(T) {
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
-        // The rain of a storm that is on its way (rain_curtain.js): its line as in `front`, how bright the horizon is that
+        // The rain of a storm that is on its way (rain_curtain.js): its line as in `front`, the light of the horizon that
         // lights it, the light of the shaded air before it, over how many metres that air turns pale, and the size of clouds here.
-        curtain: shared(new T.Vector4(1, 0, 0, 0)), curtainGrey: shared(0.5), curtainAir: shared(new T.Vector3(0.2, 0.2, 0.2)), curtainHaze: shared(34000), curtainUnit: shared(1), curtainTime: shared(0),
+        curtain: shared(new T.Vector4(1, 0, 0, 0)), curtainLight: shared(new T.Vector3(0.4, 0.52, 0.65)), curtainAir: shared(new T.Vector3(0.2, 0.2, 0.2)), curtainHaze: shared(34000), curtainUnit: shared(1), curtainTime: shared(0),
         line: shared(new T.Vector2(0, 0)),          // the front is no straight line (frontLine): where along it its middle lies, and how far it runs back there (m)
         // Dust that is driven ahead of it over the land, one surge behind the other. x: what a surge takes away per metre, y: metres
         // ahead of the front at which they are born, z: how high they are there, w: and how much higher when the front swallows them
@@ -77,7 +77,7 @@ export function makeGroundMist(T) {
     /** The rain of a coming storm before something at a distance: how much it covers, and its colour as it is seen through the air in front of it. */
     const rainBefore = (origin, dir, distance) => {
         const it = curtain.along(origin, dir, distance), clear = exp(vec3(0.62, 0.86, 1.40).mul(it.distance.div(u.curtainHaze)).negate()).toVar();
-        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainGrey, it.inside).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
+        return { ...it, cover: exp(it.depth.negate()).oneMinus().toVar(), color: curtain.light(it.dense, dir.y, u.curtainLight, it.inside).mul(clear).add(u.curtainAir.mul(clear.oneMinus())).toVar() };
     };
     const land = new T.DataTexture(new Uint16Array(FRONT_LAND.across * FRONT_LAND.along), FRONT_LAND.across, FRONT_LAND.along, T.RedFormat, T.HalfFloatType);
     Object.assign(land, { name: 'eanpa_front_land', minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, needsUpdate: true });

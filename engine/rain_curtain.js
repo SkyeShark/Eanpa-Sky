@@ -45,10 +45,10 @@ export function makeRainCurtain(T, { front, unit, time }) {
             return { depth: dense.mul(dense).mul(2.6).add(dense.mul(0.7)).mul(exp(way.div(-2600)).oneMinus()).mul(front.w), distance: at, dense, place, way, inside: smoothstep(0, 3200, first.negate().div(unit)).toVar() };
         },
         /**
-         * Its light, for `grey` = the brightness of the horizon: slate, as dark as the storm's base above it. The heart
+         * Its light, for `sky` = the light of the horizon, so it is slate by day and rust under a red star, and as dark as the storm's base above it. The heart
          * of a shaft gets the least, the foot a little from the open land in front. Whoever stands in it sees no
          * dark wall any more: there it is lighter all around, and greyer.
          */
-        light: (dense, rise, grey, inside) => mix(vec3(0.80, 1.0, 1.30), vec3(1.55, 1.7, 1.9), inside).mul(grey).mul(mix(float(0.20), float(0.082), smoothstep(0.15, 1.0, dense))).mul(exp(max(rise, 0).mul(-10)).mul(0.35).add(0.80)),
+        light: (dense, rise, sky, inside) => mix(sky, mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.5).mul(1.7), inside).mul(mix(float(0.20), float(0.082), smoothstep(0.15, 1.0, dense))).mul(exp(max(rise, 0).mul(-10)).mul(0.35).add(0.80)),
     };
 }

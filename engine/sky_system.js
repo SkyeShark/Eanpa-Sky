@@ -924,7 +924,7 @@ function weatherMapValues() {
                 shaftCol.addAssign(it.color.add(u.lightningFlashColor.mul(spark.mul(flash).mul(0.40))).mul(gain));
                 trH.subAssign(gain);
                 // Behind its towers a storm trails a high grey deck: the light one sees under its base is no clear sky.
-                trail.assign(smoothstep(2500, 11000, it.way).mul(0.7).mul(coming)); trailLight.assign(vec3(0.86, 1.0, 1.14).mul(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))).mul(0.34));
+                trail.assign(smoothstep(2500, 11000, it.way).mul(0.7).mul(coming)); trailLight.assign(mix(u.horizon, vec3(dot(u.horizon, vec3(0.2126, 0.7152, 0.0722))), 0.4).mul(0.34));
             });
             const beyond = float(1).sub(cloudA).mul(trH).toVar(), coverT = float(1).sub(beyond.mul(trail.oneMinus()));
             // A premultiplied distance moment: filtering a straight depth against

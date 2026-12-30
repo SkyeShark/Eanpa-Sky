@@ -2576,7 +2576,7 @@ import { makeSnowPaint } from './snow_paint.js';
                     // The rain below a storm on its way, for the sky and all land.
                     const rainy = mist.uniforms, grey = hz[0] * 0.2126 + hz[1] * 0.7152 + hz[2] * 0.0722;
                     rainy.curtain.value.copy(sky.uniforms.front.value);
-                    rainy.curtainGrey.value = grey; rainy.curtainAir.value.set(...hz.map((c) => (c * 0.55 + grey * 0.45) * 0.34));
+                    rainy.curtainLight.value.set(...hz); rainy.curtainAir.value.set(...hz.map((c) => (c * 0.55 + grey * 0.45) * 0.34));
                     rainy.curtainHaze.value = sky.uniforms.hazeDist.value; rainy.curtainUnit.value = sky.cloudUnit ?? 1; rainy.curtainTime.value = finiteT;
                     // Rain is water, not paint: it carries that same light, plus
                     // whatever lightning adds. The colour override multiplies last.

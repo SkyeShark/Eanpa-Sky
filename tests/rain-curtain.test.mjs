@@ -28,6 +28,11 @@ test('land beyond the line fades into the same curtain, land in front of it is f
     weather.setWeather('fair', 1); weather.stormFront.clear(); weather.update(100, null); copy(); assert.ok(before(14000).every(it => it.cover.v === 0));
 });
 
+test('it takes the light of its world: slate on the Earth, rust under a red star', async () => {
+    const tint = async kind => { const {numberMist:mist, org, way} = await numberSky(storm(3500), {kind}), c = [0, 1, 2].map(k => mean(Array.from({length:20}, (_, i) => mist.rainBefore(org, way(TOWARD - 20 + i * 2, 3), new Num(14000)).color.d[k]))); return c[0] / c[2]; };
+    const earth = await tint('earth'), star = await tint('shieldworld'); assert.ok(earth < 0.8, `red to blue on the Earth: ${earth.toFixed(2)}`); assert.ok(star > 1.2, `in Shieldworld: ${star.toFixed(2)}`);
+});
+
 test('on a ring it stands between the land that rises before it, its base and the edge of the band', async () => {
     const {see, numberMist:mist} = await numberSky(storm(800), {kind:'ringworld'}), on = mist.uniforms.curtain.value.w; assert.ok(on > 0.9);
     // light with it against light without it
