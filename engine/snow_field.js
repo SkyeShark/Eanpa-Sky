@@ -39,6 +39,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const u = {
         center: shared(new T.Vector2()), span: shared(span), ready: shared(0), depth: shared(0), wind: shared(new T.Vector2()),
         viewer: shared(new T.Vector2()), floorY: shared(0), fallen: shared(0), nearCenter: shared(new T.Vector2()), farCenter: shared(new T.Vector2()),
+        // (what a quality changes, for the materials of others: written into their shaders, each quality would have to compile all of them anew)
+        texels: shared(size), farSpan: shared(farRadius * 2), farTexel: shared(farTexel),
     };
     // ---------------- pictures ----------------
     const paper = (name, options, wide = size, tall = wide) => {
@@ -109,7 +111,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const nearby = Fn(([xz]) => { const d = abs(xz.sub(u.nearCenter)).div(nearRadius); return smoothstep(0.80, 0.97, max(d.x, d.y)).oneMinus(); });
     // The window ends softly around the viewer, not around its own middle: nothing pops when it moves. The snow sinks to the painted
     // ground over many metres, flatter than any ray of the eye falls there: over two metres it had a brow, a ring that went along.
-    const share = Fn(([xz]) => smoothstep(radius * 0.33, radius * 0.79, length(xz.sub(u.viewer))).oneMinus().mul(u.ready));
+    const share = Fn(([xz]) => smoothstep(u.span.mul(0.165), u.span.mul(0.395), length(xz.sub(u.viewer))).oneMinus().mul(u.ready));
     const lying = Fn(([xz]) => {
         const raw = coverMap.sample(xz.sub(u.center).div(u.span).add(0.5)).level(0);
         const fine = nearMap.sample(xz.sub(u.nearCenter).div(nearRadius * 2).add(0.5)).level(0).mul(nearby(xz));
@@ -130,14 +132,14 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
      *  place on the ground to where the eye's ray meets the snow above it, x and z in metres. */
     const seen = Fn(([world, slack, beyond, foot, ahead]) => {
         const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.12, close).toVar();
-        const q = mix(world.xz.add(ahead).sub(u.farCenter).div(farRadius * 2), world.xz.sub(u.center).div(u.span), here), p = clamp(q.mul(size).add(size / 2 - 0.5), 0, size - 1.001).toVar();
+        const q = mix(world.xz.add(ahead).sub(u.farCenter).div(u.farSpan), world.xz.sub(u.center).div(u.span), here), p = clamp(q.add(0.5).mul(u.texels).sub(0.5), 0, u.texels.sub(1.001)).toVar();
         // A smooth surface through nine texels: a rut far out is hardly wider than two of them, and from four its slope would
         // change at every texel's border, so that a rut which crosses them looks like a saw. (x y: slope, z w: the two numbers)
         const all = vec4(0).toVar();
         Loop(3, 3, ({ i, j }) => {
             const one = floor(p.add(0.5)).add(vec2(float(i), float(j))).sub(1).toVar(), v = p.sub(one).toVar(), a = abs(v).sub(1.5).toVar(), b = min(a.add(1), 0).toVar();
             const w = a.mul(a).sub(b.mul(b).mul(3)).mul(0.5).toVar(), slope = T.sign(v).mul(a.sub(b.mul(3))).mul(w.yx);
-            all.addAssign(vec4(slope, vec2(w.x.mul(w.y))).mul(T.textureLoad(paintMap, ivec2(max(one, 0).add(vec2(0, here.oneMinus().mul(size))))).level(0).gggr));
+            all.addAssign(vec4(slope, vec2(w.x.mul(w.y))).mul(T.textureLoad(paintMap, ivec2(max(one, 0).add(vec2(0, here.oneMinus().mul(u.texels))))).level(0).gggr));
         });
         If(here.greaterThan(0.5), () => {
             const open = max(smoothstep(slack, slack.add(0.10), all.w.add(below).add(u.floorY).sub(world.y)).oneMinus(), smoothstep(-0.02, 0.02, all.z).oneMinus());
@@ -145,7 +147,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         }).Else(() => {
             // (z: how deep, in metres, w: trodden down to the ground)
             const sinks = all.xyz.mul(smoothstep(0.16, 0.55, foot).oneMinus()).toVar();
-            out.assign(vec4(sinks.xy.div(-farTexel), smoothstep(0.004, 0.10, sinks.z), beyond.mul(all.w.oneMinus())));
+            out.assign(vec4(sinks.xy.div(u.farTexel.negate()), smoothstep(0.004, 0.10, sinks.z), beyond.mul(all.w.oneMinus())));
         });
         return out;
     });

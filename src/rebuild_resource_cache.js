@@ -57,8 +57,27 @@ export function installRebuildResourceCache(renderer) {
         generated.clear(); geometryBuffers.clear();
         stats.clears++;
     }
+    /**
+     * Keeps the finished pipelines and shaders while a scene is taken apart and built again: whatever comes out with the same
+     * text and the same state is ready at once, and the graphics driver has nothing to do for it. Call what this returns
+     * when the new scene stands; then those go that nobody uses any more.
+     */
+    function hold() {
+        const pipelines = renderer._pipelines, kept = [...pipelines?.caches?.values() ?? []].filter(p => p.vertexProgram && p.fragmentProgram);
+        const stages = p => [p.vertexProgram, p.fragmentProgram];
+        for (const p of kept) { p.usedTimes++; for (const s of stages(p)) s.usedTimes++; }
+        let open = true;
+        return () => {
+            if (!open) return;
+            open = false; stats.kept = kept.length; stats.usedAgain = 0;
+            for (const p of kept) {
+                if (--p.usedTimes === 0) pipelines._releasePipeline(p); else stats.usedAgain++;
+                for (const s of stages(p)) if (--s.usedTimes === 0) pipelines._releaseProgram(s);
+            }
+        };
+    }
     return {
-        stats,
+        stats, hold,
         clear() { if (!disposed) clear(); },
         dispose() {
             if (disposed) return;

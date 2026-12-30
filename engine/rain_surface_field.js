@@ -25,6 +25,8 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         sourceDirection: uniform(new T3.Vector3(0, 1, 0)),
         depthBias: uniform(0.06 / span),
         depthScale: uniform(span),
+        // (a number of its own and not written into the shaders: so they are the same in every quality, and none is compiled again for another)
+        texels: uniform(resolution),
     };
     // One projection serves every receiver during a render pass. Keeping
     // these matrices in each object's uniform buffer repeated the same work.
@@ -82,7 +84,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     /** leaves: 1 if they hide nothing. Rain drips from a crown; snow finds its way past it. */
     const visibilityAt = Fn(([world, biasMeters, leaves = float(0)]) => {
         const p = project(world).toVar();
-        const sampleUV = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution);
+        const sampleUV = T3.floor(p.xy.mul(u.texels)).add(0.5).div(u.texels);
         const d = depth.sample(sampleUV).level(0).r.toVar();
         const seen = normals.sample(sampleUV).level(0).toVar(), n = normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0)));
         const hit = u.inverseViewProjection.mul(vec4(sampleUV.x.mul(2).sub(1),
@@ -108,7 +110,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
      *  z, steps that lie in the snow as the slope they make; where nobody knows, as the thing itself, a steep face as level ground. */
     const snowAt = Fn(([place, normal]) => {
         const steep = T3.smoothstep(0.45, 0.75, normal.y).oneMinus().toVar(), out = vec3(normal.x, 0, normal.z).div(T3.max(T3.length(normal.xz), 0.1)).mul(steep).toVar();
-        const world = place.add(out.mul(0.16)).toVar(), p = project(world).toVar(), at = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution).toVar();
+        const world = place.add(out.mul(0.16)).toVar(), p = project(world).toVar(), at = T3.floor(p.xy.mul(u.texels)).add(0.5).div(u.texels).toVar();
         const spotAt = (uv) => u.inverseViewProjection.mul(vec4(uv.x.mul(2).sub(1), float(1).sub(uv.y.mul(2)), depth.sample(uv).level(0).r, 1)).xyz, heightAt = (uv) => spotAt(uv).y;
         const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
         const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
@@ -126,7 +128,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             // either side. (Along the wall only: before a riser the ground is its tread and no slope.)
             const along = vec2(out.z, out.x.negate()).toVar(), leans = T3.dot(tilt, along).toVar(); above.addAssign(leans.mul(T3.dot(away.xz, along)));
             for (const s of [0.15, -0.15]) {
-                const beside = spotAt(T3.floor(clamp(project(world.add(vec3(along.x, 0, along.y).mul(s))).xy, 0, 0.999).mul(resolution)).add(0.5).div(resolution)).toVar();
+                const beside = spotAt(T3.floor(clamp(project(world.add(vec3(along.x, 0, along.y).mul(s))).xy, 0, 0.999).mul(u.texels)).add(0.5).div(u.texels)).toVar();
                 const less = world.y.sub(beside.y).add(leans.mul(T3.dot(world.xz.sub(beside.xz), along))).sub(above).toVar(); above.addAssign(less.mul(T3.step(T3.abs(less), 0.3)).mul(0.25));
             }
             above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
@@ -138,7 +140,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
     });
     const impactAt = Fn(([world]) => {
         const p = project(world).toVar();
-        const sampleUV = T3.floor(p.xy.mul(resolution)).add(0.5).div(resolution);
+        const sampleUV = T3.floor(p.xy.mul(u.texels)).add(0.5).div(u.texels);
         const d = depth.sample(sampleUV).level(0).r.toVar();
         const clip = vec4(sampleUV.x.mul(2).sub(1), float(1).sub(sampleUV.y.mul(2)), d, 1);
         const hit = u.inverseViewProjection.mul(clip);

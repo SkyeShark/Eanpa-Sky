@@ -100,6 +100,11 @@ materials are built with the still empty picture of the sky, which is drawn once
 (`sky.prepareBake()`). Plants and metals that differed only by a number in their shader's text share one now. Together
 this takes another third off the start: 19.5 seconds instead of 28.8 on the test machine.
 
+**Another quality without compiling the land again.** Sky and weather are still built anew for another quality or world, but the
+shaders of rocks, walls and plants come out letter for letter the same in all three qualities, and under Shieldworld's star as on
+the Earth, and the finished ones are kept until the new sky stands (`hold()` in `src/rebuild_resource_cache.js`, `src/first_shader.js`).
+What a quality changes about snow and rain is a number they are given, not one written into them.
+
 **The light of a day.** The clear sky is computed from what air is made of, for every height
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
 rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land

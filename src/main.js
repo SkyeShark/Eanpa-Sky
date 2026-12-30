@@ -20,6 +20,7 @@ import { installShadowMaterialCache } from './shadow_material_cache.js';
 import { makeShadowRefreshPolicy } from './shadow_refresh.js';
 import { makeReflectionEnvironment } from './reflection_environment.js';
 import { installRebuildResourceCache } from './rebuild_resource_cache.js';
+import { compileFirst } from './first_shader.js';
 import { makeFirstPersonViewmodel } from './first_person_viewmodel.js?v=20260722-armlight-isolation';
 import {
     MAX_WALK_STEP_RISE,
@@ -1423,12 +1424,15 @@ async function buildSkybox() {
     // From the first large shader of the sky on, all of them are asked for one after the other while the driver
     // works; this waits for the last one.
     let shadersReady = null;
+    // Finished shaders stay until the new scene stands: another quality, or the Earth's land under Shieldworld's star, has the same.
+    let letShadersGo = null;
     // never dispose the scene while a frame is mid-flight on the device —
     // that's a renderAsync hang (Chrome freeze on settings change)
     while (inFlight) await new Promise((r) => setTimeout(r, 16));
     while (pipelineWarmup) await pipelineWarmup;
     try {
         clearWeatherReflectionTimers();
+        letShadersGo = rebuildResources.hold();
         rebuildResources.clear();
         if (reflectionPipeline) {
             if (pipelineWarmupReadyOwner === reflectionPipeline) {
@@ -1689,6 +1693,7 @@ async function buildSkybox() {
         document.getElementById('boot').textContent = 'skybox build failed: ' + e.message;
         console.error(e);
     }
+    letShadersGo?.();
     building = false;
     if (rebuildQueued) {
         rebuildQueued = false;
@@ -1856,6 +1861,8 @@ document.getElementById('tod').addEventListener('input', () => {
     }
 });
 
+// (what lasts as long as the page is made before the first sky: then the land keeps its shaders when another sky is built)
+await compileFirst(THREE, renderer, scene, camera).catch((error) => console.warn('[boot] first shader', error));
 await buildSkybox();
 
 // ---- frame loop: try/catch + unconditional re-arm (a bad submit must
