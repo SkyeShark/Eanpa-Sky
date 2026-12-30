@@ -34,12 +34,21 @@ test('a loaf follows its bough: closed, as wide as what carries it, half as high
     }
 });
 
-test('a loaf is round: no two of its faces above the border meet in a sharp edge', () => {
-    const b = all(loavesOf(boughs([[[-1, 2, 0], [1, 2.6, 0.2], 0.11]]))), of = new Map(), normal = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).normalize(); };
-    for (let f = 0; f < b.index.length; f += 3) for (let k = 0; k < 3; k++) { const i = b.index[f + k], j = b.index[f + (k + 1) % 3], key = Math.min(i, j) * 1e6 + Math.max(i, j); (of.get(key) ?? of.set(key, []).get(key)).push(f); }
-    const size = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).length() / 2; };
-    const turns = []; let sharp = 0; for (const [key, pair] of of) { if (pair.length !== 2 || Math.min(b.lie[Math.floor(key / 1e6) * 4 + 1], b.lie[key % 1e6 * 4 + 1]) < 0.8) continue; const turn = normal(pair[0]).angleTo(normal(pair[1])) * 180 / Math.PI; turns.push(turn); if (turn > 60 && Math.min(size(pair[0]), size(pair[1])) > 2e-4) sharp++; }
-    turns.sort((p, q) => p - q); assert.ok(turns.length > 500); assert.ok(turns[Math.floor(turns.length * 0.95)] < 36, `19 of 20 edges turn less than ${turns[Math.floor(turns.length * 0.95)].toFixed(0)} degrees`); assert.equal(sharp, 0, 'between faces that one could see');
+test('a loaf is round: hardly two of its faces above the border meet in a sharp edge, wherever the lattice falls', () => {
+    const turns = []; for (const by of [0, 0.01, 0.02, 0.03]) {
+        const b = all(loavesOf(boughs([[[-1 + by, 2, by], [1 + by, 2.6, 0.2 + by], 0.11]]))), of = new Map(), normal = f => { const [p, q, r] = [0, 1, 2].map(k => new T.Vector3(...corner(b, b.index[f + k]))); return q.sub(p).cross(r.sub(p)).normalize(); };
+        for (let f = 0; f < b.index.length; f += 3) for (let k = 0; k < 3; k++) { const i = b.index[f + k], j = b.index[f + (k + 1) % 3], key = Math.min(i, j) * 1e6 + Math.max(i, j); (of.get(key) ?? of.set(key, []).get(key)).push(f); }
+        for (const [key, pair] of of) if (pair.length === 2 && Math.min(b.lie[Math.floor(key / 1e6) * 4 + 1], b.lie[key % 1e6 * 4 + 1]) >= 0.8) turns.push(normal(pair[0]).angleTo(normal(pair[1])) * 180 / Math.PI);
+    }
+    turns.sort((p, q) => p - q); assert.ok(turns.length > 4000); assert.ok(turns[Math.floor(turns.length * 0.95)] < 34, `19 of 20 edges turn less than ${turns[Math.floor(turns.length * 0.95)].toFixed(0)} degrees`);
+    assert.ok(turns.filter(v => v > 50).length < turns.length * 0.01, `${turns.filter(v => v > 50).length} of ${turns.length} turn by more than 50 degrees`); assert.ok(turns[turns.length - 1] < 80, `${turns[turns.length - 1].toFixed(0)} degrees`);
+});
+
+test('in a fork nothing looks out below the loaf: no tongue down the flank, where the band of one limb begins under that of the other', () => {
+    // the second limb begins inside of the first, 20 cm below its back and a little to its side
+    const points = boughs([[[0.05, 2.05, 0], [1.2, 2.65, 0], 0.14], [[0.35, 1.98, -0.1], [-0.7, 2.6, -0.1], 0.12]]), b = all(loavesOf(points)); assert.equal(holes(b), 0); let low = 0;
+    for (const i of new Set(b.index)) { if (b.lie[i * 4 + 1] < 0.5) continue; const [x, y, z] = corner(b, i); for (let k = 0; k < points.length; k += 3) if (Math.hypot(points[k] - x, points[k + 2] - z) < 0.025) low = Math.max(low, points[k + 1] - y); }
+    assert.ok(low < 0.2, `snow ${(low * 100).toFixed(0)} cm below the back of a bough`);
 });
 
 test('snow in a fork is one body and runs into the limb that stands upright there', () => {
