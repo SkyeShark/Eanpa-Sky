@@ -17,6 +17,7 @@ const group = (material, count, geometry = new T.BoxGeometry()) => {
 test('instanced meshes of one material have one text, whatever their number', async () => {
     const w = await makeWorld('earth'), stone = new T.MeshStandardNodeMaterial(), meshes = [3, 57, 900, 57].map(n => group(stone, n));
     w.scene.add(...meshes); w.weather.wrapMaterial(stone, meshes[0]); w.sky.wrapCloudShadows(meshes[0]);
+    shaderOf(w, meshes[0], {lit:true});         // (the first shader of a page writes the functions that all others share, and numbers its own variables after them)
     const texts = meshes.map(mesh => shaderOf(w, mesh, {lit:true}));
     for (const {vertex, fragment} of texts.slice(1)) { assert.equal(vertex, texts[0].vertex); assert.equal(fragment, texts[0].fragment); }
     const again = shaderOf(w, meshes[1], {lit:true}); assert.equal(again.vertex, texts[1].vertex, 'built anew it is still the same'); assert.equal(again.fragment, texts[1].fragment);
