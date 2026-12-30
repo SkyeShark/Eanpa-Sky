@@ -5,12 +5,12 @@ import {traceOutlines, PIECE} from '../engine/snow_outline.js';
 
 const SIZE = 160, CELL = 0.0625, LEFT = -5, TOP = -5;
 /** A picture as the field draws it: metres to the border of a cushion, metres to the border of the ground, how deep it falls, and how
- *  high the middle of the drop lies (the upper side stands at nought unless told otherwise). */
+ *  high the ground of this place itself lies (the upper side stands at nought unless told otherwise). */
 const picture = distance => {
     const data = new Uint16Array(SIZE * SIZE * 4), half = T.DataUtils.toHalfFloat;
     for (let j = 0; j < SIZE; j++) for (let i = 0; i < SIZE; i++) {
-        const [cushion, ground = -cushion, falls = 0.9, mid = -falls / 2] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
-        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(mid);
+        const [cushion, ground = -cushion, falls = 0.9, own = 1 / cushion > 0 ? 0 : -falls] = distance(LEFT + (i + 0.5) * CELL, TOP + (j + 0.5) * CELL), k = (j * SIZE + i) * 4, near = v => Math.max(-0.4, Math.min(0.4, v));
+        data[k] = half(near(cushion)); data[k + 1] = half(near(ground)); data[k + 2] = half(falls); data[k + 3] = half(own);
     }
     return data;
 };
@@ -130,14 +130,22 @@ test('a corner stays a corner: along a wall with ribs no point leaves the true e
 
 test('a line ends where its own ground jumps to another level, and every piece says how high its ground lies', () => {
     // the edge of a roof, five metres up on the left, one metre up on the right; the land below rises gently
-    const land = x => 0.2 * x, picture5 = (x, z) => { const top = x < 0 ? 5 : 1, falls = top - land(x); return [z, -z, falls, land(x) + falls / 2]; };
+    const land = x => 0.2 * x, picture5 = (x, z) => { const top = x < 0 ? 5 : 1; return [z, -z, top - land(x), z > 0 ? top : land(x)]; };
     const {data, count} = traceOutlines({picture:picture(picture5), size:SIZE, cell:CELL, left:LEFT, top:TOP, base:100}); assert.ok(count > 200);
     for (let i = 0; i < count; i++) { const p = data.subarray(i * PIECE, (i + 1) * PIECE), upper = p[14] > 0; assert.ok(Math.abs(p[16] - p[17]) < 0.2, `one piece from ${p[16]} to ${p[17]}`);
         for (const [x, own] of [[p[0], p[16]], [p[2], p[17]]]) if (Math.abs(x) > 0.7) assert.ok(Math.abs(own - 100 - (upper ? (x < 0 ? 5 : 1) : land(x))) < 0.05, `${own} at ${x}`); }
 });
 
+test('a step that the snow buries does not cut the line, or a loaf on a car would gape where its roof passes into the window', () => {
+    // an edge whose ground steps down by a hand and a half at x = 0
+    const step = (x, z) => [z, -z, 0.9, (z > 0 ? 0 : -0.9) - (x > 0 ? 0.18 : 0)], loose = deep => {
+        const ends = new Map(); for (const {a, b, side} of pieces(traceOutlines({picture:picture(step), size:SIZE, cell:CELL, left:LEFT, top:TOP, deep}))) if (side === 1) for (const e of [a, b]) { const key = e.map(v => v.toFixed(4)).join(); ends.set(key, (ends.get(key) ?? 0) + 1); }
+        return [...ends].filter(([key, n]) => n === 1 && Math.abs(+key.split(',')[0]) < 1).length; };
+    assert.equal(loose(0.25), 0, 'under deep snow it runs on'); assert.ok(loose(0.03) >= 1, 'under thin snow it ends there');
+});
+
 test('no strip is laid where its side is too steep for snow, nor down a line steeper than snow can lie', () => {
-    const count1 = (falls, lie = () => 0) => pieces(traceOutlines({picture:picture((x, z) => [z, -z, falls(x, z), lie(x)]), size:SIZE, cell:CELL, left:LEFT, top:TOP}));
+    const count1 = (falls, lie = () => 0) => pieces(traceOutlines({picture:picture((x, z) => [z, -z, falls(x, z), lie(x) - (z > 0 ? 0 : 0.9)]), size:SIZE, cell:CELL, left:LEFT, top:TOP}));
     const both = count1(() => 0.9), bare = count1((x, z) => (z > 0 ? -0.9 : 0.9)); assert.ok(both.some(p => p.side === 1) && both.some(p => p.side === -1));
     assert.ok(bare.every(p => p.side === -1), 'the upper side holds none'); assert.ok(Math.abs(bare.length - both.length / 2) < 4, 'the lower one is as it was');
     assert.equal(count1(() => 0.9, x => x * 1.9).length, 0); assert.ok(count1(() => 0.9, x => x * 0.6).length > 200);

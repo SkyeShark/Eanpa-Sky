@@ -38,7 +38,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     // The first flakes lie apart, as fine as salt; they gather into crumbs and clumps, and those grow together. So how much of a place is
     // white is one smooth number (it grows fast at first and slowly toward the end: more and more flakes fall on white), and lumps of
     // all sizes, down to the grain, decide where the white is: as far as a pixel can show them, beyond that the number itself is seen. From a steep surface snow slides as a whole: at 48 degrees it is closed, from
-    // 54 on only a dusting is left. Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
+    // 54 on it is bare but for an even breath of white (patches on a smooth face look like a torn cloth). Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
     // clump. (One function for all materials: whatever it needs is handed in.)
     const laid = paintOf(T);
 
@@ -109,7 +109,7 @@ const paintOf = oncePerPage((T) => {
         const b = lump(xz, second[0], second[1], second[2], second[3], a.x.sub(0.5).mul(second[5])).toVar(), c = lump(xz, third[0], third[1], third[2], third[3], b.x.sub(0.5).mul(third[5])).toVar();
         const k3 = mix(gone(clump).oneMinus().mul(smoothstep(0.012, 0.018, foot)), gone(crumb).oneMinus().mul(smoothstep(0.008, 0.012, foot).oneMinus()), near).toVar();
         const d = lump(xz, of(0), of(1), of(2), of(3), mix(b.x, c.x, near).sub(0.5).mul(of(5))).toVar();
-        const holds = smoothstep(0.585, 0.665, up.add(b.x.sub(0.5).mul(0.04))), much = cover.mul(float(2).sub(cover)).mul(mix(smoothstep(0.10, 0.45, up).mul(0.2), 1, holds)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
+        const holds = smoothstep(0.585, 0.665, up.add(b.x.sub(0.5).mul(0.04))), much = cover.mul(float(2).sub(cover)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
         If(much.lessThan(0.97), () => {
             // Which places are white first, the lumps by their share: each size is pushed aside by the one before, or the squares of the noise
             // would show like a cloth. And how soft the border between white and bare is: sharp where all of them can be seen,
@@ -120,6 +120,7 @@ const paintOf = oncePerPage((T) => {
             const last = dot(vec4(b.x, e.x, f.x, g).sub(0.5), sharp.mul(vec4(0.14, 0.22, 0.28, 0.42))).add(a.x.mul(0.14)).sub(0.07), soft = T.sqrt(dot(vec4(0.0196, 0.0484, 0.0784, 0.1764), sharp.mul(sharp).oneMinus())).mul(0.42).add(0.035);
             covers.assign(smoothstep(-1, 1, much.mul(T.abs(much).mul(0.6).add(0.4)).mul(smoothstep(0.6, 1, much).mul(0.35).add(0.42)).sub(last).div(soft)).mul(cover.mul(30).min(1)));
         });
+        covers.assign(mix(cover.mul(smoothstep(0.10, 0.45, up)).mul(0.05), covers, holds));
         const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(of(4))));
         return vec4(slope.mul(flat.mul(0.8).add(0.2)).mul(smoothstep(0.5, 1, covers.mul(cover)).mul(0.8).add(0.2)), 0, covers);
     }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }] });
