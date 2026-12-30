@@ -219,7 +219,9 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const alonePass = pass('Snow: low things that stand alone', Fn(() => {
         const p = here().toVar(), h = load(ownHeights, p).r.toVar(), high = h.toVar();
         for (const r of [0.05, 0.10]) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) high.assign(max(high, load(ownHeights, p.add(vec2(Math.round(x * r / texel), Math.round(z * r / texel)))).r));
-        return vec4(floor(h), fract(h), step(high.sub(h), thick.mul(1.7)).mul(step(0.3, T.textureLoad(holdMap, ivec2(floor(p.div(CELL)))).level(0).r)), 1);          // height in two parts, and whether it counts
+        // (what holds it was asked at one texel of a cell: beside an edge the others may be of another level)
+        const cell2 = floor(p.div(CELL)).toVar(), asked = load(ownHeights, floor(cell2.add(0.5).mul(CELL))).r;
+        return vec4(floor(h), fract(h), step(high.sub(h), thick.mul(1.7)).mul(step(0.3, T.textureLoad(holdMap, ivec2(cell2)).level(0).r)).mul(step(abs(h.sub(asked)), 0.2)), 1);          // height in two parts, and whether it counts
     })());
     // The highest arch over a place, exactly: first every place notes what rises beside it most, along x and along z: how
     // much, and how far away. Then it looks along both ways again, over what has been noted. (Around either corner, for one
@@ -269,16 +271,16 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const lean = (x, z) => {
             const long = Math.hypot(x, z), d = long * texel, n = Math.max(2, Math.round(long / 2)), leap = Math.max(STEEP * 1.25, 2.4 * d / n);
             const feel = s => {
-                const before = h.toVar(), whole = float(1).toVar(); let first = null;
+                const before = h.toVar(), whole = float(1).toVar(), beside = load(ownHeights, at.add(vec2(Math.sign(x), Math.sign(z)).mul(s))).r.sub(h).mul(s / Math.hypot(Math.sign(x), Math.sign(z)) / texel).toVar();
                 for (let k = 1; k <= n; k++) {
                     const next = load(ownHeights, at.add(vec2(Math.round(x * k / n) * s, Math.round(z * k / n) * s))).r.toVar();
-                    whole.mulAssign(step(abs(next.sub(before)), leap)); before.assign(next); first ??= next.sub(h).mul(s * n / d).toVar();
+                    whole.mulAssign(step(abs(next.sub(before)), leap)); before.assign(next);
                 }
-                return { way: before.sub(h).mul(s / d).toVar(), whole, first };
+                return { way: before.sub(h).mul(s / d).toVar(), whole, beside };
             };
             const a = feel(1), b = feel(-1), p = mix(b.way, a.way, a.whole).toVar(), q = mix(a.way, b.way, b.whole).toVar();
-            // (jumps on both sides: the top of something narrow, whose two falls cancel out, or the flank of a cliff)
-            return mix(clamp(a.first.add(b.first).mul(0.5), -3, 3), mix(p.add(q).mul(0.5), select(abs(p).lessThan(abs(q)), p, q), smoothstep(1.2, 2.2, abs(p.sub(q)))), max(a.whole, b.whole));
+            // (jumps on both sides: a narrow ledge, level toward one of its neighbours, or the flank of a cliff, which is steep toward both)
+            return mix(clamp(select(abs(a.beside).lessThan(abs(b.beside)), a.beside, b.beside), -3, 3), mix(p.add(q).mul(0.5), select(abs(p).lessThan(abs(q)), p, q), smoothstep(1.2, 2.2, abs(p.sub(q)))), max(a.whole, b.whole));
         };
         const s1 = lean(slant, slant).toVar(), s2 = lean(slant, -slant).toVar();
         const slope = vec2(lean(reach, 0), lean(0, reach)).add(vec2(s1.add(s2), s1.sub(s2)).mul(Math.SQRT1_2)).mul(0.5);
@@ -396,7 +398,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const cushion = mix(beside(up, down), clamp(up, 0.004, wide).negate(), ledge), ground = mix(beside(down, up), clamp(down, 0.004, wide).negate(), ledge);
         const edge = select(up.lessThan(down), risen, fallen);
         // (the drop is negative where this side is too steep for snow: along its edges no strips are needed)
-        return vec4(cushion, ground, edge.x.div(max(edge.z, 1e-15)).mul(select(atCell(holdMap, p).r.lessThan(0.1), -1, 1)), edge.y.div(max(edge.z, 1e-15)));
+        return vec4(cushion, ground, edge.x.div(max(edge.z, 1e-15)).mul(select(atCell(holdMap, p).r.lessThan(0.1), -1, 1)), own);
     })());
     // How much stays. Nothing here is a border: toward a steep place, a wall or a crown the cover grows
     // thinner over a hand's breadth or two and dives into the paint below it.
@@ -430,7 +432,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const ends = T.attribute('pieceEnds', 'vec4'), ways = T.attribute('pieceWays', 'vec4'), rooms = T.attribute('pieceRoom', 'vec4'), shape = T.attribute('pieceShape', 'vec4'), here1 = T.positionGeometry.x, side = T.positionGeometry.y;
         const p = mix(ends.xy, ends.zw, here1), way = normalize(mix(ways.xy, ways.zw, here1)), upper = rooms.z.greaterThan(0), into = way.mul(rooms.z), free = select(upper, mix(shape.z, shape.w, here1), mix(rooms.x, rooms.y, here1));
         const stays = d => bedMap.sample(p.add(into.mul(d)).sub(u.center).div(u.span).add(0.5)).level(0).r, near1 = min(select(upper, texel * 2.2, texel * 3.2), free.mul(0.5));
-        const lies = min(stays(near1).mul(1.35), stays(min(near1.add(0.10), free.mul(0.9)))).mul(u.depth).mul(smoothstep(0.15, 0.4, stays(texel * 1.1)));          // (as snow_surface.js has it)
+        const lies = min(stays(near1).mul(1.35), stays(min(near1.add(0.10), free.mul(0.9)))).mul(u.depth);          // (as snow_surface.js has it)
         const xz = p.add(way.mul(side.mul(HALF)).mul(select(abs(rooms.w.sub(1)).lessThan(0.5).or(lies.lessThan(0.012)), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
         besidePass.vertexNode = vec4(ndc.x, ndc.y.negate(), 0.5, 1); besidePass.fragmentNode = vec4(abs(T.varying(side)), 0, 0, 1);
         Object.assign(besidePass, { side: T.DoubleSide, forceSinglePass: true, transparent: true, blending: T.CustomBlending, blendEquation: T.MinEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendEquationAlpha: T.MinEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor });

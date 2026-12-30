@@ -166,7 +166,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // On something narrow the snow lies as a loaf, hardly higher than it is wide.
         // (And no thicker than close to the edge: what shed its snow there has no rim, though farther in it may lie deep.)
         const well = min(near1.add(0.10), free.mul(0.9)).toVar(), within = field.top(from.add(into.mul(well))).toVar(), beside = field.top(from.add(into.mul(near1))).y.toVar();
-        const lies = select(strays(within.x.sub(within.y), own, well).greaterThan(1), beside, min(within.y, beside.mul(1.35))).mul(smoothstep(0.15, 0.4, field.top(from.add(into.mul(texel * 1.1))).y.div(max(beside, 1e-3)))).toVar();
+        const lies = select(strays(within.x.sub(within.y), own, well).greaterThan(1), beside, min(within.y, beside.mul(1.35))).toVar();
         const slim = select(upper, min(round.mul(2.2).div(max(lies, 0.01)), 1), float(1)).toVar(), deep = lies.mul(slim).toVar();
         // Where it falls less deep than the snow is thick there is no rim, only a wave.
         const rim = rimOf(drop, deep).toVar();
