@@ -15,7 +15,8 @@
 //   x z of both ends | the way toward the higher side, x z of both | drop of both, how round the rim
 //   may be of both (metres to the middle of a narrow thing) | room of both, 1 a cushion's rim or -1 the
 //   ground's, 1 for a piece that runs on beyond the end of an edge, 2 (3) for one that runs into something
-//   higher: the snow there is as it is at its first (second) end | height of its own ground at both, in the world, good to a few centimetres
+//   higher: the snow there is as it is at its first (second) end; and a quarter more where the open snow goes on over the piece | height of its own
+//   ground at both, in the world, good to a few centimetres
 // On the ground's side "round" is half the width of the thing it runs up to. Room: how far a strip may
 // go on over the ground of its side until something else begins.
 // All pieces run so that strips laid from the line into their own ground look upward.
@@ -35,7 +36,7 @@ const halves = () => {
 // what is kept of a point: x z in the world, way toward the higher side, drop, round, room, height of its own ground, 1 if no snow holds there
 const POINT = 9;
 
-export function traceOutlines({ picture, size, stride = size * 4, cell, left, top, base = 0, deep = 0.1, viewer = null, reach = Infinity, most = 12000, far = 1, smoothing = 9 }) {
+export function traceOutlines({ picture, size, stride = size * 4, cell, left, top, base = 0, deep = 0.1, viewer = null, reach = Infinity, most = 12000, far = 1, smoothing = 9, coarse = () => 0.05 }) {
     // (over one cell a distance changes by one cell at most; more is a jump, past the middle between two things)
     const value = halves(), last = size - 1.001, jump = cell * 1.3;
     /** the picture between its texels; x and z in texels, channel 0 or 1 */
@@ -163,7 +164,7 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
     // Loose ends. Where a line stops short of another edge (the side of a tread before the next riser) it runs on up to
     // that. Where an edge only fades out, it runs on for a hand's breadth without any drop: a strip along it lies flat on
     // the snow and covers the cells of the net that are left out for the last piece. Not where another line goes on.
-    const traced = n, runsOn = new Set(), runsInto = new Set();
+    const traced = n, runsOn = new Set(), runsInto = new Set(), silent = new Set();
     // (all points by squares of 0.4 m, laid out when the first end asks: nobody runs through all of them)
     let squares = null; const SQUARE = 0.4, squareOf = (x, z) => Math.floor((x - left) / SQUARE) * 8192 + Math.floor((z - top) / SQUARE);
     const pointsNear = (x, z) => {
@@ -184,47 +185,60 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         // the next corner.
         const before1 = Math.min(1, back.length - 1), own = Math.atan2(get(before1, 3), get(before1, 2)); let turn = Math.atan2(drawn[p * POINT + 3], drawn[p * POINT + 2]) - own;
         turn = own + Math.max(-0.2, Math.min(0.2, Math.atan2(Math.sin(turn), Math.cos(turn))));
-        let begin = 0, wx = Math.cos(turn), wz = Math.sin(turn), sx = get(0, 0), sz = get(0, 1);
-        for (let i = 0; i < back.length && far1[i] < 0.24; i++) {
-            let k = i, mx = 0, mz = 0, px = 0, pz = 0, straight = true;
-            for (; k < back.length && far1[k] - far1[i] < 0.13; k++) { mx += get(k, 2); mz += get(k, 3); px += get(k, 0); pz += get(k, 1); }
-            if (k >= back.length || k - i < 3) break;
-            const l = Math.hypot(mx, mz); mx /= l; mz /= l; for (let m = i; m < k; m++) if (get(m, 2) * mx + get(m, 3) * mz < 0.995) straight = false;
-            if (mx * wx + mz * wz < 0.96) break;
-            if (straight) { begin = i; wx = mx; wz = mz; sx = px / (k - i); sz = pz / (k - i); break; }
-        }
-        const tail = Math.min(back.length - 1, begin + 1), on = (get(0, 0) - get(tail, 0)) * -wz + (get(0, 1) - get(tail, 1)) * wx < 0 ? -1 : 1, dx = -wz * on, dz = wx * on;
-        const along = (i) => (get(i, 0) - sx) * dx + (get(i, 1) - sz) * dz;
-        const x = sx + dx * along(0), z = sz + dz * along(0);
-        // Around the outside of the same edge the ground's line may run through where the cushion's stops: then it leads.
-        const course = [[x, z, wx, wz, 0]];
-        if (!c) {
-            let twin = -1, nearest = 0.065;
-            for (const q of pointsNear(x, z)) if (sideOf[q]) { const away = Math.hypot(points[q * POINT] - x, points[q * POINT + 1] - z); if (away < nearest && points[q * POINT + 2] * wx + points[q * POINT + 3] * wz > 0.45) { nearest = away; twin = q; } }
-            if (twin >= 0) {
-                const ox = x - points[twin * POINT], oz = z - points[twin * POINT + 1], lean = (q) => (points[q * POINT] - points[twin * POINT]) * dx + (points[q * POINT + 1] - points[twin * POINT + 1]) * dz;
-                let last = twin, q = links[twin * 2], other = links[twin * 2 + 1]; if (other >= 0 && (q < 0 || lean(other) > lean(q))) q = other;
-                for (let long = 0; q >= 0 && q < traced && lean(q) > 0 && long < cell * 5;) {
-                    const o = q * POINT, [px, pz] = course[course.length - 1], keep = Math.max(0, 1 - long / 0.1), step = Math.hypot(points[o] + ox * keep - px, points[o + 1] + oz * keep - pz);
-                    if (step > 0.01 && (points[o] + ox * keep - px) * dx + (points[o + 1] + oz * keep - pz) * dz > 0) { long += step; course.push([points[o] + ox * keep, points[o + 1] + oz * keep, points[o + 2], points[o + 3], long]); }
-                    const next = links[q * 2] === last ? links[q * 2 + 1] : links[q * 2]; last = q; q = next;
+        /** bend: how far that stretch may turn away from the very end (cosine) */
+        const runs = (bend) => {
+            let begin = 0, wx = Math.cos(turn), wz = Math.sin(turn), sx = get(0, 0), sz = get(0, 1);
+            for (let i = 0; i < back.length && far1[i] < 0.24; i++) {
+                let k = i, mx = 0, mz = 0, px = 0, pz = 0, straight = true;
+                for (; k < back.length && far1[k] - far1[i] < 0.13; k++) { mx += get(k, 2); mz += get(k, 3); px += get(k, 0); pz += get(k, 1); }
+                if (k >= back.length || k - i < 3) break;
+                const l = Math.hypot(mx, mz); mx /= l; mz /= l; for (let m = i; m < k; m++) if (get(m, 2) * mx + get(m, 3) * mz < 0.995) straight = false;
+                if (mx * wx + mz * wz < bend) break;
+                if (straight) { begin = i; wx = mx; wz = mz; sx = px / (k - i); sz = pz / (k - i); break; }
+            }
+            const tail = Math.min(back.length - 1, begin + 1), on = (get(0, 0) - get(tail, 0)) * -wz + (get(0, 1) - get(tail, 1)) * wx < 0 ? -1 : 1, dx = -wz * on, dz = wx * on;
+            const along = (i) => (get(i, 0) - sx) * dx + (get(i, 1) - sz) * dz;
+            const x = sx + dx * along(0), z = sz + dz * along(0);
+            // Around the outside of the same edge the ground's line may run through where the cushion's stops: then it leads.
+            const course = [[x, z, wx, wz, 0]];
+            if (!c) {
+                let twin = -1, nearest = 0.065;
+                for (const q of pointsNear(x, z)) if (sideOf[q]) { const away = Math.hypot(points[q * POINT] - x, points[q * POINT + 1] - z); if (away < nearest && points[q * POINT + 2] * wx + points[q * POINT + 3] * wz > 0.45) { nearest = away; twin = q; } }
+                if (twin >= 0) {
+                    const ox = x - points[twin * POINT], oz = z - points[twin * POINT + 1], lean = (q) => (points[q * POINT] - points[twin * POINT]) * dx + (points[q * POINT + 1] - points[twin * POINT + 1]) * dz;
+                    let last = twin, q = links[twin * 2], other = links[twin * 2 + 1]; if (other >= 0 && (q < 0 || lean(other) > lean(q))) q = other;
+                    for (let long = 0; q >= 0 && q < traced && lean(q) > 0 && long < cell * 5;) {
+                        const o = q * POINT, [px, pz] = course[course.length - 1], keep = Math.max(0, 1 - long / 0.1), step = Math.hypot(points[o] + ox * keep - px, points[o + 1] + oz * keep - pz);
+                        // (it goes round the thing itself; where it turns off to the other side, something else stands ahead, and the rim runs straight into that)
+                        if ((points[o] + ox * keep - x) * wx + (points[o + 1] + oz * keep - z) * wz < -0.012 || points[o + 2] * dx + points[o + 3] * dz > 0.03) break;
+                        if (step > 0.01 && (points[o] + ox * keep - px) * dx + (points[o + 1] + oz * keep - pz) * dz > 0) { long += step; course.push([points[o] + ox * keep, points[o + 1] + oz * keep, points[o + 2], points[o + 3], long]); }
+                        const next = links[q * 2] === last ? links[q * 2 + 1] : links[q * 2]; last = q; q = next;
+                    }
                 }
             }
-        }
-        /** The place so many metres on along the course: x, z, way. */
-        const on1 = (d) => {
-            let k = 1; while (k < course.length - 1 && course[k][4] < d) k++;
-            if (course.length < 2) return [x + dx * d, z + dz * d, wx, wz];
-            const a = course[k - 1], b = course[k], t = (d - a[4]) / (b[4] - a[4]), r = Math.min(1, t), vx = a[2] + (b[2] - a[2]) * r, vz = a[3] + (b[3] - a[3]) * r, l = Math.hypot(vx, vz) || 1; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, vx / l, vz / l];
+            /** The place so many metres on along the course: x, z, way. */
+            const on1 = (d) => {
+                let k = 1; while (k < course.length - 1 && course[k][4] < d) k++;
+                if (course.length < 2) return [x + dx * d, z + dz * d, wx, wz];
+                const a = course[k - 1], b = course[k], t = (d - a[4]) / (b[4] - a[4]), r = Math.min(1, t), vx = a[2] + (b[2] - a[2]) * r, vz = a[3] + (b[3] - a[3]) * r, l = Math.hypot(vx, vz) || 1; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, vx / l, vz / l];
+            };
+            // (seen from a step inside: free, then beside the other edge, then beyond it)
+            const ahead = (d) => { const [ax, az, vx, vz] = on1(d), k = c ? -0.8 : 0.8; return at(c, (ax - left) / cell - 0.5 + vx * k, (az - top) / cell - 0.5 + vz * k); };
+            /** Metres to the far side of an edge that lies across this course, or -1. */
+            const meets = () => { let d = 0; while (d < cell * 2.5 && ahead(d) >= 0) d += cell * 0.1; if (d >= cell * 2.5) return -1; while (d < cell * 4.8 && ahead(d) < 0) d += cell * 0.1; return d < cell * 4.8 ? d : -1; };
+            return { begin, wx, wz, sx, sz, dx, dz, x, z, along, on1, meets };
         };
-        // (seen from a step inside: free, then beside the other edge, then beyond it)
-        const ahead = (d) => { const [ax, az, vx, vz] = on1(d), k = c ? -0.8 : 0.8; return at(c, (ax - left) / cell - 0.5 + vx * k, (az - top) / cell - 0.5 + vz * k); };
         // It fades if it falls hardly deeper there than the snow is thick, or than what counts as an edge at all.
-        const drop = Math.max(get(0, 4), get(Math.min(2, back.length - 1), 4));
-        if (drop > Math.max(deep * 1.3, 0.13)) {
-            let d = 0; while (d < cell * 2.5 && ahead(d) >= 0) d += cell * 0.1;
-            const within = d < cell * 2.5; while (d < cell * 4.8 && ahead(d) < 0) d += cell * 0.1;
-            if (within && d < cell * 4.8) {
+        const drop = Math.max(get(0, 4), get(Math.min(2, back.length - 1), 4)), deeper = drop > Math.max(deep * 1.3, 0.13);
+        // Where an edge is hardly deeper than the snow it ends in a wave, and the line of its other side may have ended sooner: the net goes on over the
+        // last two hands of it, and over as much as one of its cells is wide there (coarse: that width so many metres from the viewer), or a cell across the end would be missing.
+        const wave = drop < deep * 1.9 ? Math.max(0.19, 1.3 * coarse(viewer ? Math.hypot(get(0, 0) - viewer.x, get(0, 1) - viewer.z) + 2 : 0)) : 0;
+        let run = runs(0.96), d = deeper ? run.meets() : -1;
+        // (Where the ground runs up to a wall beside a brink the two may bend the line's last hand right round: then what lies before that bend says where it goes, if it meets the brink.)
+        if (deeper && d < 0 && c) { const other = runs(-0.2), far2 = other.begin > run.begin ? other.meets() : -1; if (far2 >= 0) { run = other; d = far2; } }
+        const { begin, wx, wz, sx, sz, dx, dz, x, z, along, on1 } = run;
+        if (deeper) {
+            if (d >= 0) {
                 for (let i = 0; i < begin; i++) { const s = along(i); put(i, 0, sx + dx * s); put(i, 1, sz + dz * s); put(i, 2, wx); put(i, 3, wz); }
                 // so close to the other edge nobody can tell how much room there is: as much as a little earlier
                 let most = 0; for (let i = 0; i < back.length && far1[i] < 0.26; i++) if (get(i, 6) > get(most, 6)) most = i;
@@ -235,13 +249,15 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
                 for (let k = short < 0.02 ? 3 : 1, before = p; k <= (c ? 2 : 3); k++) {
                     const to = k < 3 ? short * k / 2 : d + 0.015; if (k === 3) runsInto.add(n);
                     grow(); const m = n * POINT; for (let i = 0; i < POINT; i++) points[m + i] = points[p * POINT + i];
-                    for (const [i, v] of on1(to).entries()) points[m + i] = v; pieces.push(before, n, c); before = n++;
+                    for (const [i, v] of on1(to).entries()) points[m + i] = v; pieces.push(before, n, c); if (wave) silent.add(n); before = n++;
                 }
+                for (let i = 0; i < back.length && far1[i] < wave - d; i++) silent.add(back[i]); if (wave) silent.add(p);
                 continue;
             }
         }
         // Toward such an end the edge grows shallow, so that a rim flattens out instead of ending open.
         for (let i = 0; i < back.length && far1[i] < 0.30; i++) put(i, 4, Math.min(get(i, 4), deep * (0.95 + 0.7 * far1[i] / 0.30)));
+        for (let i = 0; i < back.length && far1[i] < wave; i++) silent.add(back[i]);
         // (straight ahead the sign changes from texel to texel, for there is no side any more: the farthest of four counts)
         let free = true;
         for (let k = 1; k <= 2; k++) {
@@ -296,13 +312,13 @@ export function traceOutlines({ picture, size, stride = size * 4, cell, left, to
         // (along a line that falls steeper than snow can lie there is none: a strip would hang down it like a tongue)
         if (steep(pieces[i], pieces[i + 1])) continue;
         const away = viewer ? Math.hypot((points[a] + points[b]) / 2 - viewer.x, (points[a + 1] + points[b + 1]) / 2 - viewer.z) : 0;
-        if (away < reach) list.push([away, a, b, pieces[i + 2], runsOn.has(pieces[i + 1]) ? 1 : runsInto.has(pieces[i + 1]) ? 2 : 0]);
+        if (away < reach) list.push([away, a, b, pieces[i + 2], (runsOn.has(pieces[i + 1]) ? 1 : runsInto.has(pieces[i + 1]) ? 2 : 0) + (silent.has(pieces[i]) && silent.has(pieces[i + 1]) ? 0.25 : 0)]);
     }
     if (list.length > most) list = list.sort((p, q) => p[0] - q[0]).slice(0, most);
     const data = new Float32Array(list.length * PIECE);
     for (let i = 0; i < list.length; i++) {
         let [, a, b, c, on] = list[i];
-        const p = points, side = (p[b] - p[a]) * (p[a + 3] + p[b + 3]) - (p[b + 1] - p[a + 1]) * (p[a + 2] + p[b + 2]); if (side < 0 !== (c === 1)) { [a, b] = [b, a]; if (on === 2) on = 3; }
+        const p = points, side = (p[b] - p[a]) * (p[a + 3] + p[b + 3]) - (p[b + 1] - p[a + 1]) * (p[a + 2] + p[b + 2]); if (side < 0 !== (c === 1)) { [a, b] = [b, a]; if (on >= 2) on += 1; }
         const o = i * PIECE;
         data[o] = p[a]; data[o + 1] = p[a + 1]; data[o + 2] = p[b]; data[o + 3] = p[b + 1]; data[o + 4] = p[a + 2]; data[o + 5] = p[a + 3]; data[o + 6] = p[b + 2]; data[o + 7] = p[b + 3];
         data[o + 8] = p[a + 4]; data[o + 9] = p[b + 4]; data[o + 10] = p[a + 5]; data[o + 11] = p[b + 5]; data[o + 12] = p[a + 6]; data[o + 13] = p[b + 6]; data[o + 14] = c ? -1 : 1; data[o + 15] = on; data[o + 16] = p[a + 7]; data[o + 17] = p[b + 7];

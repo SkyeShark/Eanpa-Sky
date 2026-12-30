@@ -42,6 +42,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const texel = Math.max(0.02, field.texel ?? quality.texel ?? 0.032), fineTexel = Math.min(texel, field.stats?.nearTexel ?? texel), fineRadius = field.stats?.nearRadius ?? 8;
     const eye = uniform(new T.Vector2()).setGroup(T.renderGroup), middle = uniform(new T.Vector2()).setGroup(T.renderGroup);
 
+    field.cellAt = away => cell * 2 ** Math.min(levels - 1, Math.max(0, Math.ceil(Math.log2((away + largest) / (cell * SQUARE * side / 2 * 0.7)))));
+
     // ---- the net
     const geometry = new T.InstancedBufferGeometry(), corners = [], order = [];
     for (let j = 0; j <= SQUARE; j++) for (let i = 0; i <= SQUARE; i++) corners.push(i, 0, j);
