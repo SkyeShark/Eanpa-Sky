@@ -13,11 +13,11 @@
 // Any plant will do: leaves are the meshes whose material cuts by alpha (or carries
 // userData.snowSoft), instanced or merged; the rest is wood. A LOD gets snow for every level.
 //
-// How the pillows come about: the leaves are sampled as points. In every upright column the
+// How the snow on leaves comes about: they are sampled as points. In every upright column the
 // falling snow meets a bough, leaves most of its load there and the rest falls through to the
-// next one. Places that lie side by side at about the same height grow together into sheets,
-// which become thick in the middle and round off at their rims. The sheet stores where it
-// rests and how thick it may become; the depth of the snow moves it up in the vertex stage.
+// next one. Where enough of it stays the places become closed bodies, round above and below
+// (snow_bodies.js), in lumps with gaps between them. A body stores where it rests and how
+// thick it may become; the depth of the snow moves it up in the vertex stage.
 // Long sprays carry cushions along their upper side instead, and every branch a loaf that rides on it.
 // What is no plant works too: a fence, a railing, a bench. Every level top narrower than a hand's length
 // carries a ridge about as high as it is wide. (The snow on the ground knows no such narrow things.)
@@ -103,12 +103,12 @@ function* leafPoints(T, mesh, toPlant, wanted) {
 }
 
 /**
- * Where snow rests on a cloud of leaf points, as sheets.
- * cell: distance of the sheet's vertices; bough: how much height one bough takes; full: thickness of a good pillow.
- * Returns typed arrays (rest, normal, lie = [thickness, 0 at the rim .. 1, how open to the sky, chance]) and `openAt(x, y, z)`.
+ * Where snow rests on a cloud of leaf points. cell: metres between two places it looks at; bough: how much height one bough takes.
+ * tops: places on top of the leaves where it stays, in lumps with gaps between them (x y z after x y z, for loavesOf in snow_bodies.js; only if asked for);
+ * openAt(x, y, z): how much of the falling snow comes there, 0..1.
  */
-export function layPillows(points, options) { return finish(pillowsOf(points, options)); }
-function* pillowsOf(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 2.4, layers = 5, sheet = true } = {}) {
+export function crownOf(points, options) { return finish(crown(points, options)); }
+function* crown(points, { cell = 0.09, bough = 0.24, slope = 2.4, layers = 5, tops = true } = {}) {
     const n = points.length / 3, low = [Infinity, Infinity], high = [-Infinity, -Infinity];
     for (let i = 0; i < n; i++) for (let a = 0; a < 2; a++) { const v = points[i * 3 + a * 2]; if (v < low[a]) low[a] = v; if (v > high[a]) high[a] = v; }
     if (!n) return null;
@@ -189,75 +189,23 @@ function* pillowsOf(points, { cell = 0.09, bough = 0.24, full = 0.135, slope = 2
         for (let k = first[c]; k < first[c + 1]; k++) if (h > y[k] - bough) best = Math.max(best, sky[k] * (1 - 0.75 * smooth(0.03, bough, y[k] - h)));
         return best;
     };
-    const none = new Float32Array(0);
-    if (!sheet) return { rest: none, way: none, lie: none, normal: none, index: new Uint16Array(0), openAt };
+    if (!tops) return { openAt };
     // It slides off what is steep: full up to some 40 degrees, gone at 68.
-    const holds = new Float32Array(count);
-    for (let a = 0; a < count; a++) {
-        const along = (p, q) => (p >= 0 && q >= 0 ? (y[p] - y[q]) / 2 : p >= 0 ? y[p] - y[a] : q >= 0 ? y[a] - y[q] : 0) / cell;
-        holds[a] = 1 - smooth(0.8, 2.5, Math.hypot(along(R[a], L[a]), along(U[a], D[a])));
-    }
+    const holds = new Float32Array(count), lean = (a, p, q) => (p >= 0 && q >= 0 ? (y[p] - y[q]) / 2 : p >= 0 ? y[p] - y[a] : q >= 0 ? y[a] - y[q] : 0) / cell;
+    for (let a = 0; a < count; a++) holds[a] = 1 - smooth(0.8, 2.5, Math.hypot(lean(a, R[a], L[a]), lean(a, U[a], D[a])));
     // Snow stays where enough needles carry it; it lies in lumps, with gaps between them.
-    const px = new Float32Array(count), pz = new Float32Array(count), lump = new Float32Array(count), kept = new Uint8Array(count);
+    const list = [];
     for (let a = 0; a < count; a++) {
-        const i = C[a] % nx, j = (C[a] / nx) | 0;
-        px[a] = x0 + (i + 0.5 + (scatter(i, j, 3) - 0.5) * 0.5) * cell; pz[a] = z0 + (j + 0.5 + (scatter(i, j, 5) - 0.5) * 0.5) * cell;
-        lump[a] = lumps(px[a] / 0.46, y[a] / 0.5, pz[a] / 0.46) * 0.62 + lumps(px[a] / 0.19 + 9, y[a] / 0.25, pz[a] / 0.19) * 0.38;
-        // (Fine sheets lie lumpy and lopsided, or a head of spikes would wear a bathing cap.)
-        if (cell < 0.06) lump[a] = Math.max(0, Math.min(1.15, 0.5 + (lump[a] - 0.5) * 2.1 + (lumps(px[a] / 0.10 + 4, y[a] / 0.11, pz[a] / 0.10) - 0.5) * 1.1));
-        kept[a] = Math.min(1.1, w[a] / usual) * 0.7 + (lump[a] - 0.5) * 1.1 + holds[a] * 0.35 > 0.6 && holds[a] > 0.06 && sky[a] > 0.13 ? 1 : 0;
+        const x = x0 + (C[a] % nx + 0.5) * cell, z = z0 + (((C[a] / nx) | 0) + 0.5) * cell;
+        let lump = lumps(x / 0.46, y[a] / 0.5, z / 0.46) * 0.62 + lumps(x / 0.19 + 9, y[a] / 0.25, z / 0.19) * 0.38;
+        // (Fine ones lie lumpy and lopsided, or a head of spikes would wear a bathing cap.)
+        if (cell < 0.06) lump = Math.max(0, Math.min(1.15, 0.5 + (lump - 0.5) * 2.1 + (lumps(x / 0.10 + 4, y[a] / 0.11, z / 0.10) - 0.5) * 1.1));
+        if (Math.min(1.1, w[a] / usual) * 0.7 + (lump - 0.5) * 1.1 + holds[a] * 0.35 <= 0.6 || holds[a] <= 0.06 || sky[a] <= 0.13) continue;
+        // (four points in every such place, on its slope: whatever columns somebody else cuts, none stays empty)
+        const dx = lean(a, R[a], L[a]) * cell / 4, dz = lean(a, U[a], D[a]) * cell / 4; for (const u of [-1, 1]) for (const v of [-1, 1]) list.push(x + u * cell / 4, y[a] + u * dx + v * dz, z + v * cell / 4);
+        if (a % 4000 === 3999) yield;
     }
-    const inner = new Float32Array(count).fill(9);
-    for (let a = 0; a < count; a++) { if (!kept[a]) inner[a] = 0; else for (const to of sides) if (to[a] < 0 || !kept[to[a]]) { inner[a] = 0; break; } }
-    for (let round = 0; round < 5; round++) for (let a = 0; a < count; a++) if (inner[a] > 0) for (const to of sides) inner[a] = Math.min(inner[a], inner[to[a]] + 1);
-    let thick = new Float32Array(count); const rim = new Float32Array(count);
-    for (let a = 0; a < count; a++) {
-        if (!kept[a]) continue;
-        const good = full * Math.pow(sky[a], 0.55) * (0.5 + 1.0 * lump[a]) * Math.min(1.1, 0.5 + 0.55 * w[a] / usual) * (0.4 + 0.6 * holds[a]);
-        const t = Math.min(1, inner[a] * cell / Math.max(cell * 0.95, good * 0.8));
-        rim[a] = t; thick[a] = good * Math.sqrt(1 - (1 - t) * (1 - t));
-    }
-    for (let round = 0; round < 1; round++) {
-        const t2 = thick.slice();
-        for (let a = 0; a < count; a++) if (inner[a] > 0) t2[a] = thick[a] * 0.5 + (thick[R[a]] + thick[L[a]] + thick[U[a]] + thick[D[a]]) * 0.125;
-        thick = t2;
-    }
-    // Rims: smooth outlines instead of the grid's steps, hanging a little over the edge.
-    for (let round = 0; round < 3; round++) for (let a = 0; a < count; a++) if (kept[a] && inner[a] === 0) {
-        let sx = 0, sz = 0, k = 0;
-        for (const to of sides) if (to[a] >= 0 && kept[to[a]] && inner[to[a]] === 0) { sx += px[to[a]]; sz += pz[to[a]]; k++; }
-        if (k > 1) { px[a] += (sx / k - px[a]) * 0.5; pz[a] += (sz / k - pz[a]) * 0.5; }
-    }
-    const rest = y.slice();
-    for (let a = 0; a < count; a++) if (kept[a] && inner[a] === 0) { let h = 0; for (const to of sides) if (to[a] >= 0) h = Math.max(h, thick[to[a]]); rest[a] = y[a] - 0.006 - h * 0.4;
-        // and a little beyond it: the edge of a pillow is a full round, nearly upright
-        let ox = 0, oz = 0; for (const to of sides) if (to[a] >= 0 && inner[to[a]] > 0) { ox += px[a] - px[to[a]]; oz += pz[a] - pz[to[a]]; }
-        const l = Math.hypot(ox, oz); if (l > 0) { px[a] += ox / l * Math.min(cell * 0.3, h * 0.3); pz[a] += oz / l * Math.min(cell * 0.3, h * 0.3); }
-    }
-
-    const faces = [], triangle = (a, b, c) => { if (kept[a] && kept[b] && kept[c] && thick[a] + thick[b] + thick[c] > 0) faces.push(a, b, c); };
-    for (let a = 0; a < count; a++) {
-        const r = R[a], u = U[a], ru = r >= 0 ? U[r] : -1, ur = u >= 0 ? R[u] : -1;
-        if (r >= 0 && u >= 0) {
-            if (ru >= 0 && ru === ur) {
-                if (Math.abs(y[a] + thick[a] - y[ru] - thick[ru]) <= Math.abs(y[r] + thick[r] - y[u] - thick[u])) { triangle(a, u, ru); triangle(a, ru, r); }
-                else { triangle(a, u, r); triangle(u, ru, r); }
-            } else triangle(a, u, r);
-        } else if (r >= 0 && ru >= 0) triangle(a, ru, r);
-        else if (u >= 0 && ur >= 0) triangle(a, u, ur);
-    }
-    // only the places that are used
-    const id = new Int32Array(count).fill(-1); let used = 0;
-    for (const a of faces) if (id[a] < 0) id[a] = used++;
-    const out = { rest: new Float32Array(used * 3), normal: null, lie: new Float32Array(used * 4), index: (used > 65535 ? Uint32Array : Uint16Array).from(faces, (a) => id[a]) };
-    for (let a = 0; a < count; a++) if (id[a] >= 0) {
-        out.rest.set([px[a], rest[a], pz[a]], id[a] * 3);
-        out.lie.set([thick[a], rim[a], sky[a], scatter(Math.floor(px[a] / 0.55 + lump[a]), Math.floor(y[a] / 0.4), Math.floor(pz[a] / 0.55 + lump[a]))], id[a] * 4);
-    }
-    out.way = new Float32Array(used * 3); for (let i = 0; i < used; i++) out.way[i * 3 + 1] = out.lie[i * 4];
-    out.normal = normalsOf(out.rest, out.way, out.index);
-    out.openAt = openAt;
-    return out;
+    return { tops: Float32Array.from(list), openAt };
 }
 
 /** Is this a mesh of long sprays, each with its foot at its own origin? */
@@ -285,7 +233,7 @@ const cushion = (stations) => {
 /**
  * Snow on sprays: on those that see the sky a cushion that runs from the bough towards the tip, round across,
  * wavy in breadth and height, closed and drooping at its end. Where sprays lie side by side their cushions melt
- * into one. Same arrays as layPillows; `way` is where a vertex moves.
+ * into one. Arrays: rest, way (where a vertex moves), normal, index, and lie = [thickness, 0 at the rim .. 1, how open to the sky, chance].
  */
 function* layCushions(T, mesh, toPlant, bed, { most = 1500, stations = 4 } = {}) {
     const box = mesh.geometry.boundingBox, middle = box.getCenter(new T.Vector3()), size = box.getSize(new T.Vector3());
@@ -368,7 +316,7 @@ function ledgesOf(T, mesh, toPlant, widest = 0.22) {
     }
     return found;
 }
-/** Ridges of snow on such strips, in one body. Same arrays as layPillows. */
+/** Ridges of snow on such strips, in one body. Same arrays as layCushions. */
 function layLedges(T, ledges) {
     const rest = [], way = [], lie = [], index = [], side = new T.Vector3(), up = new T.Vector3(0, 1, 0), p = new T.Vector3();
     for (const [e, { at, way: d, length, wide }] of ledges.entries()) {
@@ -640,7 +588,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         if (said?.points.length === points.length && said.points.every((v, i) => Math.abs(v - points[i]) < 1e-4)) return said;
         said = { points }; if (!points.length) return said;
         const covered = new Set(); for (let i = 0; i < points.length; i += 3) covered.add((Math.floor(points[i] / 0.1) + 4096) * 8192 + Math.floor(points[i + 2] / 0.1));
-        const key = (x, y, z) => ((Math.floor(x / 0.06) + 1024) * 2048 + Math.floor(y / 0.06) + 1024) * 2048 + Math.floor(z / 0.06) + 1024, near = yield* woodOf(T, wood, toPlant), shade = yield* pillowsOf(points, { cell: 0.07, bough: 0.24, sheet: false });
+        const key = (x, y, z) => ((Math.floor(x / 0.06) + 1024) * 2048 + Math.floor(y / 0.06) + 1024) * 2048 + Math.floor(z / 0.06) + 1024, near = yield* woodOf(T, wood, toPlant), shade = yield* crown(points, { cell: 0.07, bough: 0.24, tops: false });
         const onWood = [], onLeaves = [], sides = new Map(), open = (x, y, z) => shade.openAt(x, y + 0.02, z), blades = new Set(), v = new T.Vector3();
         for (let i = 0; i < points.length; i += 3) {
             const [x, y, z] = [points[i], points[i + 1], points[i + 2]], k = key(x, y, z); let far = sides.get(k); if (far === undefined) sides.set(k, far = near(x, y, z));
@@ -655,6 +603,15 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         return Object.assign(said, { onWood, onLeaves, near, open, openAt: shade.openAt, step: Math.max(0.042, Math.min(0.13, Math.sqrt(covered.size * 0.01 / 5600))), lies: yield* lumpsOn(onLeaves, { open, held, wood: (x, y, z) => near(x, y, z) < 0.119 }) });
     }
 
+    /** Puts a closed body that is being made on a level; it sways with the wood beside it. Returns its triangles. */
+    function* wearing(level, make, trunk, toPlant, shadow) {
+        const made2 = yield* make; if (!made2?.index.length) return 0;
+        const body = { index: (made2.rest.length / 3 > 65535 ? Uint32Array : Uint16Array).from(made2.index) }; for (const k of ['rest', 'way', 'normal', 'lie']) body[k] = Float32Array.from(made2[k]); yield;
+        const moved = trunk?.material.positionNode && !copies ? takeAlong(T, trunk, toPlant(trunk), body.rest) : {};
+        add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal, true), 'snow bodies', shadow); yield;
+        return body.index.length / 3;
+    }
+
     /** Snow for one level of detail: `coarse` 1 near, more for farther ones */
     function* dressLevel(level, coarse) {
         level.updateWorldMatrix(true, true);
@@ -666,13 +623,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const said = yield* placesOf(leaves, wood, toPlant);
         if (said.points.length && pillows) {
             const step = cell ?? said.step, { near, open } = said;
-            for (const make of [loavesOf(said.onWood, { cell: step * (coarse > 1 ? 1.6 : 1), stride: coarse > 2 ? 2 : 1, wall: (x, y, z) => near(x, y, z) < 0.045, open }), clumpsOf(said.lies, coarse > 2 ? { cell: 0.082, least: 0.5 } : coarse > 1 ? { cell: 0.07, least: 0.2 } : {})]) {
-                const made2 = yield* make; if (!made2?.index.length) continue;
-                const body = { index: (made2.rest.length / 3 > 65535 ? Uint32Array : Uint16Array).from(made2.index) }; for (const k of ['rest', 'way', 'normal', 'lie']) body[k] = Float32Array.from(made2[k]); yield;
-                const moved = trunk?.material.positionNode && !copies ? takeAlong(T, trunk, toPlant(trunk), body.rest) : {};
-                add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal, true), 'snow bodies', coarse < 3);
-                report.pillows += body.index.length / 3; yield;
-            }
+            const bodies = [loavesOf(said.onWood, { cell: step * (coarse > 1 ? 1.6 : 1), stride: coarse > 2 ? 2 : 1, wall: (x, y, z) => near(x, y, z) < 0.045, open }), clumpsOf(said.lies, coarse > 2 ? { cell: 0.082, least: 0.5 } : coarse > 1 ? { cell: 0.07, least: 0.2 } : {})];
+            for (const make of bodies) report.pillows += yield* wearing(level, make, trunk, toPlant, coarse < 3);
         }
         if (said.points.length) { if (dust) for (const mesh of leaves) yield* powder(mesh, null, said, toPlant(mesh)); } else if (leaves.length) {
             const box = new T.Box3(); for (const o of leaves) { o.isInstancedMesh ? o.computeBoundingBox() : o.geometry.computeBoundingBox(); box.union((o.boundingBox ?? o.geometry.boundingBox).clone().applyMatrix4(toPlant(o))); }
@@ -682,17 +634,17 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const all = new Float32Array(parts.reduce((s, p) => s + p.points.length, 0)); let o = 0;
             for (const p of parts) { all.set(p.points, o); o += p.points.length; }
             const tall = Math.min(0.24, Math.max(step * 1.6, size.y * 0.06)), sprays = leaves.filter((mesh) => isSprays(T, mesh));
-            bed = yield* pillowsOf(all, { cell: step, bough: tall, full: Math.min(0.135, tall * 0.62), sheet: pillows && !sprays.length });
+            bed = yield* crown(all, { cell: step, bough: tall, tops: pillows && !sprays.length });
             yield;
             // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
             if (dust && bed) for (const [i, mesh] of leaves.entries()) yield* powder(mesh, parts[i].middles, bed, toPlant(mesh));
             if (pillows && bed) {
-                const bodies = bed.index.length ? [bed] : [];
-                for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
+                if (bed.tops?.length) report.pillows += yield* wearing(level, loavesOf(bed.tops, { cell: step * 1.2, high: Math.min(0.135, tall * 0.62), soft: step * 1.3, open: (x, y, z) => bed.openAt(x, y + 0.02, z) }), trunk, toPlant, coarse < 3);
+                const bodies = []; for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
                 for (const body of bodies) {
                     // The needles below cast nearly the same shadow already.
                     const moved = trunk?.material.positionNode && !copies ? takeAlong(T, trunk, toPlant(trunk), body.rest, body.each) : {};
-                    add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal), 'snow pillows', body === bed);
+                    add(level, geometryOf(body, moved), bodyMaterial(Object.keys(moved).length ? trunk.material.positionNode : T.positionLocal), 'snow pillows', false);
                     report.pillows += body.index.length / 3; yield;
                 }
             }
@@ -780,7 +732,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         if (dust) for (const level of levels) { const all = sorted(level), named = isNamed(all); for (const mesh of all.leaves) dustable(mesh, isSprays(T, mesh) ? 0.30 : named ? 0.72 : 0.50); }
         if (!levels.length) return; const near = sorted(levels[0]), { leaves, wood, trunk } = near, sways = trunk?.material.positionNode && !copies && ownOf(trunk.geometry).length ? trunk.material.positionNode : null;
         const extra = sways ? plainOf(trunk.geometry) : {}, named = isNamed(near), swaysOf = (mesh) => (!copies && mesh.material.positionNode) || T.positionLocal;
-        if (pillows && named) bodyToCome(sways ?? T.positionLocal, true, extra); else if (pillows && leaves.length) bodyToCome(sways ?? T.positionLocal, false, extra);
+        if (pillows && (named || leaves.length)) bodyToCome(sways ?? T.positionLocal, named || !leaves.some((mesh) => isSprays(T, mesh)), extra);
         if (!ridges || named) return; if (isBuilt(near)) { bodyToCome(T.positionLocal, false); return; }
         const stem = wood.find((mesh) => mesh.geometry.attributes.aStemCenter), bare = wood.find((mesh) => !mesh.geometry.attributes.aStemCenter && mesh.geometry.attributes.normal && !mesh.isInstancedMesh && !mesh.isSkinnedMesh);
         if (stem) bodyToCome(swaysOf(stem), false, plainOf(stem.geometry)); if (bare) foresee(shellOf(bare.geometry, new Uint16Array([0, 1, 2])), shellMaterial(swaysOf(bare)));

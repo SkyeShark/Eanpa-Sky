@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {THREE as T, makeWorld, shaderOf, faults} from './fixtures/real-shaders.mjs';
-import {dressPlant, layPillows} from '../engine/snow_on_plants.js';
+import {crownOf, dressPlant} from '../engine/snow_on_plants.js';
 import {snowShading} from '../engine/snow_shading.js';
 
 /** A trunk, limbs with bent-down ends and leaf cards on them: like a small fir, made here. */
@@ -38,7 +38,7 @@ function plant({cards = true, centres = false, map = null} = {}) {
 }
 const snowOf = depth => ({uniforms:{depth:T.uniform(depth)}, shading:snowShading(T)});
 
-test('snow lies on the boughs in sheets: thick within, nothing at the rim, little under the crown', () => {
+test('snow lies on long sprays in cushions: thick within, nothing at the rim, little under the crown', () => {
     const root = plant(), snow = snowOf(0.25), handle = dressPlant(T, root, {snow}), pillows = handle.meshes.find(m => m.name === 'snow pillows');
     assert.ok(pillows, 'no pillows'); const {snowLie, normal, position, sway} = pillows.geometry.attributes;
     assert.ok(sway, 'the snow sways with the wood beside it');
@@ -55,7 +55,7 @@ test('snow lies on the boughs in sheets: thick within, nothing at the rim, littl
 test('the upper bough takes the snow from the one below it', () => {
     const points = [];
     for (const y of [2, 1]) for (let x = -0.6; x <= 0.6; x += 0.02) for (let z = -0.6; z <= 0.6; z += 0.02) if (y === 2 ? x < 0 : true) points.push(x, y, z);
-    const bed = layPillows(Float32Array.from(points), {cell:0.06});
+    const bed = crownOf(Float32Array.from(points), {cell:0.06});
     assert.ok(bed.openAt(-0.3, 2, 0) > 0.8); assert.ok(bed.openAt(0.3, 1, 0) > 0.8);
     assert.ok(bed.openAt(-0.3, 1, 0) < 0.6 * bed.openAt(0.3, 1, 0), 'under the roof of the other bough');
 });

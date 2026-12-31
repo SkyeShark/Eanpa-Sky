@@ -73,7 +73,7 @@ test('the snow on plants has the light of the sky, whether it is handed out befo
     handle.shake(1); assert.equal(handle.meshes[0].userData.snowThrown.value, 1); assert.equal(other.meshes[0].userData.snowThrown.value, 0, 'but each throws off its own'); snow.dispose(); let left = 0; scene.traverse(o => { if (/snow/.test(o.name)) left++; }); assert.equal(left, 0);
 });
 
-test('the scene dresses its plants after the weather is there and before light and shaders are handed out', () => {
-    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, dressed = at('vegetation.update(camera, t, true);\n            document');
-    assert.ok(at('await active.preloadWeather()') < dressed); for (const s of ['wrapCloudShadows?.(scene)', 'reflectionPipeline = makeReflectionPipeline(']) assert.ok(dressed < at(s), s);
+test('the scene dresses its plants and its buildings after the weather is there and before light and shaders are handed out', () => {
+    const text = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), at = s => { const i = text.indexOf(s); assert.ok(i > 0, s); return i; }, ready = at('await active.preloadWeather()');
+    for (const dressed of [at('vegetation.update(camera, t, true);'), at('snow?.capBuilding?.(temple.group')]) { assert.ok(ready < dressed); for (const s of ['wrapCloudShadows?.(scene)', 'reflectionPipeline = makeReflectionPipeline(']) assert.ok(dressed < at(s), s); }
 });

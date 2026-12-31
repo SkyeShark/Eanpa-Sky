@@ -82,7 +82,7 @@ function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
 
 export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip = 0.04, soft = 0.048, wall = null, open = () => 1 } = {}) {
     if (!points.length) return null;
-    const sheets = yield* sheetsOf(points, { cell }), { real, Y, C, W, spans, at, put, to, steps, nearest, lean, X, Z } = sheets, usual = W.slice().sort((a, b) => a - b)[real >> 1];
+    const sheets = yield* sheetsOf(points, { cell, gap: Math.max(0.07, cell * 0.9) }), { real, Y, C, W, spans, at, put, to, steps, nearest, lean, X, Z } = sheets, usual = W.slice().sort((a, b) => a - b)[real >> 1];
     // It slides off what is steep: full up to some 48 degrees, gone at 66. (Steeper still, neighbours lose sight of each other: there the height
     // that one column spans tells it.)
     const holds = []; for (let a = 0; a < real; a++) holds.push((1 - smooth(1.1, 2.25, Math.hypot(lean(a, 0), lean(a, 2)))) * (1 - smooth(2.6, 3.4, spans[a] / cell)));

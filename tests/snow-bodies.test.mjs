@@ -87,6 +87,23 @@ test('no lump hangs in the air: what carries it is about as wide as itself, and 
     assert.equal(lumpsUpon(0.02), 0, 'on the tip of a fruit'); assert.equal(lumpsUpon(0.05), 0, 'on a bud'); assert.ok(lumpsUpon(0.16) > 10, `${lumpsUpon(0.16)} on sixteen flower heads`); assert.ok(lumpsUpon(0.5) > 60); assert.equal(lumpsUpon(0.5, {wood:() => true}), 0);
 });
 
+test('a crown of leaves from anywhere wears closed bodies too, on its boughs and with gaps between them, and leaves nothing else', () => {
+    // (three boughs, each a cloud of merged leaf cards two hands high; no foot of a leaf at its own origin, so these are no sprays)
+    const at = [], uv = [], index = []; let n = 0; const rnd = k => { const s = Math.sin(k * 127.1 + 11.3) * 43758.5453; return s - Math.floor(s); };
+    for (const [turn, y] of [[0, 1.6], [2.1, 2], [4.2, 2.4]]) for (let i = 0; i < 260; i++) {
+        const far = 0.3 + 1.3 * rnd(n), side = (rnd(n + 0.31) - 0.5) * 0.7, middle = new T.Vector3(far, y + 0.2 * far + (rnd(n + 0.57) - 0.5) * 0.18, side).applyAxisAngle(new T.Vector3(0, 1, 0), turn), q = new T.Quaternion().setFromEuler(new T.Euler(-Math.PI / 2 + (rnd(n + 0.71) - 0.5) * 1.2, rnd(n + 0.83) * 6.28, 0, 'YXZ')), base = at.length / 3;
+        for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { at.push(...new T.Vector3(u * 0.07, v * 0.09, 0).applyQuaternion(q).add(middle)); uv.push((u + 1) / 2, (v + 1) / 2); } index.push(base, base + 1, base + 2, base, base + 2, base + 3); n++;
+    }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(at, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(at.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(index);
+    const root = new T.Group(); root.add(new T.Mesh(g, new T.MeshStandardNodeMaterial({alphaTest:0.4, side:T.DoubleSide}))); const handle = dressPlant(T, root, {snow:{uniforms:{depth:T.uniform(0.25)}, shading:snowShading(T)}}); handle.update();
+    assert.deepEqual(handle.meshes.map(m => m.name), ['snow bodies']); const own = handle.meshes[0].geometry, of = name => own.attributes[name].array, body = {rest:of('position'), way:of('snowWay'), lie:of('snowLie'), index:own.index.array}, normal = of('normal');
+    assert.equal(holes(body), 0); let below = 0, high = 0; for (let i = 0; i < normal.length; i += 3) { if (normal[i + 1] < -0.3) below++; high = Math.max(high, body.way[i + 1]); assert.ok(body.rest[i + 1] > 1.4 && body.rest[i + 1] < 3.1, `${body.rest[i + 1]} m up`); }
+    assert.ok(below / (normal.length / 3) > 0.1, 'it is round below as well'); assert.ok(high > 0.05 && high < 0.3, `${high} m thick`);
+    // (seen from above: how much of the boughs it covers)
+    const cells = list => { const s = new Set(); for (let i = 0; i < list.length; i += 3) s.add(Math.floor(list[i] / 0.1) + ',' + Math.floor(list[i + 2] / 0.1)); return s.size; }, share = cells(body.rest) / cells(at);
+    assert.ok(share > 0.4 && share < 1.05, `${share.toFixed(2)} of the crown`); assert.ok(own.index.count / 3 < 16000, `${own.index.count / 3} triangles`); handle.dispose(); assert.equal(root.children.length, 1);
+});
+
 test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {
     const kinds = await loadPlants(diskLoader()), snow = {uniforms:{depth:T.uniform(0.25)}, shading:snowShading(T)};
     for (const [kind, name, most] of [['joshua', 'joshua_tree_grown', [44000, 19000, 9500]], ['joshua', 'joshua_tree_young', [13000, 5500, 3000]], ['saguaro', 'saguaro_grown', [6500, 2800, 1000]], ['saguaro', 'saguaro_young', [1000, 400, 120]]]) {

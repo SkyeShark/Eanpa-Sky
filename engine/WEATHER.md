@@ -236,7 +236,8 @@ once, from the group as it stands when the first snow lies; hand it over before 
 should take no part in it. `dressPlant` is for single trees (a trunk and instanced leaf cards), for example
 those of [SeedThree](https://github.com/SkyeShark/SeedThree). A planting of instanced copies has bodies
 of snow too: `const wood = snow.dressPlant(model, { copies: 500, into: group })` for a model that nobody
-draws, then `wood.lay(level, matrices)` whenever other copies show that level. Far ones get the paint. Leaves whose own shape says little about where snow rests (a head of single
+draws, then `wood.lay(level, matrices)` whenever other copies show that level. Far ones get the paint. A crown of leaf cards from anywhere wears closed, rounded bodies of snow on top of its boughs, with gaps between them; its
+leaves are white above and keep their colour from below. Leaves whose own shape says little about where snow rests (a head of single
 spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
 function that gives them; one to three centimetres apart is right. Such a plant wears closed bodies of snow there and nothing anywhere else, so name
 the places on its wood too: within a hand's breadth of wood they become loaves along the boughs, which run into each other in the forks,
