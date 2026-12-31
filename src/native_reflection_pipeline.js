@@ -160,6 +160,14 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
     for(const channel of ['normal','metalrough','emissive']) mrt.setBlendMode(channel, {blending:T.MaterialBlending});
     scenePass.setMRT(mrt);
     for(const channel of ['metalrough','emissive']) scenePass.getTexture(channel).type = T.UnsignedByteType;
+    // What a mirror or the probe takes is drawn with this pass's own shaders: without rays on the screen, its occlusion and the probe itself.
+    let kept = null;
+    capture.asViewer({target:scenePass.renderTarget, outputs:mrt, context:()=>scenePass._getPassContext(renderer), onScreen(on) {
+        if(!on) kept ??= [historyValid.value,probeWeight.value];
+        if(kept) [historyValid.value,probeWeight.value] = on ? kept : [0,0];
+        if(on) kept = null;
+        ambientOcclusion.onScreen(on);
+    }});
     const sceneColor = scenePass.getTextureNode('output');
     const bloomWeight = T.uniform(1);
     const beauty = sceneColor;

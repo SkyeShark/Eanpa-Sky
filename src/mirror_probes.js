@@ -11,7 +11,7 @@ import { makeReflectionEnvironment } from './reflection_environment.js';
 
 export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size = 256, most = 4, fade = 60, paintSky = null, now = () => performance.now() } = {}) {
     const mirrors = new Map(), owned = new Map();         // name of a group -> its mirror; material -> the environment it had before
-    const eye = new T.Vector3(), point = new T.Vector3(), sphere = new T.Sphere(), frustum = new T.Frustum(), view = new T.Matrix4();
+    const eye = new T.Vector3(), sphere = new T.Sphere(), frustum = new T.Frustum(), view = new T.Matrix4();
     const stats = { mirrors: 0, captures: 0, faces: 0, lastCaptureMs: 0 };
     let cube = null, rig = null, tile = null, current = null, face = -1, environment = null, hurried = false, disposed = false;
     const shown = (object) => { for (let o = object; o; o = o.parent) if (!o.visible) return false; return true; };
@@ -82,8 +82,7 @@ export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size
     };
     const drawFace = () => {
         const camera = rig.children[face], behind = paintSky?.(tile, camera) === true;
-        if (behind) renderer.copyTextureToTexture(tile.texture, cube.texture, null, point.set(0, 0, face));
-        capture.run(() => { renderer.setRenderTarget(cube, face); renderer.render(scene, camera); }, { background: behind ? null : environment, hide: current.objects });
+        capture.side(cube, face, camera, { behind: behind ? tile.texture : null, background: environment, hide: current.objects });
         face++; stats.faces++;
     };
     const done = () => { current = null; face = -1; stats.captures++; };

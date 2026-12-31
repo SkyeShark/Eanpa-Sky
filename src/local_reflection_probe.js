@@ -56,7 +56,6 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         }
         if (weight) desired.divideScalar(weight); else desired.copy(viewCamera.position);
     };
-    const withCaptureState = draw => capture.run(draw,{background:environment,hide:heroes});
     const beginCapture = () => {
         chooseCenter(); pending.copy(desired); camera.position.copy(pending); camera.updateMatrixWorld(true);
         face=0; dirty=false;
@@ -78,11 +77,10 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         ready.value=1; face=-1; deadline=now()+refreshSeconds*1000;
         stats.captures++; stats.lastCenter=pending.toArray();
     };
-    const captureFace = () => withCaptureState(() => {
-        renderer.setRenderTarget(cube,face);
-        renderer.render(scene,camera.children[face]);
+    const captureFace = () => {
+        capture.side(cube,face,camera.children[face],{background:environment,hide:heroes});
         stats.faces++; face++;
-    });
+    };
     return {
         stats, registerObject,
         configure(options={}) { sampleGroundHeight=options.sampleGroundHeight ?? sampleGroundHeight; dirty=true; },
@@ -119,13 +117,10 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         async compileAsync() {
             if (!environment || disposed) return;
             beginCapture();
-            await withCaptureState(async () => {
-                // The pinned compiler visits every visible material without
-                // frustum culling. All cube cameras share this shader variant;
-                // avoid five duplicate walks of already-prepared materials.
-                renderer.setRenderTarget(cube,0);
-                await renderer.compileAsync(scene,camera.children[0]);
-            });
+            // The pinned compiler visits every visible material without
+            // frustum culling. All cube cameras share this shader variant;
+            // avoid five duplicate walks of already-prepared materials.
+            await capture.prepare(cube,camera.children[0],{background:environment,hide:heroes});
             // Keep the environment fallback until update() has captured all
             // six faces. Compilation prepares the variant; presentation need
             // not wait for the capture or its PMREM filtering.

@@ -69,6 +69,8 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
             return (authored ?? T.float(1)).mul(T.mix(1, ao, enabled.mul(receiver)));
         },
         setEnabled(value) { node.enabled = !!value; enabled.value = value ? 1 : 0; },
+        /** false while something else than the screen is drawn with the same shaders: this occlusion belongs to the viewer's pixels */
+        onScreen(value) { enabled.value = value && node.enabled ? 1 : 0; },
         render() {
             if (node.width !== geometry.target.width || node.height !== geometry.target.height)
                 node.setSize(geometry.target.width, geometry.target.height);
