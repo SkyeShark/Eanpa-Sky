@@ -475,7 +475,7 @@ import { makeSnowPaint } from './snow_paint.js';
             const body = mix(drop.mul(0.001), flake, flaky);
             // Flakes tumble and turn their edge to the viewer now and then.
             const turned = mix(float(1), abs(cos(u.time.mul(hz.mul(3).add(2)).add(hx.mul(17)))).mul(0.38).add(0.62), flaky);
-            const spread = body.mul(turned).add(blur), thick = max(spread.mul(mix(float(1.2), float(1.5), flaky)), pixel.mul(mix(float(1.4), float(2.0), flaky)));
+            const spread = body.mul(turned).add(blur), thick = max(spread.mul(mix(float(1.2), float(1.8), flaky)), pixel.mul(mix(float(1.4), float(2.7), flaky)));
             // The stroke is the way it travels while the shutter is open, as the viewer
             // sees it: a drop that comes straight at him stays a dot.
             const across = velocity.sub(viewDir.mul(dot(velocity, viewDir)));
@@ -484,13 +484,17 @@ import { makeSnowPaint } from './snow_paint.js';
             const alongDir = normalize(across.add(u.camUp.mul(1e-4))), acrossDir = T3.cross(alongDir, viewDir);
             rainMat.positionNode = base.add(acrossDir.mul(positionLocal.x.mul(thick))).add(alongDir.mul(positionLocal.y.mul(long)));
 
-            // a soft stroke with round ends; close flakes are pale discs, a little out of shape
+            // A drop is a soft stroke with round ends. A flake is a loose clump: four soft balls that overlap, every clump another one, thin at its edge;
+            // what flies close by is out of focus, there the balls melt into one pale disc. (All of it stays inside the quad. An outline
+            // that was bent and cut off at the quad's border made squares and shards of the flakes, like confetti.)
             const tip = T3.varying(max(thick.div(long), flaky.oneMinus().mul(0.55)));
-            const core = T3.varying(flaky.mul(blur.div(spread).mul(0.30).add(0.28)));
-            const bend = T3.varying(vec3(flaky.mul(0.13), hx.mul(6.28), hz.mul(6.28)));
-            const at = uv().mul(2).sub(1);
-            const q = abs(at.add(vec2(sin(at.y.mul(3.3).add(bend.y)), sin(at.x.mul(2.9).add(bend.z))).mul(bend.x)));
-            const shape = smoothstep(core, 1, length(vec2(q.x, max(q.y.sub(tip.oneMinus()), 0).div(tip)))).oneMinus();
+            const at = uv().mul(2).sub(1), q = vec2(at.x, max(abs(at.y).sub(tip.oneMinus()), 0).div(tip).mul(T3.sign(at.y)));
+            const loose = blur.div(spread).oneMinus(), balls = [[0.06, 0.76, 0, 0.80], [0.41, 0.57, 2.0, 0.72], [0.47, 0.51, 3.9, 0.72], [0.51, 0.47, 5.3, 0.72]];
+            const middles = balls.map(([way, , turn], i) => { const a = hx.mul(6.283).add(turn).add(hz.mul([0, 1, 1.7, 0.6][i])); return vec2(cos(a), sin(a)).mul(loose.mul(way)); });
+            const m01 = T3.varying(vec4(middles[0], middles[1])), m23 = T3.varying(vec4(middles[2], middles[3])), reaches = T3.varying(vec4(...balls.map(([, reach]) => mix(float(0.98), float(reach), loose))));
+            const ball = (to, reach, weight) => { const inside = max(dot(to, to).div(reach.mul(reach)).oneMinus(), 0); return inside.mul(inside).mul(weight); };
+            const clump = ball(q.sub(m01.xy), reaches.x, balls[0][3]).add(ball(q.sub(m01.zw), reaches.y, balls[1][3])).add(ball(q.sub(m23.xy), reaches.z, balls[2][3])).add(ball(q.sub(m23.zw), reaches.w, balls[3][3]));
+            const stroke = smoothstep(0, 1, length(q)).oneMinus(), fluff = exp(clump.mul(T3.varying(loose.mul(-1.25).add(2.5))).negate()).oneMinus();
 
             const canopy = sky ? clamp(sky.uniforms.stormCanopy, 0, 1) : float(0);
             // Rain between the viewer and the sun lights up. Not under a sealed canopy.
@@ -502,10 +506,10 @@ import { makeSnowPaint } from './snow_paint.js';
             const bx = base.x.sub(u.windOffset.x).mul(Math.PI * 2 / P), bz = base.z.sub(u.windOffset.z).mul(Math.PI * 2 / P);
             const curtain = sin(bx.mul(2).add(bz).add(sin(bz.mul(3).sub(bx)).mul(1.3))).mul(0.30).add(0.80);
             // A drop bends the light of half the sky toward the viewer: as bright as the sky,
-            // so it shows against land and hardly ever against cloud. Flakes too: pale before
-            // a dark wood, next to nothing before the sky, and as bright as the snow that lies below.
+            // so it shows against land and hardly ever against cloud. A flake throws back what falls on it from all sides: looked down upon it is as
+            // bright as the snow that lies below, before the sky about halfway between that snow and the sky, over bare ground a little darker than the sky.
             const against = smoothstep(-0.06, 0.14, viewDir.y);
-            const contrast = mix(mix(float(1.20), float(1.06), against), mix(u.snowCover.mul(0.80).add(1.20), float(1.0), against).mul(h8.mul(0.13).add(0.96)), flaky);
+            const contrast = mix(mix(float(1.20), float(1.06), against), mix(u.snowCover.mul(0.57).add(1.20), u.snowCover.mul(0.38).add(0.95), smoothstep(-0.10, 0.30, viewDir.y)).mul(h8.mul(0.13).add(0.94)), flaky);
             const inAir = sky ? airAround.light(viewDir) : vec3(u.rainLight);
             // sand brings its own colour and light from update()
             const water3 = mix(inAir, vec3(u.rainLight), u.sandK).mul(u.rainColor).mul(glint);
@@ -513,12 +517,12 @@ import { makeSnowPaint } from './snow_paint.js';
             // What a pixel holds of the real drop. A far one stands for all its neighbours
             // that are not drawn, so it fades more slowly than its size.
             const water = pow(clamp(body.div(thick), 0, 1), 0.55).mul(against.mul(-0.11).add(0.28));
-            const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
+            const ice = min(pow(clamp(spread.div(thick), 0, 1), 0.62).mul(4.8), 1).mul(body.mul(turned).div(spread)).mul(pow(body.div(body.add(run)), 0.6)).mul(1.4);
             const strength = mix(water, ice, flaky);
             const perDrop = T3.varying(strength.mul(smoothstep(0.28, 0.9, dist)).mul(fieldFade).mul(cellGate).mul(curtain).mul(h8.mul(0.7).add(0.65))
                 .mul(u.denseA).mul(countGate).mul(clamp(u.rainK.mul(2), 0, 1)).mul(surfaceField.visibilityAt(base.add(alongDir.mul(long.mul(0.5))), float(0.025)))
                 .mul(exp(dist.mul(airThickness).negate())));
-            rainMat.opacityNode = clamp(shape.mul(perDrop), 0, 0.92);
+            rainMat.opacityNode = mix(clamp(stroke.mul(perDrop), 0, 0.92), fluff.mul(min(perDrop.mul(1.15), 0.96)), T3.varying(flaky));
         }
         // Far drops are a pixel wide: many cost little. A plain mesh with a count needs no matrices.
         const rainInst = Object.assign(new T3.Mesh(rainGeo, rainMat), { count: Math.round(N_RAIN * 2.6) });
