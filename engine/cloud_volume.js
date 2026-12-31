@@ -600,10 +600,13 @@ export function makeCloudVolume(T, {
      * in front and dark behind. `s`: metres inside the cloud with its lumps.
      * Returns 0..1, how open the place lies: hollows also get less of the sunlight that
      * one part of the wall throws on another.
+     * `sunny`: 0..1, how much of the sun reaches the place. In the deep shade below the anvil light has been thrown about so often that it
+     * comes from everywhere: there the wide look counts most. Light and dark pass into each other broadly, as on photographs of such
+     * walls, and no small shoulder stands out pale and sharp before the next.
      */
-    const facing = (p, body, s, pixel) => {
+    const facing = (p, body, s, pixel, sunny) => {
         const sky = float(0).toVar(), ahead = lineAhead(p).div(unit).toVar(), out = vec3(u.front.x, 0, u.front.z).toVar();
-        const under = body.hang.mul(smoothstep(300 * unit, 900 * unit, body.up).oneMinus()).toVar(), plain = max(body.s, 0).toVar();
+        const under = body.hang.mul(smoothstep(300 * unit, 900 * unit, body.up).oneMinus()).toVar(), plain = max(body.s, 0).toVar(), near = mix(float(0.15), float(0.6), sunny).toVar();
         // two looks up and ahead, and below the base one straight ahead (one loop: the shader stays small)
         Loop({ start: 0, end: 3, type: 'int' }, ({ i }) => {
             const last = i.greaterThan(1).toVar(), far = float(i).toVar();
@@ -616,7 +619,9 @@ export function makeCloudVolume(T, {
             }).Else(() => {
                 // (gently: the nearer look is from -1.2 on a tower's crown to 0.6 beneath its shoulders. Ending long before that, it
                 // knew only light and dark, and the towers stood before each other like cut paper.)
-                sky.addAssign(smoothstep(mix(float(-1.30), float(-0.35), far), 0.45, there.s.sub(plain).div(metres)).oneMinus().mul(mix(float(0.6), float(0.4), far)));
+                // (and so far down in the shade a place counts as shut in sooner)
+                const shut = far.mul(sunny.oneMinus()).toVar();
+                sky.addAssign(smoothstep(mix(float(-1.30), float(-0.35), far).sub(shut.mul(0.30)), shut.mul(-0.17).add(0.45), there.s.sub(plain).div(metres)).oneMinus().mul(mix(near, near.oneMinus(), far)));
                 If(far.greaterThan(0.5), () => { body.open.mulAssign(sky.mul(0.53).add(0.72)); });
             });
         });
@@ -1040,7 +1045,7 @@ export function makeCloudVolume(T, {
                 notes.forEach((note, n) => { If(k.equal(n), () => { where.assign(note.where); what.assign(note.what); weight.assign(note.weight); }); });
                 const p = org.add(dir.mul(where.x)).toVar(), body = known(dome(p)), px = where.x.mul(pixel).toVar();
                 const sun = sunOn(p, what.w, body, where.y, where.z, mu, px, max(px, abs(what.x).mul(SPREAD))).mul(T.step(0, what.x)).toVar();
-                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px).mul(0.52).add(0.48)); });
+                If(body.coming.greaterThan(0.5), () => { sun.mulAssign(facing(p, body, what.w, px, smoothstep(0.018, 0.060, sun.g.div(max(u.cloudLightColor.y, 1e-4)))).mul(0.52).add(0.48)); });
                 const lit = lightAt(p, body, where.w, sun, flash, backlit(mu)).toVar();
                 const strange = what.y.add(what.z).toVar();
                 If(strange.greaterThan(1e-6), () => {
