@@ -104,6 +104,18 @@ test('where a terrace grows level with the stairs beside it no notch is left in 
     assert.ok(bare < 16, `${bare.toFixed(0)} cm2 of stone show through the snow`); assert.ok(rims > 8 && turn < 16, `the rim of the stairs turns by ${turn.toFixed(0)} degrees`);
 });
 
+test('that corner is closed in thin snow and in deep snow too: no upright stone looks out where snow should lie against it', async () => {
+    const M = 240, plain = new T.MeshBasicNodeMaterial(), x = 0.29, z = -3.387; for (const deep of [0.15, 0.45]) {
+        const thing = terrace(x, z), w = await snowOver(thing, {deep, eye:[x + 2.4, 4.7, z + 0.6]}), side = new T.PerspectiveCamera(20, 1, 0.05, 60), look = {d:new Float32Array(M * M * 4), w:M, h:M, c:4, type:T.FloatType}, near = new Float32Array(M * M).fill(1), floor = w.field.uniforms.floorY.value;
+        side.coordinateSystem = T.WebGPUCoordinateSystem; side.position.copy(w.camera.position); side.lookAt(x + 0.5, 3.2, z - 0.9); side.updateProjectionMatrix(); side.updateMatrixWorld(true); for (const mesh of [w.surface.mesh, w.surface.hem]) w.cpu.mesh(mesh, side, look, {depth:near}); const snow = near.slice(); thing.traverse(o => { if (o.isMesh) { const own = o.material; o.material = plain; w.cpu.mesh(o, side, look, {depth:near}); o.material = own; } });
+        const back = new T.Matrix4().multiplyMatrices(side.projectionMatrix, side.matrixWorldInverse).invert(), p = new T.Vector3(), ray = new T.Raycaster(); let bare = 0, seen = 0;
+        for (let i = 0; i < M * M; i++) { if (near[i] === snow[i]) continue; p.set((i % M + 0.5) / M * 2 - 1, 1 - (Math.floor(i / M) + 0.5) / M * 2, near[i]).applyMatrix4(back); if (Math.hypot(p.x - x - 0.5, p.z - z + 0.6) > 1.3) continue; ray.set(side.position, p.sub(side.position).normalize()); const [h] = ray.intersectObject(thing, true); if (!h) continue; seen++; const n = h.face.normal, q = h.point; if (n.y > 0.7) continue;
+            // (this bit of stone, with nothing built above it, should lie under the snow before it)
+            const fx = q.x + n.x * 0.08, fz = q.z + n.z * 0.08, lies = w.at('cover', fx, fz); if (lies > 0.05 && w.at('heights', fx, fz) + floor < q.y + 0.08 && q.y < w.at('ground', fx, fz) + floor + lies - 0.03) bare += (side.position.distanceTo(q) * 2 * Math.tan(10 * Math.PI / 180) / M * 100) ** 2; }
+        assert.ok(seen > 100, `${seen} pixels of stone`); assert.ok(bare < 6, `${bare.toFixed(0)} square centimetres of bare upright stone in ${deep * 100} cm of snow`); w.surface.dispose(); w.field.dispose();
+    }
+});
+
 test('under a cornice the snow lies up to the wall that carries it, and no trench runs along its foot; under a car it runs out as flat as snow lies', async () => {
     // (how high a strip along the ground stands so far behind the edge above it, as a share of the snow's depth)
     const behind = (w, far, pick) => {

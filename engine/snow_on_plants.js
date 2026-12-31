@@ -105,9 +105,9 @@ function* leafPoints(T, mesh, toPlant, wanted) {
 function* upperSide(T, meshes, toPlant, apart) {
     const out = [], a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), n = new T.Vector3(), e = new T.Vector3(); let owed = 0;
     for (const mesh of meshes) {
-        const p = mesh.geometry.attributes.position, index = mesh.geometry.index?.array, many = index ? index.length : p.count, m = toPlant(mesh);
+        const p = mesh.geometry.attributes.position, index = mesh.geometry.index?.array, many = index ? index.length : p.count, m = toPlant(mesh), turned = m.determinant() < 0 ? -1 : 1;          // (mirrored, its faces run the other way round)
         for (let t = 0; t + 2 < many; t += 3) {
-            [a, b, c].forEach((v, k) => v.fromBufferAttribute(p, index ? index[t + k] : t + k).applyMatrix4(m)); n.subVectors(b, a).cross(e.subVectors(c, a)); const l = n.length(); if (l < 1e-12 || n.y / l < 0.5) continue;
+            [a, b, c].forEach((v, k) => v.fromBufferAttribute(p, index ? index[t + k] : t + k).applyMatrix4(m)); n.subVectors(b, a).cross(e.subVectors(c, a)); const l = n.length(); if (l < 1e-12 || n.y * turned / l < 0.5) continue;
             // (as many as its area holds; what is left over goes to the next face)
             owed += l / 2 / (apart * apart); for (let k = 0; owed >= 1; k++, owed--) { let r = (0.5 + (k + t) * 0.7548776662) % 1, s = (0.5 + (k + t) * 0.5698402910) % 1; if (r + s > 1) { r = 1 - r; s = 1 - s; } out.push(a.x + (b.x - a.x) * r + (c.x - a.x) * s, a.y + (b.y - a.y) * r + (c.y - a.y) * s, a.z + (b.z - a.z) * r + (c.z - a.z) * s); }
             if (t % 6000 === 5997) yield;

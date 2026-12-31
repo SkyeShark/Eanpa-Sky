@@ -328,7 +328,7 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
         // Toward such an end the edge grows shallow, so that a rim flattens out instead of ending open.
         // (Over its very last hand only: before that the wall below it stands open as far as it really does.)
         for (let i = 0; i < back.length && far1[i] < 0.10; i++) put(i, 4, Math.min(get(i, 4), deep * (0.95 + 0.7 * far1[i] / 0.10)));
-        for (let i = 0; i < back.length && far1[i] < wave; i++) silent.add(back[i]);
+        for (let i = 0; i < back.length && far1[i] < Math.max(wave, 0.10 + 1.3 * coarse(viewer ? length(get(0, 0) - viewer.x, get(0, 1) - viewer.z) + 2 : 0)); i++) silent.add(back[i]);
         // (straight ahead the sign changes from texel to texel, for there is no side any more: the farthest of four counts)
         let free = true;
         for (let k = 1; k <= 2; k++) {
@@ -376,7 +376,7 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
             }
             return points[from * POINT + 7];
         };
-        return Math.abs(go(a, b) - go(b, a)) > 1.2 * long + 0.02;
+        return Math.abs(go(a, b) - go(b, a)) > 1.2 * long + Math.max(0.02, deep * 0.35);
     };
     yield;
     // Of more than `most` the nearest stay.

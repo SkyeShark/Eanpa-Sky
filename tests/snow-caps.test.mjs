@@ -7,7 +7,7 @@ import {capBuilding} from '../engine/snow_caps.js';
 const box = (group, w, h, d, x, y, z) => { const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshStandardNodeMaterial()); mesh.position.set(x, y, z); group.add(mesh); return mesh; };
 const capped = (fill, deep = 0.25) => { const group = new T.Group(), depth = T.uniform(deep); fill(group); const caps = capBuilding(T, group, {snow:{uniforms:{depth}}}); caps.update(); return {caps, depth, group}; };
 /** what the vertex stage makes of a corner at this depth */
-const placed = (g, i, deep) => { const p = g.attributes.position, s = g.attributes.capSide, r = g.attributes.capRow, d = Math.min(deep, s.getW(i)), reach = r.getX(i) < 0 ? -Math.min(s.getZ(i), 1.2) : r.getX(i) * Math.min(d * 0.2, 0.045) + r.getY(i) * Math.min(d * 0.7, s.getZ(i) * 0.6); return [p.getX(i) + s.getX(i) * reach, p.getY(i) + (r.getZ(i) < 0.001 ? -0.012 : r.getZ(i) * d), p.getZ(i) + s.getY(i) * reach]; };
+const placed = (g, i, deep) => { const p = g.attributes.position, s = g.attributes.capSide, r = g.attributes.capRow, l = g.attributes.capLean, d = Math.min(deep, s.getW(i)) * l.getW(i), reach = r.getX(i) < 0 ? -Math.min(s.getZ(i), 1.2) : r.getX(i) * Math.min(d * 0.2, 0.045) + r.getY(i) * Math.min(d * 0.7, s.getZ(i) * 0.6); return [p.getX(i) + s.getX(i) * reach, p.getY(i) + (r.getZ(i) < 0.001 ? -0.012 : r.getZ(i) * d) + l.getZ(i) * reach, p.getZ(i) + s.getY(i) * reach]; };
 const bodyOf = ({caps}, deep = 0.25) => { const g = caps.meshes[0].geometry; return {g, at:Array.from({length:g.attributes.position.count}, (_, i) => placed(g, i, deep)), index:[...g.index.array]}; };
 
 test('a wall wears a closed lid of snow with a round rim, as high as the snow is deep', () => {
@@ -73,6 +73,60 @@ test('the snow on a gate goes down with the gate; what is hidden or taken away t
     group.position.set(40, 2, -7); group.rotation.y = 0.4; frame(); assert.equal(caps.meshes.length, many, 'a house that moves as a whole needs no new bodies'); group.position.set(0, 0, 0); group.rotation.y = 0; frame(); near(high(5, 0), 3.25);
     depth.value = 0; caps.update(0.016); assert.ok(caps.meshes.every(m => !m.visible), 'without snow none of them is there'); depth.value = 0.25; frame(); near(high(5, 0), 3.25); caps.dispose(); assert.equal(caps.meshes.length, 0);
     assert.ok(!group.children.some(o => /snow/.test(o.name)));
+});
+
+/** how high the snow stands over places of a building whose group was brought into the scene in some way; under: only what lies lower */
+const heights = (fill, prepare = () => {}) => {
+    const {caps, group} = capped(g => { fill(g); prepare(g); g.updateMatrixWorld(true); }); group.updateMatrixWorld(true); const faces = caps.meshes.flatMap(m => Array.from({length:m.geometry.index.count / 3}, (_, t) => [0, 1, 2].map(k => new T.Vector3(...placed(m.geometry, m.geometry.index.getX(t * 3 + k), 0.25)).applyMatrix4(m.matrixWorld))));
+    const over = (x, z, under = Infinity) => { let best = null; for (const [A, B, C] of faces) { if (Math.max(A.y, B.y, C.y) > under) continue; const area = (B.x - A.x) * (C.z - A.z) - (B.z - A.z) * (C.x - A.x); if (Math.abs(area) < 1e-9) continue; const v = ((x - A.x) * (C.z - A.z) - (z - A.z) * (C.x - A.x)) / area, w = ((B.x - A.x) * (z - A.z) - (B.z - A.z) * (x - A.x)) / area; if (v < -1e-6 || w < -1e-6 || v + w > 1 + 1e-6) continue; const y = A.y + (B.y - A.y) * v + (C.y - A.y) * w; if (best === null || y > best) best = y; } return best; };
+    return {over, caps, faces};
+};
+const close = (a, b, what) => assert.ok(a !== null && Math.abs(a - b) < 2e-3, `${what}: ${a === null ? 'none' : a.toFixed(3)} instead of ${b}`);
+
+test('light, glass, leaves and what nobody sees carry no snow and are no roof, nor does anything that belongs to a thing marked so', () => {
+    const wears = (options, mark = () => {}) => heights(g => { box(g, 3, 1, 3, 0, 0.5, 0); const thing = new T.Mesh(new T.BoxGeometry(2, 0.4, 2), new T.MeshStandardNodeMaterial(options)); thing.position.y = 3; const group = new T.Group(); group.add(thing); g.add(group); mark(group, thing); });
+    for (const [name, options, mark] of [['a beam of light', {transparent:true, opacity:0.2}], ['leaves', {alphaTest:0.5}], ['a box nobody sees', {visible:false}], ['in a group that is marked', {}, group => { group.userData.noSnow = true; }]]) { const {over} = wears(options, mark); close(over(0, 0), 1.25, `${name}: the snow lies on the block below it`); }
+    close(wears({}).over(0, 0), 3.45, 'something solid'); close(wears({transparent:true, opacity:0.4, userData:{rainOccluder:true}}).over(0, 0), 3.45, 'a roof of glass that keeps the rain off'); assert.equal(wears({}).over(0, 0, 2), null, 'and below it the block is bare');
+});
+
+test('where a pillar stands on a wall its rim goes on to both sides of it, and the rooms of a house on a slab are bare', () => {
+    const wall = heights(g => { box(g, 20, 1, 0.8, 0, 0.5, 0); box(g, 0.9, 1.8, 0.9, 0, 0.9, 0); }); for (const x of [-9, -6, -3, -1, 1, 3, 6, 9]) for (const z of [0.42, -0.42]) assert.ok(wall.over(x, z) !== null, `no rim at ${x}, ${z}`);
+    const {over} = heights(g => { box(g, 14, 0.4, 14, 0, 0.2, 0); box(g, 8, 3, 0.3, 0, 1.9, -3.85); box(g, 0.3, 3, 8, -3.85, 1.9, 0); box(g, 0.3, 3, 8, 3.85, 1.9, 0); box(g, 8.6, 0.3, 8.6, 0, 3.55, 0); });
+    let white = 0, asked = 0; for (let x = -3.6; x < 3.65; x += 0.2) for (let z = -3.6; z < 4.1; z += 0.2) { asked++; if (over(x, z, 1.5) !== null) white++; } assert.ok(white < asked * 0.01, `${white} of ${asked} places in the house are white`); for (const [x, z] of [[6, 6], [0, 5.6], [-6, 0], [5, -6]]) close(over(x, z, 1.5), 0.65, `outside at ${x}, ${z}`);
+});
+
+test('a wall and a floor of pieces side by side wear one even cover, level or on a slope, and the piece in the middle has its share', () => {
+    const wall = heights(g => { for (let i = 0; i < 4; i++) box(g, 2, 1, 0.8, -3 + i * 2, 0.5, 0); }); for (const x of [-2, -1, 0, 0.05, 1, 2]) close(wall.over(x, 0), 1.25, `the wall at ${x}`); assert.equal(wall.over(1, 0.60), null); assert.ok(wall.over(1, 0.42) !== null, 'its long side still has a rim');
+    const floor = heights(g => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) box(g, 2, 0.4, 2, i * 2, 0.2, j * 2); }); for (const [x, z] of [[0.3, 0.2], [1, 0.2], [0.2, -1], [1, 1], [1.7, 0.2]]) close(floor.over(x, z), 0.65, `the floor at ${x}, ${z}`);
+    const slope = 0.42, roof = heights(g => { for (let i = 0; i < 3; i++) { const m = box(g, 3, 0.3, 2, 0, 0, 0); m.rotation.x = slope; m.position.set(0, 2 - Math.sin(slope) * 2 * i, Math.cos(slope) * 2 * i); } }), at = z => roof.over(0.2, z), step = Math.cos(slope) * 2;
+    for (const seam of [step / 2, step * 1.5]) { const line = (at(seam - 0.5) + at(seam + 0.5)) / 2; assert.ok(Math.abs(at(seam) - line) < 0.012, `a furrow of ${((line - at(seam)) * 100).toFixed(1)} cm across the roof`); }
+});
+
+test('on a pitched roof the snow lies as deep from the eaves to the ridge, thins out where a roof sheds it, and each side has a light of its own', () => {
+    for (const [degrees, share] of [[12, 1], [30, 1], [45, 0.58], [58, 0]]) {
+        const tan = Math.tan(degrees * Math.PI / 180), s = new T.Shape(); [[-3, 0], [3, 0], [0, 3 * tan]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); const fill = g => { const roof = new T.Mesh(new T.ExtrudeGeometry(s, {depth:8, bevelEnabled:false}), new T.MeshStandardNodeMaterial()); roof.position.set(0, 3, -4); g.add(roof); };
+        if (!share) { assert.equal(capped(fill).caps.meshes.length, 0, 'too steep for any'); continue; }
+        const {over, caps} = heights(fill), deep = [-2.75, -2.5, -2, -1.5, -1, -0.5, 0.5, 1, 1.5, 2, 2.5, 2.75].map(x => over(x, 0.3) - 3 - (3 - Math.abs(x)) * tan); for (const d of deep) assert.ok(d > 0.25 * share - 0.03 && d < 0.25 * share + (share < 1 ? 0.11 : 0.01), `${degrees} degrees: ${deep.map(v => v.toFixed(2))}`);
+        const g = caps.meshes[0].geometry, lean = g.attributes.capLean, row = g.attributes.capRow; if (tan > 0.25) for (let i = 0; i < lean.count; i++) if (row.getX(i) < -0.5) assert.ok(Math.abs(Math.abs(lean.getX(i)) - tan) < 1e-3 && Math.abs(lean.getY(i)) < 1e-3, `the lid is lit as if it sloped by ${lean.getX(i).toFixed(2)}, not ${tan.toFixed(2)}`);
+    }
+});
+
+test('over the hips and the ridge of a bent roof nothing is left bare, and the snow is about as deep everywhere', () => {
+    const v = [[-3, 0, -2.4], [3, 0, -2.4], [3, 0, 2.4], [-3, 0, 2.4], [-1, 1.5, 0], [1, 1.5, 0]], at = [[0, 4, 5], [0, 5, 1], [1, 5, 2], [2, 5, 4], [2, 4, 3], [3, 4, 0], [0, 1, 2], [0, 2, 3]].flat().flatMap(i => v[i]);
+    const {over} = heights(g => { g.add(new T.Mesh(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(at, 3)), new T.MeshStandardNodeMaterial())); }), roof = (x, z) => Math.min((2.4 - Math.abs(z)) * 1.5 / 2.4, (3 - Math.abs(x)) * 1.5 / 2);
+    for (let x = -2.85; x < 2.9; x += 0.1) for (let z = -2.25; z < 2.3; z += 0.1) { const y = over(x, z); assert.ok(y !== null, `bare at ${x.toFixed(2)}, ${z.toFixed(2)}`); const deep = y - roof(x, z); assert.ok(deep > 0.17 && deep < 0.31, `${deep.toFixed(2)} m at ${x.toFixed(2)}, ${z.toFixed(2)}`); }
+});
+
+test('a model drawn with z up or in centimetres, set right by its group, wears its snow on top and as deep as elsewhere', () => {
+    const plain = heights(g => { box(g, 8, 0.4, 8, 0, 0.2, 0); box(g, 8, 2, 0.3, 0, 1.4, 0); }), small = heights(g => { box(g, 800, 40, 800, 0, 20, 0); box(g, 800, 200, 30, 0, 140, 0); }, g => g.scale.setScalar(0.01)), lying = heights(g => { box(g, 8, 8, 0.4, 0, 0, 0.2); box(g, 8, 0.3, 2, 0, 0, 1.4); }, g => { g.rotation.x = -Math.PI / 2; });
+    for (const [name, one] of [['in centimetres', small], ['with z up', lying]]) { close(one.over(2, 2), 0.65, `${name}: the slab`); close(one.over(1, 0), 2.65, `${name}: the wall on it`); assert.ok(Math.abs(one.caps.stats.triangles - plain.caps.stats.triangles) < plain.caps.stats.triangles * 0.3, `${name}: ${one.caps.stats.triangles} triangles instead of ${plain.caps.stats.triangles}`); }
+});
+
+test('a finely divided roof is built bit by bit, and the houses of a village share one material', () => {
+    const roof = capped(g => { const m = new T.Mesh(new T.PlaneGeometry(10, 10, 90, 90).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial()); m.position.y = 3; g.add(m); }, 0), times = []; roof.depth.value = 0.03; while (!roof.caps.built && times.length < 4000) { const began = performance.now(); roof.caps.update(1 / 60); times.push(performance.now() - began); }
+    const all = times.reduce((a, b) => a + b, 0), most = Math.max(...times); assert.ok(roof.caps.built && most < all * 0.5 + 15, `one frame took ${most.toFixed(0)} of ${all.toFixed(0)} ms`);
+    const snow = {uniforms:{depth:T.uniform(0.25)}}, houses = Array.from({length:3}, () => { const g = new T.Group(); box(g, 3, 2, 3, 0, 1, 0); return capBuilding(T, g, {snow}); }), skins = new Set(houses.flatMap(h => h.early.map(m => m.material))); assert.equal(skins.size, 1);
+    let gone = 0; [...skins][0].addEventListener('dispose', () => gone++); houses[0].update(); houses[0].dispose(); houses[1].update(); assert.equal(gone, 0, 'the others still wear it'); assert.equal(houses[1].meshes[0].material, [...skins][0]); houses[1].dispose(); houses[2].dispose(); assert.equal(gone, 1);
 });
 
 test('it is built in slices by the first snow, hidden without snow, and gone when it is put away', () => {

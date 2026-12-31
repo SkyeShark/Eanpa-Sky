@@ -215,7 +215,7 @@ snow.step({ x, z, heading, side: 'left' });    // a boot print; heading like rot
 snow.roll({ from: { x, z }, to: { x, z }, width: 0.22, tread: 'tyre' });
 snow.addPresser(mesh);                         // whatever this touches is pressed down
 await snow.warm(renderer, camera);             // behind your loading screen: builds its shaders, or the first flake stops the picture
-snow.depthAt(x, z); snow.standAt(x, z);        // how deep it lies, how high a boot stands in it
+snow.depthAt(x, z, y); snow.standAt(x, z, 1, y);    // how deep it lies, how high a boot stands in it. y: the height of the feet, for somebody who may stand under a roof
 snow.dressPlant(tree); snow.shake(tree);       // snow on boughs, and off again
 snow.capBuilding(house, { except });           // wall tops, terraces and roofs show their snow from afar as well
 ```

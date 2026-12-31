@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {THREE as T, makeWorld, shaderOf, parts, faults} from './fixtures/real-shaders.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
 import {makeSnow} from '../engine/snow.js';
 import {makeSnowSteps} from '../src/snow_steps.js';
 
@@ -124,4 +125,16 @@ test('the visitor leaves four prints a turn of the walk, left and right, and two
     assert.equal(made.length, 6);
     snow.depth = 0; for (let i = 0; i < 200; i++) lift = boots.update({snow, x:0, z, phase:phase += 0.2, walking:true, dt:1 / 60});
     assert.equal(made.length, 6); assert.equal(lift, 0);
+});
+
+test('somebody in a house hears of its floor, not of the snow on its roof, and leaves no prints up there', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial(), high = 137, box = (w, h, d, x, y, z) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), stone); m.position.set(x, y + high, z); scene.add(m); };
+    const land = new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), stone); land.position.y = high; scene.add(land); box(8, 0.3, 8, 0, 3.15, 0); box(8, 3, 0.3, 0, 1.5, -3.85); box(0.3, 3, 8, -3.85, 1.5, 0); box(0.3, 3, 8, 3.85, 1.5, 0);
+    camera.position.set(0, high + 1.8, 0); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true); const snow = makeSnow(T, {scene, quality:{thaw:0, field:{radius:12, resolution:256, nearResolution:128}}}); cpu.floorY = () => snow.field.uniforms.floorY.value; snow.set(0.25);
+    for (let i = 0; i < 90; i++) { snow.update(1 / 60, camera, {fall:0}); snow.depthAt(0, 0); if (i % 30 === 0) { await snow.prepare(cpu, camera); await new Promise(go => setTimeout(go, 0)); } }
+    for (const [where, x, z, y, deep] of [['on the floor', 0, 0, 0, 0], ['on the roof', 0, 0, 3.3, 0.25], ['before the house', 0, 7, 0, 0.25]]) {
+        const steps = makeSnowSteps(), step = snow.step; let stand = 0, prints = 0; snow.step = what => { prints++; return step(what); }; for (let i = 0; i < 120; i++) stand = steps.update({snow, x, z, y:y + high, walking:true, phase:i * 0.12, grounded:true, dt:1 / 60}); snow.step = step;
+        assert.ok(Math.abs(snow.depthAt(x, z, y + high) - deep) < 0.03, `${where}: ${snow.depthAt(x, z, y + high)} m`); assert.equal(snow.standAt(x, z, 1, y + high) > 0.05, deep > 0, where); assert.equal(stand > 0.05, deep > 0, `${where} he stands ${stand} m higher`); assert.equal(prints > 0, deep > 0, `${where}: ${prints} prints`);
+    }
+    assert.ok(snow.depthAt(0, 0) > 0.2, 'who names no height hears of what the sky sees'); snow.dispose();
 });

@@ -553,7 +553,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return vec4(high.sub(below).sub(drawn.mul(0.95)).add(trodden.mul(0.27)), max(outlineMap.sample(p.add(0.5).div(size)).level(0).x, trodden.sub(0.5).mul(0.1)), 0, 1);
     })());
     const wipePass = pass('Snow: no marks far out', vec4(0));
-    const probePass = pass('Snow: for the host', Fn(() => vec4(lying(T.screenUV.sub(0.5).mul(u.span).add(u.center))))());
+    const probePass = pass('Snow: for the host', Fn(() => { const xz = T.screenUV.sub(0.5).mul(u.span).add(u.center).toVar(); return vec4(lying(xz).x, support(xz).sub(u.floorY).sub(below), 0, 1); })());          // how deep, and how high that lies
     const highest = { transparent: true, blending: T.CustomBlending, blendEquation: T.MaxEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor,
         blendEquationAlpha: T.MaxEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor };
     Object.assign(pressPass, highest);
@@ -835,12 +835,14 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         /** Resolves when the outline fits what was last seen from above. */
         traced: Promise.resolve(),
         pictures, materials: [lowPass, solidPass, movedPass, keepPass, alonePass, notesPass, groundPass, edgesPass, foldsPass, outlinePass, holdPass, bedPass, airPass, statePass, coverPass, pressPass, paintPass, wipePass, probePass, markMaterial, besidePass], markMesh, stripMesh,
-        /** Metres of snow there now, prints included; from a small picture that is at most a second old. */
-        depthAt(x, z) {
+        /** Metres of snow there now, prints included; from a small picture that is at most a second old. y: how high somebody stands there. What lies more
+         *  than half a metre above him, on a roof or a bridge, is none of his. */
+        depthAt(x, z, y = null) {
             asked = lastTime ?? 0;
             if (!sample) return u.depth.value;
             const n = 96, f = v => Math.min(n - 1.001, Math.max(0, v)), a = f(((x - sample.x) / span + 0.5) * n - 0.5), b = f(((z - sample.z) / span + 0.5) * n - 0.5), i = Math.floor(a), j = Math.floor(b);
             if (Math.abs(x - sample.x) > radius || Math.abs(z - sample.z) > radius) return u.depth.value;
+            const h = (p, q) => sample.high[q * n + p]; if (y !== null && Math.min(h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1)) > y + 0.5) return 0;
             const v = (p, q) => sample.data[q * n + p], s = a - i, t = b - j;
             return (v(i, j) * (1 - s) + v(i + 1, j) * s) * (1 - t) + (v(i, j + 1) * (1 - s) + v(i + 1, j + 1) * s) * t;
         },
@@ -970,10 +972,10 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
                 coverMap.value = cover.texture; nearMap.value = near.texture; u.ready.value = 1; stats.active = true;
                 if (all || push || added || look) { drawHalf(renderer, 0, paintPass); paintMap.value = paint.texture; }
                 if (read) {
-                    draw(renderer, probePass, probe); reading = true; lastRead = time; const x = u.center.value.x, z = u.center.value.y;
+                    draw(renderer, probePass, probe); reading = true; lastRead = time; const x = u.center.value.x, z = u.center.value.y, base = u.floorY.value + below;
                     renderer.readRenderTargetPixelsAsync?.(probe, 0, 0, 96, 96).then(half => {
-                        const data = new Float32Array(96 * 96); for (let i = 0; i < data.length; i++) data[i] = T.DataUtils.fromHalfFloat(half[i * 4]);
-                        sample = { data, x, z }; stats.readBacks++;
+                        const data = new Float32Array(96 * 96), high = new Float32Array(96 * 96); for (let i = 0; i < data.length; i++) { data[i] = T.DataUtils.fromHalfFloat(half[i * 4]); high[i] = T.DataUtils.fromHalfFloat(half[i * 4 + 1]) + base; }
+                        sample = { data, high, x, z }; stats.readBacks++;
                     }).catch(() => {}).finally(() => { reading = false; });
                 }
             } finally { renderer.contextNode = oldContext; T.RendererUtils.restoreRendererState(renderer, rendererState); }

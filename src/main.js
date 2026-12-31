@@ -1891,7 +1891,7 @@ async function tick(now, dt) {
     globalThis._frameStage = 'controls';
     controls.update(dt);
     movementState.snowOffset = snowSteps.update({
-        snow: globalThis._weather?.system?.snow, x: camera.position.x, z: camera.position.z, heading: camera.rotation.y,
+        snow: globalThis._weather?.system?.snow, x: camera.position.x, y: movementState.physicalEyeY - movementState.eyeHeight, z: camera.position.z, heading: camera.rotation.y,
         phase: movementState.bobPhase, walking: movementState.horizontalSpeed > 0.05, grounded: movementState.grounded, dt,
     });
     firstPersonViewmodel.update(dt, movementState);

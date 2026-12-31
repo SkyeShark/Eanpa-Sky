@@ -73,10 +73,11 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         roll(what) { return lies() ? field.roll(what) ?? true : false; },
         addPresser(object) { field?.addPresser(object); },
         removePresser(object) { field?.removePresser(object); },
-        depthAt(x, z) { return lies() ? field.depthAt(x, z) : 0; },
+        /** Metres of snow there. y: how high somebody stands; under a roof he is told of the floor and not of the roof. */
+        depthAt(x, z, y = null) { return lies() ? field.depthAt(x, z, y) : 0; },
         /** Metres above the solid ground at which a boot comes to rest (the snow below it is pressed together). */
-        standAt(x, z, weight = 1) {
-            const d = snow.depthAt(x, z), most = Math.max(1e-4, d * 0.94);
+        standAt(x, z, weight = 1, y = null) {
+            const d = snow.depthAt(x, z, y), most = Math.max(1e-4, d * 0.94);
             return d > 0 ? d - most * -Math.expm1(-0.17 * Math.sqrt(weight) / most) : 0;
         },
         dressPlant(object, options = {}) {
@@ -138,7 +139,8 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             const { mesh } = surface; mesh.visible = pictured && (depth > THIN || remains());
             if (mesh.visible && camera) surface.update(camera);
             if (depth > THIN) for (const handle of plants.values()) if (growing) handle.settle?.(growing * dt / 0.05);
-            for (const handle of buildings.values()) handle.update(dt);
+            // (all buildings together take three milliseconds of a frame for their caps, or the first flakes over a village would stop the picture)
+            const began = performance.now(); for (const handle of buildings.values()) if (handle.built || performance.now() - began < 3) handle.update(dt);
             // A plant makes its snow when it is first asked with snow lying. One a frame, the nearest
             // first: a whole wood at once would stop the picture for seconds.
             let next = null, least = Infinity;
