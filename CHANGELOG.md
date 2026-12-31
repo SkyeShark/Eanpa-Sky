@@ -24,7 +24,8 @@ storms and the desert's grass turn there; in the sample scene a slider in the pa
 fresh wind now, and their lumps climb faster. Grass and bushes keep their length as they sway, and lie over with the wind in a storm.
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
-turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it; called back, the same one grows down again. The part in front of the
+turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it; called back, the same one grows down again. Rays that pass beside it have as many steps left for the clouds
+behind as any other: those had grain there, and no longer do. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the

@@ -9,12 +9,13 @@ const quietly = async work => { const log = console.log; console.log = () => {};
 const picture = () => Object.assign(new T.DataTexture(new Uint8Array(16 * 16 * 4).fill(90), 16, 16), {wrapS:T.RepeatWrapping, wrapT:T.RepeatWrapping, needsUpdate:true});
 const STEPS = 160;
 
-/** the sky of a weather, in numbers: the real systems say what every uniform holds. `eye`: where the viewer stands; `change`: `seconds` into a change `to` another weather that takes 45 */
-const skyOf = (weatherName, prepare = () => {}, {eye = [0, 1.7, 0], change = null} = {}) => quietly(async () => {
+/** the sky of a weather, in numbers: the real systems say what every uniform holds. `eye`: where the viewer stands; `change`: `seconds` into a change `to` another weather that takes 45; `front`: a storm line comes, {distance, heading} */
+const skyOf = (weatherName, prepare = () => {}, {eye = [0, 1.7, 0], change = null, front = null} = {}) => quietly(async () => {
     const w = await makeWorld('earth', {hours:14}), {sky:real, weather, camera} = w; camera.position.set(...eye); camera.updateMatrixWorld(true);
     weather.setWeather(weatherName, 1); prepare(weather); let now = 40; const pass = (steps, dt) => { for (let i = 0; i < steps; i++) { now += dt; real.update(now, camera); weather.update(now, camera); } }; pass(6, 1 / 30);
+    if (front) { weather.stormFront.clear(); weather.stormFront.start(camera, front); weather.stormFront.pace = 0; pass(120, 1 / 10); }
     if (change) { pass(60, 1 / 20); weather.transitionTo(change.to, 1, 45); pass(change.seconds * 20, 1 / 20); }
-    const kept = globalThis.THREE; globalThis.THREE = T; await import(`../engine/sky_system.js?in-numbers=${weatherName}${change?.to ?? ''}`);        // (a copy of its own: it takes THREE as it finds it)
+    const kept = globalThis.THREE; globalThis.THREE = T; await import(`../engine/sky_system.js?in-numbers=${weatherName}${change?.to ?? ''}${front?.distance ?? ''}`);        // (a copy of its own: it takes THREE as it finds it)
     try {
         const sky = await globalThis.makeSkySystem({scene:new T.Scene(), textures:{cirrus:picture(), stars:picture(), moon:picture()}, opts:{hours:14, skySamples:STEPS}});
         const copy = (to, from) => { for (const [k, u] of Object.entries(from)) { const v = u?.value; if (v === undefined || v?.isTexture || to[k]?.value === undefined) continue; to[k].value = v?.clone ? v.clone() : v; } };
@@ -69,4 +70,14 @@ test('the rags of a tornado\'s storm pass into the fair clouds around it without
     const sky = await skyOf('tornado', weather => weather.tornado.spawn({x:380, z:-1010, radius:26, heading:3.6, age:80}), {change:{to:'fair', seconds:10}}), {dome, known} = sky.cloudVolume, base = sky.uniforms.cloudStart.value;
     let worst = 0, rags = 0; for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12; let last = null; for (let r = 600; r < 9000; r += 6) { const torn = known(dome(new Vec([380 + Math.cos(a) * r, base + 260, -1010 + Math.sin(a) * r]))).torn.v; if (last !== null) worst = Math.max(worst, Math.abs(torn - last)); if (torn > 0.6) rags++; last = torn; } }
     assert.ok(rags > 2000, `${rags} places in rags`); assert.ok(worst < 0.25, `within six metres they change by ${worst.toFixed(2)}`);
+});
+
+test('the towers of a storm far off stand there round, in soft light, with no net of dark creases over them', async () => {
+    const sky = await skyOf('fair', () => {}, {front:{distance:14000, heading:1}});
+    // (its wall, in the shade of its anvil, at two in the afternoon)
+    const W = 44, H = 22, seen = walk(sky, 57, 16, 60, W, H, [512 - 22, 288 - 11, 576], ray => [ray.transmittance.v, ray.radiance.d[0] * 0.2126 + ray.radiance.d[1] * 0.7152 + ray.radiance.d[2] * 0.0722]); assert.equal(seen.length, W * H);
+    assert.ok(seen.every(([clear]) => clear < 0.05), 'cloud all over'); const light = seen.map(([clear, v]) => v / (1 - clear)); let net = 0, n = 0;
+    for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i, around = (light[k - 1] + light[k + 1] + light[k - W] + light[k + W]) / 4; net += Math.abs(light[k] - around) / around; n++; }
+    const sorted = [...light].sort((a, b) => a - b), at = p => sorted[Math.floor(p * (sorted.length - 1))];
+    assert.ok(net / n < 0.0105, `each place differs by ${(100 * net / n).toFixed(2)} % from those around it`); assert.ok(at(.95) > at(.05) * 1.35, `and yet they have a lit and a dark side: ${(at(.95) / at(.05)).toFixed(2)} times as bright`);
 });

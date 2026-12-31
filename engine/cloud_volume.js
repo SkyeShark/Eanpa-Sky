@@ -613,7 +613,9 @@ export function makeCloudVolume(T, {
                 const change = surface(there, max(pixel, 30 * unit), false).s.sub(s).div(metres);
                 body.open.addAssign(pow(smoothstep(-0.45, 0.5, change).oneMinus().max(1e-4), 1.5).mul(under).mul(exp(min(ahead.sub(1500), 0).div(3600))).mul(body.layered.mul(-0.5).add(1)).mul(2.6));
             }).Else(() => {
-                sky.addAssign(smoothstep(mix(float(-0.75), float(-0.70), far), mix(float(0.30), float(0.45), far), there.s.sub(plain).div(metres)).oneMinus().mul(mix(float(0.6), float(0.4), far)));
+                // (gently: the nearer look is from -1.2 on a tower's crown to 0.6 beneath its shoulders. Ending long before that, it
+                // knew only light and dark, and the towers stood before each other like cut paper.)
+                sky.addAssign(smoothstep(mix(float(-1.30), float(-0.35), far), 0.45, there.s.sub(plain).div(metres)).oneMinus().mul(mix(float(0.6), float(0.4), far)));
                 If(far.greaterThan(0.5), () => { body.open.mulAssign(sky.mul(0.53).add(0.72)); });
             });
         });
@@ -641,7 +643,10 @@ export function makeCloudVolume(T, {
         const lower = clamp(body.up.div(max(body.deep.mul(0.62), 80 * unit)), 0, 1).oneMinus().toVar(), fall = lower.mul(own).mul(body.torn.mul(-0.7).add(1)).mul(-0.24).add(1).toVar();
         // (and the thin mist just over the base gets little of the sun: it would shine as a white line below a dark cloud)
         const mist = smoothstep(-30 * unit, 110 * unit, body.up).oneMinus().mul(own).mul(-0.65).add(1);
-        const ambient = sky.add(below).mul(between.mul(own.mul(0.27).sub(0.55)).add(1)).mul(body.shaded.y.oneMinus()).toVar();
+        // (High on a storm's wall light comes in from all of the sky ahead and fills the creases between its small lumps: dark, they
+        // would lie over the towers like a net. Its layers and what hangs below keep theirs.)
+        const wall = body.coming.mul(max(body.layered, smoothstep(300 * unit, 900 * unit, body.up).oneMinus()).oneMinus());
+        const ambient = sky.add(below).mul(between.mul(own.mul(0.27).sub(0.55)).mul(wall.mul(-0.65).add(1)).add(1)).mul(body.shaded.y.oneMinus()).toVar();
         // Under a closed wet deck colour is mixed out, but the star or moon keeps its tint.
         const grey = vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))).mul(u.coverTint);
         // Lightning: a line of light from the ground into the cloud. Its light falls as
