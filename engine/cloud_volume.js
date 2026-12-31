@@ -704,13 +704,14 @@ export function makeCloudVolume(T, {
      * Returns { radiance (premultiplied), transmittance, distance and gloom (both
      * weighted by opacity; gloom: how much of it belongs to a coming storm), taken: steps it took }.
      * start: where to begin, if it is known that nothing comes before (see clearWay).
+     * care: 1, or how many times finer to walk than usual: not for pictures, but as the measure of what the usual walk misses.
      *
      * The way to the sun costs more than everything else, and a graphics card runs
      * neighbouring rays in step: while one of them looks up its light, all others wait.
      * So the walk only notes where it needs light and how much of the picture each of
      * these looks will light. The looks follow after it, all rays together.
      */
-    const march = ({ dir, org, t0, t1, pixel: angle, steps, mu, flash = float(1), part = 'sky', start = null }) => {
+    const march = ({ dir, org, t0, t1, pixel: angle, steps, mu, flash = float(1), part = 'sky', start = null, care = 1 }) => {
         const clouds = part !== 'ground', land = part !== 'sky', pixel = float(angle).toVar();      // (above the loops: the walk and the looks after it both need it)
         const radiance = vec3(0).toVar(), through = float(1).toVar(), distance = float(0).toVar(), gloom = float(0).toVar(), dark = float(0).toVar();
         const t = float(start ?? t0).toVar(), before = t.toVar();
@@ -805,12 +806,13 @@ export function makeCloudVolume(T, {
             const wet = float(-1e4).toVar(), soft = float(1).toVar(), rich = float(0).toVar();
             // A closed deck is soft for tens of metres below its base. A ray that rises into it may stride by a good part of that: a fold it
             // leaps over hardly holds water, and through a soft edge the sum is exact however far apart the samples lie. (dare: those metres.
-            // None along the horizon, where the deck's far rims are thin, and none in heaps, in a coming storm and in rags.)
+            // None along the horizon, where the deck's far rims are thin, none in heaps, in a coming storm and in rags, and none in the
+            // storm of a tornado, whose light comes in from the side and changes on every hundred metres.)
             const bold = float(0).toVar(), dare = float(0).toVar();
             const body = clouds ? dome(p) : null;
             if (clouds) {
                 slack.assign(reachOf(body));
-                bold.assign(smoothstep(0.05, 0.12, dir.y).mul(max(body.cells, body.coming).oneMinus()));
+                if (care === 1) bold.assign(smoothstep(0.05, 0.12, dir.y).mul(max(body.cells, body.coming).oneMinus()).mul(max(f.storm.w, f.wall).clamp(0, 1).oneMinus()));
                 s.assign(body.s);
                 wet.assign(s);
                 close.assign(T.step(0, s.add(slack)));
@@ -823,7 +825,8 @@ export function makeCloudVolume(T, {
                     tatters.assign(it.torn);
                     wet.assign(s.add(it.lace));
                     soft.assign(softness(body, grain, it.torn));
-                    dare.assign(soft.mul(bold).mul(it.torn.oneMinus()));
+                    bold.mulAssign(it.torn.mul(6).min(1).oneMinus());       // (where a deck begins to tear, its edges are as thin as any)
+                    dare.assign(soft.mul(bold));
                     rich.assign(richness(p, body, it.torn));
                     grade.assign(haste(body));
                     // (never quite nothing: a shape without density would hold the ray up)
@@ -978,6 +981,7 @@ export function makeCloudVolume(T, {
                 // by no more than 3.4 m on a metre of the way.
                 const dry = () => wet.negate().div(3.4).mul(tatters).mul(heaped(body).oneMinus());
                 const go = max(clouds ? close.greaterThan(0.5).select(max(s.negate().div(steep.mul(grade)), dry()), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit, 0).toVar();
+                if (care > 1) go.divAssign(care);
                 If(leap.greaterThan(free.add(go).add(fine).add(dare.mul(0.7))), () => {
                     // The last stride was longer than what is clear at both of its ends: go
                     // back and take only what is safe.
@@ -989,8 +993,11 @@ export function makeCloudVolume(T, {
                     const pace = clamp(rate.div(clouds ? close.greaterThan(0.5).select(steep.mul(grade), float(1.25)) : float(1.25)), -0.5, 1);
                     const far = go.mul(pace.oneMinus().div(pace.add(1)).mul(0.9).add(1)).toVar();
                     // What stands out of a deck by a pixel is longer than four of them on a ray that
-                    // grazes it. Cumulus and rags have fringes everywhere: there it must be half of that.
-                    const least = max(clamp(px.mul(max(u.cellK, tatters).mul(-2).add(4)), 4 * unit, 120), dare.mul(0.6)).toVar();
+                    // grazes it. A storm's wall has fringes: there it must be half of that. Heaps and rags have them
+                    // everywhere, as thin as they are wide: no more than a pixel, or one ray meets them and the next does not.
+                    const fringed = clouds ? max(heaped(body), tatters) : float(0);
+                    const least = max(clamp(px.mul(max(u.cellK, tatters).mul(-2).add(4).sub(fringed)), fringed.mul(-2).add(4).mul(unit), 120), dare.mul(0.6)).toVar();
+                    if (care > 1) least.assign(clamp(px.mul(2 / care), unit, 120));
                     // Hurry only when the steps run out: hurrying earlier jumps over thin edges. The strides that are left grow with the
                     // distance, so that each is as long in the picture as the next. (All of one length, they would leap over whole clouds close by.)
                     If(taken.greaterThan(steps * 0.45), () => { hurry.assign(t.mul(T.log(t1.div(t.max(1)).max(1))).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken))); });

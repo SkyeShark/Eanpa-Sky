@@ -86,3 +86,20 @@ test('a closed deck is walked in few strides by the rays that rise into it, and 
     const sky = await skyOf('darkstorm'), rays = walk(sky, 40, 36, 50, 20, 12, null, ray => [ray.taken.v, ray.transmittance.v]), mean = rays.reduce((a, [steps]) => a + steps, 0) / rays.length;
     assert.ok(rays.every(([, clear]) => clear < 0.02), 'no hole in it'); assert.ok(mean < 14.5, `${mean.toFixed(1)} steps on the mean`); assert.ok(Math.max(...rays.map(r => r[0])) < 36, `${Math.max(...rays.map(r => r[0]))} steps at most`);
 });
+
+/** what lines of sight all around miss of a sky, against a walk three times as careful with all the steps it wants: [from, to] degrees up; the difference in what is seen, 0..1, and the steps */
+const missed = (sky, count, [low, high]) => {
+    const u = sky.uniforms, off = []; let steps = 0; for (let k = 0; k < count; k++) {
+        const a = k * 2.399963, up = Math.sin((low + (high - low) * ((k * 0.618034) % 1)) * Math.PI / 180), ahead = Math.sqrt(1 - up * up), dir = new Vec([Math.cos(a) * ahead, up, Math.sin(a) * ahead]);
+        const see = (care, steps) => sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(Math.max(0, (u.cloudStart.value - 700) / up)), t1:new Num(Math.min(u.fadeDist.value, 7000 / up)), pixel:new Num(2 * Math.tan(Math.PI / 6) / 1080), steps, mu:u.cloudLightDir.dot(dir), care});
+        const usual = see(1, STEPS), careful = see(3, 2500), light = ray => ray.radiance.d[0] * 0.2126 + ray.radiance.d[1] * 0.7152 + ray.radiance.d[2] * 0.0722; steps += usual.taken.v / count; off.push(Math.max(Math.abs(usual.transmittance.v - careful.transmittance.v), Math.abs(light(usual) - light(careful)) / Math.max(light(careful), 0.15)));
+    }
+    off.sort((a, b) => a - b); return {mean:off.reduce((a, b) => a + b, 0) / count, bad:off.filter(v => v > 0.06).length / count, worst:off.at(-1), steps};
+};
+
+test('no ray strides over the fringes of far heaps, and none sees less of a closed deck', async () => {
+    // (far heaps, small and close together, before the haze that lies over them; with strides of two pixels a fifth of the rays misses something)
+    const say = r => `off by ${(r.mean * 100).toFixed(2)} % on the mean, ${(r.bad * 100).toFixed(1)} % of the rays by more than 6 %, worst ${(r.worst * 100).toFixed(0)} %, ${r.steps.toFixed(1)} steps`;
+    const heaps = missed(await skyOf('fair'), 110, [1.6, 7]); assert.ok(heaps.mean < 0.036 && heaps.bad < 0.15, say(heaps));
+    const deck = missed(await skyOf('darkstorm'), 60, [8, 50]); assert.ok(deck.mean < 0.002 && deck.worst < 0.02 && deck.steps < 15.5, say(deck));
+});

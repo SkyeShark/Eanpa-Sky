@@ -97,7 +97,8 @@ while a tornado or a storm line is near. Far rain takes as many steps as a ray i
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
 out the colour of wet ground. Under a closed deck, where the light is even, one look at it answers for a whole ray, and a ray
-that rises into it strides by the depth of its soft base: a quarter fewer steps, and nothing in the picture differs by more than one of 255.
+that rises into it strides by the depth of its soft base: a quarter fewer steps for the same picture. What that saves pays for finer edges:
+around heaps and rags no stride leaps over more than a pixel, so far clouds keep their smallest fringes.
 
 **A shorter start.** Groups of rocks and plants that share a material share its shader now: each group used to
 write and compile its own. And what the loading screen has prepared is no longer written a second time for the
