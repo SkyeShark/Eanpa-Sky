@@ -3019,7 +3019,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
     });
     // What the cushions of snow on the rocks need to know (laid_snow.js): which copies are shown at which level of detail, and whether that has changed.
     const rocksInSnow = desertRockLibrary.levels.map((pieceLevels) => pieceLevels.map(() => []));
-    let rocksShown = 0;
+    let rocksShown = 0, rocksKey = -1;
     const rockSnow = makeLaidSnow(T3, {
         models: desertRockLibrary.levels.map((pieceLevels) => modelOf(T3, pieceLevels, desertRockLibrary.material)),
         shown: rocksInSnow,
@@ -3082,6 +3082,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         if (!camera?.position) return;
         for (const batch of rockBatches.values()) batch.count = 0;
         for (const lists of rocksInSnow) for (const list of lists) list.length = 0;
+        let inSnow = 0x811c9dc5;          // (a checksum: which of them, at which level)
         const useProjection = Boolean(
             camera.projectionMatrix && camera.matrixWorldInverse,
         );
@@ -3150,9 +3151,12 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             batch.setMatrixAt(batch.count, state.matrix);
             batch.count++;
             active++;
-            if (state.wearsSnow) rocksInSnow[state.placement.piece][state.lod].push(state.matrix);
+            if (state.wearsSnow) {
+                rocksInSnow[state.placement.piece][state.lod].push(state.matrix);
+                inSnow = Math.imul(inSnow ^ (state.index * 4 + state.lod), 0x01000193) >>> 0;
+            }
         }
-        rocksShown++;
+        if (inSnow !== rocksKey) { rocksKey = inSnow; rocksShown++; }
         for (const batch of rockBatches.values()) {
             batch.visible = batch.count > 0;
             batch.instanceMatrix.needsUpdate = batch.count > 0;
