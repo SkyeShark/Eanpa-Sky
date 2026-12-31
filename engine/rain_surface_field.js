@@ -115,10 +115,11 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
         const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
         const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus()).toVar();
+        const foot = float(-1e5).toVar();          // (the highest ground right beside it that is no higher than the place)
         T3.If(open.lessThan(0.99), () => {
             for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                const beside = clamp(at.add(vec2(x, y).mul(0.32 / (radius * 2))), 0, 1).toVar();
-                open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, heightAt(beside).sub(world.y)).oneMinus()));
+                const beside = clamp(at.add(vec2(x, y).mul(0.32 / (radius * 2))), 0, 1).toVar(), high = heightAt(beside).toVar();
+                open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, high.sub(world.y)).oneMinus())); foot.assign(T3.max(foot, high.lessThan(world.y.add(0.06)).select(high, -1e5)));
             }
         });
         const above = away.y.toVar(), n = seen.rgb.mul(2).sub(1).toVar(), tilt = n.xz.div(T3.max(n.y, 0.3)).toVar();
@@ -132,6 +133,9 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
                 const less = world.y.sub(beside.y).add(leans.mul(T3.dot(world.xz.sub(beside.xz), along))).sub(above).toVar(); above.addAssign(less.mul(T3.step(T3.abs(less), 0.3)).mul(0.25));
             }
             above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
+            // The narrow side of a rib looks along its wall, and a step before it the wall itself stands: then the ground beside that counts. (Left out, every rib had a
+            // black slit in the white at its foot.)
+            T3.If(away.y.lessThan(-0.06).and(foot.greaterThan(-1e4)), () => { above.assign(world.y.sub(foot)); tilt.assign(vec2(0)); });
         });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();

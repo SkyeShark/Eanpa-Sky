@@ -9,6 +9,7 @@ const GROUND = -0.2, DEEP = 0.25, HALF = 72, TEXELS = 768;
 const LEAN = 3.4;
 /** 90 steps of 20 by 30 cm that climb away from z = 40 */
 const stairs = z => z > 40 ? GROUND : Math.min(17.8, GROUND + (Math.floor((40 - z) / 0.3 + 1e-6) + 1) * 0.2);
+const rib = x => (x - 52) % 1.6 > 0.7 && (x - 52) % 1.6 < 1.2;
 const land = (x, z) => {
     if (Math.abs(x) < 8) return stairs(z);
     if (x > 20 && x < 40 && z > 47.4 && z < 48) return 4.5;                           // a wall
@@ -16,6 +17,7 @@ const land = (x, z) => {
     if (x > -50 && x < -44 && z > 60 && z < 64) return 2.4;                           // the same over a wall that stands 0.8 m back
     if (x > -30 && x < -25 && z > 60 && z < 61.8) return z < 61.6 ? 1.4 : 0.75;       // a car: the window stands on a shoulder 0.2 m wide
     if (x > 12 && x < 18 && Math.abs(z - 62) < 0.09) return 4;                        // a bough
+    if (x > 52 && x < 60 && z > 47.4 && z < (rib(x) ? 48.47 : 48.12)) return 4.5;       // a wall with ribs that stand out by 35 cm (its face lies within a texel, as nearly every wall's does)
     if (x > 44 && x < 50 && z > 60 && z < 62.2) return GROUND + Math.min(0.75, (62.2 - z) * LEAN);      // a plinth whose front leans back
     return GROUND;
 };
@@ -48,6 +50,11 @@ test('steps lower than the snow is deep are buried, from the first to the last',
 test('a wall stands in the snow, and only as deep as the snow is', () => {
     const at = above(), along = range(20.5, 39.5, 0.31);
     assert.equal(share(along, x => at(x, GROUND + 0.1, 48.0005, OUT).buried), 1); assert.equal(share(along, x => at(x, GROUND + 0.6, 48.0005, OUT).buried), 0);
+});
+
+test('the narrow sides of ribs stand in the snow like the wall behind them: no black slits in the white at their feet', () => {
+    const at = above(), sides = range(0, 5, 1).flatMap(k => [[52.7 + k * 1.6 - 0.0005, -1], [53.2 + k * 1.6 + 0.0005, 1]]), all = heights => sides.flatMap(([x, way]) => [48.13, 48.16, 48.18, 48.24, 48.32, 48.44].flatMap(z => heights.map(h => [x, GROUND + h, z, [way, 0, 0]])));
+    const low = all([0.03, 0.1, 0.2]), high = all([0.4, 0.8, 2, 3.5]); assert.ok(share(low, p => at(...p).buried) > 0.97, `${(share(low, p => at(...p).buried) * 100).toFixed(0)} % of their feet lie in the snow`); assert.equal(share(high, p => at(...p).buried), 0, 'and nothing above it');
 });
 
 test('nothing turns white below eaves, or at a window over a narrow ledge', () => {
