@@ -211,3 +211,15 @@ test('rain and snow see the gaps between leaves, also those of a plain material 
     }
     w.dispose();
 });
+
+test('a host says what colour its land is, and the wall and the air inside the storm take it on', async () => {
+    const dust = [.62, .355, .21], hue = async own => {
+        const w = await makeWorld('earth'); w.weather.dispose(); const weather = await globalThis.makeWeatherSystem({scene:w.scene, sky:w.sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:() => 0, ...(own && {dustColor:own})}});
+        weather.setWeather('sandstorm', 1); for (let t = 2; t < 4; t += .1) { w.sky.update(t, w.camera); weather.update(t, w.camera); } const [r, g, b] = weather.mist.uniforms.color.value.toArray(), wall = weather.dustFront.uniforms.color.value.toArray(); weather.dispose(); w.sky.dispose();
+        return {air:[g / r, b / r], light:r * .2126 + g * .7152 + b * .0722, wall};
+    };
+    const usual = await hue(null), own = await hue(dust);
+    assert.deepEqual(own.wall.map(v => +v.toFixed(3)), dust); assert.ok(own.air[0] < usual.air[0] - .08 && own.air[1] < usual.air[1] - .1, `green ${usual.air[0].toFixed(2)} -> ${own.air[0].toFixed(2)} of its red, blue ${usual.air[1].toFixed(2)} -> ${own.air[1].toFixed(2)}`);
+    // (photographs from inside such storms: tan to orange, green 0.6 to 0.75 of the red, blue 0.25 to 0.5)
+    assert.ok(own.air[0] > .55 && own.air[0] < .75 && own.air[1] > .25 && own.air[1] < .5, `${own.air.map(v => v.toFixed(2))}`); assert.ok(Math.abs(own.light / usual.light - 1) < .08, 'and it is as bright as before');
+});

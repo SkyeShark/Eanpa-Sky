@@ -188,7 +188,7 @@ weather.dustDevils.missing;            // null, or what the day lacks for one:
 `'sun'` (it is lower than 25°), `'snow'` (it lies on the ground), `'dry'` (it rains, or the ground is wet), `'calm'` (too much
 wind, or a storm is coming), `'clear'` (the sky is grey). Where things are built, say so:
 `dustDevils: { clearAt: (x, z) => true or false }`; none rises there or walks into it. `weather.dustDevils.spawn(camera, { x, z })`
-sets one yourself, also while the switch is off, if the day allows it. `opts.dustColor` is the colour of the dust. In the sample
+sets one yourself, also while the switch is off, if the day allows it. `opts.dustColor` is the colour of the dust, also in a dust storm: of its wall and of the air inside. In the sample
 scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` in the address.
 
 ### Snow with thickness

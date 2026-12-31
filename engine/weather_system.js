@@ -1812,6 +1812,12 @@ import { makeSnowPaint } from './snow_paint.js';
         // What the wall does to the light of the land while it passes: the sun behind it, and the dusk under its head. (Numbers of
         // the moment, worked out in update() below; 1 without a wall.)
         const passing = { sun: 1, sky: 1 }, ramp = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+        // The air inside a dust storm has the colour of the host's land, as its wall has. The light in it comes from a blue sky, so its
+        // tint has to be stronger than the dust; how bright it is stays as the table says.
+        const dustAir = !opts.dustColor ? null : (() => {
+            const light = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, blue = [0.82, 1, 1.31], usual = WEATHER.sandstorm.mistTint, share = light(usual.map((t, i) => t * blue[i])) / light(opts.dustColor);
+            return usual.map((t, i) => t + (opts.dustColor[i] * share / blue[i] - t) * 0.7);
+        })();
         const airOf = (def) => Object.fromEntries(['visibility', 'mistTop', 'mistBanks', 'mistLift', 'mistTint'].map((key) => [key, def[key] ?? DEF_DEFAULTS[key]]));
         const sys = {
             mist, tornado: vortices, stormFront, dustFront, dustDevils, wind,
@@ -1930,7 +1936,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 diagnostics.transition.active = false;
                 if (!WEATHER[name]) console.warn(`[weather] unknown state "${name}" — falling back to clear (valid: ${Object.keys(WEATHER).join(', ')})`);
                 const resolvedName = WEATHER[name] ? name : 'clear';
-                const w = WEATHER[resolvedName];
+                const w = resolvedName === 'sandstorm' && dustAir ? { ...WEATHER.sandstorm, mistTint: dustAir } : WEATHER[resolvedName];
                 if (!w.front) blended ? stormFront?.forget() : stormFront?.clear();
                 Object.assign(diagnostics.transition, {
                     active: false,
