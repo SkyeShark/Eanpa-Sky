@@ -67,6 +67,13 @@ test('snow in a fork is one body and runs into the limb that stands upright ther
     let middle = 0; for (let i = 0; i < b.rest.length / 3; i++) { const [x, y, z] = corner(b, i); if (Math.hypot(x, z) < 0.06) middle = Math.max(middle, y); } assert.ok(middle > 2.16, `${middle.toFixed(2)} m in the fork`);
 });
 
+test('in thin snow a loaf is a narrow back that grows to all sides, no flat sheet as wide as in deep snow, and nothing in it tears', () => {
+    // a cushion of leaves, half a metre long and a quarter wide, with a bay in its side
+    const points = []; for (let x = -0.25; x <= 0.25; x += 0.02) for (let z = -0.125; z <= 0.125; z += 0.02) if (Math.hypot(x - 0.05, z - 0.14) > 0.07) points.push(x, 1 + 0.03 * Math.cos(x * 5), z);
+    const {rest, way, lie, index} = all(loavesOf(Float32Array.from(points))), area = laid => { const cells = new Set(), at = i => [rest[i * 3] + way[i * 3] * laid, rest[i * 3 + 2] + way[i * 3 + 2] * laid]; let long = 0; for (let t = 0; t < index.length; t += 3) { const v = [index[t], index[t + 1], index[t + 2]]; if (Math.max(...v.map(i => lie[i * 4])) * laid < 0.01) continue; const q = v.map(at); for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) long = Math.max(long, Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1])); for (let i = 0; i <= 6; i++) for (let j = 0; i + j <= 6; j++) cells.add([0, 1].map(k => Math.round((q[0][k] * (1 - (i + j) / 6) + q[1][k] * i / 6 + q[2][k] * j / 6) / 0.012)).join()); } return {size:cells.size, long}; };
+    const deep = area(1), few = area((0.03 / 0.25) ** 0.7), some = area((0.10 / 0.25) ** 0.7); assert.ok(few.size < deep.size * 0.72, `3 cm of snow cover ${(few.size / deep.size * 100).toFixed(0)} % of what 25 cm do`); assert.ok(some.size > few.size && some.size < deep.size, 'and it grows evenly'); assert.ok(few.long < deep.long + 0.05, `a face ${(few.long * 100).toFixed(0)} cm long`);
+});
+
 test('nothing lies on steep wood, and a loaf ends there without a step', () => {
     const b = all(loavesOf(boughs([[[0, 1, 0], [0.5, 1.5, 0], 0.1], [[0.5, 1.5, 0], [0.75, 2.6, 0], 0.1]]))); assert.equal(holes(b), 0); let high = 0; for (const i of b.index) high = Math.max(high, corner(b, i)[1]); assert.ok(high > 1.55 && high < 2.1, `up to ${high.toFixed(2)} m`);
     assert.equal(all(loavesOf(new Float32Array(0))), null);

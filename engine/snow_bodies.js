@@ -44,6 +44,8 @@ export function normalsOf(rest, way, index) {
 /** Below this share of `lie[1]` nothing of a loaf is made: whoever draws it must let its border end above. */
 export const HIDDEN = 0.12;
 const JOINT = 0.024;          // metres of thickness of what joins two lumps
+/** So much of the way to where it is thickest a loaf begins farther in than it ends. */
+export const INWARD = 0.8;
 
 /** The layers of points in upright columns, and which lie side by side. */
 function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
@@ -128,6 +130,15 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
     }
     for (let round = 0; round < 3; round++) for (let a = 0; a < count; a++) for (let s = 0; s < 4; s++) if (to[s][a] >= 0) p.thick[a] = Math.max(p.thick[a], p.thick[to[s][a]] * 0.97);
     yield;
+    // In thin snow a loaf is no sheet as wide as in deep snow (that looks like torn paper): it begins as a narrow back where it will be thickest and grows to
+    // all sides from there. So every place knows the way to it, two hands' breadths at most, and neighbours go about the same way.
+    p.inward = [0, 1, 2].map(() => new Float32Array(count)); const steps1 = Math.max(1, Math.round(0.18 / cell));
+    for (let a = 0; a < count; a++) {
+        let b = a; for (let step = 0; step < steps1; step++) { let best = b; for (let s = 0; s < 4; s++) { const q = to[s][b]; if (q >= 0 && inside[q] > inside[best] + 1e-3 && Math.abs(Y[q] - Y[b]) < 0.6 * cell) best = q; } if (best === b) break; b = best; }
+        p.inward[0][a] = X(C[b]) - X(C[a]); p.inward[1][a] = Y[b] - Y[a]; p.inward[2][a] = Z(C[b]) - Z(C[a]); if (a % 2500 === 2499) yield;
+    }
+    const evened = (v) => { const out = new Float32Array(count); for (let a = 0; a < count; a++) { let sum = v[a] * 2, k = 2; for (let s = 0; s < 4; s++) { const b = to[s][a]; if (b >= 0) { sum += v[b]; k++; } } out[a] = sum / k; } return out; };
+    for (let round = Math.round(2 * (0.042 / cell) ** 2); round > 0; round--) p.inward = p.inward.map(evened); yield;
     // (a loaf ends ragged on the bark, a little below where it rests)
     return yield* skinOf(sheets, p, { stride, melts: 0.1, edge: (h, a) => smooth(-0.55 * dip, 0.40 * (p.middle[a] + p.up[a] - Y[a]), h) });
 }
@@ -182,7 +193,7 @@ export function* clumpsOf(all, { cell = 0.042, least = 0 } = {}) {
  * The skin of all places together. Of each: its column, how far inside it lies, the height of its middle, how far it reaches up and down from there where it
  * is widest, and the floor it rests on. melts: how much the hollow is filled where two of them meet.
  */
-function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor, inside, thick, sky }, { stride, melts, edge, core = null }) {
+function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor, inside, thick, sky, inward = null }, { stride, melts, edge, core = null }) {
     const g = cell * stride, wide = Math.ceil(nx / stride) + 1, pieces = new Map(), rest = [], way = [], lie = [], index = [], of = [], none = []; let done = 0;
     // ---- the lattice: for every column that has places the heights from its lowest to its highest snow, in pieces
     for (const [c, list] of at) {
@@ -215,10 +226,10 @@ function* skinOf({ i0, j0, nx, nz, cell, limit, at }, { middle, up, down, floor,
             let best = 0; for (let q = 0; q < 8; q++) { const o = (q & 3) * many + k + (q >> 2); v[q] = V[o]; w8[q] = V[o] > -1 ? who[o] : -1; if (v[q] > v[best]) best = q; }
             const main = w8[best]; let x = 0, y = 0, z = 0, n1 = 0;
             for (let e = 0; e < 12; e++) { const a = A[e], b = B[e], p = v[a], q = v[b]; if (p > 0 === q > 0) continue; const t = p / (p - q); x += (a & 1) + (e < 4 ? t : 0); z += (a >> 1 & 1) + (e > 3 && e < 8 ? t : 0); y += (a >> 2) + (e > 7 ? t : 0); n1++; }
-            let low1 = 0, body = 0, o = 0, w = 0; const own = core?.(main);
-            for (let q = 0; q < 8; q++) { const a = w8[q]; if (a < 0 || Math.abs(floor[a] - floor[main]) > limit * 1.5 * stride) continue; low1 += floor[a]; if (thick[a] > body) body = thick[a]; o += sky[a]; w++; }
+            let low1 = 0, body = 0, o = 0, w = 0, dx = 0, dy = 0, dz = 0; const own = core?.(main);
+            for (let q = 0; q < 8; q++) { const a = w8[q]; if (a < 0 || Math.abs(floor[a] - floor[main]) > limit * 1.5 * stride) continue; low1 += floor[a]; if (thick[a] > body) body = thick[a]; o += sky[a]; w++; if (inward) { dx += inward[0][a]; dy += inward[1][a]; dz += inward[2][a]; } }
             const px = ((i + x / n1) * stride + i0 + 0.5) * cell, py = (first + k + y / n1) * g, pz = ((j + z / n1) * stride + j0 + 0.5) * cell, h = py - low1 / w, lifts = Math.max(0, h);
-            id[k] = rest.length / 3; if (core) { rest.push(own.x, own.y - own.tall * 0.4, own.z); way.push(px - own.x, py - own.y + own.tall * 0.4, pz - own.z); } else { rest.push(px, py - lifts, pz); way.push(0, lifts, 0); }
+            id[k] = rest.length / 3; if (core) { rest.push(own.x, own.y - own.tall * 0.4, own.z); way.push(px - own.x, py - own.y + own.tall * 0.4, pz - own.z); } else { const part = INWARD / w; dx *= part; dy *= part; dz *= part; rest.push(px + dx, py - lifts + dy, pz + dz); way.push(-dx, lifts - dy, -dz); }
             if (core) of.push(own); lie.push(body, edge(h, main), o / w, scatter(Math.floor(px / 0.5), Math.floor(py / 0.4), Math.floor(pz / 0.5)));
         }
         skin.set(c, { first, id });

@@ -25,7 +25,7 @@
 //
 // The wood of a dressed plant counts as crown for the snow on the ground (userData.snowSoft):
 // a twig overhead shelters the ground a little, it is no floor of its own.
-import { clumpsOf, HIDDEN, loavesOf, lumps, lumpsOn, normalsOf, scatter } from './snow_bodies.js';
+import { clumpsOf, HIDDEN, INWARD, loavesOf, lumps, lumpsOn, normalsOf, scatter } from './snow_bodies.js';
 
 const FULL = 0.25;                       // depth on open ground at which a pillow has its stored thickness
 const SHELL = 0.62;                      // how far up a face of plain wood has to look for snow to lie on it (some 50 degrees steep)
@@ -540,8 +540,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const there = lies.greaterThan(mix(float(0.004), float(0.016), crumbs)), lobes = whole && shade ? shade.noise(xz.div(0.075), float(25)).x : null;
         const shown = lobes ? there.and(edge.greaterThan(lobes.mul(0.30).add(crumbs.mul(0.22)).add(HIDDEN))) : there;
         material.maskNode = rock && snow.near ? shown.and(snow.near(T.positionWorld.xz).lessThan(0.985)) : shown;
-        // (little snow lies flatter than much, and so does a cushion on a stone that stands there larger than its model: wider, and no thicker)
-        const flat = rock && copies ? laid.clamp(0.25, 1).mul(varying(attribute('snowTurn', 'vec3').y)) : laid.clamp(0.25, 1), up = whole ? T.normalize(T.normalWorldGeometry.mul(vec3(flat, 1, flat))) : T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, whole ? 0.08 : 0.18, 0)));
+        // (little snow lies flatter than much, though it is narrower as well, and so does a cushion on a stone that stands there larger than its model: wider, and no thicker)
+        const low1 = (whole ? laid.div(laid.min(1).mul(INWARD).add(1 - INWARD)) : laid).clamp(0.25, 1), flat = rock && copies ? low1.mul(varying(attribute('snowTurn', 'vec3').y)) : low1, up = whole ? T.normalize(T.normalWorldGeometry.mul(vec3(flat, 1, flat))) : T.normalWorldGeometry, soft = T.normalize(up.add(vec3(0, whole ? 0.08 : 0.18, 0)));
         material.normalNode = (shade ? shade.toView(soft.sub(relief())) : T.normalView).mul(T.faceDirection);
         // Below and at the rim light comes through snow or from under the bough: a little less of it, and bluer. Never grey: what one flake does
         // not send to the eye it sends to the next. (What stands around takes its light away in the scene's own ambient occlusion.)
