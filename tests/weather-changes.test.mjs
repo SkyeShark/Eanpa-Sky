@@ -163,6 +163,15 @@ test('dust stays behind its wall when the sandstorm is called off, and older mis
     assert.ok(Math.abs(mist.thickness.value / thick - 1) < .05 && Math.abs(mist.color.value.z / blue - 1) < .05, 'the end of the change is no step'); w.end();
 });
 
+test('dust that thins out stays the colour of dust to the end: no grey fog on the way to a clear day', async () => {
+    for (const to of ['clear', 'fair', 'rain']) {
+        const w = await world(), {mist} = w.weather, warm = () => mist.uniforms.color.value.x / mist.uniforms.color.value.z; w.weather.setWeather('sandstorm', 1); w.run(1); const dust = warm(); assert.ok(dust > 1.2, `dust: red ${dust.toFixed(2)} times as strong as blue`);
+        w.weather.transitionTo(to, 1, 45); let looked = 0;
+        w.run(45, () => { if (mist.visibility > 1100) return; looked++; assert.ok(warm() > 1.12, `on the way to ${to}, ${mist.visibility | 0} m to be seen: red ${warm().toFixed(2)} times as strong as blue`); });
+        assert.ok(looked > 600, `${looked} moments of thin dust`); w.run(2); assert.ok(warm() < 1.05, 'and then it is gone'); w.end();
+    }
+});
+
 test('a scene with a mist of its own keeps its fog to itself, and a clear sky shows its haze', async () => {
     const {makeGroundMist} = await import('../engine/ground_mist.js');
     const a = await world({sky:{mist:makeGroundMist(THREE)}}), b = await world();

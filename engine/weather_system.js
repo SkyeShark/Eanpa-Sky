@@ -1728,13 +1728,16 @@ import { makeSnowPaint } from './snow_paint.js';
             snow: 0, sand: 0, mistBanks: 0, mistLift: 0.25, mistTint: [1, 1, 1], mistShade: 0, mistShadeLight: 1, farFall: 0 };
         // how much of the sky's light the land gets, and how bright land fades into the distance beside a clear day
         const skylight = (d) => d.hemiDim ?? 0.5 + (d.sunDim ?? 1) * 0.5, farLight = (d) => d.far ?? skylight(d);
-        const _lerpDef = (a, b, k) => {
-            const out = {};
+        // Colour, height and banks of the haze go by what each weather puts into the air: a dust storm that thins out stays brown to the
+        // end, for all that still hangs there is dust. (Mixed half and half with a clear day's air, which hides nothing, it passed through grey fog.)
+        const HAZE = new Set(['mistTop', 'mistBanks', 'mistLift', 'mistTint']);
+        const _lerpDef = (a, b, share) => {
+            const out = {}, brings = share / (b.visibility ?? Infinity), hides = (1 - share) / (a.visibility ?? Infinity) + brings, hazy = hides > 1e-9 ? brings / hides : share;
             // Use the union: target presets often omit optional storm fields.
             // Iterating only target keys made distant lightning, horizon
             // darkening, and density snap off at the beginning of a transition.
             for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-                const av = a[key], bv = b[key];
+                const av = a[key], bv = b[key], k = HAZE.has(key) ? hazy : share;
                 if (typeof av === 'number' || typeof bv === 'number') {
                     const fallback = DEF_DEFAULTS[key];
                     const other = (d) => key === 'far' ? farLight(d) : key === 'hemiDim' ? skylight(d) : null;
