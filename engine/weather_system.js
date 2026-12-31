@@ -1438,7 +1438,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // pale ones, so wet ground is also richer in colour. Metal keeps its
             // authored conductor response; it does not turn black.
             // (A leaf takes no water up: it shines and stays as light as it is.)
-            const leaf = !pools && (mat.alphaTest > 0 || !!mat.alphaTestNode || !!mat.alphaMap || mat.userData?.snowSoft === true);
+            const cutOut = mat.alphaTest > 0 || !!mat.alphaTestNode || !!mat.alphaMap, leaf = !pools && (cutOut || mat.userData?.snowSoft === true);
             const porosity = Math.max(0, Math.min(1, mat.userData?.wetPorosity ?? (leaf ? 0.15 : 0.65)));
             const soaked = baseRgb.div(max(baseRgb.mul(-0.77).add(1.77), 0.5)).mul(0.90);
             const wetCol = mix(baseRgb, soaked, upMask.mul(Math.min(1, porosity * 1.45)).mul(float(1).sub(baseMetal)))
@@ -1464,7 +1464,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x, sheet: mat.side === T3.DoubleSide && !(mat.alphaTest > 0 || mat.alphaTestNode || mat.alphaMap),
+            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x, sheet: mat.side === T3.DoubleSide && !cutOut, card: mat.side === T3.DoubleSide && cutOut,
                 // (the sheet buries by itself whatever is lower than it is deep; where it sinks toward its end the paint takes that over)
                 above: lying.y.div(max(smoothstep(0.5, 1, snowDepth.near(positionWorld.xz)).oneMinus(), 1e-3)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);

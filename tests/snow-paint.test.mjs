@@ -99,15 +99,18 @@ test('the first flakes are as fine as salt and grow together; near and far the s
     assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.001, 'a plinth of 56 degrees is bare'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
 });
 
-test('a thin thing that shows both its sides is white above and bare below, one of a picture\'s leaves is not', async () => {
-    const w = await makeWorld('earth'), {weather} = w, look = (material, y) => {
-        const mesh = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2 + 0.2).translate(0, 2, 0), material), cpu = new Cpu(), camera = new T.PerspectiveCamera(40, 1, 0.1, 50), side = 24, into = {d:new Float32Array(side * side * 4), w:side, h:side, c:4, type:T.FloatType}, sky = new T.HemisphereLight(0xffffff, 0xffffff, 3);
+test('a thin thing that shows both its sides is white above and bare below, and so is a leaf cut out of a picture, whatever its normals say', async () => {
+    const w = await makeWorld('earth'), {weather} = w, look = (material, y, upright = false) => {
+        const plane = new T.PlaneGeometry(1, 1).rotateX(upright ? 0 : -Math.PI / 2 + 0.2).translate(0, 2, 0); if (upright) for (let i = 0; i < 4; i++) plane.attributes.normal.setXYZ(i, 0, 1, 0);
+        const mesh = new T.Mesh(plane, material), cpu = new Cpu(), camera = new T.PerspectiveCamera(40, 1, 0.1, 50), side = 24, into = {d:new Float32Array(side * side * 4), w:side, h:side, c:4, type:T.FloatType}, sky = new T.HemisphereLight(0xffffff, 0xffffff, 3);
         const log = console.log; console.log = () => {}; try { weather.wrapMaterial(material, mesh); } finally { console.log = log; }
         weather.uniforms.snowCover.value = 1; weather.snow.uniforms.depth.value = 0.1; weather.uniforms.pixelWorldScale.value = 0.02; camera.position.set(0, y, 0.6); camera.lookAt(0, 2, 0); camera.updateMatrixWorld(true); mesh.updateMatrixWorld(true); cpu.camera = camera; cpu.wide = cpu.tall = side; sky.updateMatrixWorld(true);
         cpu.mesh(mesh, camera, into, {world:{lit:true, lights:[sky], scene:new T.Scene(), camera}}); return into.d[(12 * side + 12) * 4 + 1];
     };
     const tin = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide}), above = look(tin(), 4), below = look(tin(), 0.4); assert.ok(above > 0.3, `${above}`); assert.ok(below < above * 0.15, `${below} from below, ${above} from above`);
-    const leaf = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide, alphaTest:0.4}); assert.ok(look(leaf(), 0.4) > above * 0.5, 'the normals of cut-out leaves are those of the crown, on both sides'); w.dispose();
+    const leaf = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide, alphaTest:0.4}); const over = look(leaf(), 4), under = look(leaf(), 0.4), stands = look(leaf(), 2.05, true);
+    // (its normal is that of the crown on both sides: how it really lies says which side one sees, and a card that stands upright has none)
+    assert.ok(over > above * 0.8, `${over} on a leaf from above`); assert.ok(under < above * 0.3, `${under} on it from below`); assert.ok(stands > above * 0.6, `${stands} on one that stands upright`); w.dispose();
 });
 
 test('open snow in the sun is no blank sheet: it has the grain that photographs of calm new snow show, near and far, and no more', () => {

@@ -742,14 +742,14 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const flecks = T.Fn((builder) => {
             // (somebody else's mesh may wear this material and not be dressed: it lies open to the sky)
             const white = float(0).toVar(), n = T.normalWorldGeometry.toVar(), at = T.positionGeometry, pixel = float(shade?.pixel() ?? 0.01).toVar(), open = float(builder.hasGeometryAttribute('snowOpen') ? attribute('snowOpen', 'float') : 1).toVar();
+            // (a blade that is geometry has an upper side and a lower one: snow rests on the upper, seen from below it stays green. Which side of a card one sees is told by how it lies)
+            const upper = solid ? smoothstep(0.1, 0.7, n.y.mul(T.faceDirection)).mul(1.15).toVar() : shade ? shade.fromBelow().mul(-0.88).add(1).toVar() : float(1);
             T.If(laid.greaterThan(0.001), () => {
                 const uv = solid ? at.xz.add(at.y.mul(T.vec2(0.71, 0.37))) : T.uv(), speck = (size, seed) => mix(float(0.5), shade.noise(uv.div(size), float(seed)).x, shade.seen(size, pixel));
                 const grain = !shade ? float(0.5) : solid ? speck(0.034, 41).mul(0.6).add(speck(0.012, 43).mul(0.4)) : shade.noise(uv.mul(23), float(41)).x.mul(0.6).add(shade.noise(uv.mul(61), float(43)).x.mul(0.4));
                 // (one number for the whole picture would draw its outline in white)
                 const inside = solid ? float(1) : smoothstep(0.12, 0.42, uv.x.sub(0.5).abs()).mul(0.62).add(uv.y.clamp().mul(0.30)).oneMinus();
-                // (a blade that is geometry has an upper side and a lower one: snow rests on the upper, seen from below it stays green)
-                const lies = solid ? smoothstep(0.1, 0.7, n.y.mul(T.faceDirection)).mul(1.15) : float(1);
-                const share = open.mul(laid.min(1).mul(most)).mul(inside).mul(bare.oneMinus()).mul(stays).mul(lies);
+                const share = open.mul(laid.min(1).mul(most)).mul(inside).mul(bare.oneMinus()).mul(stays).mul(upper);
                 white.assign(smoothstep(grain.sub(0.1), grain.add(0.1), share).mul(0.85));
             });
             return white;

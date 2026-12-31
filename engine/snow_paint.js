@@ -18,6 +18,7 @@
 // lower than the snow is deep lies in it, whatever its shape (steps, stones, the foot of a wall).
 // sheet: this material shows both sides of thin things (a tin roof, a blade of grass): snow lies on the upper one, seen from below they
 // stay bare. (Not for leaves cut out of a picture: their normals are those of the whole crown, on both sides.)
+// card: such leaves; which side of them one sees is told by how they really lie, and from below they stay as good as bare.
 // slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
@@ -45,9 +46,9 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false } = {}) => Fn(() => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false } = {}) => Fn(() => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
-        const out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
+        const under = card ? shading.fromBelow().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
             const foot = footprint().toVar();
             out.assign(laid(positionWorld, n, foot, cover, windy));
@@ -62,7 +63,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
                 if (slopes) { const off = slopes.add(n.xz.div(max(n.y, 0.3))).toVar(); over = mix(off.mul(smoothstep(0.10, 0.25, length(off)).mul(smoothstep(0.6, 0.7, n.y)).mul(smoothstep(0.05, 0.10, deep))), slopes, lost); }
                 out.assign(vec4(out.xy.add(over), mix(out.z, -1, lost), max(out.w, lost)));
             }
-            out.w.mulAssign(gate);
+            out.w.mulAssign(under ? float(gate).mul(under.mul(-0.88).add(1)) : gate);
         });
         return out;
     })().toVar();

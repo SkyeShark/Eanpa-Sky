@@ -106,8 +106,11 @@ export function snowShading(T, { glints = true } = {}) {
     /** size of a pixel on the surface, in metres: its longest side; and the mean of both, for grain that is seen at a low angle (as snow_paint.js has it farther out) */
     const pixel = () => max(length(T.dFdx(T.positionWorld)), length(T.dFdy(T.positionWorld)));
     const pixelMean = () => T.sqrt(length(T.dFdx(T.positionWorld)).mul(length(T.dFdy(T.positionWorld))));
+    /** 1 where one looks at the underside of something flat, 0 where at its upper side or its edge: told by how it really lies. (A leaf cut out of a picture has
+     *  the normal of the whole crown, on both sides.) To be asked outside of every branch, for it compares neighbouring pixels. */
+    const fromBelow = () => { const n = T.cross(T.dFdx(T.positionWorld), T.dFdy(T.positionWorld)).toVar(), to = T.cameraPosition.sub(T.positionWorld); return T.smoothstep(0.12, 0.55, n.y.mul(T.sign(T.dot(n, to))).negate().div(T.max(length(n), 1e-9))); };
 
-    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, pixelMean, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
+    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, pixelMean, fromBelow, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
 }
 
 const functions = oncePerPage((T) => {
