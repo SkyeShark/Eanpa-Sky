@@ -56,6 +56,7 @@ export function makeGroundMist(T) {
         // The host's haze has the colour of the sky behind it, which differs all around:
         // share = even + turn * c + bend * c * c, c the cosine of the angle from the sun's side.
         sunSide: shared(new T.Vector2(1, 0)), side: shared(new T.Vector3(1, 1, 1)), toward: shared(new T.Vector3(1, 1, 1)), away: shared(new T.Vector3(1, 1, 1)),
+        fall: shared(0),                            // how fast it darkens the higher the land stands: the sky of a storm is pale at its foot alone
         // A front: mist only behind an upright plane that moves with the wind.
         // x, z: unit direction it moves in, y: its place along that, w: 1 = on
         front: shared(new T.Vector4(1, 0, 0, 0)),
@@ -269,7 +270,7 @@ export function makeGroundMist(T) {
             const haze = distance.mul(density);
             const throughHaze = exp(haze.mul(haze).negate()).toVar();
             // (in clear air there is nothing to work out, and most days are clear)
-            const veil = vec4(0).toVar(), air = vec3(color).mul(around(dir)).mul(shaded(dir)).toVar();
+            const veil = vec4(0).toVar(), air = vec3(color).mul(around(dir)).mul(shaded(dir)).div(max(dir.y, 0).mul(u.fall).add(1)).toVar();
             If(u.thickness.greaterThan(1e-9), () => {
                 const front = cut(T.cameraPosition, dir, distance, ground).toVar(), all = depth(T.cameraPosition, dir, distance, front).toVar(), own = light(dir).toVar();
                 veil.assign(lit(dir, all.mul(nearShare(dir, distance, min(distance, u.shade))), all, own).add(vec4(own.mul(relief(front)), 0)));
@@ -297,7 +298,7 @@ export function makeGroundMist(T) {
         /** The dust driven ahead of a front, alone. x: what comes through it, y: its brightness times what it hides, for the colour light() of the mist. */
         driven: (origin, dir, distance) => { const front = cut(origin, dir, distance, landAt(origin.xz.add(dir.xz.mul(distance)))), clear = exp(front.y.negate()).toVar(); return vec2(clear, clear.oneMinus().mul(front.w)).toVar(); },
         /** visibility in metres (Infinity = none), top in metres, colour as [r, g, b] */
-        set({ visibility, top, ground, color, glow, disc, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom, around } = {}) {
+        set({ visibility, top, ground, color, glow, disc, direction, lift, banks, drift, shade, shadeLight, flash, flashWay, gloom, around, fall } = {}) {
             if (visibility !== undefined) u.thickness.value = Number.isFinite(visibility) ? 3.912 / Math.max(1, visibility) : 0;
             if (top !== undefined) u.top.value = Math.max(1, top);
             if (ground !== undefined) u.ground.value = ground;
@@ -310,6 +311,7 @@ export function makeGroundMist(T) {
             if (shade !== undefined) u.shade.value = shade;
             if (shadeLight !== undefined) u.shadeLight.value = shadeLight;
             if (disc !== undefined) u.disc.value = disc;
+            if (fall !== undefined) u.fall.value = fall;
             if (flash) u.flash.value.set(...flash);
             if (flashWay) u.flashWay.value.set(...flashWay);
             if (gloom) u.gloom.value.set(...gloom);
@@ -321,7 +323,7 @@ export function makeGroundMist(T) {
         get visibility() { return u.thickness.value > 1e-9 ? 3.912 / u.thickness.value : Infinity; },
         /** Clear air again. The host's own haze passes through here too, so no shade may stay behind. */
         reset() {
-            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = u.curtain.value.w = u.driven.value.x = u.head.value = u.dusk.value.x = 0;
+            u.thickness.value = u.banks.value = u.shade.value = u.front.value.w = u.curtain.value.w = u.driven.value.x = u.head.value = u.dusk.value.x = u.fall.value = 0;
             u.shadeLight.value = 1;
             u.glow.value.set(0, 0, 0);
             u.flash.value.set(0, 0, 0);
