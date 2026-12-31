@@ -40,7 +40,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const reach = quality.reach ?? (field.stats?.radius ?? 24) * 0.79 + largest;
     const shadowSteps = quality.shadowSteps ?? 8, raySteps = quality.raySteps ?? 14, mostHems = quality.hems ?? 12000;
     const texel = Math.max(0.02, field.texel ?? quality.texel ?? 0.032), fineTexel = Math.min(texel, field.stats?.nearTexel ?? texel), fineRadius = field.stats?.nearRadius ?? 8;
-    const eye = uniform(new T.Vector2()).setGroup(T.renderGroup), middle = uniform(new T.Vector2()).setGroup(T.renderGroup);
+    const eye = uniform(new T.Vector2()).setGroup(T.renderGroup), middle = uniform(new T.Vector2()).setGroup(T.renderGroup), low = float(field.uniforms.depth ?? 0).mul(2);      // (low: a step that the net may hang over)
 
     field.cellAt = away => cell * 2 ** Math.min(levels - 1, Math.max(0, Math.ceil(Math.log2((away + largest) / (cell * SQUARE * side / 2 * 0.7)))));
 
@@ -134,7 +134,10 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         });
         const sunk = max(pressed, 0).mul(print.w).toVar();
         vDeep.assign(lies.y); vSunk.assign(sunk); vSlope.assign(field.slope(flat, clamp(size.mul(0.5), 0.05, 0.16)));
-        vRim.assign(vec3(0, 1, 1)); vOut.assign(vec2(1, 0)); vFlat.assign(flat);
+        // Where a low edge fades out it has no strip any more, and is still a step of a hand or two: only there the net may hang over it. (Said by
+        // the length of vOut, which means nothing else on the net.)
+        const alone = min(abs(edge.x), abs(edge.y)).lessThan(size.mul(slide.add(1)).mul(1.5)).and(edge.z.greaterThan(0)).and(edge.z.lessThan(low));
+        vRim.assign(vec3(0, 1, 1)); vOut.assign(vec2(select(alone, 3, 1), 0)); vFlat.assign(flat);
         vNet.assign(vec2(lies.x, size.mul(slide.add(1))));
         return vec3(flat.x, lies.x.sub(sunk).sub(dive(lies.y)).add(size.mul(slide.add(1)).mul(0.006)), flat.y);
     });
@@ -173,7 +176,10 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // Where it falls less deep than the snow is thick there is no rim, only a wave.
         const rim = rimOf(drop, deep).toVar();
         const wide = min(roundOf(deep).mul(swell.mul(0.16).add(1)), round.mul(0.92)).toVar(), out = min(deep.mul(0.20), 0.045).mul(swell.mul(0.35).add(1)).toVar();
-        const belly = deep.mul(0.24).toVar(), shelter = smoothstep(0.24, 0.40, round).toVar(), below = mix(round.mul(1.12), clamp(deep.mul(0.75), 0.05, 0.15), shelter).toVar();
+        // Below something wide that stands out over the ground snow has drifted in. Close above the ground (a car) it runs out there as flat
+        // as snow lies; under what is high up (a cornice, eaves) it lies nearly as deep up to the wall. Without that a bare trench would run
+        // along every wall that carries a cornice.
+        const belly = deep.mul(0.24).toVar(), shelter = smoothstep(0.24, 0.40, round).toVar(), airy = smoothstep(0.6, 1.6, drop).toVar(), below = mix(round.mul(1.12), max(clamp(deep.mul(1.6), 0.08, 0.45), airy.mul(0.38)), shelter).toVar();
         // It goes on below the net: that begins at latest one and a half of its cells beyond the first corner that counts.
         const far = max(abs(p.x.sub(middle.x)), abs(p.y.sub(middle.y))).add(largest).toVar();
         const cells = float(cell).mul(T.exp2(clamp(T.ceil(T.log2(far.div(cell * SQUARE * side / 2 * 0.7))), 0, levels - 1))).toVar();
@@ -192,8 +198,8 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         }).Else(() => {
             If(part.lessThan(0.5), () => {          // below the thing: rounded down to the ground; below something narrow only thinner
                 const thin = smoothstep(0, 1, s).mul(0.45).toVar();
-                x.assign(below.mul(s).negate()); cut.assign(deep.mul(mix(thin, c.oneMinus(), shelter)).add(select(c.lessThan(0.01), float(0.03), float(0)).mul(shelter)));
-                face.assign(mix(vec2(deep.mul(s.mul(s.oneMinus())).mul(2.7), below), vec2(s.mul(deep), c.mul(below)), shelter)); rolled.assign(x);
+                x.assign(below.mul(mix(s, a.mul(2 / Math.PI), shelter.mul(airy.oneMinus()))).negate()); cut.assign(deep.mul(mix(thin, c.oneMinus(), shelter)).add(select(c.lessThan(0.01), float(0.03), float(0)).mul(shelter)));
+                face.assign(mix(vec2(deep.mul(s.mul(s.oneMinus())).mul(2.7), below), mix(vec2(s.mul(deep).mul(Math.PI / 2), below), vec2(s.mul(deep), c.mul(below)), airy), shelter)); rolled.assign(x);
             }).Else(() => { x.assign(last.mul(a)); rolled.assign(x); });
         });
         // The face is no moulding: it is lumpy, and here and there a palm of the lower edge has broken off.
@@ -216,7 +222,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(field.slope(look, float(0.055)), -1.4, 1.4), open(look)));
-        vRim.assign(vec3(face, mix(float(1), row.z, rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
+        vRim.assign(vec3(face, mix(float(1), mix(row.z, float(1), select(upper, float(0), airy.mul(0.55))), rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
         // Nothing is drawn where no snow lies on this side (there the paint is the snow), nor where the land falls away below the strip
         // (into something higher it runs on at its own level, and is hidden there); and whatever may still climb like a curtain a pixel throws away.
         vWhole.assign(select(deep.greaterThan(0.012).and(past.lessThan(1.2).or(x.lessThan(clear.add(texel))).or(there.greaterThan(here1))), float(1), float(-20000))); vNet.assign(vec2(full, full.sub(level)));
@@ -299,7 +305,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const hangs = Fn(() => {
             const out = float(0).toVar();
             if (!sheet) out.assign(select(steep.greaterThan(1.9).and(abs(vNet.y).greaterThan(0.12)), 1, 0));
-            else If(steep.greaterThan(1.2), () => { const l = field.lying(root).toVar(); out.assign(select(abs(field.support(root).add(l.x.add(l.y).mul(l.w)).sub(vNet.x)).greaterThan(vNet.y.mul(smoothstep(2, 3, steep).oneMinus()).mul(0.5).add(0.04)), 1, 0)); });
+            else If(steep.greaterThan(1.2).and(vOut.x.lessThan(2).or(steep.mul(vNet.y).greaterThan(low))), () => { const l = field.lying(root).toVar(); out.assign(select(abs(field.support(root).add(l.x.add(l.y).mul(l.w)).sub(vNet.x)).greaterThan(vNet.y.mul(smoothstep(2, 3, steep).oneMinus()).mul(0.5).add(0.04)), 1, 0)); });
             return out;
         })().toVar();
         const outward = normalize(vOut).toVar(), rim = normalize(vRim.xy).toVar(), flat = vFlat.add(seat.sub(root)).toVar();

@@ -242,7 +242,20 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // of them may lie on something higher, which passes nothing on.) The flank of an arch is never as steep as what counts
     // as an edge below. The notes stand in the picture of the near marks, which is drawn anew afterwards.
     const ARCH = 1.35, STEPS = 12, wideArch = thick.mul(Math.sqrt(1.76 * ARCH) / texel), stride = max(T.ceil(wideArch.div(STEPS)), 1);
-    const arch = (rise, far2) => rise.mul(smoothstep(thick.mul(1.7), thick.mul(2.5), rise).oneMinus()).sub(far2.mul(texel * texel / ARCH).div(thick)), heightOf = v => v.r.add(v.g);
+    // (stands: how much higher the place itself lies than the ground around it.)
+    const arch = (rise, far2, stands) => rise.mul(smoothstep(thick, thick.mul(2.5), rise.add(stands)).oneMinus()).sub(far2.mul(texel * texel / ARCH).div(thick)), heightOf = v => v.r.add(v.g);
+    // Whether something beside stairs is low enough for an arch is not asked of the single tread but of the slope they have in common: from one
+    // tread to the next the arch would begin at its full height, with a hollow face in front that nothing covers. Level ground and hillsides stand 0.
+    const TREAD = [0.05, 0.10, 0.15].map(r => Math.max(1, Math.round(r / texel)));
+    const standing = (p, h) => {
+        const most = float(0).toVar(), out = float(0).toVar();
+        for (const [x, z] of [[1, 0], [0, 1]]) {
+            const sum = float(0).toVar(), n = float(1).toVar(), uneven = float(0).toVar();
+            for (const r of TREAD) for (const s of [r, -r]) { const d = load(ownHeights, p.add(vec2(x * s, z * s))).r.sub(h).toVar(), k = step(abs(d), 0.26).toVar(); sum.addAssign(d.mul(k)); uneven.addAssign(abs(d).mul(k)); n.addAssign(k); }
+            If(uneven.greaterThan(most), () => { most.assign(uneven); out.assign(sum.div(n).negate()); });
+        }
+        return out;
+    };
     /** Looks along one way, `look` says how high the arch is from there; what is best goes to `best`, its distance to `at`. */
     const search = (look, best, at = float(0).toVar()) => {
         const by = stride.toVar(), one = d => { const high = look(d).toVar(); If(high.greaterThan(best), () => { best.assign(high); at.assign(d); }); };
@@ -254,20 +267,20 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const notesPass = pass('Snow: what rises beside', Fn(() => {
         const p = floor(T.screenUV.mul(notes.width)).toVar(), out = vec4(-100, 0, -100, 0).toVar();
         If(max(p.x, p.y).lessThan(size), () => {
-            const h = heightOf(load(ownCover, p)).toVar();
+            const h = heightOf(load(ownCover, p)).toVar(), stands = standing(p, h);
             const note = way => {
                 const rises = d => { const v = load(ownCover, p.add(way.mul(d))).toVar(); return mix(float(-100), heightOf(v).sub(h), v.b); }, best = float(0).toVar();
-                const at = search(d => arch(rises(d).toVar(), d.mul(d)), best); return vec2(select(best.greaterThan(0), rises(at), -100), at);
+                const at = search(d => arch(rises(d).toVar(), d.mul(d), stands), best); return vec2(select(best.greaterThan(0), rises(at), -100), at);
             };
             out.assign(vec4(note(vec2(1, 0)), note(vec2(0, 1))));
         });
         return out;
     })());
     const groundPass = pass('Snow: the ground swells', Fn(() => {
-        const p = here().toVar(), h = load(ownHeights, p).r.toVar(), best = float(0).toVar();
+        const p = here().toVar(), h = load(ownHeights, p).r.toVar(), best = float(0).toVar(), stands = standing(p, h);
         const along = (way, noted) => search(d => {
             const q = p.add(way.mul(d)).toVar(), v = load(ownCover, q).toVar(), n = noted(load(notesMap, q)).toVar(), rise = heightOf(v).sub(h).toVar(), far2 = d.mul(d).toVar();
-            return max(arch(mix(float(-100), rise, v.b).toVar(), far2), arch(rise.add(n.x).toVar(), far2.add(n.y.mul(n.y))));
+            return max(arch(mix(float(-100), rise, v.b).toVar(), far2, stands), arch(rise.add(n.x).toVar(), far2.add(n.y.mul(n.y)), stands));
         }, best);
         along(vec2(0, 1), n => n.xy); along(vec2(1, 0), n => n.zw);
         return vec4(h.add(best), 0, 0, 1);

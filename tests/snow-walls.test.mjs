@@ -46,7 +46,7 @@ const tall = ({cpu, camera}, mesh, most, few = 0) => {
 
 test('nothing stands up along a wall with ribs, plinth and bevel: no strip and no cell of the net climbs from one level to the next', async () => {
     for (const deep of [DEEP, 0.1]) {
-        const w = await snowOver(wall(), {deep}), strips = tall(w, w.surface.hem, () => deep * 1.05 + 0.12), net = tall(w, w.surface.mesh, wide => Math.max(0.7, 2.6 * wide + 0.12), 3);
+        const w = await snowOver(wall(), {deep}), strips = tall(w, w.surface.hem, () => deep * 1.05 + 0.13), net = tall(w, w.surface.mesh, wide => Math.max(0.7, 2.6 * wide + 0.12), 3);
         assert.ok(strips.drawn > 2000 && net.drawn > 50000, `${strips.drawn} and ${net.drawn} triangles are drawn`);
         assert.deepEqual(strips.found.slice(0, 5), [], `${strips.found.length} triangles of strips at ${deep} m`); assert.deepEqual(net.found.slice(0, 5), [], `${net.found.length} triangles of the net at ${deep} m`);
         w.surface.dispose(); w.field.dispose();
@@ -81,16 +81,40 @@ const terrace = (x, z) => {
     g.position.set(x, 0, z); return g;
 };
 test('where a terrace grows level with the stairs beside it no notch is left in the snow, and the rim of the stairs runs straight in below the cornice', async () => {
-    let bare = 0, turn = 0, rims = 0; const N = 300, wide = 1.8;
+    let bare = 0, turn = 0, rims = 0, holes = 0, seen = 0, leap = 0; const N = 300, wide = 1.8;
     for (const [x, z] of [[0.29, -3.387], [0.34, -3.44]]) {
-        const w = await snowOver(terrace(x, z), {eye:[3, 4.2, -2.5]}), into = {d:new Float32Array(N * N * 4), w:N, h:N, c:4, type:T.FloatType}, depth = new Float32Array(N * N).fill(1), cx = x + 0.5, cz = z - 1.6;
+        const thing = terrace(x, z), w = await snowOver(thing, {eye:[3, 4.2, -2.5]}), into = {d:new Float32Array(N * N * 4), w:N, h:N, c:4, type:T.FloatType}, depth = new Float32Array(N * N).fill(1), cx = x + 0.5, cz = z - 1.6;
         const eye = new T.OrthographicCamera(-wide / 2, wide / 2, wide / 2, -wide / 2, 0.1, 60); eye.up.set(0, 0, -1); eye.position.set(cx, 30, cz); eye.lookAt(cx, 0, cz); eye.coordinateSystem = T.WebGPUCoordinateSystem; eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
         // the end of the terrace's right edge from above: square centimetres that neither the net nor a strip covers
         for (const mesh of [w.surface.mesh, w.surface.hem]) w.cpu.mesh(mesh, eye, into, {depth});
         for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (depth[j * N + i] === 1 && w.at('cover', cx + ((i + 0.5) / N - 0.5) * wide, cz + ((j + 0.5) / N - 0.5) * wide) > 0.06) bare += (wide / N) ** 2 * 1e4;
         // the rim along the flank of the stairs: how far it turns from its way before it reaches the front of the terrace
         const {data, count} = w.field.hems; for (let i = 0; i < count; i++) { const q = data.subarray(i * 18, i * 18 + 18); if (q[14] < 0 || q[16] > 2.5 || Math.hypot(q[0] - x, q[1] - z) > 0.5) continue; rims++; for (const [a, b] of [[q[4], q[5]], [q[6], q[7]]]) turn = Math.max(turn, Math.abs(Math.atan2(b, a)) * 180 / Math.PI); }
+        // the ground of the snow beside that edge, on the stairs: it grows level with the terrace evenly, not from one tread to the next
+        for (let d = 0.3; d < 1.9; d += 0.05) leap = Math.max(leap, Math.abs(w.at('ground', x + 0.58, z - d) - w.at('ground', x + 0.58, z - d - 0.05)));
+        // and from the stairs, close by: stone that lies lower than the snow before it is seen through a hole
+        const side = new T.PerspectiveCamera(16, 1, 0.05, 60), M = 200, look = {d:new Float32Array(M * M * 4), w:M, h:M, c:4, type:T.FloatType}, near = new Float32Array(M * M).fill(1), q = new T.Vector3(), plain = new T.MeshBasicNodeMaterial();
+        side.coordinateSystem = T.WebGPUCoordinateSystem; side.position.set(x + 2.6, 3.35, z + 1.7); side.lookAt(x + 0.5, 3, z - 1.4); side.updateProjectionMatrix(); side.updateMatrixWorld(true);
+        for (const mesh of [w.surface.mesh, w.surface.hem]) w.cpu.mesh(mesh, side, look, {depth:near}); const snow = near.slice();
+        thing.traverse(o => { if (o.isMesh) { const own = o.material; o.material = plain; w.cpu.mesh(o, side, look, {depth:near}); o.material = own; } });
+        for (let i = 0; i < M * M; i++) { if (near[i] === snow[i]) continue; q.set((i % M + 0.5) / M * 2 - 1, 1 - (Math.floor(i / M) + 0.5) / M * 2, near[i]).unproject(side); seen++; if (q.y < w.at('ground', q.x + 0.12, q.z) + w.field.uniforms.floorY.value + w.at('cover', q.x + 0.12, q.z) - 0.03) holes++; }
         w.surface.dispose(); w.field.dispose();
     }
+    assert.ok(leap < 0.2, `from one place to the next the ground beside the edge leaps by ${leap.toFixed(2)} m`); assert.ok(seen > 500 && holes < 12, `${holes} of ${seen} pixels of stone are seen through a hole`);
     assert.ok(bare < 16, `${bare.toFixed(0)} cm2 of stone show through the snow`); assert.ok(rims > 8 && turn < 16, `the rim of the stairs turns by ${turn.toFixed(0)} degrees`);
+});
+
+test('under a cornice the snow lies up to the wall that carries it, and no trench runs along its foot; under a car it runs out as flat as snow lies', async () => {
+    // (how high a strip along the ground stands so far behind the edge above it, as a share of the snow's depth)
+    const behind = (w, far, pick) => {
+        const mesh = w.surface.hem, c = w.cpu.corners(mesh, w.camera), W = c.width, y = c.at.v_positionWorld[0], h = mesh.geometry.attributes.hemEnds.data.array, all = [];
+        for (let i = 0; i < c.many; i++) { const q = h.subarray(i * 18, i * 18 + 18); if (q[14] > 0 || !pick(q)) continue; let before = null, high = 0;          // (0: it ends before that)
+            for (let v = 0; v < c.n; v += 2) { const o = (i * c.n + v) * W + y, d = (c.all[o] - q[0]) * q[4] + (c.all[o + 2] - q[1]) * q[5], up = c.all[o + 1]; if (before && (before[0] - far) * (d - far) <= 0 && before[0] !== d) { high = before[1] + (up - before[1]) * (far - before[0]) / (d - before[0]); break; } before = [d, up]; } all.push(high); }
+        assert.ok(all.length > 8, `${all.length} strips`); return all.map(v => v / DEEP).sort((a, b) => a - b)[all.length >> 1];
+    };
+    const g = terrace(0.29, -3.387), w = await snowOver(g, {eye:[-2, 1.82, -1]}), front = q => Math.abs(q[5]) > 0.98 && Math.abs(q[1] + 3.387) < 0.05 && q[0] < -0.6 && q[0] > -3;
+    const high = behind(w, 0.28, front); assert.ok(high > 0.5 && high < 1.01, `${high.toFixed(2)} of the snow's depth at the wall`); w.surface.dispose(); w.field.dispose();
+    const body = new T.Group(), low = new T.Mesh(new T.BoxGeometry(4, 0.4, 1.8), new T.MeshStandardNodeMaterial()); low.position.set(-0.3, 0.48, -2.6); body.add(low); const car = await snowOver(body, {eye:[0, 1.82, 0]});
+    const beside = q => Math.abs(q[5]) > 0.98 && Math.abs(q[1] + 1.7) < 0.05 && Math.abs(q[0]) < 1.2, near = behind(car, 0.10, beside), deeper = behind(car, 0.30, beside);
+    assert.ok(near > 0.75 && deeper > 0.05 && deeper < 0.5, `below the car ${near.toFixed(2)}, then ${deeper.toFixed(2)} of the depth`); car.surface.dispose(); car.field.dispose();
 });

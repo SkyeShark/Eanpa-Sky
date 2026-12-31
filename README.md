@@ -37,11 +37,8 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [x] No straight lines run together overhead any more, in any weather.
 - [x] The storm that rolls in brings its rain, and seen from afar its towers are round and softly lit. The tornado keeps its cloud as long as it can be seen, and the clouds in the gaps beside it have no grain.
 - [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
-- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet. Walls and terraces wear their band of snow from afar too.
+- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, which melts into the terraces beside it without a gap; under a cornice it lies up to the wall; on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet. Walls and terraces wear their band of snow from afar too.
 - [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them, whose broken face is solid rock now, with its layers, slabs and rubble.
-
-**Snow**
-- [ ] Where a terrace of the temple meets the stairs, a slit as wide as a finger can show in the snow.
 
 **Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.

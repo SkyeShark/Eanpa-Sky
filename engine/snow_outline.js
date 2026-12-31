@@ -72,10 +72,14 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
     const across = (x, z, dx, dz) => {
         let highest = 0;
         for (let d = 0.5; d * cell < 0.9; d += 0.5) {
-            const v = -at(1, x + dx * d, z + dz * d); if (v < highest - cell * 0.2) return Math.max(0.02, d * cell + Math.max(0, v)); if (v > highest) highest = v;
+            const v = -at(1, x + dx * d, z + dz * d); if (v > highest) highest = v; if (v >= highest - cell * 0.2) continue;
+            // (0.4 m is as far as the picture measures: farther in it says that no edge is near. Then the thing goes on.)
+            return highest > 0.4 - cell * 1.6 && at(1, x + dx * (d + 1.5), z + dz * (d + 1.5)) > 0.39 ? 0.9 : Math.max(0.02, d * cell + Math.max(0, v));
         }
         return 0.9;
     };
+    /** How wide it is there: at its corner one look leaves it sideways after a hand's breadth, so the widest of three counts. */
+    const width = (x, z, dx, dz) => { const s = Math.SQRT1_2; let w = across(x, z, dx, dz); for (const t of [s, -s]) if (w < 0.9) w = Math.max(w, across(x, z, dx * s - dz * t, dx * t + dz * s)); return Math.min(w, 0.9); };
     let points = new Float64Array(POINT * 4096), links = new Int32Array(8192).fill(-1), n = 0;
     const pieces = [], sideOf = [];
     const grow = () => {
@@ -204,7 +208,7 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
         if (!wanted[p]) continue; if (++done % 300 === 0) yield;
         const q = p * POINT, c = sideOf[p], s = c ? -1 : 1, x = (points[q] - left) / cell - 0.5, z = (points[q + 1] - top) / cell - 0.5, gx = points[q + 2] * s, gz = points[q + 3] * s;
         const way = walk(c, x, z, gx, gz), room = Math.abs(way), narrow = way < 0;
-        points[q + 5] = c ? across(x, z, -gx, -gz) / 2 : narrow ? room / 2 : room; points[q + 6] = narrow ? room * 0.54 : room * 0.97;
+        points[q + 5] = c ? width(x, z, -gx, -gz) / 2 : narrow ? room / 2 : room; points[q + 6] = narrow ? room * 0.54 : room * 0.97;
     }
     // (evened out along the line, or neighbouring strips would differ in width)
     const was5 = new Float64Array(n), was6 = new Float64Array(n);
@@ -307,9 +311,8 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
         if (deeper) {
             if (d >= 0) {
                 for (let i = 0; i < begin; i++) { const s = along(i); put(i, 0, sx + dx * s); put(i, 1, sz + dz * s); put(i, 2, wx); put(i, 3, wz); }
-                // so close to the other edge nobody can tell how much room there is: as much as a little earlier
-                let most = 0; for (let i = 0; i < back.length && far1[i] < 0.26; i++) if (get(i, 6) > get(most, 6)) most = i;
-                for (let i = 0; i < back.length && far1[i] < 0.14; i++) if (get(i, 6) < get(most, 6)) { put(i, 5, get(most, 5)); put(i, 6, get(most, 6)); }
+                // so close to the other edge nobody can tell how wide the thing is, nor how much room there is before it: as much as a little earlier
+                for (const k of [5, 6]) { let most = 0; for (let i = 0; i < back.length && far1[i] < 0.26; i++) most = Math.max(most, get(i, k)); for (let i = 0; i < back.length && far1[i] < 0.14; i++) put(i, k, most); }
                 // (what is read of the ground ends a hand before the other edge, or it would climb it or fall over it; a
                 // cushion's rim goes on into the thing that stands there)
                 const short = d - cell * 1.6;
@@ -323,7 +326,8 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
             }
         }
         // Toward such an end the edge grows shallow, so that a rim flattens out instead of ending open.
-        for (let i = 0; i < back.length && far1[i] < 0.30; i++) put(i, 4, Math.min(get(i, 4), deep * (0.95 + 0.7 * far1[i] / 0.30)));
+        // (Over its very last hand only: before that the wall below it stands open as far as it really does.)
+        for (let i = 0; i < back.length && far1[i] < 0.10; i++) put(i, 4, Math.min(get(i, 4), deep * (0.95 + 0.7 * far1[i] / 0.10)));
         for (let i = 0; i < back.length && far1[i] < wave; i++) silent.add(back[i]);
         // (straight ahead the sign changes from texel to texel, for there is no side any more: the farthest of four counts)
         let free = true;

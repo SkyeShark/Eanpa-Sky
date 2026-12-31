@@ -43,7 +43,7 @@ rims at eaves, wall tops and on cars, swallows stones and steps, takes
 footprints and tyre tracks, lies on boughs, fills up while it snows and melts afterwards,
 or stays under a clear sky if you want it so (`snow.thaw = 0`; in the sample scene the menu
 "Snow on the ground" also lays it at once). Farther out tracks go on as paint, and whatever is lower than the snow is deep
-lies in it: from a distance, too, steps become a slope and a wall stands in the snow. The edges of all that carries snow are traced
+lies in it: from a distance, too, steps become a slope and a wall stands in the snow. Under a cornice or eaves it has drifted in up to the wall. The edges of all that carries snow are traced
 anew as the viewer walks, in slices of a few milliseconds, so the picture does not hitch. Open snow has the grain of calm new snow
 in photographs, and `sky.exposure` closes by two thirds of a stop over snow in full sun, as a photographer does, so that it shows.
 `snow.capBuilding()` gives wall tops, terraces and roofs a lid with a round rim that is seen from any distance: from below,
