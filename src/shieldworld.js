@@ -3,6 +3,7 @@
 // port of the vista's frame block (moon arc, extinction, night lighting),
 // minus the offline camera/weather machinery.
 import { makeLazyWeatherAttachment } from './weathersky.js';
+import { layEvenLight } from './even_light.js';
 
 const MOON_RADIUS = 3000;          // metres: some 11 degrees across. Its orbit has decayed, or the tides could not have torn it
 
@@ -40,8 +41,7 @@ export async function makeShieldworld({
     let moon = null;
     let sky = null;
     let rgSys = null;
-    let nightAmbient = null;
-    let moonAmbient = null;
+    let evenLight = 0;
     let weatherAttachment = null;
     let disposed = false;
     const disposeShieldworld = () => {
@@ -49,8 +49,6 @@ export async function makeShieldworld({
         disposed = true;
         weatherAttachment?.dispose();
         if (moon) scene.remove(moon);
-        if (nightAmbient) scene.remove(nightAmbient);
-        if (moonAmbient) scene.remove(moonAmbient);
         if (rgSys?.shield) scene.remove(rgSys.shield);
         disposeObject(moon);
         moonSys?.disposeTextures?.();
@@ -126,10 +124,11 @@ export async function makeShieldworld({
     // faint diffuse night fills: the light of the shield + orange
     // moonlight when the cluster is up (pure diffuse — no fake speculars).
     // Bluer than the shield looks: its full cyan would turn all sand and wood green.
-    nightAmbient = new THREE.AmbientLight(new THREE.Color(0.24, 0.43, 1.0), 0); scene.add(nightAmbient);
+    // (Both lie in the sky's light and are no lights of the scene: see even_light.js.)
+    const nightColor = new THREE.Color(0.24, 0.43, 1.0);
     // This moon reflects the red giant, not an Earth-like cool key. Its
     // bounced scene light stays amber-brown even after the giant sets.
-    moonAmbient = new THREE.AmbientLight(0xd06a3c, 0); scene.add(moonAmbient);
+    const moonColor = new THREE.Color(0xd06a3c);
     const hemiCyan = new THREE.Color(0.27, 0.56, 1.0);
     let curHours = hours;
     const debris = new THREE.Vector3();
@@ -187,9 +186,8 @@ export async function makeShieldworld({
                 scene.fog.color.setRGB(r + 0.70 * k, g + 0.95 * k, b + 1.05 * k);
             }
             // (a hit on the shield lights the land for a blink)
-            nightAmbient.intensity = 0.32 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
+            const shieldLight = 0.32 * nightK * (1 + 0.8 * closed() + 0.5 * rg.flash * (1 - closed()));
             const moonUpK = Math.max(0, Math.min(1, moon.position.y / 16000)) * nightK;
-            moonAmbient.intensity = 0.22 * moonUpK;
             // Lattice glow washes the milky way and lifts the sky floor.  Base
             // this on the current time-of-day palette every frame: multiplying
             // the live uniform here compounded the dimming to zero and could
@@ -229,7 +227,10 @@ export async function makeShieldworld({
             // red-giant/shield-specific lighting, so neither update silently
             // overwrites the other.
             weatherAttachment.applyLightDim();
+            if (hemi) evenLight = layEvenLight(hemi, [nightColor, shieldLight], [moonColor, 0.22 * moonUpK]);
         },
+        /** how bright the light of shield and moon is that lies in the sky's light since the last frame (the lamps of a scene go by the sky's own) */
+        get evenLight() { return evenLight; },
         dispose: disposeShieldworld,
     };
     } catch (error) {

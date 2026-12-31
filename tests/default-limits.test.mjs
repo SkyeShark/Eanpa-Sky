@@ -10,6 +10,8 @@ for (const sky of ['earth', 'ringworld', 'shieldworld']) test(`${sky}: a plain m
     assert.ok(stone.length > 10, `the scene is drawn with everything on (${stone.length} textures: ${names})`);
     assert.ok(stone.length <= 16, `${stone.length} textures: ${names}`);
     assert.ok(page.pictures('chrome').length <= 16); assert.deepEqual(page.said.filter(s => s.startsWith('error')), []);
+    // Every world lights the land with the same lights: one more would be other text in every shader of the land, and all of it compiled anew for another world.
+    const lights = []; page.scene.traverse(o => { if (o.isLight) lights.push(o.type); }); assert.deepEqual(lights.sort(), ['DirectionalLight', 'HemisphereLight', 'PointLight', 'SpotLight'], sky);
     // and none of its shaders holds what Firefox refuses
     const {vertex, fragment} = page.renderer._pipelines.programs, texts = [...vertex.keys(), ...fragment.keys()]; assert.ok(texts.length > 30, `${texts.length} shaders`); assert.deepEqual(texts.flatMap(plainSteps), []);
 });
