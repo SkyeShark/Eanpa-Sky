@@ -88,7 +88,7 @@ export class Cpu {
     }
     render(what, camera) {
         const target = this.target, t0 = performance.now(), name = what.isScene ? `scene into ${target?.texture?.name}` : what.material?.name; this.camera = camera;
-        if (what.isScene) this.scene1(what, camera); else if (what.geometry.isInstancedBufferGeometry) { const p = this.picture(target.texture, target); if (this.autoClear) for (let i = 0; i < p.d.length; i++) p.d[i] = this.clear[i % p.c]; this.mesh(what, camera, p, {}); } else this.quad(what, camera);
+        if (what.isScene) this.scene1(what, camera); else if (what.geometry.isInstancedBufferGeometry) { const p = this.picture(target.texture, target); if (this.autoClear) for (let i = 0; i < p.d.length; i++) p.d[i] = this.clear[i % p.c]; this.mesh(what, camera, p, { view: target.viewport.toArray() }); } else this.quad(what, camera);
         const t = this.times[name] ??= [0, 0]; t[0]++; t[1] += performance.now() - t0; this.drawn.push(name);
     }
     async renderAsync(what, camera) { this.render(what, camera); }
@@ -135,15 +135,16 @@ export class Cpu {
         const at = {}; let w = 0; for (const { name, n: k } of outputs) { at[name] = [w, k]; w += k; }
         return { all, width, n, many, at, index: g.index?.array ?? null, program };
     }
-    /** draws a mesh with its own shader. into: a picture; depth: Float32Array for a depth test; world: for lights */
-    mesh(mesh, camera, into, { depth = null, world = null, keep = null, peek = null }) {
+    /** draws a mesh with its own shader. into: a picture; view: the part of it that is drawn on (x y w h); depth: Float32Array for a depth test; world: for lights */
+    mesh(mesh, camera, into, { depth = null, world = null, keep = null, peek = null, view = null }) {
+        const [vx, vy, vw, vh] = view ?? [0, 0, into.w, into.h];
         const c = this.corners(mesh, camera, world), { program } = c, f = program.fragment, clip = c.at.builtinClipSpace[0], { w, h, d, c: ch } = into, round = this.round(into), m = mesh.material, op = m.blending === T.CustomBlending ? m.blendEquation : null, blend = !op && m.transparent, both = m.side === T.DoubleSide;
         const names = f.inputs.map((i) => (i.builtin ? { builtin: i.builtin, n: i.n } : { o: c.at[i.name][0], n: i.n })), plain = f.inputs.filter((i) => !i.builtin), slopes = plain.some((i) => i.slopes), index = c.index ?? Array.from({ length: c.n }, (_, i) => i), a = c.all, W = c.width; let pixels = 0;
         const total = names.reduce((s, n) => s + (n.builtin ? 0 : n.n), 0), args = new Array(f.inputs.reduce((s, i) => s + i.n * (i.slopes ? 3 : 1), 0));
         const tri = (P) => {      // three corners as arrays of numbers
-            const s = P.map((p) => { const q = 1 / p[clip + 3]; return [(p[clip] * q * 0.5 + 0.5) * w, (0.5 - p[clip + 1] * q * 0.5) * h, p[clip + 2] * q, q]; }), [A, B, C] = s, area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (!(Math.abs(area) > 1e-9)) return;
+            const s = P.map((p) => { const q = 1 / p[clip + 3]; return [(p[clip] * q * 0.5 + 0.5) * vw + vx, (0.5 - p[clip + 1] * q * 0.5) * vh + vy, p[clip + 2] * q, q]; }), [A, B, C] = s, area = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (!(Math.abs(area) > 1e-9)) return;
             if (!both && area > 0) return;
-            const x0 = Math.max(0, Math.ceil(Math.min(A[0], B[0], C[0]) - 0.5)), x1 = Math.min(w - 1, Math.floor(Math.max(A[0], B[0], C[0]) - 0.5)), y0 = Math.max(0, Math.ceil(Math.min(A[1], B[1], C[1]) - 0.5)), y1 = Math.min(h - 1, Math.floor(Math.max(A[1], B[1], C[1]) - 0.5));
+            const x0 = Math.max(vx, Math.ceil(Math.min(A[0], B[0], C[0]) - 0.5)), x1 = Math.min(vx + vw - 1, Math.floor(Math.max(A[0], B[0], C[0]) - 0.5)), y0 = Math.max(vy, Math.ceil(Math.min(A[1], B[1], C[1]) - 0.5)), y1 = Math.min(vy + vh - 1, Math.floor(Math.max(A[1], B[1], C[1]) - 0.5));
             const share = (x, y) => { const u = ((x - A[0]) * (C[1] - A[1]) - (y - A[1]) * (C[0] - A[0])) / area, v = ((B[0] - A[0]) * (y - A[1]) - (B[1] - A[1]) * (x - A[0])) / area; return [1 - u - v, u, v]; };
             const at = (l, o) => { const k0 = l[0] * A[3], k1 = l[1] * B[3], k2 = l[2] * C[3], k = k0 + k1 + k2; return (P[0][o] * k0 + P[1][o] * k1 + P[2][o] * k2) / k; };
             for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {

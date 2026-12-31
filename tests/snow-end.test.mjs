@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {THREE as T, makeWorld} from './fixtures/real-shaders.mjs';
 import {Cpu} from './fixtures/real-passes.mjs';
+import {makeSnow} from '../engine/snow.js';
 import {makeSnowField} from '../engine/snow_field.js';
 import {PIECE} from '../engine/snow_outline.js';
 import {makeSnowSurface} from '../engine/snow_surface.js';
@@ -32,6 +33,21 @@ test('the sheet sinks into the paint without a brow and as white as the paint: n
     const bright = [...rings].filter(([, q]) => q[1] > 12).map(([r, q]) => [r, q[0] / q[1]]).sort((a, b) => a[0] - b[0]), mean = bright.reduce((s, b) => s + b[1], 0) / bright.length; assert.ok(bright.some(b => b[0] > 22) && bright.some(b => b[0] === 18), 'on both sides of its end');
     const say = bright.map(b => `${b[0]}:${(b[1] / mean).toFixed(3)}`).join(' '); for (const [i, [r, v]] of bright.entries()) if (r > 5) { assert.ok(Math.abs(v / mean - 1) < 0.03, `${r} m: ${say}`); assert.ok(Math.abs(v / bright[i - 1][1] - 1) < 0.012, `a step at ${r} m: ${say}`); }
     surface.dispose(); field.dispose();
+});
+
+test('a track goes on without a step where the thick snow ends and the painted snow begins', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(); scene.add(new T.Mesh(new T.PlaneGeometry(160, 160).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial()));
+    camera.position.set(0, EYE, 0); camera.lookAt(0, 0, -19); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const snow = makeSnow(T, {scene, quality:{field:{radius:RADIUS, resolution:512, nearResolution:128}}}), {field} = snow, track = z => 0.6 * (z + 19); cpu.floorY = () => field.uniforms.floorY.value;
+    snow.set(DEEP); for (let z = -8; z > -46; z--) snow.roll({from:{x:track(z), z}, to:{x:track(z - 1), z:z - 1}, width:0.5}); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    const place = T.uniform(new T.Vector3()), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false});
+    material.fragmentNode = T.Fn(() => T.vec4(snow.seen(place, T.vec3(0, 1, 0)).z, field.share(place.xz), 0, 1))(); const ask = (x, z) => { place.value.set(x, 0, z); cpu.setRenderTarget(target); cpu.render(quad, camera); return cpu.picture(target.texture).d; };
+    // On the ground beyond the sheet's end: where is the paint of the track, and where does the eye's ray meet the track itself, on snow that stands as high as the sheet still does there?
+    for (const z of [-17.6, -18.4, -20, -26, -34]) {
+        let sum = 0, all = 0; for (let x = track(z) - 2.6; x < track(z) + 2.6; x += 0.05) { const deep = ask(x, z)[0]; sum += deep * x; all += deep; } assert.ok(all > 3, `a track at ${-z} m: ${all}`);
+        const high = ask(0, z)[1] * DEEP, there = 0.6 * (z + 19 / (1 - high / EYE)); assert.ok(high < 0.035 && Math.abs(sum / all - there) < 0.08, `${-z} m away the track is painted ${(sum / all - there).toFixed(2)} m beside itself`);
+    }
+    material.dispose(); target.dispose(); snow.field.clear();
 });
 
 test('stairs lower than the snow is deep are lit as the slope they make, treads and risers alike; higher ones as they are', async () => {

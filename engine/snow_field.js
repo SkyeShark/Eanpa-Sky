@@ -133,10 +133,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
      *  if the outline runs past it on the outside. `beyond` says it for the rest of the world.
      *  x y: how tracks and prints slope the snow, z: how deep in one the place lies (0..1). Both from where the sheet ends: up to
      *  there it has them itself. foot: metres that a pixel covers; what is much smaller would only flicker. ahead: from this
-     *  place on the ground to where the eye's ray meets the snow above it, x and z in metres. */
+     *  place on the ground to where the eye's ray would meet snow that lies there in full depth, x and z in metres. The sheet sinks
+     *  toward its end, and a track on it lies as low as the sheet: so the paint begins just there, and beyond it lies on the ground. */
     const seen = Fn(([world, slack, beyond, foot, ahead]) => {
         const out = vec4(0, 0, 0, beyond).toVar(), close = share(world.xz).toVar(), here = step(0.12, close).toVar();
-        const q = mix(world.xz.add(ahead).sub(u.farCenter).div(u.farSpan), world.xz.sub(u.center).div(u.span), here), p = clamp(q.add(0.5).mul(u.texels).sub(0.5), 0, u.texels.sub(1.001)).toVar();
+        const q = mix(world.xz.add(ahead.mul(close)).sub(u.farCenter).div(u.farSpan), world.xz.sub(u.center).div(u.span), here), p = clamp(q.add(0.5).mul(u.texels).sub(0.5), 0, u.texels.sub(1.001)).toVar();
         // A smooth surface through nine texels: a rut far out is hardly wider than two of them, and from four its slope would
         // change at every texel's border, so that a rut which crosses them looks like a saw. (x y: slope, z w: the two numbers)
         const all = vec4(0).toVar();
