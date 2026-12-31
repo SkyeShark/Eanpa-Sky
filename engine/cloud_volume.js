@@ -1004,6 +1004,8 @@ export function makeCloudVolume(T, {
                     // everywhere, as thin as they are wide: no more than a pixel, or one ray meets them and the next does not.
                     const fringed = clouds ? max(heaped(body), tatters) : float(0);
                     const least = max(clamp(px.mul(max(u.cellK, tatters).mul(-2).add(4).sub(fringed)), fringed.mul(-2).add(4).mul(unit), 120), dare.mul(0.6)).toVar();
+                    // (In the storm of a tornado the ragged rims of the deck stand before a bright sky, and what a ray strides over shows there as a crumb: no more than a pixel.)
+                    if (clouds) least.assign(mix(least, min(least, max(px, unit)), max(f.storm.w, f.wall).clamp(0, 1)));
                     if (care > 1) least.assign(clamp(px.mul(2 / care), unit, 120));
                     // Hurry only when the steps run out: hurrying earlier jumps over thin edges. The strides that are left grow with the
                     // distance, so that each is as long in the picture as the next. (All of one length, they would leap over whole clouds close by.)

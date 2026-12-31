@@ -109,6 +109,12 @@ test('from below a storm no ray leaps over a hanging fold of its deck into the h
     const deck = missed(await skyOf('storm', () => {}, {at:2140}), 90, [27, 39], {around:[130, 144], wide:0.002}); assert.ok(deck.bad < 0.06 && deck.mean < 0.03, `${(deck.bad * 100).toFixed(0)} % of the rays are off by more than 6 %, ${(deck.mean * 100).toFixed(1)} % on the mean, worst ${(deck.worst * 100).toFixed(0)} %, ${deck.steps.toFixed(1)} steps`);
 });
 
+test('the ragged rims of a tornado\'s storm have no crumbs: no ray strides over the thin fringes that stand before the bright sky', async () => {
+    // (as the sample scene draws them: 960 x 540 rays over 62 degrees)
+    const sky = await skyOf('tornado', () => {}, {at:60}), wide = 2 * Math.tan(31 * Math.PI / 180) / 540, rim = missed(sky, 40, [12, 20], {around:[0, 30], wide}), rest = missed(sky, 40, [12, 32], {around:[210, 330], wide}), say = r => `${(r.mean * 100).toFixed(2)} % on the mean, worst ${(r.worst * 100).toFixed(0)} %, ${r.steps.toFixed(1)} steps`;
+    assert.ok(sky.cloudVolume.funnel.uniforms.storm.value.w > 0.9); assert.ok(rim.mean < 0.004 && rim.worst < 0.06, say(rim)); assert.ok(rest.mean < 0.004, say(rest)); assert.ok(rim.steps < 27 && rest.steps < 27, `${say(rim)}; ${say(rest)}`);
+});
+
 test('a picture of the sky knows how far off its ice is, so that a display which moves the picture does not let it drift like something near', async () => {
     const sky = await skyOf('clear', weather => weather.sky?.setClouds?.('cirrus')); sky.setClouds?.('cirrus'); const u = sky.uniforms, sheet = u.cloudStart.value + u.cloudHeight.value + 1000; let looked = 0;
     for (let k = 0; k < 60; k++) { const a = k * 2.399963, up = (15 + 60 * ((k * 0.618034) % 1)) * Math.PI / 180, dir = new Vec([Math.cos(a) * Math.cos(up), Math.sin(up), Math.sin(a) * Math.cos(up)]), far = new Num(0), c = sky.tslClouds(dir, new Vec([0, 1.7, 0]), {pixel:new Num(0.002), flash:new Num(0), captureDistance:far, withIce:new Num(1)}), cover = c.d[3];
