@@ -17,8 +17,8 @@
         if (view.weather === 'tornado') { const d = look.camera.getWorldDirection(new look.T.Vector3()); look.weather.tornado.clear(); look.weather.tornado.spawn({ x: look.camera.position.x + d.x * 1200, z: look.camera.position.z + d.z * 1200, age: 60 }); await look.step(0.05, 2); }
         const it = await look.clearWayCheck();
         // No brighter and no darker on the whole, and few pixels plainly different. (Rays that start a tenth too late fail this by far;
-        // three per cent too late do no harm, a ray that finds itself in a cloud steps back.)
-        list.add(`${view.weather} at ${view.tod} h`, it !== 'not in use' && Math.abs(it.brighter) < 0.03 && it.plain < 1.5, it === 'not in use' ? { answer: it } : it);
+        // three per cent too late do no harm, a ray that finds itself in a cloud steps back. A scene that never holds still proves nothing.)
+        list.add(`${view.weather} at ${view.tod} h`, it !== 'not in use' && it.still !== false && Math.abs(it.brighter) < 0.03 && it.plain < 1.5, it === 'not in use' ? { answer: it } : it);
     }
     return list.result;
 })()

@@ -503,13 +503,19 @@ const look = globalThis.look = {
         return { sameMoment: compare(moving, again), next: compare(again, next) };
     },
     // The pass that looks how far the air is clear may only save time: the same moment
-    // with and without it must give the same picture.
+    // with and without it must give the same picture. (What is still being built in the background
+    // may join in between two pictures, late on a busy machine. So the first one is taken once more:
+    // only where those two agree does the one between them say anything about the pass.)
     async clearWayCheck() {
         const { grab, compare } = pictures(), on = sky.uniforms.clearWay, was = on.value;
         if (!was) return 'not in use';
-        const withIt = await grab(0); on.value = 0;
-        const without = await grab(0); on.value = was;
-        return compare(withIt, without);
+        for (let tries = 1; ; tries++) {
+            const withIt = await grab(0); on.value = 0;
+            const without = await grab(0); on.value = was;
+            const moved = compare(withIt, await grab(0)), still = moved.plain < 0.02 && Math.abs(moved.brighter) < 0.003;
+            if (still || tries === 12) return { ...compare(withIt, without), still, tries, moved: moved.mean };
+            await new Promise((go) => setTimeout(go, 250));
+        }
     },
     // Do the shadows on the ground belong to the clouds in the sky? For a square of
     // ground points: the light the shadow map lets through, beside the light the
