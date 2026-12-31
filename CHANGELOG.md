@@ -117,7 +117,7 @@ What a quality changes about snow and rain is a number they are given, not one w
 of the sun: deep blue at noon, gold beside a low sun, after sunset the planet's shadow with a
 rose belt above it, moonlit air at night. Clouds lose the sun from their feet upward. Far land
 fades into the sky behind it, in every weather. `sky.exposure` is what a camera would be set
-to: closed on a bright day, open in rain and over snow, wider still under the darkest storms (`opts.lensUnderGrey` for a world with a dimmer star). The brightest stars of the map are
+to: closed on a bright day, farther still over snow in the sun, open in rain and snowfall, widest under the darkest storms (`opts.lensUnderGrey` for a world with a dimmer star). The brightest stars of the map are
 points instead of discs. The maps of stars and moon stand upright (they were turned over in every
 host), the stars wheel about the pole with the hour and fade in the thick air above the horizon,
 and the moon has a sharp rim and outshines the clouds it lights. `sky.setStars({ pole, south, sidereal })`

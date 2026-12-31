@@ -35,10 +35,10 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 **Repaired, and still to be looked at in the running scene** (the playable page above still shows the state before these repairs)
 - [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
 - [x] No straight lines run together overhead any more, in any weather.
-- [x] The storm that rolls in brings its rain, and the tornado keeps its cloud as long as it can be seen.
+- [x] The storm that rolls in brings its rain, and seen from afar its towers are round and softly lit. The tornado keeps its cloud as long as it can be seen, and the clouds in the gaps beside it have no grain.
 - [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
-- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, and its first patches are as fine as salt.
-- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them.
+- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet.
+- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them, whose broken face is solid rock now, with its layers, slabs and rubble.
 
 **Snow**
 - [ ] Where a terrace of the temple meets the stairs, a slit as wide as a finger can show in the snow.
