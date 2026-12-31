@@ -102,6 +102,8 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         k.mulAssign(select(dot(k, upper).greaterThan(0.502), upper, lower));
         return dot(h, k).div(max(dot(k, vec4(1)), 1e-4)).add(u.floorY);
     });
+    /** How high things really stand there, without what the snow fills up (the ground of the snow bridges hollows). */
+    const bare = Fn(([xz]) => T.textureLoad(heightMap, ivec2(clamp(floor(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1))), 0, cell))).level(0).r.add(u.floorY));
     // What the pressed snow leaves: in deep snow a load sinks in part of the way, in thin
     // snow it reaches the ground but for a trodden film.
     // x fresh depth, y how deep a load would sink in deep snow, z how trampled, w the rim beside a
@@ -825,7 +827,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
 
     const api = {
-        uniforms: u, support, seen, lying, height, share, top, slope, edge, away, stats, texel,
+        uniforms: u, support, bare, seen, lying, height, share, top, slope, edge, away, stats, texel,
         /** The outline of raised things, traced anew whenever the heights have changed: { data, count, version }. */
         hems: { data: new Float32Array(0), count: 0, version: 0 },
         /** How wide a cell of the net over the open snow is, so many metres from the viewer (snow_surface.js says it). */

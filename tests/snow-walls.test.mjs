@@ -144,3 +144,17 @@ test('before the sky the snow on a wall ends in a smooth line, not like torn pap
     const g = {d:new Float32Array(160 * 160 * 4), w:160, h:160, c:4, type:T.FloatType}; cpu.mesh(surface.mesh, down, g, {depth:new Float32Array(160 * 160).fill(1)}); let there = 0; for (let i = 0; i < 160 * 160; i++) if (g.d[i * 4 + 3] > 0) there++; const share = there / 160 / 160; assert.ok(share > 0.1 && share < 0.95, `${(share * 100).toFixed(0)} % of the thin sheet is there`);
     w.surface.dispose(); w.field.dispose();
 });
+
+/** Every strip of the higher sides, as the vertex shader lays it: [{ from, rows: [{ x, y, z, drawn }] }], the hidden end of its lip first. */
+const strips = ({cpu, camera, surface}) => {
+    const {hem} = surface, c = cpu.corners(hem, camera), d = hem.geometry.attributes.hemEnds.data.array, W = c.width, at = c.at.v_positionWorld[0], whole = c.at.vSnowWhole[0], out = [];
+    for (let i = 0; i < c.many; i++) { const o = i * 18; if (d[o + 14] < 0) continue; out.push({from:[d[o], d[o + 1]], level:d[o + 16], rows:Array.from({length:c.n / 2}, (_, k) => { const q = (i * c.n + k * 2) * W; return {x:c.all[q + at], y:c.all[q + at + 1], z:c.all[q + at + 2], drawn:c.all[q + whole] > 0}; })}); } return out;
+};
+const solid = (g, points, long, place) => { const s = new T.Shape(); points.forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y))); const m = new T.Mesh(new T.ExtrudeGeometry(s, {depth:long, bevelEnabled:false}), new T.MeshStandardNodeMaterial({side:T.DoubleSide})); place(m); g.add(m); return m; };
+
+test('where snow fills the bend between a steep window and a level lid, its open side goes down to what stands there: no hole to look into', async () => {
+    const g = new T.Group(); solid(g, [[-2.2, 0.4], [2.2, 0.4], [2.2, 0.92], [0.92, 0.92], [0.52, 1.52], [-0.9, 1.52], [-1.32, 0.92], [-2.2, 0.92]], 1.7, m => m.position.set(-0.31, 0, -4.13));
+    const w = await snowOver(g), height = x => { const v = x + 0.31; return v > 0.92 || v < -1.32 ? 0.92 : v > 0.52 ? 1.52 - (v - 0.52) * 1.5 : v < -0.9 ? 1.52 + (v + 0.9) / 0.42 * 0.6 : 1.52; };
+    const near = strips(w).filter(({from:[x, z]}) => Math.abs(z + 2.43) < 0.06 && x > -2.3 && x < 1.7), gaps = near.filter(q => q.rows[0].drawn).map(({rows:[end]}) => end.y - height(end.x)); assert.ok(gaps.length > 30, `${gaps.length} strips along its side`);
+    const open = gaps.filter(v => v > 0.012).length; assert.ok(open <= 2, `${open} of ${gaps.length} strips end up to ${Math.max(...gaps).toFixed(3)} m above it`); w.surface.dispose(); w.field.dispose();
+});

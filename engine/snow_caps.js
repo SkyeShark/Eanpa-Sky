@@ -89,6 +89,25 @@ export function* capsOn(T, mesh, into, cover, out) {
                 else m = [(a.rim * b.n[1] - b.rim * a.n[1]) / det, (b.rim * a.n[0] - a.rim * b.n[0]) / det];
                 const l = Math.hypot(...m); if (l > 2.2) m = m.map((v) => v / l * 2.2); drawn.set(q, m);
             }
+            // A rounded or bevelled top has corners close behind its edge. They draw in with it, as far as the rim reaches, or the lid
+            // would stick out over the round rim as a flat plate with a dark slit below.
+            const reach = Math.min(width * 0.42, 1.2), all = new Set(own.flatMap((f) => f.at)); let asked = 0;
+            for (const q of all) {
+                const near = []; for (const { from, to, n } of own.rims ?? []) {
+                    const ax = from.v.x, az = from.v.z, ex = to.v.x - ax, ez = to.v.z - az, l = Math.hypot(ex, ez), x = q.v.x - ax, z = q.v.z - az, d = -(x * n[0] + z * n[1]), on = (x * ex + z * ez) / l;
+                    if (d > -1e-3 && d < reach && on > -reach * 0.5 && on < l + reach * 0.5) near.push({ n, w: 1 - Math.max(d, 0) / reach });
+                }
+                asked += own.rims?.length ?? 0; if (asked > 20000) { asked = 0; yield; }
+                if (!near.length) continue;
+                const m = [...(drawn.get(q) ?? [0, 0])], held = seat.get(q) ?? [];
+                for (let k = 0; k < 24; k++) {
+                    let moved = 0; for (const { n, w } of near) { const short = w - (n[0] * m[0] + n[1] * m[1]); if (short > 1e-3) { m[0] += n[0] * short; m[1] += n[1] * short; moved = Math.max(moved, short); } }
+                    // (where a wall rises it stays against the wall)
+                    for (const { n, rim } of held) if (!rim) { const off = n[0] * m[0] + n[1] * m[1]; if (Math.abs(off) > 1e-3) { m[0] -= n[0] * off; m[1] -= n[1] * off; moved = Math.max(moved, Math.abs(off)); } }
+                    if (moved < 2e-3) break;
+                }
+                const l = Math.hypot(...m); drawn.set(q, l > 2.2 ? m.map((v) => v / l * 2.2) : m);
+            }
             const wide = width * 0.42, most = width * 1.3, corner = (x, y, z, side, row) => { out.position.push(x, y, z); out.side.push(side[0], side[1], wide, most); out.row.push(...row); return out.position.length / 3 - 1; };
             const lid = new Map(); for (const f of own) {
                 const spot = f.at.map((q) => q.v); if ([[1 / 3, 1 / 3], [0.98, 0.01], [0.01, 0.98], [0.01, 0.01]].every(([v, w]) => cover.over(spot[0].x + (spot[1].x - spot[0].x) * v + (spot[2].x - spot[0].x) * w, spot[0].y + (spot[1].y - spot[0].y) * v + (spot[2].y - spot[0].y) * w, spot[0].z + (spot[1].z - spot[0].z) * v + (spot[2].z - spot[0].z) * w))) continue;
@@ -96,7 +115,8 @@ export function* capsOn(T, mesh, into, cover, out) {
             }
             for (const { from, to, n } of own.rims ?? []) {
                 const l = from.v.distanceTo(to.v), parts = Math.max(1, Math.ceil(l / STEP)), first = out.position.length / 3, a = drawn.get(from), b = drawn.get(to);
-                for (let i = 0; i <= parts; i++) for (const row of ROWS) { const k = i / parts; corner(from.v.x + (to.v.x - from.v.x) * k, from.v.y + (to.v.y - from.v.y) * k, from.v.z + (to.v.z - from.v.z) * k, i === 0 ? a : i === parts ? b : n, row); }
+                // (the inner border of the rim lies on the straight line between two corners of the lid, or a slit would open between them where only one part of an edge is free)
+                for (let i = 0; i <= parts; i++) for (const row of ROWS) { const k = i / parts, between = row === ROWS[LID] ? [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k] : n; corner(from.v.x + (to.v.x - from.v.x) * k, from.v.y + (to.v.y - from.v.y) * k, from.v.z + (to.v.z - from.v.z) * k, i === 0 ? a : i === parts ? b : between, row); }
                 for (let i = 0; i < parts; i++) for (let r = 0; r < ROWS.length - 1; r++) { const q = first + i * ROWS.length + r, w = q + ROWS.length; out.index.push(q, w, w + 1, q, w + 1, q + 1); }
             }
         }

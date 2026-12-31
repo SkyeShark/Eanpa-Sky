@@ -36,6 +36,25 @@ test('where a wall rises beside it the snow lies against it, without a gap', () 
     assert.ok(Math.max(...lid.map(p => p[0])) > 1.995, 'it reaches the wall'); assert.ok(Math.min(...lid.map(p => p[0])) < -1.8 && Math.min(...lid.map(p => p[0])) > -1.9, 'and is round on the free side'); assert.ok(Math.max(...at.map(p => p[0])) < 2.65, 'not through it');
 });
 
+test('where only a part of an edge is free, lid and rim still share one line: no slit between them', () => {
+    // a long wall whose top consists of two pieces, and a roof over one of them: there its edge is not free
+    const {at, index} = bodyOf(capped(group => { const g = new T.PlaneGeometry(8, 0.9, 2, 1).rotateX(-Math.PI / 2); group.add(new T.Mesh(g, new T.MeshStandardNodeMaterial())); box(group, 4, 0.2, 3, 2, 1.6, 0); }));
+    // every point of the rim's inner border lies on an edge of the lid (both are as high as the snow is deep)
+    const high = 0.25, lid = [], seen = new Set(), key = p => p.map(v => Math.round(v * 1000)).join(); for (let t = 0; t < index.length; t += 3) { const q = [0, 1, 2].map(k => at[index[t + k]]); if (q.every(p => Math.abs(p[1] - high) < 1e-6)) lid.push(q); }
+    const flat = (p, a, b, c) => { const area = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]); if (Math.abs(area) < 1e-9) return false; const v = ((p[0] - a[0]) * (c[2] - a[2]) - (p[2] - a[2]) * (c[0] - a[0])) / area, w = ((b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0])) / area; return v > -1e-3 && w > -1e-3 && v + w < 1.001; };
+    // (looked at from above in steps of a centimetre, as far as the rim is level: there is snow everywhere)
+    let holes = 0, asked = 0; for (let x = -3.8; x < -0.3; x += 0.05) for (let z = -0.26; z <= 0.26; z += 0.01) { asked++; if (!lid.some(([a, b, c]) => flat([x, 0, z], a, b, c))) holes++; } assert.ok(asked > 1000 && holes === 0, `${holes} of ${asked} places are bare`);
+});
+
+test('on a rail with rounded edges, level or aslant, the lid stays inside of its round rim: no flat plate stands out over it', () => {
+    for (const tilt of [0, 0.55]) {
+        const s = new T.Shape(), a = 0.22, b = 0.02, c = 0.007; [[-a, 0], [a, 0], [a, 0.3 - c], [a - b, 0.3], [-a + b, 0.3], [-a, 0.3 - c]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+        const rail = new T.Mesh(new T.ExtrudeGeometry(s, {depth:9, bevelEnabled:false}), new T.MeshStandardNodeMaterial()); rail.rotation.x = -tilt; const {g, at} = bodyOf(capped(group => group.add(rail))), r = g.attributes.capRow, lid = at.filter((_, i) => r.getX(i) < -0.5);
+        assert.ok(lid.length > 8, `${lid.length} corners`); const out = Math.max(...lid.map(p => Math.abs(p[0]))), most = Math.max(...at.map(p => Math.abs(p[0])));
+        assert.ok(out < 0.13, `its lid reaches ${out.toFixed(3)} m to the side, the rail 0.22`); assert.ok(most > 0.22 && most < 0.29, 'and the round rim hangs over a little');
+    }
+});
+
 test('copies, turned and moved groups: the caps lie where the things stand', () => {
     const {caps, group} = capped(g => { const walls = new T.InstancedMesh(new T.BoxGeometry(2, 2, 1), new T.MeshStandardNodeMaterial(), 3); for (let i = 0; i < 3; i++) walls.setMatrixAt(i, new T.Matrix4().makeRotationY(i * 0.5).setPosition(i * 5, 1, 0)); g.add(walls); g.position.set(10, 4, -3); g.rotation.y = 0.7; });
     const {at} = bodyOf({caps}); for (let i = 0; i < 3; i++) assert.ok(at.some(p => Math.hypot(p[0] - i * 5, p[2]) < 1.2 && Math.abs(p[1] - 2.25) < 1e-6), `copy ${i}`); assert.equal(caps.meshes[0].parent, group);

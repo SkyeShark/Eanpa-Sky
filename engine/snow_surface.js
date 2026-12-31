@@ -163,7 +163,15 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const open = (xz) => { const e = field.edge(xz).toVar(); return smoothstep(0, 0.03, select(upper, e.x, e.y)); };
         const lost1 = strays(g1, own, near1).greaterThan(1).toVar(), lost2 = strays(g2, own, near2).greaterThan(1).toVar();
         g1.assign(select(lost1, select(lost2, own, g2), g1)); g2.assign(select(lost2, g1, g2));
+        // Where the snow fills a hollow (the bend between a car's rear window and its boot) its open side goes down to what really stands there,
+        // or one would look in below it.
+        const hollow = (field.bare ? select(upper.and(lost1.not()), clamp(g1.sub(field.bare(from.add(into.mul(near1)))).sub(0.01), 0, 0.45), 0) : float(0)).toVar();
         const lean = clamp(g2.sub(g1).div(max(near2.sub(near1), 0.01)), -0.9, 0.9).toVar();
+        // Farther in it goes on as the ground does there. (An edge is rounded, as a rule: carried on for a metre, the slope of its first two hands
+        // would lift the strip into the air.)
+        const near3 = min(near2.add(0.3), free.mul(0.95).add(0.01)).toVar(), g3 = field.support(from.add(into.mul(near3))).toVar();
+        const bend = select(near3.sub(near2).lessThan(0.08).or(strays(g3, own, near3).greaterThan(1)), min(lean, 0), clamp(g3.sub(g2).div(max(near3.sub(near2), 0.01)), -0.9, 0.9)).toVar();
+        const rises = (to) => lean.mul(min(to, near2)).add(bend.mul(max(to.sub(near2), 0)));
         // What it runs into may be no riser but a slope, a car's rear window: then the ground has risen partway already.
         const climbs = float(0).toVar();
         If(rooms.w.greaterThan(1.5), () => { const long = length(p.sub(from)).toVar(); climbs.assign(clamp(field.support(mix(from, p, 0.4).add(into.mul(near1))).sub(g1).mul(2.5), long.mul(-1.8), long.mul(1.8))); });
@@ -189,8 +197,9 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         const x = float(0).toVar(), cut = float(0).toVar(), face = vec2(0, 1).toVar(), rolled = float(0).toVar();
         If(upper, () => {
             If(part.lessThan(0.5), () => {          // the lip: from the bulge in and down
-                x.assign(out.add(0.025).mul(c.oneMinus()).sub(out)); cut.assign(deep.sub(belly).add(belly.add(0.035).mul(s)));
-                face.assign(vec2(c.mul(belly.add(0.035)), s.negate().mul(out.add(0.025)))); rolled.assign(wide.sub(arc.mul(Math.PI / 2)).sub(belly.add(0.03).mul(a)));
+                const lip = belly.add(0.035).add(hollow).toVar();
+                x.assign(out.add(0.025).mul(c.oneMinus()).sub(out)); cut.assign(deep.sub(belly).add(lip.mul(s)));
+                face.assign(vec2(c.mul(lip), s.negate().mul(out.add(0.025)))); rolled.assign(wide.sub(arc.mul(Math.PI / 2)).sub(belly.add(0.03).mul(a)));
             }).ElseIf(part.lessThan(1.5), () => {   // the round face: a quarter of an ellipse
                 x.assign(wide.add(out).mul(c.oneMinus()).sub(out)); cut.assign(deep.sub(belly).mul(s.oneMinus()));
                 face.assign(vec2(c.mul(deep.sub(belly)), s.mul(wide.add(out)))); rolled.assign(wide.sub(arc.mul(a.negate().add(Math.PI / 2))));
@@ -214,15 +223,16 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // (and level below the thing, however the ground may rise toward it).
         const inside = mix(float(1), smoothstep(clear.sub(texel * 0.7), clear.add(texel), x), rim).toVar(), spot = p.add(into.mul(x)).toVar(), top = field.top(from.add(into.mul(max(x, 0)))).toVar();
         // (All of it softly: two strips that share an end must not decide differently about it.)
-        const there = top.x.sub(top.y).toVar(), here1 = own.add(lean.mul(max(x, 0))).toVar(), past = strays(there, here1, max(x, 0)).toVar(), wrong = smoothstep(0.8, 1.2, past).toVar();
-        // Below, what rises suddenly above the level of this side is the ramp of a texel at the thing.
-        const level = g1.add(lean.mul(select(upper, x, max(x, 0)).sub(near1))).add(deep).toVar(), snowed = top.x.sub(top.y.mul(slim.oneMinus())).toVar();
-        wrong.assign(max(wrong, select(upper, float(0), smoothstep(0.03, 0.07, snowed.sub(level).sub(max(x.sub(clear), 0).mul(0.35))))));
+        const there = top.x.sub(top.y).toVar(), here1 = own.add(rises(max(x, 0))).toVar(), past = strays(there, here1, max(x, 0)).toVar(), wrong = smoothstep(0.8, 1.2, past).toVar();
+        // What rises suddenly above the level of this side is the ramp of a texel at the next thing. (On the upper side the ground may well rise,
+        // on a roof or a rock; but a rail that runs in below a cornice does not climb up to it.)
+        const level = g1.add(rises(select(upper, x, max(x, 0)))).sub(lean.mul(near1)).add(deep).toVar(), snowed = top.x.sub(top.y.mul(slim.oneMinus())).toVar();
+        wrong.assign(max(wrong, smoothstep(select(upper, 0.06, 0.03), select(upper, 0.14, 0.07), snowed.sub(level).sub(max(x.sub(clear), 0).mul(select(upper, 0.5, 0.35))))));
         inside.mulAssign(min(wrong.oneMinus(), mix(float(1), open(from.add(into.mul(max(x, 0)))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x)))));
         const full = mix(level, snowed, inside).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(field.slope(look, float(0.055)), -1.4, 1.4), open(look)));
-        vRim.assign(vec3(face, mix(float(1), mix(row.z, float(1), select(upper, float(0), airy.mul(0.55))), rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
+        vRim.assign(vec3(face, mix(float(1), mix(row.z, float(1), select(upper, smoothstep(0.02, 0.12, hollow).mul(0.6), airy.mul(0.55))), rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
         // Nothing is drawn where no snow lies on this side (there the paint is the snow), nor where the land falls away below the strip
         // (into something higher it runs on at its own level, and is hidden there); and whatever may still climb like a curtain a pixel throws away.
         vWhole.assign(select(deep.greaterThan(0.012).and(past.lessThan(1.2).or(x.lessThan(clear.add(texel))).or(there.greaterThan(here1))), float(1), float(-20000))); vNet.assign(vec2(full, full.sub(level)));
