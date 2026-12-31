@@ -218,6 +218,8 @@ try {
             // (messages are reported below; in the picture they would hide a third of the scene)
             await evaluate("for (const id of ['panel', 'controls']) document.getElementById(id).style.display = 'none'; for (const e of document.body.children) if (e.style?.zIndex === '99') e.style.visibility = 'hidden'");
             await writeFile(resolve(out, `${view.name}.png`), await shot());
+            // (the page stands still after the last frame of a view: a script finds it running)
+            if (view.script) await evaluate('Object.assign(_eanpaTest, { paused: false, pauseAfterFrame: false }), 0');
             if (view.script) await (await import(pathToFileURL(resolve(view.script)))).default({ evaluate, shot, send, view, out: resolve(out) });
             const entry = { name: view.name, ...info, fps: await evaluate("document.getElementById('fps').textContent + ' ' + document.getElementById('ms').textContent"),
                 errors: await evaluate("[...document.body.children].filter((e) => e.style?.zIndex === '99' && e.style.display !== 'none').map((e) => e.textContent.trim().slice(0, 1500)).filter(Boolean)") };
