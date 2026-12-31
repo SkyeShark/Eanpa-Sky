@@ -70,8 +70,10 @@ film shimmers in the cells, and far out it turns into curtains like an aurora (`
 can have one: `makeEnergyShield()`). This is the Earth in a far future, and its moon has been torn apart in earnest:
 two thirds of the near side we know still stand, seas and all, plates of its crust drift off in a stream of rubble
 and dust, each with its piece of the map, it throws its shadow through that dust, and in the depth of the break the
-core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). It costs less than the old
-one, which marched forty steps through a cloud for every pixel. Nothing in it stands still: every loose piece is in an
+core still glows (`engine/shattered_moon.js`; relief and colours are the real moon's). The break itself is solid rock: a
+crust as thick as one can see at its edge, slabs and blocks split along their joints, with the layers of the rock running
+through them, rubble where the ground is level, and hollows that are dark because they are deep. It costs less than the old
+moon, which marched forty steps through a cloud for every pixel. Nothing in it stands still: every loose piece is in an
 orbit of its own, so what is nearer to the Earth runs ahead and what is farther falls behind, they swing, overtake each
 other, some go round the body, and each turns and wobbles as a body of its shape does. It lives while one looks at it and
 goes on with the hours of the day, forward and back; the paths repeat themselves after twelve orbits, and a test proves

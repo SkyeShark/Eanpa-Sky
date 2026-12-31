@@ -1,19 +1,21 @@
 """The destroyed moon of Shieldworld, worked out beforehand; engine/shattered_moon.js draws it.
 
 Our own moon, its near side towards us: real relief and the colours of assets/moon_color_4k.jpg outside, layers and a dying
-core inside; every plate wears the piece of the map it broke out of. Two maps make the body: the old surface, seen from the
-middle (r(direction)), and the broken face, seen straight on (height(u, v) along B). What lies below both is rock.
-Meshes, normal pictures and horizons (for shadows from any side) are simple sums then.
+core inside; every plate wears the piece of the map it broke out of. Two maps give the large shape of the body: the old surface,
+seen from the middle (r(direction)), and how far the bite goes, seen straight on (height(u, v) along B). The rock that stands in
+the break is a solid of thick blocks, worked out from that; its picture is taken along the rays of the eye.
 Lengths in radii of the moon. +Z is towards the viewer, +X right, +Y up.
 
   python qa/bake-moon.py heights ldem_16_uint.tif   once: the relief of the real moon, from NASA's CGI Moon Kit (public domain)
-  python qa/bake-moon.py body 2048                  the old surface and the broken face                       half a minute
+  python qa/bake-moon.py body 2048                  the old surface and the large shape of the break         half a minute
+  python qa/bake-moon.py break 200                  the solid that stands in the break, 200 cells to a radius a minute or two
   python qa/bake-moon.py chunks 256                 plates and boulders                                       half a minute
   python qa/bake-moon.py dust 100 256               the dust, lit from six sides                              five minutes
-  python qa/bake-moon.py scene 2048 256 160 early   a drawing without the engine, to judge the shapes by      a minute
+  python qa/bake-moon.py scene 256 160 early        a drawing without the engine, to judge the shapes by      a minute
   python qa/bake-moon.py sheets 256 1728            corners, charts and pictures of the pieces                three minutes
   python qa/bake-moon.py paths 2048 256             an orbit for every piece, so that none ever touches another   three minutes
-  python qa/bake-moon.py bake 2048                  pictures of the body                                      three to ten minutes
+                                                    (paths 2048 256 check: do the ones there are still keep clear of the body?)
+  python qa/bake-moon.py bake 2048                  pictures of the body (bake 2048 old, bake 2048 break: one half)   two to four minutes
   python qa/bake-moon.py write assets/moon          the files the engine loads (write assets/moon pieces: only those of the pieces)
 
 Between the steps it keeps its numbers in .artifacts/moon. Needs numpy, numba, scipy and Pillow."""
@@ -63,6 +65,7 @@ def cells(x, y, z, s):
 
 # ---------------------------------------------------------------- what is solid
 def unit(*v): v = np.array(v, float); return v / np.linalg.norm(v)
+def vec(a): return np.ascontiguousarray(a, np.float64)
 B = unit(0.90, 0.22, 0.38)                                        # towards the bite
 V = unit(*np.cross([0, 0, 1.0], B)); U = np.cross(B, V)           # across it
 SPAN = 1.12                                                       # the broken face's map reaches from -SPAN to SPAN
@@ -182,31 +185,11 @@ def tap(r, x, y, z):
         return r[j, i]
     return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b
 
-# ---------------------------------------------------------------- drawing (parallel rays from +Z)
+# ---------------------------------------------------------------- how a surface lies
 @fast
 def frame(x, y, z):
     """two directions across (x, y, z), steady everywhere but at -Z"""
     a = 1 / (1 + max(z, -0.9999)); b = -x * y * a; return 1 - x * x * a, b, -x, b, 1 - y * y * a, -y
-@jit
-def outside(r, h, x, y, z, b, bu, bv, span):
-    """> 0 outside; which of the two maps says so (0 the old surface, 1 the broken face)"""
-    l = math.sqrt(x * x + y * y + z * z) + 1e-9; a = l - tap(r, x / l, y / l, z / l); u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]
-    c = x * b[0] + y * b[1] + z * b[2] - tapped(h, u, v, span)
-    return (a, 0) if a > c else (c, 1)
-@jit
-def hit(r, h, px, py, b, bu, bv, span):
-    z = last = math.sqrt(max(1.24 - px * px - py * py, 0.0))
-    while z > -1.2:
-        f, k = outside(r, h, px, py, z, b, bu, bv, span)
-        if f < 0:
-            lo, hi = z, last
-            for _ in range(10):
-                m = (lo + hi) / 2
-                if outside(r, h, px, py, m, b, bu, bv, span)[0] < 0: lo = m
-                else: hi = m
-            return hi, outside(r, h, px, py, hi, b, bu, bv, span)[1]
-        last = z; z -= min(max(f * 0.45, 0.006), 0.1)
-    return -9.0, 0
 @jit
 def normal(r, dx, dy, dz, e):
     a = frame(dx, dy, dz)
@@ -215,67 +198,6 @@ def normal(r, dx, dy, dz, e):
         k = tap(r, x, y, z); return x * k, y * k, z * k
     p, q, s, t = at(e, 0.0), at(-e, 0.0), at(0.0, e), at(0.0, -e); ax, ay, az, bx, by, bz = p[0] - q[0], p[1] - q[1], p[2] - q[2], s[0] - t[0], s[1] - t[1], s[2] - t[2]
     x, y, z = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx; l = math.sqrt(x * x + y * y + z * z) + 1e-12; return x / l, y / l, z / l
-@jit
-def sees(r, h, x, y, z, sun, soft, side, b, bu, bv, span):
-    """0..1: how much of the sun this place sees over the horizon of its own map"""
-    best = -9.0
-    if side == 0:
-        l0 = math.sqrt(x * x + y * y + z * z); ux, uy, uz = x / l0, y / l0, z / l0
-    else: ux, uy, uz = b[0], b[1], b[2]
-    up = sun[0] * ux + sun[1] * uy + sun[2] * uz; ax, ay, az = sun[0] - up * ux, sun[1] - up * uy, sun[2] - up * uz; l = math.sqrt(ax * ax + ay * ay + az * az) + 1e-9; ax, ay, az = ax / l, ay / l, az / l
-    if side == 0:
-        q = 0.004
-        while q < 1.6:
-            cs, sn = math.cos(q), math.sin(q); k = tap(r, ux * cs + ax * sn, uy * cs + ay * sn, uz * cs + az * sn); best = max(best, math.atan2(k * cs - l0, k * sn)); q += 0.004 + q * 0.06
-    else:
-        u, v, t = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2], x * b[0] + y * b[1] + z * b[2]; du, dv = ax * bu[0] + ay * bu[1] + az * bu[2], ax * bv[0] + ay * bv[1] + az * bv[2]; q = 0.004
-        while q < 2.1:
-            U, V = u + du * q, v + dv * q; w = tapped(h, U, V, span); rr = 1.03 - U * U - V * V          # (only as far as the ball reaches)
-            if rr <= 0: break
-            best = max(best, math.atan2(min(w, math.sqrt(rr)) - t, q)); q += 0.004 + q * 0.06
-    return smooth(-soft, soft, math.asin(max(-1.0, min(1.0, up))) - best)
-@jit
-def line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin):
-    for i in range(cover.shape[1]):
-        px, py = x0 + (i + 0.5) / scale, y0 - (j + 0.5) / scale
-        if px * px + py * py > 1.35: continue
-        z, side = hit(r, h, px, py, b, bu, bv, span)
-        if z < -8: continue
-        rho = math.sqrt(px * px + py * py + z * z)
-        if side == 0: nx, ny, nz = normal(r, px / rho, py / rho, z / rho, 0.0016)
-        else:
-            u, v, e = px * bu[0] + py * bu[1] + z * bu[2], px * bv[0] + py * bv[1] + z * bv[2], 0.0016; gu, gv = (tapped(h, u + e, v, span) - tapped(h, u - e, v, span)) / (2 * e), (tapped(h, u, v + e, span) - tapped(h, u, v - e, span)) / (2 * e)
-            nx, ny, nz = b[0] - gu * bu[0] - gv * bv[0], b[1] - gu * bu[1] - gv * bv[1], b[2] - gu * bu[2] - gv * bv[2]; l = math.sqrt(nx * nx + ny * ny + nz * nz); nx, ny, nz = nx / l, ny / l, nz / l
-        mu0, mu = max(nx * sun[0] + ny * sun[1] + nz * sun[2], 0.0), max(nz, 0.0); vis = sees(r, h, px, py, z, sun, soft, side, b, bu, bv, span) if mu0 > 0 else 0.0
-        lit = (mu0 / max(mu0 + mu, 0.05) * 0.75 + mu0 * 0.25) * vis
-        a = colour(px, py, z, rho, nx, ny, nz, side, km, bites, skin); g = a[3]; heat = (g, g * math.sqrt(g), g * g)
-        cool = 0.25 + 0.75 * max(0.30 * nx + 0.42 * ny + 0.86 * nz, 0.0)
-        for q in range(3): out[j, i, q] = a[q] * (lit * look[q] + look[3 + q] * cool) + glow[q] * heat[q]
-        cover[j, i] = 1; depth[j, i] = z
-@wide
-def picture(r, h, look, glow, sun, size, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin):
-    H, w = size; out = np.zeros((H, w, 3), np.float32); cover = np.zeros((H, w), np.float32); depth = np.full((H, w), -99.0, np.float32)
-    for j in nb.prange(H): line(out, cover, depth, j, r, h, look, glow, sun, x0, y0, scale, soft, km, bites, b, bu, bv, span, skin)
-    return out, cover, depth
-@jit
-def colour(x, y, z, rho, nx, ny, nz, side, km, bites, skin):
-    """what the place is made of: r g b and how much it still glows"""
-    dx, dy, dz = x / rho, y / rho, z / rho; face = 1.0 if side == 0 else 0.0          # 1 on the old surface, 0 on broken rock
-    t = fbm(x * 6, y * 6, z * 6, 5, 101); m0, m1, m2 = face_of(skin, dx, dy, dz); worn = 0.97 + 0.10 * t
-    layer = rho * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51) + 0.3 * noise(x * 9, y * 9, z * 9, 52); q = layer - math.floor(layer); band = hsh(int(math.floor(layer)), 5, 7, 111)
-    flat = max(nx * dx + ny * dy + nz * dz, 0.0)                                                # dust lies where it is level
-    base = 0.065 + 0.10 * band + 0.035 * t + 0.045 * flat
-    warm = 0.5 + 0.5 * noise(x * 3.3 + 7, y * 3.3, z * 3.3, 121)
-    r0, g0, b0 = base * (1.10 + 0.16 * warm), base * (0.98 + 0.02 * warm), base * (0.92 - 0.12 * warm)
-    r1, g1, b1 = m0 * worn, m1 * worn, m2 * worn
-    # its core has not gone cold: in the deepest cracks it still glows
-    wx, wy, wz = x + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 131), y + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 135), z + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 139)
-    f1, f2, own = cells(wx / 0.13, wy / 0.13, wz / 0.13, 141); e1, e2, one = cells(wx / 0.045, wy / 0.045, wz / 0.045, 151)
-    vein = (1 - smooth(0.0, 0.10, f2 - f1)) + 0.45 * (1 - smooth(0.0, 0.14, e2 - e1)) * smooth(0.35, 0.9, one)
-    deep = smooth(0.60, 0.13, rho + 0.10 * noise(x * 5, y * 5, z * 5, 161)); heat = deep * deep
-    glow = (1 - face) * (heat * vein * (0.4 + 0.6 * own) + 0.07 * heat * heat); glow = max(glow, 0.0)
-    k = face; return r0 * (1 - k) + r1 * k, g0 * (1 - k) + g1 * k, b0 * (1 - k) + b1 * k, glow
-
 # ---------------------------------------------------------------- what has broken off: plates of the crust, and boulders
 @jit
 def chunk_reach(dx, dy, dz, k, c, planes, thick, km):
@@ -691,16 +613,9 @@ def net(g, s, t):
     """the corners of a map's grid, and flat between them, as the engine draws it"""
     n = g.shape[0] - 1; x, y = min(max((s * 0.5 + 0.5) * n, 0.0), n - 1e-6), min(max((t * 0.5 + 0.5) * n, 0.0), n - 1e-6); i, j = int(x), int(y); a, b = x - i, y - j
     return (g[j, i] * (1 - a) + g[j, i + 1] * a) * (1 - b) + (g[j + 1, i] * (1 - a) + g[j + 1, i + 1] * a) * b
-@jit
-def nets(n, r, h, b, bu, bv, span, far):
-    """how far the old surface and the broken face reach at the corners of their grids"""
-    a, c = np.empty((n + 1, n + 1)), np.empty((n + 1, n + 1))
-    for j in range(n + 1):
-        for i in range(n + 1): s, t = i / n * 2 - 1, j / n * 2 - 1; x, y, z = place(0, s, t, r, h, b, bu, bv, span, far); a[j, i] = math.sqrt(x * x + y * y + z * z); x, y, z = place(1, s, t, r, h, b, bu, bv, span, far); c[j, i] = x * b[0] + y * b[1] + z * b[2]
-    return a, c
 @wide
-def filled(n, half, r, h, b, bu, bv, span, far, near_, over_):
-    """what is solid: the body as it was worked out, and as it is drawn"""
+def filled(n, half, S, r, far, near_):
+    """what is solid: the body as it was worked out, and its old surface as it is drawn (near_: how far that reaches at the corners of its net)"""
     s = np.zeros((n, n, n), np.bool_)
     for k in nb.prange(n):
         for j in range(n):
@@ -709,7 +624,7 @@ def filled(n, half, r, h, b, bu, bv, span, far, near_, over_):
                 l = math.sqrt(x * x + y * y + z * z)
                 if l > 1.14: continue
                 flat = math.sqrt(x * x + y * y) + 1e-9; round_ = on_round(math.atan2(flat, z), far); w = round_ / flat; up = max(tap(r, x / (l + 1e-9), y / (l + 1e-9), z / (l + 1e-9)), net(near_, x * w, y * w) if round_ < 1 else 0.0)
-                u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]; s[k, j, i] = l < up and x * b[0] + y * b[1] + z * b[2] < max(tapped(h, u, v, span), net(over_, u / span, v / span))
+                s[k, j, i] = l < up and within(S, x, y, z) < 0
     return s
 STEPS = 36
 @jit
@@ -852,8 +767,392 @@ def along_view(g, light, box, sigma, depths):
             through[j, i] = t
     return out, through, before
 
+# ---------------------------------------------------------------- the break: a solid, seen along the rays of the eye
+# We look at the break from the side, and a height straight out of it has no walls there, only leaves. So the heights give its large shape alone; what stands
+# in it is a solid (S: the distance to blocks, crust and rubble in every cell of a box; where the box begins; its cell; the old surface that cuts it off;
+# in larger cells how far away any rock is at least; and how much of the old surface is left).
+# The moon always turns the same side to us, so its picture is worked out along the rays of the eye: one ray a pixel, and no pixel spans a cliff.
+EYE = 10.06          # how far away the eye stands, in radii: in the middle (of 1 / far) of 8.9 to 11.5, where it stands while the moon is up
+WINDOW = (-0.31, 0.95, -0.95, 1.05)          # what the picture of the break covers: x and y where a ray crosses z = 0
+TAKE, WHOLE, UNDER = 0.32, 0.17, 0.06          # so far from the edge of the bite, on the old surface, one picture hands over to the other; from here on nothing has broken out; so far the old surface goes on below the other picture
+KEEP, ROOM = 0.04, 1.25          # (distances are kept up to so far; the larger cells reach so far from the middle)
+SIDE = math.radians(-32.5)          # the first of the eight directions of its horizons: so the star's way lies near three of them
+@jit
+def within(S, x, y, z):
+    """the distance to the nearest rock that the cells know"""
+    d, low, step = S[0], S[1], S[2]; a, b, c = (x - low[0]) / step - 0.5, (y - low[1]) / step - 0.5, (z - low[2]) / step - 0.5; nz, ny, nx = d.shape
+    if a < 0 or b < 0 or c < 0 or a >= nx - 1 or b >= ny - 1 or c >= nz - 1: return -1.0          # (beyond the box: whole)
+    i, j, k = int(a), int(b), int(c); a -= i; b -= j; c -= k
+    return ((d[k, j, i] * (1 - a) + d[k, j, i + 1] * a) * (1 - b) + (d[k, j + 1, i] * (1 - a) + d[k, j + 1, i + 1] * a) * b) * (1 - c) + ((d[k + 1, j, i] * (1 - a) + d[k + 1, j, i + 1] * a) * (1 - b) + (d[k + 1, j + 1, i] * (1 - a) + d[k + 1, j + 1, i + 1] * a) * b) * c
+@jit
+def off(S, x, y, z):
+    """> 0 outside of the body; and which side of it is near: 0 the old surface, 1 broken rock"""
+    rho = math.sqrt(x * x + y * y + z * z) + 1e-9
+    if rho > 1.12: return rho - 1.09, 0
+    c = within(S, x, y, z)
+    if rho < 0.8: return c, 1
+    a = rho - tap(S[3], x / rho, y / rho, z / rho); return (a, 0) if a > c else (c, 1)
+@fast
+def clear(S, x, y, z):
+    """so far at least there is no rock"""
+    n = S[4].shape[0]; i, j, k = int((x / ROOM * 0.5 + 0.5) * n), int((y / ROOM * 0.5 + 0.5) * n), int((z / ROOM * 0.5 + 0.5) * n); return S[4][k, j, i] if 0 <= i < n and 0 <= j < n and 0 <= k < n else 0.0
+@jit
+def meet(S, X, Y, eye):
+    """the first rock on the ray of the eye that crosses z = 0 at (X, Y): its z (-9: none) and side"""
+    z = last = 1.12; step = S[2]
+    while z > -1.12:
+        g = (eye - z) / eye; f, side = off(S, X * g, Y * g, z)
+        if f < 0:
+            lo, hi = z, last
+            for _ in range(12):
+                m = (lo + hi) / 2; g = (eye - m) / eye
+                if off(S, X * g, Y * g, m)[0] < 0: lo = m
+                else: hi = m
+            g = (eye - hi) / eye; return hi, off(S, X * g, Y * g, hi)[1]
+        last = z; z -= min(max(f * 0.6, step * 0.5), 0.04) if f < 0.8 * KEEP else max(f * 0.6, clear(S, X * g, Y * g, z) * 0.9)
+    return -9.0, 0
+@jit
+def seen_from(S, x, y, z, ax, ay, az, far):
+    """is the way from here so far in this direction free of rock?"""
+    t = S[2] * 1.5
+    while t < far:
+        X, Y, Z = x + ax * t, y + ay * t, z + az * t
+        if X * X + Y * Y + Z * Z > 1.25 and X * ax + Y * ay + Z * az > 0: return True
+        f, _ = off(S, X, Y, Z)
+        if f < 0: return False
+        t += max(f * 0.7, S[2] * 0.6) if f < 0.8 * KEEP else max(f * 0.7, clear(S, X, Y, Z))
+    return True
+@jit
+def leans(S, x, y, z, e, old):
+    """which way the rock faces, as the cells know it; old: with the old surface"""
+    if old: gx, gy, gz = off(S, x + e, y, z)[0] - off(S, x - e, y, z)[0], off(S, x, y + e, z)[0] - off(S, x, y - e, z)[0], off(S, x, y, z + e)[0] - off(S, x, y, z - e)[0]
+    else: gx, gy, gz = within(S, x + e, y, z) - within(S, x - e, y, z), within(S, x, y + e, z) - within(S, x, y - e, z), within(S, x, y, z + e) - within(S, x, y, z - e)
+    l = math.sqrt(gx * gx + gy * gy + gz * gz) + 1e-9; return gx / l, gy / l, gz / l
+@jit
+def bed(x, y, z):
+    """thin beds: how far each stands out (-0.5 to 0.5), and 1 on the line where one ends. They follow the large folds of strata() and not its crumbling edges, so they run through a wall; here and there they fade out"""
+    c = (math.sqrt(x * x + y * y + z * z) * 11 + 1.1 * noise(x * 2.4, y * 2.4, z * 2.4, 51)) * 5.0 + 0.30 * noise(x * 13, y * 13, z * 13, 541) + 0.10 * noise(x * 41, y * 41, z * 41, 543); c += 1.1 * noise(c * 0.31, 3.5, 7.5, 544); q = c - math.floor(c); hard = hsh(int(math.floor(c)), 9, 3, 113)
+    much = 0.25 + 0.75 * smooth(-0.40, 0.15, noise(x * 3.7, y * 3.7, z * 3.7, 542)); return (hard - 0.5) * (smooth(0.0, 0.16, q) - smooth(0.84, 1.0, q)) * much, (1 - smooth(0.03, 0.13, min(q, 1 - q))) * much
+@jit
+def grain(x, y, z):
+    """the relief of the break that is finer than its cells: that of rock(), its lumps small, since here the blocks are real; and some hairline joints"""
+    a = strata(x, y, z); q = a - math.floor(a); steep = smooth(-0.35, 0.45, noise(x * 7, y * 7, z * 7, 64)); hard = hsh(int(math.floor(a)), 5, 7, 111)
+    wx, wy, wz = x + 0.004 * noise(x * 31, y * 31, z * 31, 561), y + 0.004 * noise(x * 31, y * 31, z * 31, 562), z + 0.004 * noise(x * 31, y * 31, z * 31, 563); f1, f2, own = cells(wx / 0.12, wy / 0.12, wz / 0.12, 571)
+    return 0.0047 * (blocks(x / 0.052, y / 0.052, z / 0.052, 41, 16.0) + blocks(x / 0.021, y / 0.021, z / 0.021, 43, 16.0)) + 0.25 * (0.010 + 0.025 * steep) * (hard - 0.3) * (smooth(0.0, 0.42 - 0.30 * steep, q) - smooth(0.62, 0.98, q)) + 0.0052 * fbm(x * 17, y * 17, z * 17, 4, 61) + 0.0024 * fbm(x * 61, y * 61, z * 61, 3, 65) + 0.0032 * bed(x, y, z)[0] \
+        - 0.0028 * (1 - smooth(0.0, 0.022, f2 - f1)) * smooth(0.30, 0.65, noise(x * 6.1, y * 6.1, z * 6.1, 572))
+@jit
+def ember(x, y, z):
+    """how hot the core still is there: veins, and all of it in the depth"""
+    hot = smooth(0.60, 0.13, math.sqrt(x * x + y * y + z * z) + 0.10 * noise(x * 5, y * 5, z * 5, 161)); hot *= hot
+    if hot < 1e-4: return 0.0
+    wx, wy, wz = x + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 131), y + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 135), z + 0.045 * fbm(x * 8, y * 8, z * 8, 4, 139); f1, f2, own = cells(wx / 0.13, wy / 0.13, wz / 0.13, 141); e1, e2, one = cells(wx / 0.045, wy / 0.045, wz / 0.045, 151)
+    vein = (1 - smooth(0.0, 0.10, f2 - f1)) + 0.45 * (1 - smooth(0.0, 0.14, e2 - e1)) * smooth(0.35, 0.9, one); return hot * vein * (0.4 + 0.6 * own) + 0.07 * hot * hot
+@jit
+def shade(S, x, y, z, side, skin, e, out):
+    """normal, colour and heat of a place of the body. e: half a pixel"""
+    rho = math.sqrt(x * x + y * y + z * z); old = 0.0; r = g = b = glow = 0.0; step = S[2]
+    if side == 0:
+        nx, ny, nz = normal(S[3], x / rho, y / rho, z / rho, 0.0016); old = smooth(0.52, 0.74, (nx * x + ny * y + nz * z) / rho) * tap(S[5], x / rho, y / rho, z / rho)          # (not on the walls and the ground of cracks: those are broken rock)
+        if old < 1: gx, gy, gz = leans(S, x, y, z, 0.004, True); nx, ny, nz = nx * old + gx * (1 - old), ny * old + gy * (1 - old), nz * old + gz * (1 - old)
+        m0, m1, m2 = face_of(skin, x / rho, y / rho, z / rho); worn = (0.97 + 0.10 * fbm(x * 6, y * 6, z * 6, 5, 101)) * old; r, g, b = m0 * worn, m1 * worn, m2 * worn
+    else: nx, ny, nz = leans(S, x, y, z, step * 0.9, False)
+    l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12; nx, ny, nz = nx / l, ny / l, nz / l
+    if old < 1:
+        w = 1 - old; ax, ay, az = (ny, -nx, 0.0) if abs(nz) < 0.9 else (0.0, nz, -ny); l = math.sqrt(ax * ax + ay * ay + az * az); ax, ay, az = ax / l, ay / l, az / l; bx, by, bz = ny * az - nz * ay, nz * ax - nx * az, nx * ay - ny * ax; u = 0.007
+        bent = (within(S, x + ax * u, y + ay * u, z + az * u) + within(S, x - ax * u, y - ay * u, z - az * u) + within(S, x + bx * u, y + by * u, z + bz * u) + within(S, x - bx * u, y - by * u, z - bz * u)) / (4 * u)          # (> 0 on edges, < 0 in corners)
+        h = grain(x, y, z); s, t = w * (grain(x + ax * 2 * e, y + ay * 2 * e, z + az * 2 * e) - h) / (2 * e), w * (grain(x + bx * 2 * e, y + by * 2 * e, z + bz * 2 * e) - h) / (2 * e); nx, ny, nz = nx - ax * s - bx * t, ny - ay * s - by * t, nz - az * s - bz * t; l = math.sqrt(nx * nx + ny * ny + nz * nz); nx, ny, nz = nx / l, ny / l, nz / l; level = 1 / (1 + s * s + t * t)
+        a = strata(x, y, z); beds = bed(x, y, z); band = hsh(int(math.floor(a)), 5, 7, 111); warm = 0.5 + 0.5 * noise(x * 3.3 + 7, y * 3.3, z * 3.3, 121)          # (as in look_at(): the same rock; and its beds show)
+        base = w * (0.050 + 0.10 * band + 0.035 * fbm(x * 6, y * 6, z * 6, 5, 101) + 0.060 * level) * (1 + min(max(h * 4.0, -0.35), 0.20)) * (1 + 0.40 * beds[0]) * (1 - 0.18 * beds[1]) * (1 + min(max(0.6 * bent, -0.30), 0.20)); r += base * (1.10 + 0.16 * warm); g += base * (0.98 + 0.02 * warm); b += base * (0.92 - 0.12 * warm); glow = w * ember(x, y, z)
+    out[0], out[1], out[2], out[3], out[4], out[5], out[6] = nx, ny, nz, r, g, b, glow
+@jit
+def lit_by(S, x, y, z, nx, ny, nz, hot):
+    """how much of the glow falls on a place; hot: places that glow, the way they face, their heat times their surface"""
+    s = 0.0
+    for q in range(hot.shape[0]):
+        dx, dy, dz = hot[q, 0] - x, hot[q, 1] - y, hot[q, 2] - z; d2 = dx * dx + dy * dy + dz * dz + 4e-4; l = math.sqrt(d2); dx, dy, dz = dx / l, dy / l, dz / l; a, c = nx * dx + ny * dy + nz * dz, -(hot[q, 3] * dx + hot[q, 4] * dy + hot[q, 5] * dz)
+        if a <= 0 or c <= 0: continue
+        g = hot[q, 6] * a * c / (math.pi * d2)
+        if g > 2e-5 and seen_from(S, x, y, z, dx, dy, dz, l - 0.02): s += g
+    return s
+HEIGHTS = np.radians([-40, -28, -18, -10, -3, 3, 8, 13, 18, 23, 28, 33, 38, 44, 52, 62, 74.0])
+@jit
+def shut(S, x, y, z, ax, ay, heights, mine):
+    """The horizon in the direction (ax, ay) of the picture, as an angle over its plane. Rock may overhang, so it is no single angle: the one that is right for the most of the heights
+    at which the star stands (12 to 38 degrees) counts"""
+    n = heights.shape[0]; cost = 0.0
+    for k in range(n): mine[k] = 0.0 if seen_from(S, x, y, z, ax * math.cos(heights[k]), ay * math.cos(heights[k]), math.sin(heights[k]), 2.4) else 1.0
+    best, least = 0, 1e9
+    for k in range(n): cost += mine[k] * (1.0 if 0.2 < heights[k] < 0.68 else 0.12)          # (nothing shut: all that is shut is wrong)
+    for k in range(n + 1):
+        if cost < least - 1e-9: best, least = k, cost
+        if k < n: cost += (1 - 2 * mine[k]) * (1.0 if 0.2 < heights[k] < 0.68 else 0.12)
+    if best == 0: return heights[0] - 0.05
+    if best == n: return heights[n - 1] + 0.05
+    lo, hi = heights[best - 1], heights[best]
+    for _ in range(4):
+        m = (lo + hi) / 2
+        if seen_from(S, x, y, z, ax * math.cos(m), ay * math.cos(m), math.sin(m), 2.4): hi = m
+        else: lo = m
+    return (lo + hi) / 2
+@fast
+def ray(i, j, n, window): return window[0] + i / n * (window[1] - window[0]), window[3] - j / n * (window[3] - window[2])
+@wide
+def depth_of(n, half, S, bites, window, eye):
+    """along n x n rays (half: 0.5 the middles of pixels, 0 the corners of a net): z of the rock, NaN where there is none; and is it the break's to show? (what lies deep, and the crust as far as TAKE)"""
+    m = n if half > 0 else n + 1; z = np.empty((m, m), np.float32); own = np.zeros((m, m), np.bool_)
+    for j in nb.prange(m):
+        for i in range(m):
+            X, Y = ray(i + half, j + half, n, window); q, side = meet(S, X, Y, eye); z[j, i] = q if q > -8 else np.nan
+            if q > -8: g = (eye - q) / eye; l = math.sqrt((X * g) ** 2 + (Y * g) ** 2 + q * q); own[j, i] = l < 0.84 or broad(X * g / l, Y * g / l, q / l, bites) < TAKE + 0.005
+    return z, own
+@wide
+def other_half(n, far, bites, edge):
+    """where the picture of the old surface counts: outside of that line, and for UNDER more below the break's own picture (see under())"""
+    o = np.ones((n, n), np.float32)
+    for j in nb.prange(n):
+        for i in range(n): x, y, z = polar((i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, far); o[j, i] = min(max(0.5 + (broad(x, y, z, bites) - TAKE + UNDER) / (2 * edge), 0.0), 1.0)
+    return o
+def under(grid):
+    """The net of the old surface is too coarse to follow a crack, so where it ends it lies a little beside the other one. It goes on below that, somewhat lower: whatever gap there is shows the same rock"""
+    out = grid.copy()
+    for p in out.reshape(-1, 3): l = np.linalg.norm(p); p *= 1 - 0.03 * smooth(TAKE, TAKE - 0.03, broad(*(p / l), BITES))
+    return out
+@wide
+def bake_break(n, S, skin, window, eye, turn_, hot, heights, more):
+    """the break as the eye sees it: colour, normal and heat, horizons; and where a ray meets rock"""
+    m = n // 2; col, nor, there = np.zeros((n, n, 4), np.float32), np.zeros((n, n, 4), np.float32), np.zeros((n, n), np.bool_); sky, near = np.zeros((m, m, 8), np.float32), np.zeros((m, m), np.bool_); e = 0.25 * (window[3] - window[2]) / n
+    for j in nb.prange(n):
+        out, met, side_ = np.empty(7), np.empty(4), np.empty(4, np.int64)
+        for i in range(n):
+            many = 0
+            for q in range(4): X, Y = ray(i + 0.25 + 0.5 * (q & 1), j + 0.25 + 0.5 * (q >> 1), n, window); met[q], side_[q] = meet(S, X, Y, eye)
+            plain_ = met.min() > -8 and side_.min() == side_.max() and met.max() - met.min() < 0.006
+            for q in range(4):          # (one place for the whole pixel if it shows nothing else; four where something ends in it, those that meet nothing left out)
+                z, side = met[q], side_[q]; X, Y = ray(i + 0.25 + 0.5 * (q & 1), j + 0.25 + 0.5 * (q >> 1), n, window)
+                if plain_ and q: break
+                if plain_: X, Y = ray(i + 0.5, j + 0.5, n, window); z = 0.25 * met.sum()
+                if z < -8: continue
+                g = (eye - z) / eye; shade(S, X * g, Y * g, z, side, skin, e, out); many += 1
+                for k in range(3): nor[j, i, k] += out[k]; col[j, i, k] += out[3 + k]
+                nor[j, i, 3] += out[6]
+            if many == 0: continue
+            there[j, i] = True; l = math.sqrt(nor[j, i, 0] ** 2 + nor[j, i, 1] ** 2 + nor[j, i, 2] ** 2) + 1e-9; nor[j, i, 3] /= many
+            for k in range(3): nor[j, i, k] /= l; col[j, i, k] /= many
+    for j in nb.prange(m):          # (horizons, and the glow that falls on the rock: once for four pixels, so they are stored)
+        mine = np.empty(heights.shape[0])
+        for i in range(m):
+            X, Y = ray(i + 0.5, j + 0.5, m, window); z, side = meet(S, X, Y, eye)
+            if z < -8: continue
+            near[j, i] = True; g = (eye - z) / eye; x, y = X * g, Y * g; nx, ny, nz = leans(S, x, y, z, S[2] * 0.9, True); u = S[2] * 0.8; x, y, z = x + nx * u, y + ny * u, z + nz * u
+            for k in range(8): w = turn_ + k * math.pi / 4; sky[j, i, k] = shut(S, x, y, z, math.cos(w), math.sin(w), heights, mine)
+            s = more * lit_by(S, x, y, z, nx, ny, nz, hot)
+            for q in range(4): nor[2 * j + (q >> 1), 2 * i + (q & 1), 3] += s
+    return col, nor, sky, there, near
+@wide
+def picture(S, skin, look, glow, sun, size, x0, y0, scale):
+    """the body without the engine, seen from very far away: its colour, how much of a pixel it covers, how near it is"""
+    H, w = size; out = np.zeros((H, w, 3), np.float32); cover = np.zeros((H, w), np.float32); depth = np.full((H, w), -99.0, np.float32)
+    for j in nb.prange(H):
+        o = np.empty(7)
+        for i in range(w):
+            x, y = x0 + (i + 0.5) / scale, y0 - (j + 0.5) / scale
+            if x * x + y * y > 1.3: continue
+            z, side = meet(S, x, y, 1e6)
+            if z < -8: continue
+            shade(S, x, y, z, side, skin, 0.25 / scale, o); mu0, mu = max(o[0] * sun[0] + o[1] * sun[1] + o[2] * sun[2], 0.0), max(o[2], 0.0); cool = 0.25 + 0.75 * max(0.30 * o[0] + 0.42 * o[1] + 0.86 * o[2], 0.0)
+            if mu0 > 0: nx, ny, nz = leans(S, x, y, z, S[2], True); mu0 *= seen_from(S, x + nx * S[2], y + ny * S[2], z + nz * S[2], sun[0], sun[1], sun[2], 2.4)
+            lit = mu0 / max(mu0 + mu, 0.05) * 0.75 + mu0 * 0.25; heat = (o[6], o[6] * math.sqrt(o[6]), o[6] * o[6])
+            for q in range(3): out[j, i, q] = o[3 + q] * (lit * look[q] + look[3 + q] * cool) + glow[q] * heat[q]
+            cover[j, i] = 1; depth[j, i] = z
+    return out, cover, depth
+@wide
+def rocky(n, d, low, step, r):
+    """which of the larger cells have no rock in them"""
+    S = (d, low, step, r); free = np.zeros((n, n, n), np.bool_); cell = 2 * ROOM / n
+    for k in nb.prange(n):
+        for j in range(n):
+            for i in range(n): free[k, j, i] = off(S, (i + 0.5) * cell - ROOM, (j + 0.5) * cell - ROOM, (k + 0.5) * cell - ROOM)[0] > cell * 0.9
+    return free
+def whole(d, low, step, r, left):
+    """S: all that the functions above ask"""
+    from scipy.ndimage import distance_transform_edt
+    n = 100; return d, low, step, r, np.maximum((distance_transform_edt(rocky(n, d, low, step, r)) - 1.75) * 2 * ROOM / n, 0).astype(np.float32), left
+def torn(): k = np.load(f'{W}/break.npz'); return whole(k['d'].astype(np.float32) * np.float32(KEEP / 32767), np.ascontiguousarray(k['low'], np.float64), float(k['step']), np.ascontiguousarray(k['r']), np.ascontiguousarray(k['left']))          # (as the step 'break' left it)
+
+# ---------------------------------------------------------------- the rock that stands in the break
+# Rock breaks along joints: three directions of planes, the same for a large piece of it, and one of them its layers. So the solid is split by a tree of planes, each
+# laid where it parts best what is gone from what stands; what is left are thick blocks with plane faces, large ones where nothing had to be split. The crust above
+# has a tree of its own, cut upright like the plates that broke out of it; on our side of the break it is cut on a slant, or we would never see how thick it is.
+LOW, HIGH = np.array([-0.36, -1.03, -0.98]), np.array([1.12, 1.10, 1.10])          # the box of its cells
+CRUST, JOINT = 0.135, 0.003          # how thick the crust is; half as wide as a joint may be that does not count as a gap
+def large_shape(h, width):
+    """the old heights without anything finer than width, and how far away a height is from the ground beside it (its slope)"""
+    from scipy.ndimage import gaussian_filter
+    e = 2 * SPAN / h.shape[0]; s = gaussian_filter(h.astype(np.float64), width / e, mode='nearest'); gy, gx = np.gradient(s, e); return s.astype(np.float32), (1 / np.sqrt(1 + gx * gx + gy * gy)).astype(np.float32)
+@jit
+def deep(x, y, z, shape, b, bu, bv, span):
+    """how deep in the rock a place lies (< 0: outside), in the large"""
+    u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]; return (tapped(shape[0], u, v, span) - (x * b[0] + y * b[1] + z * b[2])) * tapped(shape[1], u, v, span)
+@fast
+def foot(dx, dy, dz): return 1.0 - CRUST * (1 + 0.16 * noise(dx * 2.7, dy * 2.7, dz * 2.7, 521))          # (how high the crust begins there)
+@jit
+def slant(x, y, z, shape, b, bu, bv, span):
+    """how far the cut of the crust leans back there, so that we look onto it: 0 where it faces us anyway. (x, y, z): a direction"""
+    def at(s, t, w): return deep(0.93 * x + s, 0.93 * y + t, 0.93 * z + w, shape, b, bu, bv, span)
+    e = 0.03; gx, gy, gz = at(e, 0.0, 0.0) - at(-e, 0.0, 0.0), at(0.0, e, 0.0) - at(0.0, -e, 0.0), at(0.0, 0.0, e) - at(0.0, 0.0, -e)
+    a = gx * x + gy * y + gz * z; gx, gy, gz = gx - a * x, gy - a * y, gz - a * z; l = math.sqrt(gx * gx + gy * gy + gz * gz) + 1e-9; return 1.2 * smooth(0.72, 0.22, -gz / l) * smooth(-0.05, 0.30, z)
+@wide
+def depths(p, crust, shape, b, bu, bv, span, bites, rough):
+    """for the tree of planes: how deep every place lies in the rock that shall stand; how far it is over the foot of the crust, and from the edge of the bite"""
+    out = np.empty((p.shape[0], 3), np.float32)
+    for i in nb.prange(p.shape[0]):
+        x, y, z = p[i]; l = math.sqrt(x * x + y * y + z * z) + 1e-9; dx, dy, dz = x / l, y / l, z / l; r_ = rough * (0.62 * noise(x * 4.1, y * 4.1, z * 4.1, 501) + 0.38 * noise(x * 9.3, y * 9.3, z * 9.3, 502)); out[i, 1] = l - foot(dx, dy, dz); out[i, 2] = broad(dx, dy, dz, bites)
+        out[i, 0] = deep(dx * 0.93, dy * 0.93, dz * 0.93, shape, b, bu, bv, span) - (l - 0.92) * slant(dx, dy, dz, shape, b, bu, bv, span) + r_ if crust else deep(x, y, z, shape, b, bu, bv, span) + r_
+        if out[i, 2] > WHOLE and out[i, 1] > -0.2: out[i, 0] = max(out[i, 0], 0.2)
+    return out
+def fracture(shape, crust, seed, size, rough, tol, least, lean, many=600000):
+    """blocks that stand, each as its middle, the planes round it (n, d: inside n.p <= d) and some of its points. size: of the pieces that share their joints; tol: how far a plane may miss the
+    large shape before the rock beside it splits again; least: the thinnest blocks of one piece, of another"""
+    from scipy.spatial import cKDTree
+    g = np.random.default_rng(seed); p = LOW + g.random((many, 3)) * (HIGH - LOW); p = p[(p ** 2).sum(1) < 1.12]; rest = (shape, vec(B), vec(U), vec(V), SPAN, BITES); d = depths(p, crust, *rest, rough); keep = (d[:, 1] > -0.004 if crust else d[:, 1] < 0.004) & (d[:, 0] < 0.42) & ((d[:, 0] > -0.16) | (g.random(len(p)) < 0.3)); p, d = p[keep], d[keep, 0]
+    n = int(np.ceil(2.4 / size)); q = (np.stack(np.meshgrid(*[np.arange(-n, n + 1)] * 3, indexing='ij'), -1).reshape(-1, 3) + 0.5 + 0.42 * (g.random(((2 * n + 1) ** 3, 3)) * 2 - 1)) * size; far = np.linalg.norm(q, axis=1); q = q[abs(far - 0.94) < size * 0.45] if crust else q[far < 1.35]
+    if crust: q *= 0.94 / np.linalg.norm(q, axis=1)[:, None]; q = q[[i for i in range(len(q)) if not (np.linalg.norm(q[:i] - q[i], axis=1) < size * 0.55).any()]]
+    tree = cKDTree(q); own = tree.query(p)[1]; out = []
+    for k in np.unique(own):
+        i = np.nonzero(own == k)[0]
+        if len(i) < 40: continue
+        c = p[i].mean(0); l = np.linalg.norm(c); up = c / l if l > 0.2 else B; e = 0.02; o = -np.array([depths(np.array([c + a * e, c - a * e]), crust, *rest, 0.0)[:, 0] @ [1, -1] for a in np.eye(3)]); o /= np.linalg.norm(o) + 1e-9
+        if crust: e1 = o + 0.30 * g.normal(size=3); e1 /= np.linalg.norm(e1); e2 = np.cross(up, e1); frame = [e1, e2 / np.linalg.norm(e2)]
+        else:
+            e3 = up + lean * g.normal(size=3); e3 /= np.linalg.norm(e3); e1 = o + 1.2 * lean * g.normal(size=3); e1 -= e3 * (e1 @ e3); e1 = np.cross(e3, g.normal(size=3)) if np.linalg.norm(e1) < 0.35 else e1; e1 /= np.linalg.norm(e1); frame = [e1, np.cross(e3, e1), e3]          # (on level ground: any direction across)
+        m = least[0] * (least[1] / least[0]) ** g.random(); miss = tol * (0.7 + 1.1 * (m - least[0]) / (least[1] - least[0])); planes = [(*(a := (q[j] - q[k]) / np.linalg.norm(q[j] - q[k])), (q[j] + q[k]) @ a / 2) for j in tree.query(q[k], min(20, len(q)))[1][1:]]; todo = [(i, planes)]
+        while todo:
+            i, planes = todo.pop(); a, s = p[i], d[i]; inside = (s > 0).mean(); best = None
+            if 0 < inside < 1 and (-s.min() if inside > 0.5 else s.max()) > miss and len(i) > 12:
+                for n_ in frame:
+                    n_ = n_ + 0.07 * g.normal(size=3); n_ /= np.linalg.norm(n_); t = a @ n_; lo, hi = t.min(), t.max()
+                    for x in lo + m + (hi - lo - 2 * m) * g.random(5) if hi - lo > 2 * m else ():
+                        left = t < x; w = left.mean()
+                        if 0.02 < w < 0.98: f, h = (s[left] > 0).mean(), (s[~left] > 0).mean(); score = inside * (1 - inside) - w * f * (1 - f) - (1 - w) * h * (1 - h) + 0.125 * (hi - lo) + 0.012 * g.random(); best = max(best or (-9,), (score, x, *n_))
+            if best: _, x, *n_ = best; left = a @ n_ < x; todo += [(i[left], planes + [(*n_, x)]), (i[~left], planes + [(*(-np.array(n_)), -x)])]
+            elif inside > 0.5 + 0.10 * (g.random() - 0.5): out.append((a.mean(0), planes, a))
+    return out
+def loosened(blocks_, g, loose, gap):
+    """the same blocks with their corners knocked off, each turned and moved a little, so that joints open between them: all planes in a row, where those of each begin, the box round each"""
+    planes, first, low, high = [], [0], [], []
+    for c, faces, a in blocks_:
+        f = np.array(faces); f = f[(a @ f[:, :3].T).max(0) > f[:, 3] - 0.028]; ext = np.ptp(a, axis=0)
+        if np.cbrt(np.prod(ext)) < 0.30:
+            for _ in range(g.integers(3, 7)): n = g.normal(size=3); n /= np.linalg.norm(n); t = a @ n; f = np.vstack([f, [*n, t.max() - (0.05 + 0.10 * g.random()) * np.ptp(t)]])
+            n = f[:, :3] @ turn(unit(*g.normal(size=3)), loose * g.normal()).T; f = np.column_stack([n, f[:, 3] - f[:, :3] @ c + n @ (c + 0.004 * g.normal(size=3)) - gap * (0.4 + 1.2 * g.random())])
+        else: f[:, 3] += 0.001
+        planes += [*f]; first.append(len(planes)); low.append(a.min(0) - 0.02); high.append(a.max(0) + 0.02)
+    return np.array(planes, np.float64), np.array(first), np.array(low), np.array(high)
+@wide
+def into_cells(d, low, step, planes, first, lo, hi, reach):
+    """the distance to the nearest block, in every cell"""
+    nz, ny, nx = d.shape
+    for k in nb.prange(nz):
+        z = low[2] + (k + 0.5) * step
+        for q in range(lo.shape[0]):
+            if z < lo[q, 2] - reach or z > hi[q, 2] + reach: continue
+            for j in range(max(0, int((lo[q, 1] - reach - low[1]) / step)), min(ny - 1, int((hi[q, 1] + reach - low[1]) / step)) + 1):
+                y = low[1] + (j + 0.5) * step
+                for i in range(max(0, int((lo[q, 0] - reach - low[0]) / step)), min(nx - 1, int((hi[q, 0] + reach - low[0]) / step)) + 1):
+                    x = low[0] + (i + 0.5) * step; s = -9.0; now = d[k, j, i]
+                    for f in range(first[q], first[q + 1]):
+                        s = max(s, planes[f, 0] * x + planes[f, 1] * y + planes[f, 2] * z - planes[f, 3])
+                        if s >= now: break
+                    if s < now: d[k, j, i] = s
+@wide
+def together(d, shell, low, step, shape, b, bu, bv, span, keep):
+    """d: what stands below, shell: the crust; -> both, with the relief that the layers give them: hard ones stand out, soft ones have crumbled, most of all right below the crust, so that its edge stands over. No face is quite plane, and no edge straight, the crust's least of all"""
+    nz, ny, nx = d.shape
+    for k in nb.prange(nz):
+        for j in range(ny):
+            for i in range(nx):
+                x, y, z = low[0] + (i + 0.5) * step, low[1] + (j + 0.5) * step, low[2] + (k + 0.5) * step; rho = math.sqrt(x * x + y * y + z * z) + 1e-9
+                if rho > 1.13: d[k, j, i] = keep; continue
+                dx, dy, dz = x / rho, y / rho, z / rho; up = rho - foot(dx, dy, dz); inner = max(0.20 - deep(x, y, z, shape, b, bu, bv, span), -keep); own = min(d[k, j, i], keep, inner) + 0.034 * smooth(-0.062, -0.030, up) * smooth(0.012, -0.004, up) * smooth(-0.5, 0.3, noise(dx * 4.3, dy * 4.3, dz * 4.3, 551))
+                own = min(max(own, up), max(min(shell[k, j, i], keep, inner), -up - 0.004))
+                if own >= keep or own < -keep: d[k, j, i] = keep if own > 0 else -keep; continue          # (no surface near)
+                a = strata(x, y, z); q = a - math.floor(a); hard = hsh(int(math.floor(a)), 5, 7, 111)
+                own -= 0.022 * (hard - 0.45) * (smooth(0.0, 0.16, q) - smooth(0.72, 0.98, q)) + 0.004 * fbm(x * 11, y * 11, z * 11, 3, 531) + (0.008 + 0.014 * smooth(-0.01, 0.01, up)) * fbm(x * 5.3, y * 5.3, z * 5.3, 4, 533) + (0.010 + 0.006 * smooth(-0.01, 0.01, up)) * bed(x, y, z)[0]; d[k, j, i] = max(-keep, min(keep, own))
+def halves(d, low, step, r):
+    """where there is rock, in cells twice as large; and how far it is from there to where there is none. A hairline joint (JOINT to both sides) is no gap"""
+    from scipy.ndimage import distance_transform_edt
+    a, b, c = (n // 2 for n in d.shape); two = d[:2 * a, :2 * b, :2 * c].reshape(a, 2, b, 2, c, 2).mean((1, 3, 5)); inside = (two < JOINT) & old_cells(two.shape, low, 2 * step, r); return inside, lambda rock_: distance_transform_edt(np.pad(rock_, 1, mode='edge'))[1:-1, 1:-1, 1:-1] * 2 * step - JOINT
+def thickness(S, places):
+    """how thick the rock is at these places: twice the radius of the largest ball in it whose middle lies within 0.03 of them. (At the edge of a block that is still a thick one, in a leaf never more than the leaf)"""
+    inside, deep_ = halves(*S[:4]); ball = deep_(inside); cell = 2 * S[2]; k = int(0.03 / cell); o = np.array([(x, y, z) for z in range(-k, k + 1) for y in range(-k, k + 1) for x in range(-k, k + 1) if x * x + y * y + z * z <= (0.03 / cell) ** 2]); i = np.floor((places[:, None] - S[1]) / cell).astype(int) + o; i = np.clip(i, 0, np.array(ball.shape)[::-1] - 1); return 2 * ball[i[..., 2], i[..., 1], i[..., 0]].max(1)
+def without_leaves(d, low, step, r, keep, thin=0.050):
+    """takes away what is thinner than `thin` and stands free, and what hangs on nothing: rock within so far from a place where a ball of that size fits into it stays"""
+    from scipy.ndimage import distance_transform_edt, label
+    inside, deep_ = halves(d, low, step, r); cell = 2 * step
+    which, many = label(inside); size = np.bincount(which.ravel()); size[0] = 0; loose = inside & (which != size.argmax()); inside &= ~loose; core = deep_(inside) > thin / 2; away = distance_transform_edt(~core) * cell - thin * 0.88
+    cut_off(d, away.astype(np.float32), keep); return (inside & (away > 0)).sum() * cell ** 3, loose.sum() * cell ** 3
+@wide
+def cut_off(d, away, keep):
+    """away: > 0 where nothing shall stand, in cells twice as large"""
+    nz, ny, nx = away.shape
+    for k in nb.prange(d.shape[0]):
+        for j in range(d.shape[1]):
+            for i in range(d.shape[2]):
+                a, b, c = min(max(i / 2 - 0.25, 0.0), nx - 1.001), min(max(j / 2 - 0.25, 0.0), ny - 1.001), min(max(k / 2 - 0.25, 0.0), nz - 1.001); x, y, z = int(a), int(b), int(c); a -= x; b -= y; c -= z
+                q = ((away[z, y, x] * (1 - a) + away[z, y, x + 1] * a) * (1 - b) + (away[z, y + 1, x] * (1 - a) + away[z, y + 1, x + 1] * a) * b) * (1 - c) + ((away[z + 1, y, x] * (1 - a) + away[z + 1, y, x + 1] * a) * (1 - b) + (away[z + 1, y + 1, x] * (1 - a) + away[z + 1, y + 1, x + 1] * a) * b) * c
+                d[k, j, i] = max(d[k, j, i], min(q, keep))
+@wide
+def old_cells(shape, low, cell, r):
+    out = np.zeros(shape, np.bool_)
+    for k in nb.prange(shape[0]):
+        for j in range(shape[1]):
+            for i in range(shape[2]): x, y, z = low[0] + (i + 0.5) * cell, low[1] + (j + 0.5) * cell, low[2] + (k + 0.5) * cell; l = math.sqrt(x * x + y * y + z * z) + 1e-9; out[k, j, i] = l < 0.8 or l < 1.13 and l < tap(r, x / l, y / l, z / l)
+    return out
+@wide
+def ground(S, n, bites, window, eye):
+    """what the eye sees, on n x n rays: is it broken rock; how level it lies (1: ground, -1: a ceiling); how hollow the place is; the place; the way it faces in the large"""
+    out = np.zeros((n, n, 9), np.float32)
+    for j in nb.prange(n):
+        for i in range(n):
+            X, Y = ray(i + 0.5, j + 0.5, n, window); z, side = meet(S, X, Y, eye)
+            if z < -8: continue
+            g = (eye - z) / eye; x, y = X * g, Y * g; rho = math.sqrt(x * x + y * y + z * z); nx, ny, nz = leans(S, x, y, z, 0.025, True); t = 0.05; o = out[j, i]
+            o[0] = side == 1 and broad(x / rho, y / rho, z / rho, bites) < WHOLE; o[1] = (nx * x + ny * y + nz * z) / rho; o[2] = (t - off(S, x + nx * t, y + ny * t, z + nz * t)[0]) / t; o[3], o[4], o[5], o[6], o[7], o[8] = x, y, z, nx, ny, nz
+    return out
+def rubble(S, g, many, fine, most):
+    """stones on level ground, most of them at the foot of walls and in heaps: planes, where those of each begin, boxes (as loosened())"""
+    o = ground(S, 600, BITES, vec(WINDOW), EYE); o = o[o[..., 0] > 0]; heap = np.array([noise(*(q * 7.0), 581) for q in o[:, 3:6].astype(float)]); weight = np.clip((o[:, 1] - 0.55) / 0.3, 0, 1) * (0.03 + 1.7 * np.clip(o[:, 2], 0, 1) ** 2) * np.clip(0.35 + 2.4 * heap, 0.0, 2.0)
+    pick = g.choice(len(o), many, p=weight / weight.sum()); size = np.sort(np.minimum(fine * (1 - g.random(many)) ** -0.5, most))[::-1]; planes, first, low, high = [], [0], [], []
+    for a, s in zip(o[pick].astype(float), size):          # (a box, so that every stone is closed, and some planes more that knock its corners off)
+        c = a[3:6] + a[6:9] * s * (0.15 + 0.35 * g.random()) + g.normal(size=3) * s * 0.2; box = np.linalg.qr(g.normal(size=(3, 3)))[0]; n = g.normal(size=(int(g.integers(3, 8)), 3)); n = np.concatenate([box, -box, n / np.linalg.norm(n, axis=1)[:, None]]); half = 0.42 + 0.34 * g.random(3)
+        planes += [*np.column_stack([n, n @ c + s * np.concatenate([half * (0.9 + 0.2 * g.random(3)), half * (0.9 + 0.2 * g.random(3)), 0.55 + 0.30 * g.random(len(n) - 6)])])]; first.append(len(planes)); low.append(c - s * 1.35); high.append(c + s * 1.35)
+    return np.array(planes), np.array(first), np.array(low), np.array(high)
+def stand(cells_, km, say, seed=8, size=(0.37, 0.34), rough=(0.055, 0.03), tol=(0.040, 0.045), least=((0.055, 0.20), (0.10, 0.26)), soft=(0.05, 0.09), lean=0.24, loose=0.035, gap=0.0022, stones=(1700, 0.0058, 0.034)):
+    """the whole of it; pairs: for what stands below, for the crust"""
+    k = np.load(f'{W}/body_2048.npz'); h, all_ = k['h'], k['r']; low, step = vec(LOW), 1.0 / cells_; g = np.random.default_rng(seed + 100); n = np.ceil((HIGH - LOW) * cells_).astype(int)[::-1]; both = []; axes = (vec(B), vec(U), vec(V), SPAN)
+    for crust in (0, 1): shape = large_shape(h, soft[crust]); q = fracture(shape, bool(crust), seed + crust, size[crust], rough[crust], tol[crust], least[crust], lean); a = np.full(n, 0.08, np.float32); into_cells(a, low, step, *loosened(q, g, 0.0 if crust else loose, gap), 0.03); both.append(a); say(len(q), 'blocks of the crust' if crust else 'blocks below it')
+    d, shell = both; together(d, shell, low, step, large_shape(h, soft[0]), *axes, KEEP); del shell, both; r, left = old_beside(all_, km, BITES); say('put together'); took = without_leaves(d, low, step, r, KEEP); say('taken away: %.5f of thin rock, %.5f that hung on nothing;' % took)
+    if stones[0]: into_cells(d, low, step, *rubble(whole(d, low, step, r, left), g, *stones), 0.012); say(stones[0], 'stones')
+    return d, low, step, r, left
+@jit
+def old_height(dx, dy, dz, km, bites):
+    """crust() beside the break: as there where the other picture takes over; nearer to the rim its cracks do not widen into trenches, they are clefts with steep sides, and fewer. -> height, how deep in a crack"""
+    away = max(broad(dx, dy, dz, bites), 0.0); close = math.exp(-away / 0.21); near = math.exp(-max(away, 0.19) / 0.21); w = 0.26 + 0.74 * smooth(0.09, 0.205, away); u = smooth(0.20, TAKE, away); e = 0.17
+    ax, ay, az = dx + e * fbm(dx * 3.7, dy * 3.7, dz * 3.7, 5, 71), dy + e * fbm(dx * 3.7, dy * 3.7, dz * 3.7, 5, 76), dz + e * fbm(dx * 3.7, dy * 3.7, dz * 3.7, 5, 171); wide_ = smooth(-0.35, 0.55, noise(dx * 2.6 + 4, dy * 2.6, dz * 2.6, 176) + 0.9 * near)
+    f1, f2, own = cells(ax / 0.40, ay / 0.40, az / 0.40, 81); gap = f2 - f1; g1, g2, small = cells(ax / 0.16, ay / 0.16, az / 0.16, 91); fine = g2 - g1; some = (w - 0.26) / 0.74; some += (1 - some) * smooth(0.12, 0.40, noise(dx * 4.4 + 3, dy * 4.4, dz * 4.4, 177))
+    a, b = (0.016 + 0.11 * near * wide_) * w, 0.09 * w; crack = (0.006 + 0.24 * near) * wide_ * (1 - smooth(0.40 * (1 - u) * a, (0.75 + 0.25 * u) * a, gap)) + 0.11 * near * near * some * (1 - smooth(0.25 * (1 - u) * b, (0.70 + 0.30 * u) * b, fine)); return 1 + relief(km, dx, dy, dz) / 1737.4 * 3.0 + close * (own - 0.42) * 0.13 + near * near * (small - 0.5) * 0.05 - crack, crack
+@wide
+def old_beside(all_, km, bites):
+    """the old surface beside the break (all_: that of the whole ball), and how much of it is left there (0 on the ground of a crack)"""
+    n = all_.shape[0]; r, left = all_.copy(), np.ones((n, n), np.float32)
+    for j in nb.prange(n):
+        for i in range(n):
+            dx, dy, dz = to_dir((i + 0.5) / n, (j + 0.5) / n)
+            if dz > -0.72 and broad(dx, dy, dz, bites) < TAKE + 0.08: r[j, i], a = old_height(dx, dy, dz, km, bites); left[j, i] = smooth(0.050, 0.022, a)
+    return r, left
+
 # ---------------------------------------------------------------- pictures for the engine
-FAR = math.radians(118); SIDES = 8; GRID = 96; EDGE = 0.04             # the old surface's map reaches so far round; horizons; cells of the body's two grids; range of the cut
+FAR = math.radians(118); SIDES = 8; GRID = 96; EDGE = 0.04             # the map of the old surface reaches so far round; horizons; cells of the body's two nets; range of the cut
 @jit
 def polar(s, t, far):
     """A round map of the side turned to us. It always is, so up to 64 degrees from its middle every pixel covers as much of what we see (some 390 on a radius);
@@ -866,51 +1165,36 @@ def on_round(a, far):
     """how far from the middle of that map, 0 to 1, lies what is so far round"""
     even = 1.117; rim = math.sin(even); return (math.sin(a) if a < even else rim + (a - even) * math.cos(even)) / (rim + math.cos(even) * (far - even))
 @jit
-def place(side, s, t, r, h, b, bu, bv, span, far):
-    if side == 0: x, y, z = polar(s, t, far); k = tap(r, x, y, z); return x * k, y * k, z * k
-    u, v = s * span, t * span; k = tapped(h, u, v, span); return b[0] * k + bu[0] * u + bv[0] * v, b[1] * k + bu[1] * u + bv[1] * v, b[2] * k + bu[2] * u + bv[2] * v
+def place(s, t, r, far): x, y, z = polar(s, t, far); k = tap(r, x, y, z); return x * k, y * k, z * k
 @jit
-def rises(side, x, y, z, ax, ay, az, r, h, b, bu, bv, span):
+def rises(x, y, z, ax, ay, az, r):
     """height of the horizon (radians) from (x, y, z) in the level direction a"""
-    best = -1.2; q = 0.005
-    if side == 0:
-        l0 = math.sqrt(x * x + y * y + z * z); ux, uy, uz = x / l0, y / l0, z / l0
-        while q < 1.6: cs, sn = math.cos(q), math.sin(q); k = tap(r, ux * cs + ax * sn, uy * cs + ay * sn, uz * cs + az * sn); best = max(best, math.atan2(k * cs - l0, k * sn)); q += 0.004 + q * 0.05
-        return best
-    u, v, t = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2], x * b[0] + y * b[1] + z * b[2]; du, dv = ax * bu[0] + ay * bu[1] + az * bu[2], ax * bv[0] + ay * bv[1] + az * bv[2]
-    while q < 2.1:
-        U_, V_ = u + du * q, v + dv * q; rr = 1.03 - U_ * U_ - V_ * V_
-        if rr <= 0: break
-        best = max(best, math.atan2(min(tapped(h, U_, V_, span), math.sqrt(rr)) - t, q)); q += 0.004 + q * 0.05
+    best = -1.2; q = 0.005; l0 = math.sqrt(x * x + y * y + z * z); ux, uy, uz = x / l0, y / l0, z / l0
+    while q < 1.6: cs, sn = math.cos(q), math.sin(q); k = tap(r, ux * cs + ax * sn, uy * cs + ay * sn, uz * cs + az * sn); best = max(best, math.atan2(k * cs - l0, k * sn)); q += 0.004 + q * 0.05
     return best
 @jit
 def longest(a, b, c, x, y, z):
     """how long the longer side of the patch is that these two edges span"""
     E, F, G = a * a + b * b + c * c, a * x + b * y + c * z, x * x + y * y + z * z; return math.sqrt((E + G) / 2 + math.sqrt((E - G) * (E - G) / 4 + F * F))
 @jit
-def shape_of(grid, span, far, normals, walls):
-    """for every corner of the body's two nets: which way it faces, and how far the cells round it are drawn out over a cliff (0: not at all, 1: more than three times as long)"""
+def shape_of(grid, far, normals, walls):
+    """for every corner of the net of the old surface: which way it faces, and how far the cells round it are drawn out over a cliff (0: not at all, 1: more than three times as long)"""
     n = grid.shape[1] - 1; normals[:] = 0; walls[:] = 0
-    for side in range(2):
-        for j in range(n):
-            for i in range(n):
-                s, t, e = (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, 1.0 / n
-                if side == 0:
-                    if s * s + t * t > 1: continue
-                    p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2])
-                else: plain = 2 * span / n
-                a, b, c, d = grid[side, j, i], grid[side, j, i + 1], grid[side, j + 1, i], grid[side, j + 1, i + 1]
-                for half in range(2):
-                    u, v = (b - a, d - b) if half == 0 else (d - c, c - a); w = smooth(1.7, 3.0, longest(u[0], u[1], u[2], v[0], v[1], v[2]) / plain); x, y, z = v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]
-                    for J, I in ((j, i), (j, i + 1), (j + 1, i + 1)) if half == 0 else ((j, i), (j + 1, i + 1), (j + 1, i)): normals[side, J, I, 0] += x; normals[side, J, I, 1] += y; normals[side, J, I, 2] += z; walls[side, J, I] = max(walls[side, J, I], w)
-    return plain
+    for j in range(n):
+        for i in range(n):
+            s, t, e = (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, 1.0 / n
+            if s * s + t * t > 1: continue
+            p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]); a, b, c, d = grid[j, i], grid[j, i + 1], grid[j + 1, i], grid[j + 1, i + 1]
+            for half in range(2):
+                u, v = (b - a, d - b) if half == 0 else (d - c, c - a); w = smooth(1.7, 3.0, longest(u[0], u[1], u[2], v[0], v[1], v[2]) / plain); x, y, z = v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]
+                for J, I in ((j, i), (j, i + 1), (j + 1, i + 1)) if half == 0 else ((j, i), (j + 1, i + 1), (j + 1, i)): normals[J, I, 0] += x; normals[J, I, 1] += y; normals[J, I, 2] += z; walls[J, I] = max(walls[J, I], w)
 @jit
-def drawn(side, s, t, grid, normals, walls, out):
+def drawn(s, t, grid, normals, walls, out):
     """what the engine's net makes of a place of the map: where it is drawn, which way it faces, how much of a cliff it is, and how long a step of 1 on the map is there"""
     n = grid.shape[1] - 1; x, y = min(max((s + 1) / 2 * n, 0.0), n - 1e-6), min(max((t + 1) / 2 * n, 0.0), n - 1e-6); i, j = int(x), int(y); x -= i; y -= j
     J, I, wa, wb, wd = (j, i + 1, 1 - x, x - y, y) if x >= y else (j + 1, i, 1 - y, y - x, x)
-    for k in range(3): out[k] = wa * grid[side, j, i, k] + wb * grid[side, J, I, k] + wd * grid[side, j + 1, i + 1, k]; out[3 + k] = wa * normals[side, j, i, k] + wb * normals[side, J, I, k] + wd * normals[side, j + 1, i + 1, k]
-    out[6] = wa * walls[side, j, i] + wb * walls[side, J, I] + wd * walls[side, j + 1, i + 1]; a, c, d = grid[side, j, i], grid[side, J, I], grid[side, j + 1, i + 1]; u, v = (c - a, d - c) if x >= y else (d - c, c - a); out[7] = longest(u[0], u[1], u[2], v[0], v[1], v[2]) * n / 2
+    for k in range(3): out[k] = wa * grid[j, i, k] + wb * grid[J, I, k] + wd * grid[j + 1, i + 1, k]; out[3 + k] = wa * normals[j, i, k] + wb * normals[J, I, k] + wd * normals[j + 1, i + 1, k]
+    out[6] = wa * walls[j, i] + wb * walls[J, I] + wd * walls[j + 1, i + 1]; a, c, d = grid[j, i], grid[J, I], grid[j + 1, i + 1]; u, v = (c - a, d - c) if x >= y else (d - c, c - a); out[7] = longest(u[0], u[1], u[2], v[0], v[1], v[2]) * n / 2
 @wide
 def ease(maps, long):
     """A pixel that is drawn over a long piece of a cliff shows what lies round it, on the average, as far as it is long: a single place of it would stand there as a streak."""
@@ -920,9 +1204,9 @@ def ease(maps, long):
         for i in range(w):
             R = min(0.5 * (long[j, i] - 1.5), 10.0)
             if R < 0.3: continue
-            q = int(math.ceil(R * 1.5)); first = i // n * n; all_ = 0.0; s[:] = 0
+            q = int(math.ceil(R * 1.5)); all_ = 0.0; s[:] = 0
             for y in range(max(0, j - q), min(n, j + q + 1)):
-                for x in range(max(first, i - q), min(first + n, i + q + 1)):
+                for x in range(max(0, i - q), min(w, i + q + 1)):
                     d = ((x - i) * (x - i) + (y - j) * (y - j)) / (R * R)
                     if d > 2.25: continue
                     g = math.exp(-1.2 * d) * long[y, x]; all_ += g
@@ -930,40 +1214,38 @@ def ease(maps, long):
             for k in range(m): out[j, i, k] = s[k] / all_
     return out
 @wide
-def cliffs(col, nor, grid, normals, walls, b, km, skin):
+def cliffs(col, nor, grid, normals, walls, km, skin):
     """Where a single cell of the engine's net spans a cliff, its pixels are worked out where they are drawn: broken rock, in the same grain as everywhere (the level ground above ran down the cliff in streaks)."""
     n = col.shape[0]
     for j in nb.prange(n):
         here, rocky, none, same = np.empty(8), np.empty(6), np.zeros(3), np.eye(3)
-        for i in range(2 * n):
-            side = 0 if i < n else 1; drawn(side, ((i % n) + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, grid, normals, walls, here); w = here[6]
+        for i in range(n):
+            drawn((i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, grid, normals, walls, here); w = here[6]
             if w < 0.001: continue
             x, y, z, nx, ny, nz = here[0], here[1], here[2], here[3], here[4], here[5]; l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12
-            if (nx * x + ny * y + nz * z if side == 0 else nx * b[0] + ny * b[1] + nz * b[2]) < 0: l = -l
+            if nx * x + ny * y + nz * z < 0: l = -l
             look_at((x, y, z), (nx / l, ny / l, nz / l), 0.0, 0, 1.0, none, same, min(here[7] / n, 0.012), km, skin, rocky)
             for k in range(3): col[j, i, k] = col[j, i, k] * (1 - w) + rocky[3 + k] * w; rocky[k] = nor[j, i, k] * (1 - w) + rocky[k] * w
             l = math.sqrt(rocky[0] ** 2 + rocky[1] ** 2 + rocky[2] ** 2) + 1e-12
             for k in range(3): nor[j, i, k] = rocky[k] / l
 @wide
-def bake_body(n, r, h, km, bites, b, bu, bv, span, far, edge, skin, grid, normals, walls):
-    """colour and where the cut is, normal and heat, horizons; and how long each pixel is drawn, against one on the smooth ball or the straight cut"""
-    col, nor, sky, long = np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 4), np.float32), np.zeros((n, 2 * n, 8), np.float32), np.ones((n, 2 * n), np.float32)
+def bake_body(n, r, far, skin, grid, normals, walls):
+    """the old surface: colour, normal, horizons; and how long each pixel is drawn, against one on the smooth ball"""
+    col, nor, sky, long = np.zeros((n, n, 3), np.float32), np.zeros((n, n, 4), np.float32), np.zeros((n, n, 8), np.float32), np.ones((n, n), np.float32)
     for j in nb.prange(n):
         here = np.empty(8)
-        for i in range(2 * n):
-            side = 0 if i < n else 1; s, t = ((i % n) + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1; e = 1.0 / n
-            x, y, z = place(side, s, t, r, h, b, bu, bv, span, far); p = place(side, s + e, t, r, h, b, bu, bv, span, far); q = place(side, s - e, t, r, h, b, bu, bv, span, far); f = place(side, s, t + e, r, h, b, bu, bv, span, far); g = place(side, s, t - e, r, h, b, bu, bv, span, far)
+        for i in range(n):
+            s, t = (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1; e = 1.0 / n
+            x, y, z = place(s, t, r, far); p = place(s + e, t, r, far); q = place(s - e, t, r, far); f = place(s, t + e, r, far); g = place(s, t - e, r, far)
             ax, ay, az, cx, cy, cz = p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]; nx, ny, nz = ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx; l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12; nx, ny, nz = nx / l, ny / l, nz / l
-            p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2]) if side == 0 else 2 * span / n
-            drawn(side, s, t, grid, normals, walls, here); long[j, i] = here[7] * 2 / n / max(plain, 1e-3) if side or s * s + t * t < 0.98 else 1.0
-            rho = math.sqrt(x * x + y * y + z * z); ux, uy, uz = (x / rho, y / rho, z / rho) if side == 0 else (b[0], b[1], b[2])
+            p, q, f, g = polar(s + e, t, far), polar(s - e, t, far), polar(s, t + e, far), polar(s, t - e, far); plain = longest(p[0] - q[0], p[1] - q[1], p[2] - q[2], f[0] - g[0], f[1] - g[1], f[2] - g[2])
+            drawn(s, t, grid, normals, walls, here); long[j, i] = here[7] * 2 / n / max(plain, 1e-3) if s * s + t * t < 0.98 else 1.0
+            rho = math.sqrt(x * x + y * y + z * z); ux, uy, uz = x / rho, y / rho, z / rho
             if nx * ux + ny * uy + nz * uz < 0: nx, ny, nz = -nx, -ny, -nz
-            a = colour(x, y, z, rho, nx, ny, nz, side, km, bites, skin); u, v = x * bu[0] + y * bu[1] + z * bu[2], x * bv[0] + y * bv[1] + z * bv[2]
-            free = tapped(h, u, v, span) - (x * b[0] + y * b[1] + z * b[2]) if side == 0 else tap(r, x / rho, y / rho, z / rho) - rho
-            col[j, i, 0], col[j, i, 1], col[j, i, 2], col[j, i, 3] = a[0], a[1], a[2], min(max(0.5 + free / (2 * edge), 0.0), 1.0); nor[j, i, 0], nor[j, i, 1], nor[j, i, 2], nor[j, i, 3] = nx, ny, nz, a[3]
-            fr = frame(ux, uy, uz) if side == 0 else (bu[0], bu[1], bu[2], uy * bu[2] - uz * bu[1], uz * bu[0] - ux * bu[2], ux * bu[1] - uy * bu[0])
-            for k in range(8):
-                w = k * math.pi / 4; cs, sn = math.cos(w), math.sin(w); sky[j, i, k] = rises(side, x, y, z, fr[0] * cs + fr[3] * sn, fr[1] * cs + fr[4] * sn, fr[2] * cs + fr[5] * sn, r, h, b, bu, bv, span)
+            m = face_of(skin, ux, uy, uz); worn = 0.97 + 0.10 * fbm(x * 6, y * 6, z * 6, 5, 101)
+            for k in range(3): col[j, i, k] = m[k] * worn
+            nor[j, i, 0], nor[j, i, 1], nor[j, i, 2] = nx, ny, nz; fr = frame(ux, uy, uz)
+            for k in range(8): w = k * math.pi / 4; cs, sn = math.cos(w), math.sin(w); sky[j, i, k] = rises(x, y, z, fr[0] * cs + fr[3] * sn, fr[1] * cs + fr[4] * sn, fr[2] * cs + fr[5] * sn, r)
     return col, nor, sky, long
 def quaternion(R):
     w = math.sqrt(max(0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2; x = math.copysign(math.sqrt(max(0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2]); y = math.copysign(math.sqrt(max(0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0]); z = math.copysign(math.sqrt(max(0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
@@ -981,7 +1263,6 @@ if __name__ == '__main__':
         from PIL import Image
         Image.MAX_IMAGE_PIXELS = None; km = np.asarray(Image.open(sys.argv[2])).astype(np.float32) / 2000 - 10; np.save(W + '/heights.npy', km); sys.exit(print(f'{km.shape}, {km.min():.1f} to {km.max():.1f} km'))          # (half metres above -10 km)
     km = np.load(W + '/heights.npy')
-    vec = lambda a: np.ascontiguousarray(a, np.float64)
     # the very texture of the Earth's moon, made linear. Its mosaic is too bright towards the poles; highlands come out at
     # about 0.3, the seas at a third of that or less, and the brightest rays stay below 0.48 (the pictures hold up to 0.5)
     def map_of(wide_):
@@ -992,15 +1273,17 @@ if __name__ == '__main__':
     skin = map_of(2048)
     if what == 'body':
         n = int(sys.argv[2]); r = radii(n, km, BITES); h = heights(n, SPAN, vec(B), vec(U), vec(V), BITES); np.savez(f'{W}/body_{n}.npz', r=r, h=h); print(f'body {n}: {time.time() - t:.1f} s, surface {r.min():.3f} to {r.max():.3f}, break {h.min():.3f} to {h.max():.3f}')
+    if what == 'break':                                                     # break <cells to a radius>
+        d, low, step, r, left = stand(int(sys.argv[2]), km, lambda *a: print(*a, f'{time.time() - t:.0f} s', flush=True)); np.savez(f'{W}/break.npz', d=np.round(d / KEEP * 32767).astype(np.int16), low=low, step=step, r=r, left=left)
     if what == 'chunks':
         n = int(sys.argv[2]); c, planes, thick, inner = pieces(); r, old = chunk_maps(n, c, planes, thick, km); np.savez(f'{W}/chunks_{n}.npz', r=r, old=old, c=c, inner=inner); print(f'{len(c)} pieces, {len(inner)} of them plates: {time.time() - t:.1f} s, reach', r.max(axis=(1, 2)).round(2))
     if what == 'scene':
         from PIL import Image
-        n, m, scale = int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]); q = np.load(f'{W}/body_{n}.npz'); e = np.load(f'{W}/chunks_{m}.npz'); where = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); star = np.array([1.0, 0.56, 0.30]) * 4.2; look = np.concatenate([star, [0.034, 0.078, 0.120]])
+        m, scale = int(sys.argv[2]), float(sys.argv[3]); S = torn(); e = np.load(f'{W}/chunks_{m}.npz'); where = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); star = np.array([1.0, 0.56, 0.30]) * 4.2; look = np.concatenate([star, [0.034, 0.078, 0.120]])
         lights = {'early': (-0.41, -0.90, 0.12), 'middle': (-0.01, -0.88, 0.47), 'late': (0.58, -0.47, 0.66)}; x0, x1, y0, y1 = -3.4, 5.0, 1.75, -2.35
-        for name in (sys.argv[5].split(',') if len(sys.argv) > 5 else lights):
+        for name in (sys.argv[4].split(',') if len(sys.argv) > 4 else lights):
             sun = unit(*lights[name]); size = (int((y0 - y1) * scale), int((x1 - x0) * scale))
-            col, cover, depth = picture(q['r'], q['h'], look, np.array([4.2, 1.7, 0.62]), sun, size, x0, y0, scale, math.radians(4), km, BITES, vec(B), vec(U), vec(V), SPAN, skin); body = depth > -50
+            col, cover, depth = picture(S, skin, look, np.array([4.2, 1.7, 0.62]), sun, size, x0, y0, scale)
             for i, (k, p, big, R) in enumerate(where): draw_chunk(col, depth, e['r'][k], e['old'][k], vec(p), big, vec(R), vec(e['c'][k]), float(e['r'][k].max()) * 1.02, look, sun, x0, y0, scale, i, skin)
             col = col + np.array([0.006, 0.007, 0.011]) * (depth < -50)[..., None]
             if os.path.exists(f'{W}/dust.npz') and 'plain' not in sys.argv:
@@ -1026,7 +1309,8 @@ if __name__ == '__main__':
     if what == 'paths':                                                     # paths <body> <pieces>
         from scipy.ndimage import distance_transform_edt
         n, m = int(sys.argv[2]), int(sys.argv[3]); q = np.load(f'{W}/body_{n}.npz'); e = dict(np.load(f'{W}/chunks_{m}.npz')); s = dict(np.load(f'{W}/sheets.npz')); floating = [(k, *a[1:]) for k, a in zip(s['kind'], scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))))]; half, cells_ = 1.25, 200
-        inside = filled(cells_, half, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR, *nets(GRID, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR)); d = (distance_transform_edt(~inside) - distance_transform_edt(inside)).astype(np.float32) * (2 * half / cells_); print(f'the space round the body: {time.time() - t:.0f} s')
+        near_ = np.array([[np.linalg.norm(place(i / GRID * 2 - 1, j / GRID * 2 - 1, q['r'], FAR)) for i in range(GRID + 1)] for j in range(GRID + 1)]); inside = filled(cells_, half, torn(), q['r'], FAR, near_); d = (distance_transform_edt(~inside) - distance_transform_edt(inside)).astype(np.float32) * (2 * half / cells_); print(f'the space round the body: {time.time() - t:.0f} s')
+        if 'check' in sys.argv: o = np.load(f'{W}/paths.npz'); free = np.array([closest(a, a, True, d, half, 0.0, False) for a in o['E']]); sys.exit(print('the nearest pass at the body: %.3f radii (a large piece), %.3f (a small one); %d pieces run through it' % (free[o['E'][:, 10] > 0.1].min(), free.min(), (free < 0).sum())))          # (the body has changed: do the old paths still keep clear of it?)
         E, order = paths(floating, len(e['inner']), s['reach'], d, half); np.savez(f'{W}/paths.npz', E=E, order=order)
     if what == 'dust':
         per = int(sys.argv[2]); e = np.load(f'{W}/chunks_{int(sys.argv[3])}.npz'); far = e['r'].max(axis=(1, 2)); where = scatter(e['c'], e['inner'], far)
@@ -1042,29 +1326,53 @@ if __name__ == '__main__':
         before = np.array([gaussian_filter(a, 2.0) for a in before]) + 1e-5 * np.array([0.2, 0.5, 0.8, 1.0])[:, None, None]; np.savez(f'{W}/dust.npz', maps=maps, through=through, share=before[:3] / before[3])          # (where there is none: something in between)
         print(f'dust {time.time() - t:.0f} s', 'thickest', 1 - through.min())
     if what == 'bake':                                                      # bake <body>: the slow part, kept in baked.npz
-        n = int(sys.argv[2]); q = dict(np.load(f'{W}/body_{n}.npz')); grid = np.array([[[place(side, i / GRID * 2 - 1, j / GRID * 2 - 1, q['r'], q['h'], vec(B), vec(U), vec(V), SPAN, FAR) for i in range(GRID + 1)] for j in range(GRID + 1)] for side in (0, 1)]); normals, walls = np.empty_like(grid), np.empty(grid.shape[:3]); shape_of(grid, SPAN, FAR, normals, walls)
-        col, nor, sky, long = bake_body(1024, q['r'], q['h'], km, BITES, vec(B), vec(U), vec(V), SPAN, FAR, EDGE, skin, grid, normals, walls); print(f'the body: {time.time() - t:.0f} s', flush=True); cliffs(col, nor, grid, normals, walls, vec(B), km, skin); np.savez(f'{W}/baked.npz', col=col, nor=nor, sky=sky, long=long, n=n); print(f'baked in {time.time() - t:.0f} s; drawn more than twice as long: {(long > 2).mean():.1%} of the pixels')
+        from scipy.ndimage import distance_transform_edt
+        n = int(sys.argv[2]); r = np.load(f'{W}/body_{n}.npz')['r']; only = sys.argv[3:]
+        if 'break' not in only:
+            grid = np.array([[place(i / GRID * 2 - 1, j / GRID * 2 - 1, r, FAR) for i in range(GRID + 1)] for j in range(GRID + 1)]); normals, walls = np.empty_like(grid), np.empty(grid.shape[:2]); shape_of(grid, FAR, normals, walls)
+            col, nor, sky, long = bake_body(1024, r, FAR, skin, grid, normals, walls); cliffs(col, nor, grid, normals, walls, km, skin); np.savez(f'{W}/baked_old.npz', col=col, nor=nor, sky=sky, long=long, grid=grid); print(f'the old surface: {time.time() - t:.0f} s; drawn more than twice as long: {(long > 2).mean():.1%} of the pixels', flush=True)
+        if 'old' in only: sys.exit()
+        S = torn(); size = np.array([WINDOW[1] - WINDOW[0], WINDOW[3] - WINDOW[2]]); window = vec(WINDOW)
+        # what glows: some hundred places of it stand for all
+        few = 256; z, _ = depth_of(few, 0.5, S, BITES, window, EYE); hot, o = [], np.empty(7)
+        for j, i in zip(*np.nonzero(np.nan_to_num(z, nan=-9) > -8)):
+            X, Y = ray(i + 0.5, j + 0.5, few, window); g = (EYE - z[j, i]) / EYE; x, y = X * g, Y * g
+            if x * x + y * y + z[j, i] ** 2 < 0.55: shade(S, x, y, z[j, i], 1, skin, 0.002, o); N = leans(S, x, y, z[j, i], S[2], True); hot += [(x, y, z[j, i], *N, o[6] * size[0] * size[1] / few ** 2 / max(N[2], 0.25))] if o[6] > 0.01 else []
+        hot = np.array(hot); most = np.random.default_rng(9).choice(len(hot), min(220, len(hot)), replace=False, p=hot[:, 6] / hot[:, 6].sum()); hot = np.column_stack([hot[most, :6], np.full(len(most), hot[:, 6].sum() / len(most))]); print(f'{len(hot)} places glow: {time.time() - t:.0f} s', flush=True)
+        col, nor, sky, there, near = bake_break(1024, S, skin, window, EYE, SIDE, hot, HEIGHTS, 1.4); print(f'the break: {time.time() - t:.0f} s', flush=True)
+        # where it ends: how far every pixel lies inside of its outline; and what lies beyond goes on with what is nearest, for the small mip levels
+        _, own = depth_of(2048, 0.5, S, BITES, window, EYE); px = size[::-1] / 2048; free = distance_transform_edt(own, sampling=px) - distance_transform_edt(~own, sampling=px); col[..., 3] = np.clip(0.5 + free / (2 * EDGE), 0, 1).reshape(1024, 2, 1024, 2).mean((1, 3)); far_, (J, I) = distance_transform_edt(~there, return_indices=True)
+        for a in (col[..., :3], nor): a[:] = a[J, I]; a[far_ > 40] = a[there].mean(0)
+        sky = sky[tuple(distance_transform_edt(~near, return_indices=True, return_distances=False))]
+        # the corners of its net: how deep the rock lies round each, in the middle of what is there; how thick it is; and which cells show anything at all
+        z, _ = depth_of(1024, 0.5, S, BITES, window, EYE); met = np.isfinite(z); z = z[tuple(distance_transform_edt(~met, return_indices=True, return_distances=False))]; m = 1024 // GRID; corner, place_ = np.empty((GRID + 1, GRID + 1, 3)), np.zeros((GRID + 1, GRID + 1, 3)); some = np.zeros((GRID + 1, GRID + 1), bool)
+        for j in range(GRID + 1):
+            for i in range(GRID + 1):
+                a, b = j * 1024 / GRID, i * 1024 / GRID; part = np.s_[max(0, int(a) - m // 2):int(a) + m // 2 + 1, max(0, int(b) - m // 2):int(b) + m // 2 + 1]; q = np.median(z[part][met[part]]) if met[part].any() else z[min(int(a), 1023), min(int(b), 1023)]; X, Y = ray(i, j, GRID, window); g = (EYE - q) / EYE; corner[j, i] = X * g, Y * g, q
+                q, _ = meet(S, X, Y, EYE); g = (EYE - q) / EYE; some[j, i] = q > -8; place_[j, i] = X * g, Y * g, q
+        thick_ = np.zeros(some.shape); thick_[some] = thickness(S, place_[some])
+        cells_ = np.array([[own[max(0, int(j * 2048 / GRID) - 8):int((j + 1) * 2048 / GRID) + 9, max(0, int(i * 2048 / GRID) - 8):int((i + 1) * 2048 / GRID) + 9].any() for i in range(GRID)] for j in range(GRID)])
+        np.savez(f'{W}/baked_break.npz', col=col, nor=nor, sky=sky, other=other_half(1024, FAR, BITES, EDGE), corner=corner, thick=thick_, cells=cells_); print(f'baked in {time.time() - t:.0f} s')
     if what == 'write':                                                     # write <folder> [pieces]: pictures without a fourth channel (loaders spoil the colour where that is thin), and the numbers
         import json, base64
         from PIL import Image
         from scipy.ndimage import zoom
-        out = sys.argv[2]; os.makedirs(out, exist_ok=True); k = np.load(f'{W}/baked.npz'); col, nor, sky = (k[a] for a in ('col', 'nor', 'sky')); q = np.load(f'{W}/body_{int(k["n"])}.npz'); r, h = q['r'], q['h']; e, s = (dict(np.load(f'{W}/{a}.npz')) for a in ('chunks_256', 'sheets')); only = sys.argv[3:]          # (dict: or every look would read the file again)
-        sky = ease(sky, k['long'])
+        out = sys.argv[2]; os.makedirs(out, exist_ok=True); k, c = (dict(np.load(f'{W}/baked_{a}.npz')) for a in ('old', 'break')); k['sky'] = ease(k['sky'], k['long']); k['col'] = np.dstack([k['col'][..., :3], c['other']]); col, nor = (np.concatenate([k[a], c[a]], axis=1) for a in ('col', 'nor')); e, s = (dict(np.load(f'{W}/{a}.npz')) for a in ('chunks_256', 'sheets')); only = sys.argv[3:]          # (dict: or every look would read the file again)
         srgb = lambda a: np.where(a <= 0.0031308, a * 12.92, 1.055 * np.power(np.maximum(a, 0), 1 / 2.4) - 0.055); two = lambda a: a.reshape(512, 2, 1024, 2, -1).mean(axis=(1, 3))
         def save(a, name, quality=93):
             if only and not any(name.startswith(a) for a in only): return
             im = Image.fromarray(np.clip(a * 255 + 0.5, 0, 255).astype(np.uint8)); im.save(f'{out}/{name}', **(dict(quality=quality, subsampling=0, optimize=True) if name.endswith('jpg') else dict(optimize=True))); print(name, a.shape, f'{os.path.getsize(out + "/" + name) / 1e6:.2f} MB')
         save(srgb(col[..., :3] * 2), 'body_color.jpg', 91); save(nor[..., :3] * 0.5 + 0.5, 'body_normal.jpg', 91); save(srgb(s['img'][..., 3:] * 2), 'pieces_color.jpg', 90); save(s['img'][..., :3] * 0.5 + 0.5, 'pieces_normal.jpg', 85)
-        half = two(sky) / math.pi + 0.5; marks = two(np.dstack([col[..., 3], np.sqrt(np.clip(nor[..., 3], 0, 1))]))
-        save(np.vstack([half[..., 0:3], half[..., 3:6], np.dstack([half[..., 6:8], marks[..., :1]])]), 'body_horizons.png')          # eight horizons, and where the two maps cut each other
+        half = np.concatenate([k['sky'].reshape(512, 2, 512, 2, 8).mean(axis=(1, 3)), c['sky']], axis=1) / math.pi + 0.5; marks = two(np.dstack([col[..., 3], np.sqrt(np.clip(nor[..., 3], 0, 1))]))
+        save(np.vstack([half[..., 0:3], half[..., 3:6], np.dstack([half[..., 6:8], marks[..., :1]])]), 'body_horizons.png')          # eight horizons, and where each of the two pictures counts
         d = np.load(f'{W}/dust.npz'); maps, through = d['maps'], d['through']; f = (512 / maps.shape[1], 1024 / maps.shape[2]); fit = lambda a: np.clip(zoom(a, f, order=1), 0, None); most = float(maps[:6].max()); core = float(maps[6].max()); lay = lambda a: np.sqrt(np.clip(fit(a) / most, 0, 1))
         heat = marks[..., 1]; save(np.vstack([np.dstack([lay(maps[0]), lay(maps[1]), lay(maps[2])]), np.dstack([lay(maps[3]), lay(maps[4]), lay(maps[5])]), np.dstack([np.sqrt(np.clip(1 - fit(through), 0, 1)), np.sqrt(np.clip(fit(maps[6]) / core, 0, 1)), heat]), np.dstack([fit(a) for a in d['share']])]), 'dust.png')          # light from +x -x +y, -y +z -z; cover, the core's light in the dust, and how hot the body itself is; the share of the dust before each of three depths
-        # corners of the two maps' grids, and of every kind of piece (from its middle of mass, in 32767ths of 0.8 radii, and where they lie in the picture)
-        N = GRID; grid = [[place(side, i / N * 2 - 1, j / N * 2 - 1, r, h, vec(B), vec(U), vec(V), SPAN, FAR) for j in range(N + 1) for i in range(N + 1)] for side in (0, 1)]
+        # corners of the body's two nets, which of their cells show anything, how thick the rock is at the corners of the break (thickness(), in thousandths); and corners of every kind of piece (from its middle of mass, in 32767ths of 0.8 radii, and where they lie in the picture)
+        N = GRID; grid = np.array([under(k['grid']), c['corner']]); old = np.array([[k['col'][max(0, int(j * 1024 / N) - 3):int((j + 1) * 1024 / N) + 4, max(0, int(i * 1024 / N) - 3):int((i + 1) * 1024 / N) + 4, 3].max() >= 0.5 and math.hypot((i + 0.5) / N * 2 - 1, (j + 0.5) / N * 2 - 1) < 1.02 for i in range(N)] for j in range(N)])
         high, wide_ = s['img'].shape[:2]; corners = np.dstack([(s['corners'] - s['middle'][:, None]) / 0.8, s['uvs'] / np.array([wide_, high])]); corners = np.round(corners * 32767)
         o = dict(np.load(f'{W}/paths.npz')); floating = scatter(e['c'], e['inner'], e['r'].max(axis=(1, 2))); plates = len(e['inner']); lid = cover([a[1] for a in floating], plates); rows = []          # (rank: 3 the plate over the rim, 2 a plate, 1 a boulder, 0 all others)
         for a, i in zip(o['E'], o['order']): k_, _, size, R = floating[i]; rows.append([s['kind'][i], size, 3 if i == lid else 2 if i < plates else 1 if size > 0.24 else 0, *a[:6], a[6] * math.cos(a[7]), a[6] * math.sin(a[7]), a[8] * math.cos(a[9]), a[8] * math.sin(a[9]), *quaternion(R)])
         kinds = [dict(pole=[*s['pole'][i]], long=[*s['long'][i]], slim=s['slim'][i], wide=s['wide'][i]) for i in range(len(s['pole']))]          # (what its front faces; its long axis; how much harder it is to turn over than to roll about that, and than to turn about the pole)
         pack = lambda a, kind='<f4': base64.b64encode(np.asarray(a, kind).tobytes()).decode()
-        info = dict(grid=N, bodies=pack(grid), layout=dict(around=AROUND, rows=ROWS, rings=[*RINGS], parts=PARTS, unit=0.8, picture=[wide_, high]), corners=pack(corners, '<i2'), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), breakTo=[*B], breakAcross=[*U], span=SPAN, round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], depths=[DZ1, *DEPTHS, -0.9], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
+        info = dict(grid=N, bodies=pack(grid), layout=dict(around=AROUND, rows=ROWS, rings=[*RINGS], parts=PARTS, unit=0.8, picture=[wide_, high]), corners=pack(corners, '<i2'), kinds=kinds, stride=len(rows[0]), floating=len(rows), places=pack(rows), cells=pack(np.packbits(np.array([old, c['cells']]).ravel()), 'u1'), breakSide=[math.cos(SIDE), math.sin(SIDE), 0], window=[*WINDOW], eye=EYE, thick=pack(np.clip(np.round(c['thick'] * 1000), 0, 255), 'u1'), round=FAR, dust=dict(box=[DX0, DX1, DY0, DY1], depths=[DZ1, *DEPTHS, -0.9], most=most, core=core), stream=dict(bend=BEND, across=[*ACROSS], over=[*OVER], orbits=ORBITS))
         open(out + '/moon.json', 'w').write(json.dumps(info, separators=(',', ':'), default=float)); print('moon.json', f'{os.path.getsize(out + "/moon.json") / 1e6:.2f} MB; all together {sum(os.path.getsize(out + "/" + x) for x in os.listdir(out)) / 1e6:.1f} MB')
