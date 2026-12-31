@@ -81,3 +81,8 @@ test('the towers of a storm far off stand there round, in soft light, with no ne
     const sorted = [...light].sort((a, b) => a - b), at = p => sorted[Math.floor(p * (sorted.length - 1))];
     assert.ok(net / n < 0.0105, `each place differs by ${(100 * net / n).toFixed(2)} % from those around it`); assert.ok(at(.95) > at(.05) * 1.35, `and yet they have a lit and a dark side: ${(at(.95) / at(.05)).toFixed(2)} times as bright`);
 });
+
+test('a closed deck is walked in few strides by the rays that rise into it, and they lose nothing', async () => {
+    const sky = await skyOf('darkstorm'), rays = walk(sky, 40, 36, 50, 20, 12, null, ray => [ray.taken.v, ray.transmittance.v]), mean = rays.reduce((a, [steps]) => a + steps, 0) / rays.length;
+    assert.ok(rays.every(([, clear]) => clear < 0.02), 'no hole in it'); assert.ok(mean < 14.5, `${mean.toFixed(1)} steps on the mean`); assert.ok(Math.max(...rays.map(r => r[0])) < 36, `${Math.max(...rays.map(r => r[0]))} steps at most`);
+});

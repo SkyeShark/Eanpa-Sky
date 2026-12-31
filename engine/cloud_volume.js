@@ -803,9 +803,14 @@ export function makeCloudVolume(T, {
             const grade = float(1).toVar();
             const s = float(-1e4).toVar(), ext = float(0).toVar(), crease = float(0.5).toVar(), slack = float(0).toVar(), close = float(0).toVar(), cut = float(0).toVar(), stands = float(0).toVar(), waves = float(0).toVar(), tatters = float(0).toVar();
             const wet = float(-1e4).toVar(), soft = float(1).toVar(), rich = float(0).toVar();
+            // A closed deck is soft for tens of metres below its base. A ray that rises into it may stride by a good part of that: a fold it
+            // leaps over hardly holds water, and through a soft edge the sum is exact however far apart the samples lie. (dare: those metres.
+            // None along the horizon, where the deck's far rims are thin, and none in heaps, in a coming storm and in rags.)
+            const bold = float(0).toVar(), dare = float(0).toVar();
             const body = clouds ? dome(p) : null;
             if (clouds) {
                 slack.assign(reachOf(body));
+                bold.assign(smoothstep(0.05, 0.12, dir.y).mul(max(body.cells, body.coming).oneMinus()));
                 s.assign(body.s);
                 wet.assign(s);
                 close.assign(T.step(0, s.add(slack)));
@@ -818,6 +823,7 @@ export function makeCloudVolume(T, {
                     tatters.assign(it.torn);
                     wet.assign(s.add(it.lace));
                     soft.assign(softness(body, grain, it.torn));
+                    dare.assign(soft.mul(bold).mul(it.torn.oneMinus()));
                     rich.assign(richness(p, body, it.torn));
                     grade.assign(haste(body));
                     // (never quite nothing: a shape without density would hold the ray up)
@@ -840,7 +846,7 @@ export function makeCloudVolume(T, {
                 // how steep the field really is here decides how far it can be trusted
                 If(tLast.greaterThanEqual(0).and(t.greaterThan(tLast.add(0.5))), () => {
                     rate.assign(s.sub(sLast).div(t.sub(tLast)));
-                    steep.assign(max(max(steep.mul(0.75), min(abs(rate).mul(1.35), 5)), 1.25));
+                    steep.assign(max(max(steep.mul(0.75), min(abs(rate).mul(1.35), 5)), mix(float(1.25), float(0.6), bold)));
                 });
                 sLast.assign(s);
                 tLast.assign(t);
@@ -930,7 +936,7 @@ export function makeCloudVolume(T, {
                     // (A deck is even inside: twice as long. And close under the skin of a heap they are short again: from a thin rim
                     // the ray may just be coming into the next bulge.)
                     tread.assign(fine.mul(deeper.mul(deeper.mul(0.12).add(0.26)).add(1)));
-                    if (clouds) tread.assign(min(tread.mul(deck.add(1)), fine.mul(1.5).add(max(s, 0).mul(1.2)).add(heaped(body).oneMinus().mul(1e4))));
+                    if (clouds) tread.assign(max(min(tread.mul(deck.add(1)), fine.mul(1.5).add(max(s, 0).mul(1.2)).add(heaped(body).oneMinus().mul(1e4))), dare.mul(0.7)));
                     tread.assign(min(tread, limit));
                     next.assign(t.add(tread));
                     // What is still to come lies in the same dark inside: it counts as cloud, and lies where one more step would have
@@ -972,7 +978,7 @@ export function makeCloudVolume(T, {
                 // by no more than 3.4 m on a metre of the way.
                 const dry = () => wet.negate().div(3.4).mul(tatters).mul(heaped(body).oneMinus());
                 const go = max(clouds ? close.greaterThan(0.5).select(max(s.negate().div(steep.mul(grade)), dry()), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit, 0).toVar();
-                If(leap.greaterThan(free.add(go).add(fine)), () => {
+                If(leap.greaterThan(free.add(go).add(fine).add(dare.mul(0.7))), () => {
                     // The last stride was longer than what is clear at both of its ends: go
                     // back and take only what is safe.
                     next.assign(before.add(max(free, fine)));
@@ -984,7 +990,7 @@ export function makeCloudVolume(T, {
                     const far = go.mul(pace.oneMinus().div(pace.add(1)).mul(0.9).add(1)).toVar();
                     // What stands out of a deck by a pixel is longer than four of them on a ray that
                     // grazes it. Cumulus and rags have fringes everywhere: there it must be half of that.
-                    const least = clamp(px.mul(max(u.cellK, tatters).mul(-2).add(4)), 4 * unit, 120).toVar();
+                    const least = max(clamp(px.mul(max(u.cellK, tatters).mul(-2).add(4)), 4 * unit, 120), dare.mul(0.6)).toVar();
                     // Hurry only when the steps run out: hurrying earlier jumps over thin edges. The strides that are left grow with the
                     // distance, so that each is as long in the picture as the next. (All of one length, they would leap over whole clouds close by.)
                     If(taken.greaterThan(steps * 0.45), () => { hurry.assign(t.mul(T.log(t1.div(t.max(1)).max(1))).div(float(steps).sub(taken).max(1)).mul(smoothstep(float(steps).mul(0.45), float(steps).mul(0.90), taken))); });
