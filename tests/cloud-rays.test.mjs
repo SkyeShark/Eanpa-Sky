@@ -9,11 +9,12 @@ const quietly = async work => { const log = console.log; console.log = () => {};
 const picture = () => Object.assign(new T.DataTexture(new Uint8Array(16 * 16 * 4).fill(90), 16, 16), {wrapS:T.RepeatWrapping, wrapT:T.RepeatWrapping, needsUpdate:true});
 const STEPS = 160;
 
-/** the sky of a weather, in numbers: the real systems say what every uniform holds */
-const skyOf = (weatherName, prepare = () => {}) => quietly(async () => {
-    const w = await makeWorld('earth', {hours:14}), {sky:real, weather, camera} = w; camera.position.set(0, 1.7, 0); camera.updateMatrixWorld(true);
-    weather.setWeather(weatherName, 1); prepare(weather); for (let i = 0; i < 6; i++) { real.update(40 + i / 30, camera); weather.update(40 + i / 30, camera); }
-    const kept = globalThis.THREE; globalThis.THREE = T; await import(`../engine/sky_system.js?in-numbers=${weatherName}`);        // (a copy of its own: it takes THREE as it finds it)
+/** the sky of a weather, in numbers: the real systems say what every uniform holds. `eye`: where the viewer stands; `change`: `seconds` into a change `to` another weather that takes 45 */
+const skyOf = (weatherName, prepare = () => {}, {eye = [0, 1.7, 0], change = null} = {}) => quietly(async () => {
+    const w = await makeWorld('earth', {hours:14}), {sky:real, weather, camera} = w; camera.position.set(...eye); camera.updateMatrixWorld(true);
+    weather.setWeather(weatherName, 1); prepare(weather); let now = 40; const pass = (steps, dt) => { for (let i = 0; i < steps; i++) { now += dt; real.update(now, camera); weather.update(now, camera); } }; pass(6, 1 / 30);
+    if (change) { pass(60, 1 / 20); weather.transitionTo(change.to, 1, 45); pass(change.seconds * 20, 1 / 20); }
+    const kept = globalThis.THREE; globalThis.THREE = T; await import(`../engine/sky_system.js?in-numbers=${weatherName}${change?.to ?? ''}`);        // (a copy of its own: it takes THREE as it finds it)
     try {
         const sky = await globalThis.makeSkySystem({scene:new T.Scene(), textures:{cirrus:picture(), stars:picture(), moon:picture()}, opts:{hours:14, skySamples:STEPS}});
         const copy = (to, from) => { for (const [k, u] of Object.entries(from)) { const v = u?.value; if (v === undefined || v?.isTexture || to[k]?.value === undefined) continue; to[k].value = v?.clone ? v.clone() : v; } };
@@ -21,12 +22,12 @@ const skyOf = (weatherName, prepare = () => {}) => quietly(async () => {
     } finally { globalThis.THREE = kept; w.dispose(); }
 });
 /** what every ray of a small picture of the sky says, by default its steps; yaw and pitch in degrees. `part`: only these pixels, [x, y, height of the whole picture] */
-const walk = (sky, yaw, pitch, fov = 56, across = 26, down = 15, part = null, say = ray => ray.taken.v) => {
+const walk = (sky, yaw, pitch, fov = 56, across = 26, down = 15, part = null, say = ray => ray.taken.v, eye = [0, 1.7, 0]) => {
     const u = sky.uniforms, tan = Math.tan(fov * Math.PI / 360), a = yaw * Math.PI / 180, b = pitch * Math.PI / 180, out = [];
     for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) {
         const x = part ? (2 * (part[0] + i + 0.5) / part[2] - 16 / 9) * tan : (2 * (i + 0.5) / across - 1) * tan * 16 / 9, y = (1 - 2 * ((part?.[1] ?? 0) + j + 0.5) / (part?.[2] ?? down)) * tan, l = Math.hypot(x, y, 1), up = (y * Math.cos(b) + Math.sin(b)) / l, ahead = (Math.cos(b) - y * Math.sin(b)) / l; if (up < 0.01) continue;
         const dir = new Vec([Math.cos(a) * ahead - Math.sin(a) * x / l, up, Math.sin(a) * ahead + Math.cos(a) * x / l]), start = Math.max(0, (u.cloudStart.value - 700) / up), end = Math.min(u.fadeDist.value, 7000 / up);
-        out.push(say(sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(start), t1:new Num(end), pixel:new Num(2 * tan / (part?.[2] ?? 540)), steps:STEPS, mu:u.cloudLightDir.dot(dir)})));
+        out.push(say(sky.cloudVolume.march({dir, org:new Vec(eye), t0:new Num(start), t1:new Num(end), pixel:new Num(2 * tan / (part?.[2] ?? 540)), steps:STEPS, mu:u.cloudLightDir.dot(dir)})));
     }
     return out;
 };
@@ -53,4 +54,19 @@ test('rays side by side agree about a torn cloud: no lines run through it like t
         sum += Math.abs(4 * light(at) - light(at - 1) - light(at + 1) - light(at - W) - light(at + W)) / light(at); n++;
     }
     assert.ok(n > 600, `${n} pixels of cloud`); assert.ok(sum / n < 0.012, `the light changes by ${(sum / n * 1000).toFixed(1)} thousandths where it should be smooth`);
+});
+
+test('while a tornado\'s storm breaks up, rays side by side agree about its rags, and none creeps past the funnel', async () => {
+    const eye = [0, 1.8, 96], sky = await skyOf('tornado', weather => weather.tornado.spawn({x:380, z:-1010, radius:26, heading:3.6, age:80}), {eye, change:{to:'fair', seconds:10}});
+    // (a gap in the storm behind the funnel: rays that have used up their steps beside it leap through the clouds in the gap)
+    const W = 40, H = 26, seen = walk(sky, -81.3, 22.2, 60, W, H, [492, 275, 576], ray => [ray.transmittance.v, ray.taken.v], eye), clear = seen.map(v => v[0]), steps = seen.map(v => v[1]); assert.equal(seen.length, W * H);
+    let grain = 0, n = 0; for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; grain += Math.abs(clear[k] - (clear[k - 1] + clear[k + 1] + clear[k - W] + clear[k + W]) / 4); n++; } grain /= n;
+    const mean = steps.reduce((a, b) => a + b, 0) / steps.length; assert.ok(Math.min(...clear) < 0.1 && Math.max(...clear) > 0.9, 'cloud and open sky');
+    assert.ok(grain < 0.025, `they differ by ${(grain * 100).toFixed(1)} % from the mean of their neighbours`); assert.ok(mean < 88, `${mean.toFixed(0)} steps on the mean`);
+});
+
+test('the rags of a tornado\'s storm pass into the fair clouds around it without a cut', async () => {
+    const sky = await skyOf('tornado', weather => weather.tornado.spawn({x:380, z:-1010, radius:26, heading:3.6, age:80}), {change:{to:'fair', seconds:10}}), {dome, known} = sky.cloudVolume, base = sky.uniforms.cloudStart.value;
+    let worst = 0, rags = 0; for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12; let last = null; for (let r = 600; r < 9000; r += 6) { const torn = known(dome(new Vec([380 + Math.cos(a) * r, base + 260, -1010 + Math.sin(a) * r]))).torn.v; if (last !== null) worst = Math.max(worst, Math.abs(torn - last)); if (torn > 0.6) rags++; last = torn; } }
+    assert.ok(rags > 2000, `${rags} places in rags`); assert.ok(worst < 0.25, `within six metres they change by ${worst.toFixed(2)}`);
 });
