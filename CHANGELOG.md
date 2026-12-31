@@ -50,7 +50,7 @@ in photographs, and `sky.exposure` closes by two thirds of a stop over snow in f
 `snow.capBuilding()` gives wall tops, terraces and roofs a lid with a round rim that is seen from any distance: from below,
 paint on a level top cannot be. It follows a pitched or hipped roof and thins out where the roof sheds it, lies as one even cover on walls and
 floors made of pieces, leaves rooms, halls and porches bare, and goes down with a gate that sinks. A model in centimetres, or one that lies on
-its side, will do as well; light, glass and leaves carry none. The first snow comes as crisp crumbs, down to a centimetre. The desert's loose rocks wear a cushion each, at every distance, and its bushes carry clumps, which sway with them and begin as narrow backs while
+its side, will do as well; light, glass and leaves carry none. On a boulder the white ends in one clean line. The first snow comes as crisp crumbs, down to a centimetre. The desert's loose rocks wear a cushion each, at every distance, and its bushes carry clumps, which sway with them and begin as narrow backs while
 the snow is thin. `snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
 heads, and ridges on what is built narrow: a fence, a railing, a bench. A leafy tree from anywhere wears soft, closed snow on its boughs, and leaves, cut out of a picture or not, are white above, in flecks, and keep their colour from below. They are in the light of the sky like all else, and the first flake
 builds no shader for them. Around a stem lies a shallow well. A plant can say itself where snow rests on it
@@ -107,7 +107,8 @@ clear air no material works out any mist, and a material marked `noPuddles` gets
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
 out the colour of wet ground. Under a closed deck, where the light is even, one look at it answers for a whole ray, and a ray
 that rises into it strides by the depth of its soft base: a quarter fewer steps for the same picture. What that saves pays for finer edges:
-around heaps and rags no stride leaps over more than a pixel, so far clouds keep their smallest fringes.
+around heaps and rags no stride leaps over more than a pixel, so far clouds keep their smallest fringes. The lists of plants, rocks and snow go to
+the graphics card only when they have changed: in the sample scene 8 to 30 kB a frame, where it was 2.6 to 3.5 MB.
 
 **A shorter start.** Groups of rocks and plants that share a material share its shader now: each group used to
 write and compile its own. And what the loading screen has prepared is no longer written a second time for the
@@ -150,7 +151,8 @@ its shade ahead, and its head is its darkest part.
 
 **Mirrors.** A mirror ball shows the land around it from any distance, with the clouds as crisp as they are in the sky,
 and without the noise of rays traced on the screen. Each has a picture of its own, renewed one side a frame
-(`src/mirror_probes.js`, for whatever is marked with `userData.ssrConvexGroup`). `sky.bakeView(renderer, target, camera)`
+(`src/mirror_probes.js`, for whatever is marked with `userData.ssrConvexGroup`), and at once when it comes into view with an old one or the weather has
+changed. In rough metal the image of what stands beside it fades out softly instead of ending in a torn edge. `sky.bakeView(renderer, target, camera)`
 draws the sky for such a side of a cube.
 
 **For hosts of 0.2.1.** Give `scene.fogNode` the weather's mist, or land stands out of fog and

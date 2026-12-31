@@ -48,7 +48,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [ ] Rain seen from afar shows on the ring only below a storm that rolls in, and the rainbow is missing there.
 
 **Speed and compatibility**
-- [ ] Closed skies cost more graphics time than on `main`: overcast, rain and storms 1.6 to 2.1 times as much, about 2.2 ms a frame at 1080p on the test machine. The Performance setting costs 1.4 to 1.7 times as much (0.4 to 0.7 ms). Fair skies cost 15 to 20 % less, and the High setting up to 60 % less.
+- [ ] Three closed skies cost more graphics time than on `main`: overcast, cyclone and dark storm 1.6 to 2 times as much, about 2.1 ms a frame at 1080p on the test machine. Rain, storm and fair skies cost the same, a sunshower a tenth less, and the High setting up to 55 % less. The Performance setting costs 1.5 to 1.8 times as much (0.45 to 0.7 ms).
 - [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere. Another quality, or a change between Earth and Shieldworld, compiles only the shaders of the sky and the weather again, no longer those of the land. (Ringworld's own shadow falls on the land, so there the land is compiled too.)
 
 Older limits that also hold here are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
