@@ -176,12 +176,28 @@ test('where snow fills the bend between a steep window and a level lid, its open
     const open = gaps.filter(v => v > 0.012).length; assert.ok(open <= 2, `${open} of ${gaps.length} strips end up to ${Math.max(...gaps).toFixed(3)} m above it`); w.surface.dispose(); w.field.dispose();
 });
 
-test('on a boulder of the desert no cell of the net hangs down its flank like a splinter', async () => {
+/** a boulder of the desert as it lies in the sample scene: five metres wide, a little askew */
+const boulder = async () => {
     const {scene} = await diskLoader().loadAsync('assets/terrain/Desert_rock_chunks_12_pieces_runtime_2k_lods.glb'); scene.updateMatrixWorld(true); let rock = null; scene.traverse(o => { if (o.name === 'DesertRockPiece04_LOD1') rock = o; });
-    // (as it lies in the sample scene: five metres wide, a little askew)
-    const g = rock.geometry.clone().applyMatrix4(rock.matrixWorld); g.computeBoundingBox(); const {min, max} = g.boundingBox; g.translate(-(min.x + max.x) / 2, -min.y, -(min.z + max.z) / 2); g.applyMatrix4(new T.Matrix4().set(5.45, -0.79, -4.10, 0, 1.08, 6.78, 0.13, -0.03, 4.03, -0.75, 5.50, 0, 0, 0, 0, 1)); const thing = new T.Group(); thing.add(new T.Mesh(g, new T.MeshStandardNodeMaterial()));
+    const g = rock.geometry.clone().applyMatrix4(rock.matrixWorld); g.computeBoundingBox(); const {min, max} = g.boundingBox; g.translate(-(min.x + max.x) / 2, -min.y, -(min.z + max.z) / 2); g.applyMatrix4(new T.Matrix4().set(5.45, -0.79, -4.10, 0, 1.08, 6.78, 0.13, -0.03, 4.03, -0.75, 5.50, 0, 0, 0, 0, 1)); const thing = new T.Group(); thing.add(new T.Mesh(g, new T.MeshStandardNodeMaterial())); return thing;
+};
+test('on a boulder of the desert no cell of the net hangs down its flank like a splinter', async () => {
+    const thing = await boulder();
     const w = await snowOver(thing, {eye:[7, 2.4, 8.5]}), {data, count} = w.field.hems; let deep = 0, over = 0, most = 0;
     // (what is added to the sixteenth number, an eighth and a quarter, says that the net goes on over the ends of a piece: over a shallow end, not where a deep edge ends)
     for (let i = 0; i < count; i++) { const q = data.subarray(i * 18, i * 18 + 18), falls = Math.max(q[8], q[9]); if (falls > 0.6) deep++; if (q[15] % 1 > 0) { over++; most = Math.max(most, falls); } }
     assert.ok(deep > 40 && over > 10, `${deep} pieces of deep edges, over ${over} the net goes on`); assert.ok(most < 0.6, `it goes on over one that falls ${most.toFixed(2)} m, and hangs down the flank`); w.surface.dispose(); w.field.dispose();
+});
+
+test('the snow on a boulder ends in one round cushion: its lower edge hangs evenly, and nothing runs up its face like a fold in cloth', async () => {
+    const w = await snowOver(await boulder(), {eye:[7, 2.4, 8.5]}), hem = w.surface.hem, G = hem.geometry, D = G.attributes.hemEnds.data.array, c = w.cpu.corners(hem, w.camera), o = c.at.v_positionWorld[0], P = G.attributes.position, R = G.attributes.hemRim;
+    // of every row (part 0: from the bulge in and down, part 1: the round face) its corner at the first and at the second end of a piece
+    const rows = [[0, 1.5708], [1, 0.3927], [1, 0.7854]].map(([part, a]) => [0, 1].map(end => Array.from({length:P.count}, (_, k) => k).find(k => P.getX(k) === end && R.getX(k) === part && Math.abs(R.getY(k) - a) < 1e-3))), steps = rows.map(() => []);
+    for (let i = 0; i < G.instanceCount; i++) {
+        const q = D.subarray(i * 18, i * 18 + 18); if (q[14] < 0 || q[15] !== 0 || Math.min(q[8], q[9]) < 0.45) continue;
+        // how much more it goes up or down, and in or out, from one end to the other (five centimetres on) than the edge itself
+        rows.forEach((row, r) => { const [a, b] = row.map((k, end) => { const at = (i * c.n + k) * c.width + o, x = end * 2, way = 4 + end * 2; return [c.all[at + 1] - q[16 + end], (c.all[at] - q[x]) * q[way] + (c.all[at + 2] - q[x + 1]) * q[way + 1]]; }); steps[r].push(Math.hypot(a[0] - b[0], a[1] - b[1])); });
+    }
+    const most = steps.map(v => v.sort((a, b) => a - b)[Math.floor(v.length * 0.95)]), say = most.map(v => `${(v * 100).toFixed(1)} cm`).join(', '); assert.ok(steps[0].length > 60, `${steps[0].length} pieces`); assert.ok(most[0] < 0.030, `its lower edge jumps: ${say}`); assert.ok(most[1] < 0.028 && most[2] < 0.024, `its face has folds: ${say}`);
+    w.surface.dispose(); w.field.dispose();
 });

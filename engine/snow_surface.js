@@ -210,11 +210,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
                 face.assign(mix(vec2(deep.mul(s.mul(s.oneMinus())).mul(2.7), below), mix(vec2(s.mul(deep).mul(Math.PI / 2), below), vec2(s.mul(deep), c.mul(below)), airy), shelter)); rolled.assign(x);
             }).Else(() => { x.assign(last.mul(a)); rolled.assign(x); });
         });
-        // The face is no moulding: it is lumpy, and here and there a palm of the lower edge has broken off.
+        // The face is no moulding: it is lumpy, and here and there a palm of the lower edge has broken off. (Of the lower third: all the way up it looked like a fold in cloth.)
         const bumpy = select(upper.and(part.lessThan(1.5)), rim.mul(smoothstep(0.02, 0.12, deep)), float(0)).toVar();
         If(bumpy.greaterThan(0.01), () => {
             const lump = shading.noise(p.add(into.mul(rolled)).div(0.17), float(33)).x.sub(0.5).add(shading.noise(p.add(into.mul(rolled)).div(0.075), float(34)).x.sub(0.5).mul(0.45)).mul(sin(select(part.lessThan(0.5), float(Math.PI / 2), a.negate().add(Math.PI / 2)))).mul(0.034).toVar();
-            const bite = smoothstep(0.60, 0.82, shading.noise(p.div(0.23).add(7.3), float(35)).x).mul(min(deep.mul(0.22), 0.040)).mul(select(part.lessThan(0.5), float(1), c)).toVar();
+            const bite = smoothstep(0.60, 0.82, shading.noise(p.div(0.23).add(7.3), float(35)).x).mul(min(deep.mul(0.22), 0.040)).mul(select(part.lessThan(0.5), float(1), c.mul(c).mul(c))).toVar();
             x.addAssign(bite.sub(lump).mul(bumpy)); rolled.addAssign(bite.sub(lump).mul(bumpy).mul(0.5));
         });
         x.assign(select(x.lessThan(0), x.mul(rim), x)); face.assign(normalize(mix(vec2(0, 1), normalize(face.add(vec2(0, 1e-5))), rim)));

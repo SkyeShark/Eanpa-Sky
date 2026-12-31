@@ -103,7 +103,11 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         return dot(h, k).div(max(dot(k, vec4(1)), 1e-4)).add(u.floorY);
     });
     /** How high things really stand there, without what the snow fills up (the ground of the snow bridges hollows). */
-    const bare = Fn(([xz]) => T.textureLoad(heightMap, ivec2(clamp(floor(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1))), 0, cell))).level(0).r.add(u.floorY));
+    const bare = Fn(([xz]) => {
+        const p = clamp(xz.sub(u.center).div(u.span).add(0.5).mul(cell.add(1)).sub(0.5), 0, cell).toVar(), i = floor(p).toVar(), f = fract(p).toVar();
+        const at = (x, z) => T.textureLoad(heightMap, ivec2(min(i.add(vec2(x, z)), cell))).level(0).r;          // (one texel alone would make steps of a slanted stone)
+        return mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y).add(u.floorY);
+    });
     // What the pressed snow leaves: in deep snow a load sinks in part of the way, in thin
     // snow it reaches the ground but for a trodden film.
     // x fresh depth, y how deep a load would sink in deep snow, z how trampled, w the rim beside a
@@ -439,13 +443,17 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         // Before a face that falls away too steep for snow the cover thins out, to a round shoulder, and ends in the paint. (Else it would end in
         // the air, a hand above that edge, and one could look in below it. Where the ground jumps there is a rim, and no shoulder; and a steep
         // place shorter than two steps of this search the snow bridges, unless a cliff follows that one may look up at.)
+        // (All of it softly: with hard limits one cell of a round flank thinned out and the next one did not, and the rim along it hung in folds like a curtain.)
         const thins = float(1).toVar();
         for (const ray of rays) {
             let before = h, gone = 0, last = null; const goesOn = float(1).toVar();
             for (const [x, z] of ray) {
                 const far = Math.hypot(x, z) * wide, q = p.add(vec2(x, z)), next = bareAt(q).toVar(), falls = h.sub(next).toVar(), holds = atCell(holdMap, q).r.toVar();
-                const drops = before.sub(next).toVar(), on = step(drops, 2.7 * (far - gone) + 0.04).toVar();
-                if (last) thins.assign(min(thins, select(last.falls.mul(goesOn).greaterThan(gone * 0.3), max(last.holds, select(drops.greaterThan(1), 0, mix(1, holds, on))).add(max(float(gone).sub(last.falls.mul(0.5)), 0).div(SHOULDER)), 1)));
+                const drops = before.sub(next).toVar(), on = smoothstep(2.7 * (far - gone) + 0.04, 3.5 * (far - gone) + 0.06, drops).oneMinus().toVar();
+                if (last) {
+                    const left = max(last.holds, select(drops.greaterThan(1), 0, mix(1, holds, on))).add(max(float(gone).sub(last.falls.mul(0.5)), 0).div(SHOULDER)).min(1);
+                    thins.assign(min(thins, mix(1, left, smoothstep(gone * 0.2, gone * 0.42, last.falls.mul(goesOn)))));
+                }
                 goesOn.mulAssign(on); before = next; gone = far; last = { falls, holds };
             }
         }
@@ -458,12 +466,14 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const uneven = T.mx_noise_float(xz.mul(0.34)).mul(0.11).add(T.mx_noise_float(xz.mul(1.25)).mul(0.05)).add(1);
         return vec4(atCell(holdMap, p).r.mul(thins).mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well).mul(select(narrow, 0, 1)), h.sub(below), 0, 1);
     })());
-    /** The same for a texel: from those of the four cells around it that lie on its own level, or the ground's snow would creep up a wall's last row. */
+    /** The same for a texel: from those of the nine cells around it that lie on its own level, or the ground's snow would creep up a wall's last row. (By an even bell of
+     *  weights: what holds snow on a round flank jumps from cell to cell, and mixed by four alone that stood as sharp folds in every rim.) */
     const staysAt = p => {
-        const q = p.add(0.5).div(CELL).sub(0.5).toVar(), i = floor(q).toVar(), f = fract(q).toVar(), h = load(ownHeights, p).r.sub(below).toVar(), own = vec2(0).toVar(), all = float(0).toVar();
-        for (const [x, z] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-            const c = atCell(bedMap, i.add(vec2(x, z))).toVar(), w = (x ? f.x : f.x.oneMinus()).mul(z ? f.y : f.y.oneMinus()).add(1e-3).toVar();
-            own.addAssign(vec2(c.r, 1).mul(w).mul(step(abs(c.g.sub(h)), 0.2))); all.addAssign(c.r.mul(w));
+        const i = floor(p.add(0.5).div(CELL)).toVar(), f = p.add(0.5).div(CELL).sub(i).sub(0.5).toVar(), h = load(ownHeights, p).r.sub(below).toVar(), own = vec2(0).toVar(), all = float(0).toVar();
+        const bell = (v, k) => (k ? v.mul(k).add(0.5).mul(v.mul(k).add(0.5)).mul(0.5) : float(0.75).sub(v.mul(v)));
+        for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+            const c = atCell(bedMap, i.add(vec2(x, z))).toVar(), w = bell(f.x, x).mul(bell(f.y, z)).add(1e-3).toVar();
+            own.addAssign(vec2(c.r, 1).mul(w).mul(smoothstep(0.14, 0.24, abs(c.g.sub(h))).oneMinus())); all.addAssign(c.r.mul(w));
         }
         return select(own.y.greaterThan(1e-3), own.x.div(max(own.y, 1e-4)), all).toVar();
     };
