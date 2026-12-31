@@ -16,7 +16,7 @@
 export const oncePerPage = (make, made = new WeakMap()) => (T) => made.get(T.Vector3) ?? made.set(T.Vector3, make(T)).get(T.Vector3);
 export function snowShading(T, { glints = true } = {}) {
     const { Fn, If, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, min, normalize, dot, length, uniform } = T;
-    const { scatter, noise, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar } = functions(T);
+    const { scatter, noise, grain, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar } = functions(T);
     const uniforms = {
         fresh: uniform(new T.Vector3(0.90, 0.92, 0.95)),        // light thrown back by new snow
         crushed: uniform(new T.Vector3(0.69, 0.725, 0.78)),     // trampled: larger grains, more light lost, a little ground in it
@@ -110,7 +110,7 @@ export function snowShading(T, { glints = true } = {}) {
      *  the normal of the whole crown, on both sides.) To be asked outside of every branch, for it compares neighbouring pixels. */
     const fromBelow = () => { const n = T.cross(T.dFdx(T.positionWorld), T.dFdy(T.positionWorld)).toVar(), to = T.cameraPosition.sub(T.positionWorld); return T.smoothstep(0.12, 0.55, n.y.mul(T.sign(T.dot(n, to))).negate().div(T.max(length(n), 1e-9))); };
 
-    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, pixelMean, fromBelow, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
+    return { uniforms, noise, grain, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, pixelMean, fromBelow, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
 }
 
 const functions = oncePerPage((T) => {
@@ -132,12 +132,17 @@ const functions = oncePerPage((T) => {
         const i = floor(p).toVar(), f = fract(p).toVar();
         const u = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar();
         const d = f.mul(f).mul(30).mul(f.mul(f.sub(2)).add(1)).toVar();
-        const a = scatter(i, seed).x.toVar(), b = scatter(i.add(vec2(1, 0)), seed).x.toVar();
-        const c = scatter(i.add(vec2(0, 1)), seed).x.toVar(), e = scatter(i.add(vec2(1, 1)), seed).x.toVar();
-        const kb = b.sub(a).toVar(), kc = c.sub(a).toVar(), ke = a.sub(b).sub(c).add(e).toVar();
-        return vec3(a.add(kb.mul(u.x)).add(kc.mul(u.y)).add(ke.mul(u.x).mul(u.y)),
-            d.x.mul(kb.add(ke.mul(u.y))), d.y.mul(kc.add(ke.mul(u.x))));
+        // (both rows at once: their left ends, how far each rises to the right, and where they stand in between)
+        const at = (x, y) => scatter(i.add(vec2(x, y)), seed).x, a = vec2(at(0, 0), at(0, 1)).toVar(), b = vec2(at(1, 0), at(1, 1)).sub(a).toVar(), row = a.add(b.mul(u.x)).toVar();
+        return vec3(mix(row.x, row.y, u.y), d.x.mul(mix(b.x, b.y, u.y)), d.y.mul(row.y.sub(row.x)));
     }).setLayout({ name: 'snowNoise', type: 'vec3', inputs: [{ name: 'p', type: 'vec2' }, { name: 'seed', type: 'float' }] });
+    // Two smooth numbers about zero (most of them within a quarter) on a net of triangles. It has neither rows nor columns: a lump three pixels wide does not look like
+    // a square, as it does with the noise above.
+    const grain = Fn(([p, seed]) => {
+        const i = floor(p.add(dot(p, vec2(0.366)))).toVar(), a = p.sub(i).add(dot(i, vec2(0.21132))).toVar(), side = T.step(a.yx, a).toVar(), b = a.sub(side).add(0.21132).toVar(), c = a.sub(0.57735).toVar();
+        const w = max(float(0.5).sub(vec3(dot(a, a), dot(b, b), dot(c, c))), 0).toVar(); w.mulAssign(w.mul(w));
+        return scatter(i, seed).mul(w.x).add(scatter(i.add(side), seed).mul(w.y)).add(scatter(i.add(1), seed).mul(w.z)).div(dot(w, vec3(1))).sub(0.5).mul(1.2);
+    }).setLayout({ name: 'snowGrain', type: 'vec2', inputs: [{ name: 'p', type: 'vec2' }, { name: 'seed', type: 'float' }] });
     const shapes = Fn(([xz, footprint, trampled, wind, ripple, high0]) => {
         const slope = vec2(0).toVar(), high = float(0).toVar(), low = float(0).toVar(), last = float(0).toVar();
         const pressed = trampled.clamp().toVar(), soft = pressed.mul(-0.72).add(1).toVar();
@@ -203,5 +208,5 @@ const functions = oncePerPage((T) => {
         const ahead = toward.mul(toward).mul(graze.mul(graze).mul(graze)).mul(facing.clamp().oneMinus().pow(2)).mul(forward);
         return mix(vec3(1), vec3(0.80, 0.92, 1.06), more.mul(3).clamp()).mul(more).add(ahead.mul(facing.add(0.12).clamp()));
     }).setLayout({ name: 'snowStray', type: 'vec3', inputs: [{ name: 'n', type: 'vec3' }, { name: 'l', type: 'vec3' }, { name: 'v', type: 'vec3' }, { name: 'a', type: 'float' }, { name: 'ahead_', type: 'float' }] });
-    return { scatter, noise, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar };
+    return { scatter, noise, grain, shapes, between, crystals, stray, turned, seen, SIZES, shadedFar };
 });

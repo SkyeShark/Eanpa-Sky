@@ -25,8 +25,8 @@
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
-// most (what `open` reads), no more than six looks at the noise, and a text that adds less than 13 500
-// signs to a shader (tests/snow-paint.test.mjs holds it to that).
+// most (what `open` reads), four looks at the noise and four more only while the ground is not yet white, and a text
+// that adds less than 14 800 signs to a shader (tests/snow-paint.test.mjs holds it to that).
 import { snowShading, oncePerPage } from './snow_shading.js';
 
 export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null, pixelWorldScale, echo = 1, wind = null } = {}) {
@@ -106,31 +106,31 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
 }
 
 const paintOf = oncePerPage((T) => {
-    const { Fn, If, float, vec2, vec3, vec4, mix, smoothstep, step, max, dot } = T, { noise, sizes, turned } = snowShading(T);
+    const { Fn, If, float, vec2, vec3, vec4, mix, smoothstep, step, max, dot, length } = T, { noise, grain, sizes, turned } = snowShading(T);
     const lump = Fn(([xz, metres, c, s, seed, push]) => {
         const v = noise(turned(xz, c, s).div(metres).add(push), seed).toVar();
         return vec3(v.x, turned(v.yz, c, s.negate()).div(metres));
     }).setLayout({ name: 'snowLump', type: 'vec3', inputs: ['xz', 'metres', 'c', 's', 'seed', 'push'].map((name, i) => ({ name, type: i ? 'float' : 'vec2' })) });
     const laid = Fn(([at, n, foot, cover, windy]) => {
         const xz = at.xz, up = n.y, [first, second, clump, third, crumb] = sizes, gone = ([metres], a = 0.12, b = 0.45) => smoothstep(metres * a, metres * b, foot);
-        const near = step(foot, 0.012).toVar(), of = (i) => mix(float(clump[i]), float(crumb[i]), near);
+        const near = step(foot, 0.012).toVar(), of = mix(vec4(...clump.slice(0, 4)), vec4(...crumb.slice(0, 4)), near).toVar(), rest = mix(vec2(...clump.slice(4)), vec2(...crumb.slice(4)), near).toVar();
         const a = lump(xz, first[0], first[1], first[2], first[3], 0).toVar(), k1 = gone(second).oneMinus().toVar(), k2 = gone(third).oneMinus().toVar();
         const b = lump(xz, second[0], second[1], second[2], second[3], a.x.sub(0.5).mul(second[5])).toVar(), c = lump(xz, third[0], third[1], third[2], third[3], b.x.sub(0.5).mul(third[5])).toVar();
         const k3 = mix(gone(clump).oneMinus().mul(smoothstep(0.012, 0.018, foot)), gone(crumb).oneMinus().mul(smoothstep(0.008, 0.012, foot).oneMinus()), near).toVar();
-        const d = lump(xz, of(0), of(1), of(2), of(3), mix(b.x, c.x, near).sub(0.5).mul(of(5))).toVar();
+        const d = lump(xz, of.x, of.y, of.z, of.w, mix(b.x, c.x, near).sub(0.5).mul(rest.y)).toVar();
         const holds = smoothstep(0.585, 0.665, up.add(b.x.sub(0.5).mul(0.04))), much = cover.mul(float(2).sub(cover)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
         If(much.lessThan(0.97), () => {
-            // Which places are white first, the lumps by their share: each size is pushed aside by the one before, or the squares of the noise
-            // would show like a cloth. And how soft the border between white and bare is: sharp where all of them can be seen,
-            // as wide as what is too small to be seen farther off.
-            // (metres of the three finest: 0.17, 0.052, 0.013; shares: 0.14, 0.22, 0.28, 0.42)
-            const sharp = vec4(k1, foot.negate().add(vec3(0.068, 0.0208, 0.0052)).mul(vec3(19.6, 64.1, 256)).clamp()).toVar();
-            const e = noise(xz.div(0.17).add(b.yz.mul(0.35)), 44).toVar(), f = noise(xz.div(0.052).add(e.zy.mul(0.35)), 45).toVar(), g = noise(xz.div(0.013).add(f.zy.mul(0.45)), 46).x;
-            const last = dot(vec4(b.x, e.x, f.x, g).sub(0.5), sharp.mul(vec4(0.14, 0.22, 0.28, 0.42))).add(a.x.mul(0.14)).sub(0.07), soft = T.sqrt(dot(vec4(0.0196, 0.0484, 0.0784, 0.1764), sharp.mul(sharp).oneMinus())).mul(0.42).add(0.035);
+            // Which places are white first, the lumps by their share: hands, clods, crumbs and grains, each size pushed aside by one before it. A size
+            // is seen until two pixels are as wide as one of its lumps; whoever lets go of it sooner paints the ground a few steps off as a blur. And how soft
+            // the border between white and bare is: sharp where all of them can be seen, as wide as what is too small to be seen farther off.
+            // (metres: 0.21, 0.063, 0.024, 0.0095; shares: 0.18, 0.24, 0.27, 0.30, and 0.14 for the lumps of the relief)
+            const sharp = vec4(0.0966, 0.029, 0.011, 0.0044).sub(foot).mul(vec4(19, 63.5, 167, 421)).clamp().toVar(), of = (metres, by, seed) => grain(xz.div(metres).add(by), seed);
+            const e = of(0.21, b.yz.mul(0.25), 44).toVar(), f = of(0.063, e.yx.mul(0.55), 45).toVar(), g = of(0.024, f.yx.mul(0.55), 46).toVar(), shares = vec4(0.18, 0.24, 0.27, 0.30);
+            const last = dot(vec4(e.x, f.x, g.x, of(0.0095, g.yx.mul(0.55), 47).x), sharp.mul(shares)).add(b.x.sub(0.5).mul(k1).add(a.x).mul(0.14)).sub(0.07), soft = length(vec2(length(shares.mul(T.sqrt(sharp.mul(sharp).oneMinus()))), k1.oneMinus().mul(0.14))).mul(0.47).add(0.045);
             covers.assign(smoothstep(-1, 1, much.mul(T.abs(much).mul(0.6).add(0.4)).mul(smoothstep(0.6, 1, much).mul(0.35).add(0.42)).sub(last).div(soft)).mul(cover.mul(30).min(1)));
         });
         covers.mulAssign(holds);
-        const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(of(4))));
+        const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(rest.x)));
         return vec4(slope.mul(flat.mul(0.8).add(0.2)).mul(smoothstep(0.5, 1, covers.mul(cover)).mul(0.8).add(0.2)), 0, covers);
     }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }] });
     return laid;

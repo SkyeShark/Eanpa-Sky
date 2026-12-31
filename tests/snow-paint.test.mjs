@@ -29,7 +29,7 @@ test('the paint goes on any lit material and keeps its own way of throwing light
     w.dispose();
 });
 
-test('in the material of anything else snow takes one texture and less than 13 500 signs', async () => {
+test('in the material of anything else snow takes one texture and less than 14 800 signs', async () => {
     const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
     const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), deep:snow.uniforms.depth, pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
     for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
@@ -38,7 +38,7 @@ test('in the material of anything else snow takes one texture and less than 13 5
         const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
         assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
         // (the leaves of a plant get a dusting on top of that, for some 1500)
-        assert.ok(more < 13500, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.ok(more < 14800, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
         assert.deepEqual(faults({white}), []);
     }
     // the same where the weather puts it on: beside the rain's own pictures there is one of the snow
@@ -96,6 +96,10 @@ test('the first flakes are as fine as salt and grow together; near and far the s
     // on every line there is white and bare in turn every few centimetres: speckle, no blot
     assert.ok(states[3].grain < 0.045, `${states[3].grain.toFixed(3)} m from one border to the next`);
     for (const c of [0.2, 0.35, 0.5]) { const near = look(c, 2.5).share, far = look(c, 40).share; assert.ok(Math.abs(near - far) < 0.13, `${near.toFixed(2)} near, ${far.toFixed(2)} far`); }
+    // A few steps off it is as crisp as pixels can show it. (How much two neighbours differ, against what pixels thrown at random would, with as much white
+    // among them. It once was a blur there: 0.07.)
+    const crisp = (c, metres) => { const {share} = look(c, metres), d = cpu.picture(target.texture).d, at = (i, j) => d[(j * N + i) * 4 + 3]; let sum = 0; for (let j = 0; j < N; j++) for (let i = 1; i < N; i++) sum += Math.abs(at(i, j) - at(i - 1, j)); return sum / N / (N - 1) / (2 * share * (1 - share)); };
+    const steps = [2, 4, 7].map(away => crisp(0.244, N * away * 0.0011)); assert.ok(steps.every(v => v > 0.13), `at 2, 4 and 7 metres neighbours differ by ${steps.map(v => v.toFixed(2))}`);
     assert.ok(look(1, 1, Math.cos(56 * Math.PI / 180)).share < 0.001, 'a plinth of 56 degrees is bare'); assert.ok(look(1, 1, Math.cos(45 * Math.PI / 180)).share > 0.999, 'at 45 degrees it is closed');
 });
 
