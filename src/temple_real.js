@@ -5,6 +5,7 @@
 // original scale.  Imported wall assets are normalized because the source
 // GLBs retain their Blender scene offsets.
 import {makeStaticInstances} from './static_instances.js';
+import {softShadow} from './soft_shadow.js';
 
 export async function makeTempleScene(THREE, {
     terrain = null,
@@ -1116,6 +1117,7 @@ export async function makeTempleScene(THREE, {
         light.shadow.camera.far = 600;
         light.shadow.bias = -0.00018;
         light.shadow.normalBias = 0.045;
+        if (T3.reference && T3.renderGroup) light.shadow.filterNode = softShadow(T3, light.shadow);
         const lightTarget = new T3.Object3D();
         lightTarget.name = `summit_${isBlue ? 'blue' : 'red'}_spotlight_target`;
         light.target = lightTarget;

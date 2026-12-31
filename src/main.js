@@ -5,6 +5,7 @@
 import * as WEBGPU from 'three';
 import { skyQualityPresets } from '../engine/quality_presets.js';
 import { sharedGroundMist } from '../engine/ground_mist.js';
+import { softShadow } from './soft_shadow.js';
 import * as TSL from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // Required module linkage happens before this file evaluates, so a missing
@@ -343,6 +344,7 @@ flashlight.shadow.camera.near = 0.22;
 flashlight.shadow.camera.far = 115;
 flashlight.shadow.bias = -0.00018;
 flashlight.shadow.normalBias = 0.025;
+flashlight.shadow.filterNode = softShadow(THREE, flashlight.shadow);
 // Keep the spotlight in the renderer's light/shadow topology permanently.
 // Toggling visible used to invalidate every lit WebGPU pipeline on both F
 // presses, synchronously freezing the engine. Intensity is a uniform; shadow
@@ -927,6 +929,7 @@ sun.shadow.camera.top = 190;
 sun.shadow.camera.bottom = -190;
 sun.shadow.bias = -0.0003;
 sun.shadow.normalBias = 0.06;
+sun.shadow.filterNode = softShadow(THREE, sun.shadow);          // (borders without a grid of dots)
 // Main/SSR cameras remain on their normal layers. Only the directional-light
 // shadow camera sees the authored LOD3-card proxies that preserve a cheap
 // silhouette shadow when dense vegetation switches to LOD2.
