@@ -551,7 +551,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) high.assign(max(high, load(ownHeights, p.add(vec2(x, z))).r));
         const trodden = smoothstep(0.002, 0.007, l.x).oneMinus().mul(smoothstep(0.004, 0.012, l.y)).toVar();
         // (Where the land as a whole is too steep for snow there is no paint either, as if something lay above it: single level faces on such a flank wore scraps.)
-        const sheds = smoothstep(0.02, 0.2, atCell(holdMap, floor(p.add(0.5).div(CELL))).r).oneMinus().toVar();
+        const sheds = smoothstep(0, 0.05, atCell(holdMap, floor(p.add(0.5).div(CELL))).r).oneMinus().toVar();          // (only there: below a thinning sheet the paint is what shows in its gaps)
         return vec4(high.sub(below).sub(drawn.mul(0.95)).add(trodden.mul(0.27)).add(sheds.mul(0.6)), max(outlineMap.sample(p.add(0.5).div(size)).level(0).x, max(trodden, sheds).sub(0.5).mul(0.1)), 0, 1);
     })());
     const wipePass = pass('Snow: no marks far out', vec4(0));

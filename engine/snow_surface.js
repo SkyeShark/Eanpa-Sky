@@ -223,6 +223,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         // Toward the end of an edge the net goes on over it, down to the other side. There the strip lies close below the net, whatever the height of
         // its own side is: else it looks out of it in scraps. (And where the net has a gap there, it still closes it.) (Said for each end of a piece, so that it goes over from one to the other.)
         const said = fract(rooms.w).toVar(), quiet = mix(select(said.greaterThan(0.3).or(said.greaterThan(0.06).and(said.lessThan(0.19))), float(1), float(0)), select(said.greaterThan(0.19), float(1), float(0)), here).mul(smoothstep(1.9, 2.4, drop.div(max(deep, 0.01))).oneMinus()).toVar();          // (it never hangs over a high one)
+        If(quiet.greaterThan(0.01), () => { quiet.mulAssign(smoothstep(0.35, 0.7, field.top(p.sub(into.mul(texel * 3.4))).y.div(max(deep, 0.01)))); });          // (nor down to a side that carries no snow)
         const inside = mix(float(1), smoothstep(clear.sub(texel * 0.7), clear.add(texel), x), rim).toVar(), spot = p.add(into.mul(x)).toVar(), top = field.top(from.add(into.mul(max(x, 0)))).toVar();
         // (All of it softly: two strips that share an end must not decide differently about it.)
         const there = top.x.sub(top.y).toVar(), here1 = own.add(rises(max(x, 0))).toVar(), past = strays(there, here1, max(x, 0)).toVar(), wrong = smoothstep(0.8, 1.2, past).toVar();

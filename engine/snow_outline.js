@@ -329,7 +329,9 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
         // Toward such an end the edge grows shallow, so that a rim flattens out instead of ending open.
         // (Over its very last hand only: before that the wall below it stands open as far as it really does.)
         for (let i = 0; i < back.length && far1[i] < 0.10; i++) put(i, 4, Math.min(get(i, 4), deep * (0.95 + 0.7 * far1[i] / 0.10)));
-        for (let i = 0; i < back.length && far1[i] < Math.max(wave, 0.10 + 1.3 * coarse(viewer ? length(get(0, 0) - viewer.x, get(0, 1) - viewer.z) + 2 : 0)); i++) silent.add(back[i]);
+        // (An end no deeper than two treads the net goes over as well, though the snow be thin. Beside a deeper one, on a boulder, it would hang down the flank in a splinter.)
+        const over = Math.max(wave, drop < Math.max(deep * 1.9, 0.36) ? 0.10 + 1.3 * coarse(viewer ? length(get(0, 0) - viewer.x, get(0, 1) - viewer.z) + 2 : 0) : 0);
+        for (let i = 0; i < back.length && far1[i] < over; i++) silent.add(back[i]);
         // (straight ahead the sign changes from texel to texel, for there is no side any more: the farthest of four counts)
         let free = true;
         for (let k = 1; k <= 2; k++) {

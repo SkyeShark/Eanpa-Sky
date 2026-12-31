@@ -5,6 +5,7 @@ import {Cpu} from './fixtures/real-passes.mjs';
 import {makeSnowField} from '../engine/snow_field.js';
 import {makeSnowSurface} from '../engine/snow_surface.js';
 import {snowShading} from '../engine/snow_shading.js';
+import {diskLoader} from './fixtures/real-plants.mjs';
 
 // Snow on a wall with ribs, whose foot is a slanted plinth and whose top is bevelled: seven metres high, half a metre between one level
 // and the next. All passes, the outline, the strips and the net are computed here as the graphics card computes them.
@@ -173,4 +174,14 @@ test('where snow fills the bend between a steep window and a level lid, its open
     const w = await snowOver(g), height = x => { const v = x + 0.31; return v > 0.92 || v < -1.32 ? 0.92 : v > 0.52 ? 1.52 - (v - 0.52) * 1.5 : v < -0.9 ? 1.52 + (v + 0.9) / 0.42 * 0.6 : 1.52; };
     const near = strips(w).filter(({from:[x, z]}) => Math.abs(z + 2.43) < 0.06 && x > -2.3 && x < 1.7), gaps = near.filter(q => q.rows[0].drawn).map(({rows:[end]}) => end.y - height(end.x)); assert.ok(gaps.length > 30, `${gaps.length} strips along its side`);
     const open = gaps.filter(v => v > 0.012).length; assert.ok(open <= 2, `${open} of ${gaps.length} strips end up to ${Math.max(...gaps).toFixed(3)} m above it`); w.surface.dispose(); w.field.dispose();
+});
+
+test('on a boulder of the desert no cell of the net hangs down its flank like a splinter', async () => {
+    const {scene} = await diskLoader().loadAsync('assets/terrain/Desert_rock_chunks_12_pieces_runtime_2k_lods.glb'); scene.updateMatrixWorld(true); let rock = null; scene.traverse(o => { if (o.name === 'DesertRockPiece04_LOD1') rock = o; });
+    // (as it lies in the sample scene: five metres wide, a little askew)
+    const g = rock.geometry.clone().applyMatrix4(rock.matrixWorld); g.computeBoundingBox(); const {min, max} = g.boundingBox; g.translate(-(min.x + max.x) / 2, -min.y, -(min.z + max.z) / 2); g.applyMatrix4(new T.Matrix4().set(5.45, -0.79, -4.10, 0, 1.08, 6.78, 0.13, -0.03, 4.03, -0.75, 5.50, 0, 0, 0, 0, 1)); const thing = new T.Group(); thing.add(new T.Mesh(g, new T.MeshStandardNodeMaterial()));
+    const w = await snowOver(thing, {eye:[7, 2.4, 8.5]}), {data, count} = w.field.hems; let deep = 0, over = 0, most = 0;
+    // (what is added to the sixteenth number, an eighth and a quarter, says that the net goes on over the ends of a piece: over a shallow end, not where a deep edge ends)
+    for (let i = 0; i < count; i++) { const q = data.subarray(i * 18, i * 18 + 18), falls = Math.max(q[8], q[9]); if (falls > 0.6) deep++; if (q[15] % 1 > 0) { over++; most = Math.max(most, falls); } }
+    assert.ok(deep > 40 && over > 10, `${deep} pieces of deep edges, over ${over} the net goes on`); assert.ok(most < 0.6, `it goes on over one that falls ${most.toFixed(2)} m, and hangs down the flank`); w.surface.dispose(); w.field.dispose();
 });
