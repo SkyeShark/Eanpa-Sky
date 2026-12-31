@@ -23,8 +23,9 @@ The final red giant and rain-arrival corrections are in
   inside the cloud deck use a height-weighted column approximation. Standard and
   Physical materials participate through scene registration; custom lighting
   shaders must apply the supplied attenuation to their celestial direct light.
-- **Snow has thickness only near the viewer.** From 8 to 19 m the sheet sinks into paint on the
-  materials, which has no rim; tracks go on in it for another 40 m. Things and ledges narrower than about 15 cm carry
+- **Snow has thickness near the viewer, and on what a host names.** From 8 to 19 m the sheet sinks into paint on the
+  materials, which has no rim. Farther out only buildings handed to `snow.capBuilding()` wear a lid with a rim, on tops
+  of 12 cm and more. Tracks go on in the paint for another 40 m. Things and ledges narrower than about 15 cm carry
   paint only. Trees are dressed one by one; a forest in one instanced mesh gets the paint
   only. The snow on things is laid after a picture from above that is renewed four times a
   second: what drives about with snow on it should take none (`userData.noSnow`).

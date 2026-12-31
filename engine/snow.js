@@ -12,6 +12,7 @@
 //   snow.addPresser(mesh)                      // whatever it touches is pressed down
 //   snow.depthAt(x, z), snow.standAt(x, z)     // how deep it lies there, how high a boot stands in it
 //   snow.dressPlant(tree); snow.shake(tree)    // snow on boughs, and off again
+//   snow.capBuilding(house)                    // its wall tops, terraces and roofs show their snow from afar as well
 //
 // By itself (without the weather system):
 //   const snow = makeSnow(T, { scene });
@@ -23,6 +24,7 @@ import { makeSnowField } from './snow_field.js';
 import { makeSnowSurface } from './snow_surface.js';
 import { snowShading } from './snow_shading.js';
 import { dressPlant } from './snow_on_plants.js';
+import { capBuilding } from './snow_caps.js';
 
 const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const THIN = 0.004;        // metres from which the sheet is drawn; thinner snow is paint
@@ -30,9 +32,9 @@ const WHITE = [0.90, 0.92, 0.95];        // fresh snow, when the shading does no
 
 export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null, parts = {} } = {}) {
     const { enabled = true, limit = null, rate = 1, thaw: warmth = 1 } = quality;
-    const make = { makeSnowField, makeSnowSurface, snowShading, dressPlant, ...parts };
+    const make = { makeSnowField, makeSnowSurface, snowShading, dressPlant, capBuilding, ...parts };
     const uniforms = { depth: T.uniform(0).setGroup(T.renderGroup), time: T.uniform(0).setGroup(T.renderGroup) };
-    const wind = new T.Vector2(), plants = new Map();
+    const wind = new T.Vector2(), plants = new Map(), buildings = new Map();
     let field = null, surface = null, shading = null, depth = 0, growing = 0, melting = 0, disposed = false, pictured = false, most = 0.25;
     // The field hears how many metres fell and melted since it was last asked, on a clock that
     // runs only while snow lies. So both always agree on the depth, and neither a slow picture,
@@ -64,7 +66,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         /** 0..1, how much of the ground is white at least: the paint around the sheet follows it */
         get cover() { return smooth(0, 0.020, depth); },        // (the sheet closes between the tufts at two to three centimetres)
         get wind() { return wind; },
-        get stats() { return { depth, growing, melting, limit: reaches(), field: field?.stats ?? null, surface: surface?.stats ?? null, plants: [...plants.values()].map((p) => p.stats ?? {}) }; },
+        get stats() { return { depth, growing, melting, limit: reaches(), field: field?.stats ?? null, surface: surface?.stats ?? null, plants: [...plants.values()].map((p) => p.stats ?? {}), buildings: [...buildings.values()].map((b) => b.stats) }; },
         set(metres) { depth = enabled ? Math.max(0, metres) : 0; uniforms.depth.value = depth; field?.set(depth); },
         clear() { depth = 0; uniforms.depth.value = 0; field?.clear(); if (surface) surface.mesh.visible = false; },
         step(what) { return lies() ? field.step(what) ?? true : false; },
@@ -88,6 +90,16 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             return handle;
         },
         shake(object, strength = 1) { plants.get(object)?.shake?.(strength); },
+        /** Level tops of what is built, seen from beyond the sheet around the viewer (snow_caps.js): `object` a group or a mesh that stands still,
+         *  `except` a function that says true for a mesh that shall wear none. Before the scene's shaders are compiled, if it can be. */
+        capBuilding(object, options = {}) {
+            if (!enabled || disposed) return null;
+            if (buildings.has(object)) return buildings.get(object);
+            const handle = make.capBuilding(T, object, { snow, ...options }), release = handle.dispose.bind(handle);
+            handle.dispose = () => { buildings.delete(object); release(); };
+            buildings.set(object, handle);
+            return handle;
+        },
         /** For wrapped materials: does the sky see this place, and does snow still lie there (w)? Around the viewer the snow's own
          *  picture from above knows it to a hand's breadth, in one look; `beyond` is the answer for the rest of the world. There
          *  the same look finds tracks and prints: x y how they slope the snow, z how deep in one the place lies (0..1).
@@ -104,7 +116,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         /** 1 where the sheet with thickness lies around the viewer, 0 beyond. */
         near(xz) { return field?.share ? field.share(xz) : T.float(0); },
         /** What will be drawn once snow lies, for compiling ahead: the sheet, and of the snow on the plants dressed so far one of each kind. */
-        meshes() { const kinds = new Map(); for (const { early = [] } of plants.values()) for (const mesh of early) kinds.set(mesh.material.uuid + Object.keys(mesh.geometry.attributes), mesh); return surface ? [surface.mesh, surface.hem, ...kinds.values()].filter(Boolean) : []; },
+        meshes() { const kinds = new Map(); for (const { early = [] } of plants.values()) for (const mesh of early) kinds.set(mesh.material.uuid + Object.keys(mesh.geometry.attributes), mesh); return surface ? [surface.mesh, surface.hem, ...kinds.values(), ...[...buildings.values()].flatMap((b) => b.early)].filter(Boolean) : []; },
         /**
          * Processor only, once a frame. fall 0..1: how hard it snows; thaw 0..1: how warm it is
          * while it does not; limit: how deep this weather may lay it.
@@ -126,6 +138,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
             const { mesh } = surface; mesh.visible = pictured && (depth > THIN || remains());
             if (mesh.visible && camera) surface.update(camera);
             if (depth > THIN) for (const handle of plants.values()) if (growing) handle.settle?.(growing * dt / 0.05);
+            for (const handle of buildings.values()) handle.update(dt);
             // A plant makes its snow when it is first asked with snow lying. One a frame, the nearest
             // first: a whole wood at once would stop the picture for seconds.
             let next = null, least = Infinity;
@@ -160,7 +173,7 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         },
         dispose() {
             if (disposed) return; disposed = true;
-            for (const handle of [...plants.values()]) handle.dispose();
+            for (const handle of [...plants.values(), ...buildings.values()]) handle.dispose();
             if (surface) { scene.remove(surface.mesh); surface.dispose(); }
             field?.dispose();
         },

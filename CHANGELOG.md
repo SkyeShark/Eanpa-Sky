@@ -46,7 +46,8 @@ or stays under a clear sky if you want it so (`snow.thaw = 0`; in the sample sce
 lies in it: from a distance, too, steps become a slope and a wall stands in the snow. The edges of all that carries snow are traced
 anew as the viewer walks, in slices of a few milliseconds, so the picture does not hitch. Open snow has the grain of calm new snow
 in photographs, and `sky.exposure` closes by two thirds of a stop over snow in full sun, as a photographer does, so that it shows.
-`snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
+`snow.capBuilding()` gives wall tops, terraces and roofs a lid with a round rim that is seen from any distance: from below,
+paint on a level top cannot be. `snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
 heads, and ridges on what is built narrow: a fence, a railing, a bench. They are in the light of the sky like all else, and the first flake
 builds no shader for them. Around a stem lies a shallow well. A plant can say itself where snow rests on it
 (`userData.snowSeats`), a smooth cactus wears caps from afar (`userData.snowCaps`), and a staircase that knows its

@@ -1506,6 +1506,9 @@ async function buildSkybox() {
             // (The plants are dressed for the snow of this weather now: their leaves get their last shader, and what will lie on
             // them the light of the sky and the clouds' shadows with everything else below.)
             vegetation.update(camera, t, true);
+            // (The camp's wall tops and the temple's terraces show their snow from afar as well. Its great stair lies in the snow as one
+            // slope, and tiles, panels and fasteners are too small to carry any.)
+            globalThis._weather?.system?.snow?.capBuilding?.(temple.group, { except: (mesh) => /staircase|inlay|inset|fastener|sphere/i.test(mesh.name) });
             document.getElementById('boot').textContent = 'building skybox…';
         }
         // Shieldworld synchronizes the red giant and hides its placeholder sun
