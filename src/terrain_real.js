@@ -1,5 +1,6 @@
 import { makeProgressiveTextures } from './progressive_textures.js';
 import { makeLaidSnow, modelOf } from './laid_snow.js';
+import { groundMirrorsAsGrains } from './low_sun_glare.js';
 
 // Real-scale Eanpa desert terrain. A dense local height field carries the
 // walkable scene while a concentric, progressively coarser ring supplies the
@@ -2083,6 +2084,7 @@ function makeTerrainMaterial(T3, maps, { far = false } = {}) {
         : T3.mix(nearRoughness, farRoughness, reliefDistanceFade);
     material.colorNode = mixedAlbedo.rgb.mul(broadVariation);
     material.roughnessNode = resolvedRoughness.clamp(0.42, 1);
+    groundMirrorsAsGrains(T3, material);
     material.normalNode = T3.normalize(
         T3.cameraViewMatrix.transformDirection(mappedWorldNormal),
     );

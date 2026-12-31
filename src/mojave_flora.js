@@ -28,10 +28,12 @@
 // Dropped from the source: rosette/tuft card archetypes (unused here), corn,
 // VRM/harness code, host-specific lookdev flags, eidoverse audit userData stamps.
 
+import { leavesMirrorEveryWay } from './low_sun_glare.js';
+
 const T3 = globalThis.THREE;
 const {
     positionLocal, attribute, uniform, uniformArray, texture: texNode,
-    float, vec2, vec3, sin, cos, dot, normalize, smoothstep, max: tmax,
+    float, vec2, vec3, sin, cos, dot, mix, normalize, smoothstep, max: tmax,
     pow, saturate, step, positionWorld, cameraPosition, Fn, tanh, luminance,
     normalLocal, transformNormalToView,
 } = T3;
@@ -82,43 +84,46 @@ export const FLORA_SPECIES = {
         blades: { perBunch: 34, bunchR: 0.26, h: 0.44, w: 0.036, lean: 0.75 },
         baseScale: [0.7, 1.25], clump: 0.55,
         wind: { base: 0.28, gust: 0.5, gustFreq: 0.3, flutter: 0.7 },
-        sss: 0.55, rough: 0.7, pushScale: 1.0,
+        through: [0.34, 0.27, 0.13], usual: 0.034, rough: 0.7, pushScale: 1.0,
     },
     // the three Mojave shrubs grow from the vendored SeedThree dichotomous
     // math: a real multi-stem crown skeleton, welded tube wood with bark maps,
     // spray cards anchored on the terminal twigs.
+    // (leafTint: the pictures are of pale, sunlit twigs; it brings their leaves to what such leaves throw back, some 10 to 20 %;
+    // flowers, the brightest places of a picture, keep their colour. through: what
+    // comes through a leaf, red green blue, as measured on small, thick desert leaves. usual: the mean of the translucency picture where there is leaf.)
     blackbrush: {
         archetype: 'shrub', gen: 'blackbrush', maps: 'blackbrush',
         stem: 'blackbrush_stem', stemColor: 0x6d5a46,
         // halfway between the dark namesake tile and the sheet's pale spiny
         // twigs — old wood dark, young growth pale
-        stemTint: [1.7, 1.75, 1.6],
+        stemTint: [1.25, 1.3, 1.15],
         footRadius: 0.75,
         baseScale: [0.7, 1.25], clump: 0.5,
         wind: { base: 0.06, gust: 0.14, gustFreq: 0.3, flutter: 1.1 },
-        sss: 0.35, rough: 0.9, pushScale: 0.4,
+        leafTint: [0.72, 0.76, 0.72], through: [0.045, 0.055, 0.012], usual: 0.066, rough: 0.9, pushScale: 0.4,
     },
     creosote: {
         archetype: 'shrub', gen: 'creosote', maps: 'creosote',
         stem: 'creosote_stem', stemColor: 0x8a7358,
         // linear lift matching the bark tile to the sheet's own painted stem —
         // the wood must read as the same branch the card art continues
-        stemTint: [2.6, 2.7, 1.7],
+        stemTint: [1.7, 1.8, 1.15],
         footRadius: 1.1,
         baseScale: [0.7, 1.3], clump: 0.3,
         wind: { base: 0.10, gust: 0.22, gustFreq: 0.3, flutter: 1.3 },
-        sss: 0.45, rough: 0.85, pushScale: 0.7,
+        leafTint: [0.36, 0.60, 0.42], flowers: true, through: [0.10, 0.125, 0.012], usual: 0.20, rough: 0.85, pushScale: 0.7,
     },
     sagebrush: {
         archetype: 'shrub', gen: 'sagebrush', maps: 'sagebrush',
         stem: 'blackbrush_stem', stemColor: 0x8b8378,  // no own bark set yet — borrows blackbrush's
         // lift toward the sheet's pale shredded-silver stem while keeping the
         // fissure grain readable
-        stemTint: [3.2, 3.5, 3.3],
+        stemTint: [1.7, 1.8, 1.7],
         footRadius: 0.65,
         baseScale: [0.75, 1.3], clump: 0.45,
         wind: { base: 0.08, gust: 0.18, gustFreq: 0.3, flutter: 1.0 },
-        sss: 0.4, rough: 0.9, pushScale: 0.45,
+        leafTint: [0.40, 0.50, 0.50], through: [0.050, 0.060, 0.028], usual: 0.51, rough: 0.9, pushScale: 0.45,
     },
     yucca: {
         // real geometry rosette — dense golden-spiral crown of V-folded
@@ -1165,6 +1170,7 @@ export async function createFloraField(opts = {}) {
         alphaTest: 0.35, transparent: false,
     });
     mat.envMapIntensity = 0.32;
+    if (spec.archetype !== 'yucca') leavesMirrorEveryWay(T3, mat);
     // (vertex colour is read in colorNode below — setting material.vertexColors
     // too would apply it twice and square the colour toward black)
 
@@ -1261,11 +1267,21 @@ export async function createFloraField(opts = {}) {
     // shading AND the surface relief.
     const relief = T3.normalMap(texNode(maps.normal)).sub(T3.normalView);
     mat.normalNode = normalize(rotNormal.add(relief.mul(0.85)));
+    // On the far side of a bush one looks at the backs of the leaves. Lit by the way they look, which is away from here, they were as
+    // bright against a low sun as from its side: their light is that of the rim at most.
+    if (spec.archetype === 'shrub') mat.normalNode = Fn(() => {
+        const n = normalize(rotNormal.add(relief.mul(0.85))).toVar(), eye = T3.positionViewDirection;
+        return normalize(n.sub(eye.mul(dot(n, eye).sub(0.08).min(0))));
+    })();
 
     // colour: sheet albedo × per-instance shade
     const shade = float(1.0).add(aSV.w.sub(0.5).mul(0.15));
     let albRGB = texNode(maps.albedo).rgb;
-    if (spec.leafTint) albRGB = albRGB.mul(own(spec.leafTint));
+    if (spec.leafTint) {
+        const tint = own(spec.leafTint);
+        // (a flower is bright and yellow: much red and green, hardly any blue)
+        albRGB = albRGB.mul(spec.flowers ? mix(tint, vec3(0.9), smoothstep(0.26, 0.46, albRGB.g.sub(albRGB.b))) : tint);
+    }
     // recolor mode: hue from the target, detail from the atlas luminance —
     // the atlas's own hue is fully discarded (multiply can't unmake green)
     if (spec.leafRecolor) albRGB = luminance(albRGB).mul(own(spec.leafRecolor));
@@ -1280,16 +1296,18 @@ export async function createFloraField(opts = {}) {
     // backlit translucency: light coming from behind glows through the sheet —
     // real per-light translucency (Barre-Brisebois via MeshSSSNodeMaterial),
     // SeedThree's tuned foliage values verbatim
-    const sssAmt = (opts.sss ?? 1) * spec.sss;
-    // (light that comes through a blade has the blade's colour, brighter)
-    const through = texNode(maps.transl).r.mul(own(sssAmt * 2.2));
-    mat.thicknessColorNode = isBlades ? through.mul(albRGB.div(tmax(luminance(albRGB), 0.02))) : through;
+    // (what comes through a dry blade or the leaf of a desert bush has been measured: a third at most, and little)
+    const measured = !!spec.through;
+    mat.thicknessColorNode = measured
+        ? own(spec.through).mul(texNode(maps.transl).r.div(spec.usual).min(1.8)).mul(opts.sss ?? 1)
+        : texNode(maps.transl).r.mul(own((opts.sss ?? 1) * spec.sss * 2.2));
     mat.thicknessDistortionNode = float(0.3);
     mat.thicknessAmbientNode = float(0.0);
     mat.thicknessAttenuationNode = float(1.0);
-    mat.thicknessPowerNode = float(6.0);
-    mat.thicknessScaleNode = float(3.0);
-    mat.emissiveNode = albRGB.mul(0.08);     // faint fill so backfaces never go dead
+    // A leaf spreads what it lets through over the whole half beyond it, straight on about twice as much as on the mean (1/pi); and leaves that
+    // lie every way catch half of the light. (No glow of its own to fill the backs: in a dark storm and at night the bushes stood there like lamps.)
+    mat.thicknessPowerNode = float(measured ? 2.5 : 6.0);
+    mat.thicknessScaleNode = float(measured ? 1 / Math.PI : 3.0);
     // thin cutout cards reject the N8AO cavity term like vegetation billboards;
     // structural card volumes accept it like real Joshua geometry
     stampSceneMrtOverride(mat, isBlades ? 0 : 0.8);

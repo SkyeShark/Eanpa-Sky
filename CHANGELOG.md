@@ -56,7 +56,9 @@ steps becomes a slope from any distance (`userData.snowFloor`).
 **The desert's plants.** The sample scene's saguaros and Joshua trees are SeedThree's new ones (0.2.0-alpha): a grown one in
 bloom and a young one of each, with three levels of detail and a far picture taken from every side, for about a tenth of the
 triangles. They wear loaves, lumps and caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
-`node qa/update-seedthree.mjs` takes a newer one.
+`node qa/update-seedthree.mjs` takes a newer one. Against a low sun light comes through the leaves of the bushes in the leaves' own colour,
+as much as was measured on such leaves, and burns no white into them; in a dark storm they do not glow; and dry ground no longer
+shines toward the sun like wet mud (`src/low_sun_glare.js`).
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
 scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun

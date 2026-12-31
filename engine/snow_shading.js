@@ -76,7 +76,7 @@ export function snowShading(T, { glints = true } = {}) {
             if (far && mean) inside.push(shadedFar(way));
             const reaches = float(1).toVar(), snowed = share.greaterThan(0);
             if (inside.length) If(snowed, () => { reaches.assign(mix(float(1), inside.reduce((a, b) => a.mul(b)), share)); });
-            usual({ ...data, lightColor: light.mul(reaches) });
+            usual({ ...data, lightColor: light.mul(reaches), snow: share });       // (whoever lights the ground below asks how much of the pixel is snow)
             If(snowed, () => { data.reflectedLight.directDiffuse.addAssign(light.mul(reaches).mul(T.diffuseContribution ?? T.diffuseColor.rgb).mul(stray(n, l, v, uniforms.astray, uniforms.forward)).mul(1 / Math.PI).mul(share)); });
             if (far && sparkle && glints) {
                 const world = T.positionWorld.xz, half = toWorld(l.add(v));

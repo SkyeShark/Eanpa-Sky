@@ -74,7 +74,7 @@ export class Cpu {
         const builder = backend.createNodeBuilder(mesh, renderer); Object.assign(builder, { scene: world?.scene ?? new T.Scene(), camera: world?.camera ?? this.camera, material, clippingContext: null, fogNode: world?.fogNode ?? null, environmentNode: null, lightsNode: world?.lit ? new T.LightsNode().setLights(world.lights) : null });
         builder.context.material = material; builder.build();
         const all = [...builder.uniforms.vertex, ...builder.uniforms.fragment], channels = {}; for (const u of all) { const v = u.node?.value; if (v?.isTexture) channels[u.name] = CH.get(v.format) ?? 4; }
-        const side = (text) => { const p = translate(text, { channels }); p.uniformOf = p.uniforms.map((n) => [n, all.find((u) => u.name === n.split('.').pop())]); p.textureOf = p.textures.map((n) => [n, all.find((u) => u.name === n)]); p.missing = p.uniformOf.filter(([, u]) => !u).map(([n]) => n); return p; };
+        const side = (text) => { const p = translate(text, { channels }); p.uniformOf = p.uniforms.map((n) => [n, all.find((u) => u.name === n.split('.').pop() || `${u.name}.value` === n)]); p.textureOf = p.textures.map((n) => [n, all.find((u) => u.name === n)]); p.missing = p.uniformOf.filter(([, u]) => !u).map(([n]) => n); return p; };
         made = { vertex: side(builder.vertexShader), fragment: side(builder.fragmentShader), updates: [...builder.updateNodes, ...(builder.updateBeforeNodes ?? [])], text: builder };
         this.programs.set(key, made); return made;
     }
