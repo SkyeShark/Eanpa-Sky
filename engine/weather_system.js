@@ -1468,7 +1468,7 @@ import { makeSnowPaint } from './snow_paint.js';
             // crossed cards into solid rectangular planes.
             // Snow lies on whatever the sky can see (see snow_paint.js). Like the water masks it
             // costs nothing while there is none.
-            const snowLies = snows ? snowPaint.lies({ slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x, sheet: mat.side === T3.DoubleSide && !cutOut, card: mat.side === T3.DoubleSide && cutOut,
+            const snowLies = snows ? snowPaint.lies({ steps: mat.userData?.snowSteps ?? null, slopes: lying.zw, seen: (beyond, foot) => snowDepth.seen(positionWorld, normalWorldGeometry, beyond, foot), gate: snowGate, beyond: lying.x, sheet: mat.side === T3.DoubleSide && !cutOut, card: mat.side === T3.DoubleSide && cutOut,
                 // (the sheet buries by itself whatever is lower than it is deep; where it sinks toward its end the paint takes that over)
                 above: lying.y.div(max(smoothstep(0.5, 1, snowDepth.near(positionWorld.xz)).oneMinus(), 1e-3)) }) : null;
             if (snows) snowPaint.fills(mat, snowLies);

@@ -229,7 +229,8 @@ and not on it (as far as the rain's picture from above reaches, some 70 m). A ma
 `userData.snowCaps = true` wears caps out there as well: for smooth, rounded things (a cactus, a
 statue), whose faces agree about their normals at every seam. Beyond the picture from above
 `userData.snowFloor = (positionWorld) => height` says what lies below a place, for a great staircase
-that is to turn into a slope from afar as well. `snow.capBuilding(group)` puts snow with thickness on
+that is to turn into a slope from afar as well, and `userData.snowSteps = { rise: 0.2, run: 0.3, toward: [0, 1] }`
+how large its steps are and where it goes down to (x, z): farther off than a pixel can show them, thin snow lies on them evenly. `snow.capBuilding(group)` puts snow with thickness on
 what is built, for every distance: a lid on each level top of 12 cm and more, with a round rim where it goes down beyond it. It is worked out
 once, from the group as it stands when the first snow lies; hand it over before your shaders are compiled, and mark with `userData.noSnowCap` (or name in
 `except`) what shall wear none, above all stairs. Things that move need a word: give them to `addPresser` if they plough through the snow, or `userData.noSnow` if they

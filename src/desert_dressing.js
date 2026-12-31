@@ -313,7 +313,7 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         group,
         update,
         /** once a frame: the snow of the weather, or nothing */
-        updateSnow(snow) { if (!disposed) bushSnow.update(snow, bushStamp); },
+        updateSnow(snow) { if (disposed) return; bushSnow.update(snow, bushStamp); shades.settle(snow?.depth ?? 0); },
         setQuality(nextQuality) {
             setQuality(nextQuality);
             if (globalThis._desertDressingStats) globalThis._desertDressingStats.quality = nextQuality;

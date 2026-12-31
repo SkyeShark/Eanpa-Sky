@@ -129,3 +129,18 @@ test('open snow in the sun is no blank sheet: it has the grain that photographs 
     }
     target.dispose();
 });
+
+test('thin snow on a great staircase: step by step from close by, one even share of white from so far that a pixel is taller than a step', () => {
+    const rise = 0.2, run = 0.3, N = 60, deep = T.uniform(0.05), scale = T.uniform(1), cover = T.uniform(1), stairs = new T.Group(), above = T.positionWorld.y.sub(0.004).div(rise).fract().mul(rise), whites = {};
+    for (const [name, steps] of [['told', {rise, run, toward:[0, 1]}], ['untold', null]]) for (const [where, eye] of [['close', [0, 5, 17]], ['far', [30, 6, 170]], ['far and high', [30, 50, 150]]]) {
+        const material = new T.MeshBasicNodeMaterial(); material.colorNode = T.vec4(makeSnowPaint(T, {shading:snowShading(T), cover, deep, pixelWorldScale:scale}).lies({above, steps}).w, 0, 0, 1);
+        // (one mesh: sixty treads and risers, facing +z)
+        const at = []; for (let k = 0; k < N; k++) { const y = k * rise, z = -k * run; for (const q of [[-6, y, z], [6, y, z], [6, y + rise, z], [-6, y, z], [6, y + rise, z], [-6, y + rise, z], [-6, y + rise, z], [6, y + rise, z], [6, y + rise, z - run], [-6, y + rise, z], [6, y + rise, z - run], [-6, y + rise, z - run]]) at.push(...q); }
+        const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(at, 3)); g.computeVertexNormals(); const mesh = new T.Mesh(g, material), M = 160, camera = new T.PerspectiveCamera(52 * M / 1080, 1, 0.1, 900); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.position.set(...eye); camera.lookAt(0, 6, -9); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); mesh.updateMatrixWorld(true);
+        scale.value = 2 * Math.tan(camera.fov * Math.PI / 360) / M; const cpu = Object.assign(new Cpu(), {camera}), into = {d:new Float32Array(M * M * 4).fill(-1), w:M, h:M, c:4, type:T.FloatType}; cpu.mesh(mesh, camera, into, {depth:new Float32Array(M * M).fill(1)}); const seen = []; for (let i = 0; i < M * M; i++) if (into.d[i * 4 + 3] === 1) seen.push(into.d[i * 4]); assert.ok(seen.length > 300, `${name}, ${where}: ${seen.length} pixels`);
+        const mean = seen.reduce((a, b) => a + b, 0) / seen.length; whites[`${name}, ${where}`] = {mean, scatter:Math.sqrt(seen.reduce((a, b) => a + (b - mean) ** 2, 0) / seen.length)};
+    }
+    const w = whites, say = JSON.stringify(whites); assert.ok(w['told, close'].scatter > 0.1 && Math.abs(w['told, close'].mean - w['untold, close'].mean) < 0.02, `close by nothing changes: ${say}`);
+    assert.ok(w['untold, far'].scatter > 0.15 && w['untold, far and high'].scatter > 0.35, `(untold it is chance: ${say})`); for (const far of ['told, far', 'told, far and high']) assert.ok(w[far].scatter < 0.035, `${far}: ${say}`);
+    assert.ok(w['told, far'].mean > 0.05 && w['told, far'].mean < 0.35, `seen from below it is what lies before the risers: ${say}`); assert.ok(w['told, far and high'].mean > w['told, far'].mean + 0.1, `from higher up one sees the treads: ${say}`); assert.ok(Math.abs(w['told, far and high'].mean - w['untold, far and high'].mean) < 0.03, `and on the mean it is as white as step by step: ${say}`); stairs.clear();
+});

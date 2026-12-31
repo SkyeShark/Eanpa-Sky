@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {THREE as T} from './fixtures/real-shaders.mjs';
 import './fixtures/real-plants.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
 
 // Every bush of the sample scene throws a shadow: a plain body in the shape of its crown, which the sun's shadow camera alone sees.
 const leaf = () => { const n = 32, d = new Uint8Array(n * n * 4).fill(200); return Object.assign(new T.DataTexture(d, n, n), {needsUpdate:true}); };
@@ -36,4 +37,14 @@ test('every bush has a shadow in the shape of its crown, seen by the sun alone a
     }
     assert.ok(triangles > 5000 && triangles < 150000, `${triangles} triangles`); assert.equal(new Set(shades.map(m => m.material)).size, 1, 'one shader for all of them');
     dispose(); assert.equal(group.children.length, 0);
+}));
+
+test('in snow the shadow bodies end above it, and a bush that is buried throws none', () => planted(async ({group, updateSnow, dispose}) => {
+    const mesh = group.children.find(o => o.name === 'blackbrush, shadow'), camera = new T.PerspectiveCamera(60, 1, 0.1, 4000), cpu = Object.assign(new Cpu(), {camera}), m = new T.Matrix4(), v = new T.Vector4(); camera.position.set(0, 60, 0); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); const back = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+    /** the lowest and the highest place of the first bodies above the ground they stand on */
+    const spans = depth => { updateSnow({depth, dressPlant:() => null}); const count = mesh.count; mesh.count = Math.min(count, 40); const c = cpu.corners(mesh, camera), o = c.at.builtinClipSpace[0]; mesh.count = count; return Array.from({length:c.many}, (_, i) => { mesh.getMatrixAt(i, m); let low = Infinity, high = -Infinity; for (let k = 0; k < c.n; k++) { const q = (i * c.n + k) * c.width; v.set(...[0, 1, 2, 3].map(j => c.all[q + o + j])).applyMatrix4(back); const y = v.y / v.w - m.elements[13]; low = Math.min(low, y); high = Math.max(high, y); } return [low, high]; }); };
+    const bare = spans(0), snowy = spans(0.25), much = bare.map(s => s[1]).sort((a, b) => a - b)[20], deep = spans(much); let standing = 0, buried = 0; for (let i = 0; i < bare.length; i++) {
+        const tall = bare[i][1]; assert.ok(bare[i][0] > 0.09, `on bare ground it ends ${bare[i][0].toFixed(2)} m up`); for (const [depth, [low, high]] of [[0.25, snowy[i]], [much, deep[i]]]) { assert.ok(high < tall + 0.01, 'none grows higher'); if (tall > depth + 0.12) { standing++; assert.ok(low > depth + 0.05 && Math.abs(high - tall) < 0.01, `${low.toFixed(2)} to ${high.toFixed(2)} m in ${depth} m of snow`); } else if (tall < depth) { buried++; assert.ok(high < depth, `${high.toFixed(2)} m in ${depth} m`); } }
+    }
+    assert.ok(standing > 20 && buried > 0, `${standing} stand out, ${buried} are buried`); dispose();
 }));

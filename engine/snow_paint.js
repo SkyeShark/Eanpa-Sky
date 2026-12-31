@@ -22,6 +22,8 @@
 // some leaves white and others not, never as an even veil.
 // slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
+// steps: { rise, run, toward: [x, z] } for a thing that is a flight of steps wherever `above` is known (toward: where it goes down to). From so far off that a pixel
+// is taller than half a step, treads and risers show the same: how much of both is white on the mean. Pixel by pixel it would be chance, and one saw white curves.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
@@ -38,6 +40,8 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
         return far.mul(pixelWorldScale).div(sqrt(clamp(abs(dot(away, normalWorldGeometry)).div(max(far, 0.01)), 0.02, 1)));
     };
     const windy = wind ? clamp(length(wind).div(9), 0, 1) : float(0);
+    // Steps from afar. x: from where on single ones are no longer to be told apart (0..1), y: how much of what one sees there are treads, the rest is risers.
+    const fromAfar = ({ rise, run, toward }) => { const away = cameraPosition.sub(positionWorld).toVar(), treads = max(away.y, 0).mul(run).toVar(); return vec2(smoothstep(rise * 0.2, rise * 0.5, length(away).mul(pixelWorldScale)), treads.div(max(max(dot(away.xz, vec2(...toward)), 0).mul(rise).add(treads), 0.001))); };
 
     // The first flakes lie apart, as fine as salt; they gather into crumbs and clumps, and those grow together. So how much of a place is
     // white is one smooth number (it grows fast at first and slowly toward the end: more and more flakes fall on white), and lumps of
@@ -47,7 +51,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false } = {}) => Fn((builder) => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false, steps = null } = {}) => Fn((builder) => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
         const under = card ? shading.fromBelow().toVar() : null, foot = card ? footprint().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
@@ -70,6 +74,12 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
                 out.w.assign(smoothstep(fleck.sub(0.11), fleck.add(0.11), out.w.mul(0.74)));
             }
         });
+        if (steps && rises) {
+            const afar = fromAfar(steps).toVar(); If(cover.greaterThan(0.002).and(afar.x.greaterThan(0.002)).and(float(above).lessThan(900)), () => {
+                const risers = clamp(deep.div(steps.rise), 0, 1).mul(smoothstep(0.03, 0.08, deep)).toVar(), treads = laid(positionWorld, vec3(0, 1, 0), float(9), cover, windy).w;
+                out.assign(mix(out, vec4(vec2(...steps.toward).mul(-steps.rise / steps.run).mul(risers), -1, mix(risers, treads, afar.y).mul(rest ?? 1).mul(gate)), afar.x));
+            });
+        }
         return out;
     })().toVar();
     /** Fresh snow; in a track it is pressed, and deep between its walls (as the sheet has it, snow_surface.js). */

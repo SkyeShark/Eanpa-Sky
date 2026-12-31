@@ -4,12 +4,13 @@
 // camera of the sun's shadow sees it. Without that a bush stands on bright ground as if it had been pasted there.
 //
 //   const shades = bushShades(THREE, [{ name, crown, matrices, open, inner }]);     // crown: its geometry, matrices: where each stands
-//   group.add(...shades.meshes); shades.dispose();
+//   group.add(...shades.meshes); shades.settle(depth); shades.dispose();             // depth: metres of snow on the ground
 export const SHADE_LAYER = 3;               // (src/main.js lets the sun's shadow camera see it, and nobody else)
+const LIFT = 0.2;
 
 /** A lumpy ball round the points of a crown. open: how much of it is gaps. inner: so many of the leaves lie inside (fewer for one that is all spikes). lift: metres above the ground at which it ends below. (Lower down
  *  the bias of the shadow map would swallow the shadow just where the bush stands, and beside its foot a bright rim would be left.) */
-export function shadeBody(T, crown, { open = 0.22, inner = 0.85, lift = 0.2 } = {}) {
+export function shadeBody(T, crown, { open = 0.22, inner = 0.85, lift = LIFT } = {}) {
     const points = crown.attributes.position, ball = new T.IcosahedronGeometry(1, 2), sides = ball.attributes.position, box = new T.Box3().setFromBufferAttribute(points), middle = box.getCenter(new T.Vector3());
     const v = new T.Vector3(), u = new T.Vector3(), reached = new Map(), corner = (i) => {
         u.fromBufferAttribute(sides, i).normalize(); const key = u.toArray().map((x) => Math.round(x * 1000)).join();
@@ -30,11 +31,16 @@ export function shadeBody(T, crown, { open = 0.22, inner = 0.85, lift = 0.2 } = 
 }
 
 export function bushShades(T, plants) {
-    const material = new T.MeshBasicNodeMaterial({ color: 0x000000 }); material.name = 'shadow of a bush';
+    const material = new T.MeshBasicNodeMaterial({ color: 0x000000 }), snow = T.uniform(0), at = T.positionLocal, stands = T.attribute('standsOn', 'vec3'); material.name = 'shadow of a bush';
+    // Snow buries the foot of a bush. Its body then ends as far above the snow as it does above bare ground (within the snow's surface it would throw stripes), and one that is
+    // buried whole stays below. standsOn: the ground it stands on, the height of its top, how far above what lies there it ends at most.
+    const free = stands.y.sub(stands.x).sub(snow).max(0), ends = stands.x.add(snow).add(free.mul(0.6).min(stands.z)); material.positionNode = T.vec3(at.x, at.y.max(ends).min(stands.y), at.z);
     const meshes = plants.map(({ name, crown, matrices, open, inner }) => {
         const mesh = new T.InstancedMesh(shadeBody(T, crown, { open, inner }), material, matrices.length); matrices.forEach((m, i) => mesh.setMatrixAt(i, m)); mesh.instanceMatrix.needsUpdate = true;
+        const p = mesh.geometry.attributes.position; let top = 0; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+        mesh.geometry.setAttribute('standsOn', new T.InstancedBufferAttribute(Float32Array.from(matrices.flatMap(({ elements: e }) => { const tall = Math.hypot(e[4], e[5], e[6]); return [e[13], e[13] + top * tall, LIFT * tall]; })), 3));
         mesh.name = `${name}, shadow`; mesh.castShadow = true; mesh.receiveShadow = false; mesh.layers.set(SHADE_LAYER); mesh.visible = matrices.length > 0;
         return Object.assign(mesh, { userData: { noWet: true, noSnow: true, noRainOcclusion: true, noSupportCheck: true } });
     });
-    return { meshes, material, triangles: meshes.reduce((n, m) => n + m.count * m.geometry.attributes.position.count / 3, 0), dispose() { for (const m of meshes) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); } material.dispose(); } };
+    return { meshes, material, triangles: meshes.reduce((n, m) => n + m.count * m.geometry.attributes.position.count / 3, 0), settle(depth) { snow.value = depth; }, dispose() { for (const m of meshes) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); } material.dispose(); } };
 }

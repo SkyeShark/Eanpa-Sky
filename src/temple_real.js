@@ -167,10 +167,18 @@ export async function makeTempleScene(THREE, {
     userRailSandstone.side = T3.DoubleSide;
     const sandstonePlinth = makeStoneMaterial('PolyHaven_sandstone_blocks_05_plinth', [0.72, 0.68, 0.62]);
     // From afar too, deep snow makes a slope of the great staircase: its steps are 20 cm high, all the way up.
-    if (T3.positionWorld && T3.fract && T3.step) sandstone.userData.snowFloor = (world) => {
-        const x = world.x.sub(centerX), y = world.y.sub(datumY), z = world.z.sub(centerZ), stairs = T3.step(T3.abs(x), 6.8).mul(T3.step(5.4, z)).mul(T3.step(z, 43.4));
-        return T3.mix(T3.float(-1e4), world.y.sub(T3.fract(y.sub(0.004).div(0.2)).mul(0.2)), stairs);
-    };
+    if (T3.positionWorld && T3.fract && T3.step) {
+        const steps = { rise: 0.2, run: 0.3, toward: [0, 1] }, onStairs = (world) => { const x = world.x.sub(centerX), z = world.z.sub(centerZ); return T3.step(T3.abs(x), 6.8).mul(T3.step(5.4, z)).mul(T3.step(z, 43.4)); };
+        sandstone.userData.snowSteps = steps;
+        sandstone.userData.snowFloor = (world) => T3.mix(T3.float(-1e4), world.y.sub(T3.fract(world.y.sub(datumY).sub(0.004).div(steps.rise)).mul(steps.rise)), onStairs(world));
+        // Farther off than a pixel can show single steps, treads and risers are lit as one, by how much of each is seen: with a normal each it
+        // would be chance which of them a pixel hits, and pale curves ran over the stairs.
+        if (sandstone.normalNode && T3.screenSize && T3.cameraProjectionMatrix) {
+            const at = T3.positionWorld, away = T3.cameraPosition.sub(at), tall = T3.length(away).mul(2).div(T3.cameraProjectionMatrix.element(1).y.mul(T3.screenSize.y).abs());
+            const both = T3.normalize(T3.vec3(0, T3.max(away.y, 0).mul(steps.run).add(1e-3), T3.max(away.z, 0).mul(steps.rise)));
+            sandstone.normalNode = T3.normalize(T3.mix(sandstone.normalNode, T3.cameraViewMatrix.transformDirection(both), T3.smoothstep(steps.rise * 0.2, steps.rise * 0.5, tall).mul(onStairs(at)).mul(0.9)));
+        }
+    }
 
     const prepareMineralMaps = (source = {}) => {
         const prepared = {
