@@ -194,9 +194,9 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
     }
 
     // (where each stands, how high it is, how it is turned and leans, as the vertex stage in mojave_flora.js has it)
-    const matricesOf = (field) => field.placements.map((p) => new T3.Matrix4().makeTranslation(p.x, p.y, p.z)
+    const matricesOf = (field) => field.placements.map((p) => Object.assign(new T3.Matrix4().makeTranslation(p.x, p.y, p.z)
         .multiply(new T3.Matrix4().makeRotationZ(p.tz ?? 0)).multiply(new T3.Matrix4().makeRotationX(p.tx ?? 0)).multiply(new T3.Matrix4().makeRotationY(-p.yaw))
-        .scale(new T3.Vector3(p.scale, p.scale * (0.85 + p.colorVar * 0.3), p.scale)));
+        .scale(new T3.Vector3(p.scale, p.scale * (0.85 + p.colorVar * 0.3), p.scale)), { phase: p.phase }));
 
     // ── the shadows of all that is higher than grass ─────────────────────────
     const shades = bushShades(T3, fields.filter(({ field }) => field.archetype !== 'blades').map(({ definition, field }) => ({
@@ -218,7 +218,8 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         shown: bushesShown,
         copies: bushes.map(({ field }) => field.count),
         into: group,
-        options: { dust: false, ridges: false, cell: 0.042, thick: 0.12 },
+        // (their snow sways, leans and gives way to whoever walks by as they do)
+        options: (kind) => ({ dust: false, ridges: false, cell: 0.042, thick: 0.12, bends: { reads: ['aH'], offset: (place, root, phase) => bushes[kind].field.swayed(place, root, T3.attribute('aH', 'float'), phase) } }),
     });
     const sortBushes = ({ x, y, z }) => {
         let key = '';

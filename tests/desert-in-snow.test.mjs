@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {THREE as T, makeWorld} from './fixtures/real-shaders.mjs';
+import {THREE as T, makeWorld, shaderOf} from './fixtures/real-shaders.mjs';
+import {Cpu} from './fixtures/real-passes.mjs';
 import './fixtures/real-plants.mjs';
 
 // The sample scene's own planting of bushes and grass, run here as the page runs it, with small pictures of leaves in place of the real ones.
@@ -29,4 +30,24 @@ test('the bushes of the desert carry clumps of snow where they stand, the near o
     } }
     look(60, 90, 3); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => o.visible === o.count > 0), 'what lies on no bush now is not drawn'); look(4000, 4000, 4); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => !o.visible), 'far from all of them nothing is'); look(60, 90, 5); snow.update(0.016, camera, {}); assert.ok(bodies().some(o => o.visible));
     assert.ok(found, 'its bush is there'); snow.set(0); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => !o.visible)); dressing.updateSnow(null); assert.equal(group.children.length, own); dressing.dispose(); w.dispose();
+}));
+
+test('the snow on a bush sways and leans with it, in a breeze and in a blizzard', () => planted(async dressing => {
+    const w = await makeWorld('earth'), {snow} = w.weather, camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 4000), {group} = dressing, bodies = () => group.children.filter(o => o.name === 'snow bodies'); camera.position.set(60, 2, 90); camera.lookAt(60, 1, 60); camera.updateMatrixWorld(true);
+    const blow = (t, speed) => { const wind = {way:[1, 0], speed}; dressing.update(camera, t, true, wind); dressing.updateSnow(snow, wind); snow.update(0.016, camera, {}); }; snow.set(0.25); for (let i = 0; i < 400 && bodies().length < 9; i++) blow(1, 0);
+    const back = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert(), cpus = new Map(), v = new T.Vector4(), m = new T.Matrix4();
+    /** how far the upper part of the first copy stands to the side, on the mean, seen by the vertex shader of its own mesh */
+    const aside = mesh => { const many = mesh.count; mesh.count = 1; if (!cpus.has(mesh)) cpus.set(mesh, Object.assign(new Cpu(), {camera})); const c = cpus.get(mesh).corners(mesh, camera), o = c.at.builtinClipSpace[0]; mesh.count = many; const at = Array.from({length:c.n}, (_, i) => { v.set(...[0, 1, 2, 3].map(k => c.all[i * c.width + o + k])).applyMatrix4(back); return [v.x / v.w, v.y / v.w]; }), top = Math.max(...at.map(q => q[1])), low = Math.min(...at.map(q => q[1])), up = at.filter(q => q[1] > low + (top - low) * 0.6); return up.reduce((s, q) => s + q[0], 0) / up.length; };
+    let compared = 0; for (const name of ['blackbrush', 'creosote', 'sagebrush']) {
+        const leaves = group.children.find(o => o.name === `mojave_${name}`), {aPosRot, aScaleVar, aPhase} = leaves.geometry.attributes; let k = -1; const body = bodies().find(b => { if (!b.count) return false; b.getMatrixAt(0, m); k = Array.from({length:leaves.count}, (_, i) => i).findIndex(i => Math.hypot(aPosRot.getX(i) - m.elements[12], aPosRot.getZ(i) - m.elements[14]) < 1e-3); return k >= 0; }); if (!body) continue;
+        const swap = () => { for (const a of [aPosRot, aScaleVar, aPhase]) for (let j = 0; j < a.itemSize; j++) [a.array[j], a.array[k * a.itemSize + j]] = [a.array[k * a.itemSize + j], a.array[j]]; }, both = (t, speed) => { blow(t, speed); swap(); const l = aside(leaves); swap(); return [l, aside(body)]; };
+        for (const speed of [4, 17.6]) { const calm = both(9, 0), rows = [10, 11.3, 12.9].map(t => both(t, speed).map((q, i) => q - calm[i])), far = Math.max(...rows.map(([l]) => Math.abs(l))); assert.ok(far > (speed > 10 ? 0.15 : 0.01), `${name} at ${speed} m/s moves ${(far * 100).toFixed(0)} cm`); for (const [l, s] of rows) assert.ok(Math.abs(l - s) < 0.05 + Math.abs(l) * 0.35, `${name} at ${speed} m/s: leaves ${(l * 100).toFixed(0)} cm aside, their snow ${(s * 100).toFixed(0)}`); compared++; }
+    }
+    assert.ok(compared >= 4, `${compared} comparisons`); w.dispose(); dressing.dispose();
+}));
+
+test('the three kinds of bush share one leaf shader and one for their wood', () => planted(async dressing => {
+    const w = await makeWorld('earth'); w.scene.add(dressing.group); w.weather.wrapScene({budget:Infinity}); w.sky.wrapCloudShadows(dressing.group); const texts = kind => new Set(dressing.group.children.filter(o => new RegExp(`^mojave_(blackbrush|creosote|sagebrush)${kind}$`).test(o.name)).map(o => shaderOf(w, o, {lit:true}).fragment));
+    texts(''); texts('_wood');      // (the very first shader of a renderer has its shared functions in another order)
+    assert.equal(texts('').size, 1, 'a number in the text gives every kind a shader of its own'); assert.equal(texts('_wood').size, 1); w.dispose(); dressing.dispose();
 }));

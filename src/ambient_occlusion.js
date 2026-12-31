@@ -63,7 +63,9 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
         getAO(authored, builder) {
             const seen = data.load(T.screenCoordinate).b.toVar();
             // (three has worked out the surface's own colour just before it asks; that of a metal is no diffuse light)
-            const ao = builder?.material?.metalness > 0.5 ? seen : amongBright(T, seen, T.diffuseColor.rgb);
+            // (A glTF file says metal 1 and leaves the rest to a picture, and snow on metal is none: such a material is asked pixel by pixel.)
+            const own = builder?.material, metal = own?.metalness > 0.5 ? own.metalnessNode ?? (own.metalnessMap ? T.materialMetalness : null) : undefined;
+            const ao = metal === null ? seen : amongBright(T, seen, metal ? T.diffuseColor.rgb.mul(T.float(metal).oneMinus()) : T.diffuseColor.rgb);
             return (authored ?? T.float(1)).mul(T.mix(1, ao, enabled.mul(receiver)));
         },
         setEnabled(value) { node.enabled = !!value; enabled.value = value ? 1 : 0; },

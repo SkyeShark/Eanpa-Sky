@@ -22,5 +22,8 @@ test('the shader of a material asks for its own colour, and that of a metal does
         builder.context.material = material; builder.context.getAO = ao.getAO; builder.build(); return builder.fragmentShader;
     };
     const white = text(new THREE.MeshStandardNodeMaterial()), metal = text(new THREE.MeshStandardNodeMaterial({metalness:1}));
-    assert.match(white, /4\.7951/); assert.doesNotMatch(metal, /4\.7951/); const colour = white.indexOf('DiffuseColor = '), asked = white.indexOf('4.7951'); assert.ok(colour > 0 && colour < asked, 'its colour is there before it is asked for'); ao.dispose();
+    assert.match(white, /4\.7951/); assert.doesNotMatch(metal, /4\.7951/); const colour = white.indexOf('DiffuseColor = '), asked = white.indexOf('4.7951'); assert.ok(colour > 0 && colour < asked, 'its colour is there before it is asked for');
+    // a glTF file says metal 1 and leaves the rest to a picture: such a wall is asked pixel by pixel, for it need not be metal at all
+    const picture = new THREE.DataTexture(new Uint8Array(4), 1, 1), pictured = text(new THREE.MeshStandardNodeMaterial({metalness:1, metalnessMap:picture, roughnessMap:picture})), noded = text(Object.assign(new THREE.MeshStandardNodeMaterial({metalness:1}), {metalnessNode:THREE.texture(picture).b}));
+    for (const one of [pictured, noded]) { assert.match(one, /4\.7951/); assert.match(one, /DiffuseColor\.xyz \* vec3<f32>\( \( 1\.0 - /, 'as far as it is no metal'); } ao.dispose();
 });

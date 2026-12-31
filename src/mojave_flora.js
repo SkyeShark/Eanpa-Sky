@@ -1194,19 +1194,9 @@ export async function createFloraField(opts = {}) {
 
     // full instance transform in the vertex stage (the CK42BB layout):
     // scale → yaw(Y) → world tilt → translate → wind → push
-    mat.positionNode = Fn(() => {
-        let p = positionLocal.mul(vec3(aSV.x, aSV.y, aSV.x)).toVar();
-        const cR = cos(aPR.w), sR = sin(aPR.w);
-        p = vec3(p.x.mul(cR).sub(p.z.mul(sR)), p.y, p.x.mul(sR).add(p.z.mul(cR))).toVar();
-        // world tilt (aPhase.yz): random lean applied post-yaw about world X
-        // then Z — plants follow the geometry they grow from
-        const cX = cos(aPh.y), sX = sin(aPh.y);
-        p = vec3(p.x, p.y.mul(cX).sub(p.z.mul(sX)), p.y.mul(sX).add(p.z.mul(cX))).toVar();
-        const cZ = cos(aPh.z), sZ = sin(aPh.z);
-        p = vec3(p.x.mul(cZ).sub(p.y.mul(sZ)), p.x.mul(sZ).add(p.y.mul(cZ)), p.z).toVar();
-        const world = p.add(aPR.xyz).toVar();
-
-        const hF = aHgt, h2 = hF.mul(hF);
+    /** How far wind and whoever walks by move a place on a plant (inside Fn). world: the place at rest, root: where the plant stands, hF: how far it gives way there, phase: its own. */
+    const swayed = (world, root, hF, phase) => {
+        const h2 = hF.mul(hF);
         // layer 1 — global sway
         const gPhase = dot(world.xz, uRun).mul(0.5).add(uT.mul(1.2));
         const gSway = uWindDir.mul(sin(gPhase)).mul(uBase).toVar();
@@ -1216,11 +1206,11 @@ export async function createFloraField(opts = {}) {
             texNode(gustTex(), world.xz.mul(0.02).add(vec2(uT.mul(0.3 / 8)))).r);
         const gustSway = uWindDir.mul(sin(gustPhase)).mul(uGust).mul(env).toVar();
         // layer 3 — per-instance flutter
-        const tPhase = uT.mul(3.0).add(aPh.x);
+        const tPhase = uT.mul(3.0).add(phase);
         const turb = vec2(sin(tPhase), cos(tPhase.mul(0.7))).mul(uFlutter).toVar();
 
         // (in a strong wind it is held over and shakes about that, instead of swinging to both sides)
-        const high = tmax(world.y.sub(aPR.y), 0.01).toVar();
+        const high = tmax(world.y.sub(root.y), 0.01).toVar();
         const { aside: windXZ, sinks } = bentStalk(T3, gSway.add(gustSway).add(turb).mul(h2).add(uWindDir.mul(uLean).mul(hF).mul(high)), high, uBend);
 
         // pushers — quadratic falloff ×h² (CK42BB layout), evaluated PER
@@ -1229,7 +1219,7 @@ export async function createFloraField(opts = {}) {
         const push = vec2(0, 0).toVar();
         for (let i = 0; i < 4; i++) {
             const P = pushArr.element(i);
-            const delta = aPR.xz.sub(P.xz);                 // root → pusher, stable per plant
+            const delta = root.xz.sub(P.xz);                 // root → pusher, stable per plant
             const dTrue = delta.length();
             // direction floor: delta/0.3 fades the response smoothly to zero
             // at the pusher centre instead of whipping 180° as the character
@@ -1249,7 +1239,21 @@ export async function createFloraField(opts = {}) {
         // low branches pinned through a character's legs mid-crossing
         const pushH = hF.mul(0.7).add(0.3);
         const disp = windXZ.add(pushCapped.mul(pushH));
-        return world.add(vec3(disp.x, sinks.negate(), disp.y));
+        return vec3(disp.x, sinks.negate(), disp.y);
+    };
+    mat.positionNode = Fn(() => {
+        let p = positionLocal.mul(vec3(aSV.x, aSV.y, aSV.x)).toVar();
+        const cR = cos(aPR.w), sR = sin(aPR.w);
+        p = vec3(p.x.mul(cR).sub(p.z.mul(sR)), p.y, p.x.mul(sR).add(p.z.mul(cR))).toVar();
+        // world tilt (aPhase.yz): random lean applied post-yaw about world X
+        // then Z — plants follow the geometry they grow from
+        const cX = cos(aPh.y), sX = sin(aPh.y);
+        p = vec3(p.x, p.y.mul(cX).sub(p.z.mul(sX)), p.y.mul(sX).add(p.z.mul(cX))).toVar();
+        const cZ = cos(aPh.z), sZ = sin(aPh.z);
+        p = vec3(p.x.mul(cZ).sub(p.y.mul(sZ)), p.x.mul(sZ).add(p.y.mul(cZ)), p.z).toVar();
+        const world = p.add(aPR.xyz).toVar();
+
+        return world.add(swayed(world, aPR.xyz, aHgt, aPh.x));
     })();
 
     // per-instance yaw-rotated normals — the geometry turns in positionNode,
@@ -1281,7 +1285,7 @@ export async function createFloraField(opts = {}) {
     if (spec.leafTint) {
         const tint = own(spec.leafTint);
         // (a flower is bright and yellow: much red and green, hardly any blue)
-        albRGB = albRGB.mul(spec.flowers ? mix(tint, vec3(0.9), smoothstep(0.26, 0.46, albRGB.g.sub(albRGB.b))) : tint);
+        albRGB = albRGB.mul(mix(tint, vec3(0.9), smoothstep(0.26, 0.46, albRGB.g.sub(albRGB.b)).mul(own(spec.flowers ? 1 : 0))));
     }
     // recolor mode: hue from the target, detail from the atlas luminance —
     // the atlas's own hue is fully discarded (multiply can't unmake green)
@@ -1300,7 +1304,7 @@ export async function createFloraField(opts = {}) {
     // (what comes through a dry blade or the leaf of a desert bush has been measured: a third at most, and little)
     const measured = !!spec.through;
     mat.thicknessColorNode = measured
-        ? own(spec.through).mul(texNode(maps.transl).r.div(spec.usual).min(1.8)).mul(opts.sss ?? 1)
+        ? own(spec.through).mul(texNode(maps.transl).r.mul(own(1 / spec.usual)).min(1.8)).mul(opts.sss ?? 1)
         : texNode(maps.transl).r.mul(own((opts.sss ?? 1) * spec.sss * 2.2));
     mat.thicknessDistortionNode = float(0.3);
     mat.thicknessAmbientNode = float(0.0);
@@ -1438,7 +1442,7 @@ export async function createFloraField(opts = {}) {
         count,
         placements,
         // (for whoever lays snow on them: the leaves, cut out as they are drawn)
-        crown: { geometry: leafGeo, map: maps.albedo, alphaTest: 0.35 },
+        crown: { geometry: leafGeo, map: maps.albedo, alphaTest: 0.35 }, swayed,
         farCull,
         woodRange,
         meshes,

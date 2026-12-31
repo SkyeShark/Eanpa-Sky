@@ -7,7 +7,7 @@
 //   laid.update(weather.snow, stamp);          // once a frame; stamp: another number whenever other copies are shown
 //   laid.dispose();
 //
-// shown[kind][level]: the matrices of the copies drawn now. copies[kind]: how many there can be. into: the group they stand in. options: for dressPlant.
+// shown[kind][level]: the matrices of the copies drawn now. copies[kind]: how many there can be. into: the group they stand in. options: for dressPlant, or a function that gives them for a kind.
 export function modelOf(T, geometries, material) {
     const lod = new T.LOD(); geometries.forEach((geometry, i) => lod.addLevel(new T.Mesh(geometry, material), i)); return lod;
 }
@@ -19,7 +19,7 @@ export function makeLaidSnow(T, { models, shown, copies, into, options = {} }) {
         get handles() { return handles; },
         update(snow, stamp) {
             // (another sky brings another snow)
-            if ((snow ?? null) !== on) { undress(); on = snow ?? null; if (on) handles = models.map((model, kind) => (copies[kind] ? on.dressPlant(model, { ...options, copies: copies[kind], into }) : null)); }
+            if ((snow ?? null) !== on) { undress(); on = snow ?? null; if (on) handles = models.map((model, kind) => (copies[kind] ? on.dressPlant(model, { ...(typeof options === 'function' ? options(kind) : options), copies: copies[kind], into }) : null)); }
             if (!on || !(on.depth > 0) || laid === stamp) return;
             laid = stamp; handles.forEach((handle, kind) => handle && shown[kind].forEach((matrices, level) => handle.lay(level, matrices)));
         },
