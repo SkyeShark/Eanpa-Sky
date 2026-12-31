@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {THREE as T, makeWorld, shaderOf} from './fixtures/real-shaders.mjs';
 import {Cpu} from './fixtures/real-passes.mjs';
 import './fixtures/real-plants.mjs';
+import {pretendGPU} from './fixtures/pretend-gpu.mjs';
 
 // The sample scene's own planting of bushes and grass, run here as the page runs it, with small pictures of leaves in place of the real ones.
 const leaf = () => { const n = 64, d = new Uint8Array(n * n * 4); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) d.set([90, 110, 70, (x * 7 + y * 3) % 11 < 6 ? 255 : 0], (y * n + x) * 4); return Object.assign(new T.DataTexture(d, n, n), {needsUpdate:true}); };
@@ -50,4 +51,16 @@ test('the three kinds of bush share one leaf shader and one for their wood', () 
     const w = await makeWorld('earth'); w.scene.add(dressing.group); w.weather.wrapScene({budget:Infinity}); w.sky.wrapCloudShadows(dressing.group); const texts = kind => new Set(dressing.group.children.filter(o => new RegExp(`^mojave_(blackbrush|creosote|sagebrush)${kind}$`).test(o.name)).map(o => shaderOf(w, o, {lit:true}).fragment));
     texts(''); texts('_wood');      // (the very first shader of a renderer has its shared functions in another order)
     assert.equal(texts('').size, 1, 'a number in the text gives every kind a shader of its own'); assert.equal(texts('_wood').size, 1); w.dispose(); dressing.dispose();
+}));
+
+test('as long as nothing changes, no list of plants or of snow goes to the card again, however many passes draw them', () => planted(async dressing => {
+    globalThis.requestAnimationFrame ??= () => 0; globalThis.cancelAnimationFrame ??= () => {}; const gpu = pretendGPU(), renderer = await gpu.renderer(T), w = await makeWorld('earth'), {snow} = w.weather, camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 4000), {queue} = gpu.device, write = queue.writeBuffer; let sent = 0;
+    const lists = [], own = renderer.backend.updateAttribute; renderer.backend.updateAttribute = function (a) { lists.push(a); return own.call(this, a); };
+    queue.writeBuffer = (b, o, d, s = 0, n) => { const unit = ArrayBuffer.isView(d) ? d.BYTES_PER_ELEMENT ?? 1 : 1, size = n === undefined ? d.byteLength - s * unit : n * unit; sent += size; return write?.(b, o, d, s, n); };
+    camera.position.set(60, 2, 90); camera.lookAt(60, 1, 60); camera.updateMatrixWorld(true); w.scene.add(dressing.group); const bodies = () => dressing.group.children.filter(o => o.name === 'snow bodies'); snow.set(0.25);
+    let t = 1; const frame = () => { t += 0.02; dressing.update(camera, t, false, {way:[1, 0], speed:2}); dressing.updateSnow(snow); snow.update(0.02, camera, {}); for (let pass = 0; pass < 3; pass++) renderer.render(w.scene, camera); };
+    for (let i = 0; i < 400 && bodies().length < 9; i++) { dressing.update(camera, 1, true, {way:[1, 0], speed:0}); dressing.updateSnow(snow); snow.update(0.016, camera, {}); } w.weather.wrapScene({budget:Infinity}); for (let i = 0; i < 3; i++) frame();
+    sent = lists.length = 0; frame(); assert.equal(lists.length, 0, `${lists.length} lists were sent again`); assert.ok(sent < 60000, `${(sent / 1024).toFixed(0)} kB in a frame in which nothing has changed`);
+    // and what has changed arrives, once
+    camera.position.set(-40, 2, -60); camera.lookAt(-40, 1, -100); camera.updateMatrixWorld(true); lists.length = 0; for (let i = 0; i < 40; i++) frame(); const all = lists.length, once = new Set(lists.map(a => `${a.id ?? a.data?.uuid}:${a.version}`)).size; assert.ok(all > 3, 'other bushes are near now'); lists.length = 0; frame(); assert.equal(lists.length, 0, `${once} lists in ${all} deliveries, and still more`);
 }));

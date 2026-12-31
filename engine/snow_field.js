@@ -471,7 +471,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     // are those of the strips of snow, so what is marked here is what they cover. (Pieces beyond the end of an
     // edge mark nothing, nor does one that has no snow on its side: its strip is not drawn, and the net has to go on there.)
     const strips = new T.InstancedBufferGeometry(), stripData = new T.InstancedInterleavedBuffer(new Float32Array(12000 * PIECE), PIECE);
-    stripData.setUsage(T.DynamicDrawUsage);
+    // (Never marked as dynamic, here and wherever lists change: three sends such a one to the card again in every pass of every frame, changed or not.)
     strips.setAttribute('position', new T.BufferAttribute(new Float32Array([0, -1, 0, 1, -1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0]), 3)); strips.setIndex([0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5]);
     ['pieceEnds', 'pieceWays', 'pieceShape', 'pieceRoom'].forEach((name, i) => strips.setAttribute(name, new T.InterleavedBufferAttribute(stripData, 4, i * 4)));
     strips.instanceCount = 0;
@@ -571,7 +571,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     const markGeometry = new T.InstancedBufferGeometry();
     markGeometry.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     markGeometry.setIndex([0, 1, 2, 0, 2, 3]);
-    ['markPlace', 'markShape', 'markMore'].forEach((name, i) => { data[i].setUsage(T.DynamicDrawUsage); markGeometry.setAttribute(name, data[i]); });
+    ['markPlace', 'markShape', 'markMore'].forEach((name, i) => { markGeometry.setAttribute(name, data[i]); });
     markGeometry.instanceCount = 0;
     const MARGIN = 0.30;          // metres beside a mark for what was pushed out of it
     const markMaterial = pass('Snow: marks', null);

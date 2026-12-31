@@ -66,7 +66,6 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         }
     }
     const rings = new Float32Array(squares.length * 4), ringAttribute = new T.InstancedBufferAttribute(rings, 4);
-    ringAttribute.setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('snowRing', ringAttribute);
     geometry.instanceCount = 0;
 
@@ -81,7 +80,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     hems.setAttribute('hemRim', new T.Float32BufferAttribute(RIM.flatMap((r) => [...r, ...r]), 3));
     hems.setAttribute('hemFoot', new T.Float32BufferAttribute(FOOT.flatMap((r) => [...r, ...r]), 3));
     hems.setIndex(turn);
-    const pieces = new T.InstancedInterleavedBuffer(new Float32Array(mostHems * PIECE), PIECE); pieces.setUsage(T.DynamicDrawUsage);
+    const pieces = new T.InstancedInterleavedBuffer(new Float32Array(mostHems * PIECE), PIECE);
     ['hemEnds', 'hemWays', 'hemShape', 'hemRoom', 'hemOwn'].forEach((name, i) => hems.setAttribute(name, new T.InterleavedBufferAttribute(pieces, Math.min(4, PIECE - i * 4), i * 4)));
     hems.instanceCount = 0;
 

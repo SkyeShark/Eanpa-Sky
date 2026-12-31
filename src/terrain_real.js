@@ -2798,7 +2798,6 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             batch.castShadow = false;
             batch.receiveShadow = true;
             batch.frustumCulled = true;
-            batch.instanceMatrix.setUsage(T3.DynamicDrawUsage);
             batch.userData.asset = asset;
             batch.userData.lod = lod;
             batch.userData.lodDistance = DESERT_CLIFF_LOD_DISTANCES[lod];
@@ -2861,9 +2860,16 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         else if (lod === 2 && distance < far * (1 - h)) lod = 1;
         return lod;
     };
+    // Which of them stand in a batch, as a checksum: only a changed list goes to the card.
+    const empty = (batch) => { batch.count = 0; batch.userData.holds = 0x811c9dc5; };
+    const pack = (batch, state) => { batch.setMatrixAt(batch.count, state.matrix); batch.count++; batch.userData.holds = Math.imul(batch.userData.holds ^ state.index, 0x01000193) >>> 0; };
+    const packed = (batch) => {
+        const key = `${batch.count}:${batch.userData.holds}`; if (batch.count === 0 || key === batch.userData.sent) return false;
+        batch.userData.sent = key; batch.instanceMatrix.clearUpdateRanges(); batch.instanceMatrix.addUpdateRange(0, batch.count * 16); batch.instanceMatrix.needsUpdate = true; return true;
+    };
     const updateCliffInstances = (camera) => {
         if (!camera?.position) return;
-        for (const batch of cliffBatches.values()) batch.count = 0;
+        for (const batch of cliffBatches.values()) empty(batch);
         for (const state of cliffInstanceStates) {
             const dx = state.placement.x - camera.position.x;
             const dz = state.placement.z - camera.position.z;
@@ -2871,14 +2877,12 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             state.lod = selectCliffLod(state, state.distance);
             const batch = cliffBatches.get(`${state.placement.asset}:LOD${state.lod}`);
             if (!batch) throw new Error('Missing instanced desert cliff LOD batch');
-            batch.setMatrixAt(batch.count, state.matrix);
-            batch.count++;
+            pack(batch, state);
         }
         for (const batch of cliffBatches.values()) {
             batch.visible = batch.count > 0;
-            batch.instanceMatrix.needsUpdate = batch.count > 0;
             batch.userData.activeInstances = batch.count;
-            if (batch.count > 0) {
+            if (packed(batch)) {
                 batch.computeBoundingBox();
                 batch.computeBoundingSphere();
             }
@@ -2919,7 +2923,6 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             // before entering this compact bucket. A second aggregate-frustum
             // test would require rebuilding bounds every frame.
             batch.frustumCulled = false;
-            batch.instanceMatrix.setUsage(T3.DynamicDrawUsage);
             batch.userData.piece = piece;
             batch.userData.lod = lod;
             batch.userData.minimumProjectedDiameterPixels =
@@ -3082,7 +3085,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
     };
     const updateRockInstances = (camera) => {
         if (!camera?.position) return;
-        for (const batch of rockBatches.values()) batch.count = 0;
+        for (const batch of rockBatches.values()) empty(batch);
         for (const lists of rocksInSnow) for (const list of lists) list.length = 0;
         let inSnow = 0x811c9dc5;          // (a checksum: which of them, at which level)
         const useProjection = Boolean(
@@ -3150,8 +3153,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             }
             const batch = rockBatches.get(`${state.placement.piece}:LOD${state.lod}`);
             if (!batch) throw new Error('Missing instanced desert rock LOD batch');
-            batch.setMatrixAt(batch.count, state.matrix);
-            batch.count++;
+            pack(batch, state);
             active++;
             if (state.wearsSnow) {
                 rocksInSnow[state.placement.piece][state.lod].push(state.matrix);
@@ -3161,8 +3163,8 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         if (inSnow !== rocksKey) { rocksKey = inSnow; rocksShown++; }
         for (const batch of rockBatches.values()) {
             batch.visible = batch.count > 0;
-            batch.instanceMatrix.needsUpdate = batch.count > 0;
             batch.userData.activeInstances = batch.count;
+            packed(batch);
         }
         lastRockVisibilityStats = {
             active,

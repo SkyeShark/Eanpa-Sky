@@ -1154,7 +1154,6 @@ export async function createFloraField(opts = {}) {
         const posRot = new T3.InstancedBufferAttribute(posRotAll.slice(), 4);
         const scaleVar = new T3.InstancedBufferAttribute(scaleVarAll.slice(), 4);
         const phase = new T3.InstancedBufferAttribute(phaseAll.slice(), 3);
-        for (const attr of [posRot, scaleVar, phase]) attr.setUsage(T3.DynamicDrawUsage);
         geo.setAttribute('aPosRot', posRot);
         geo.setAttribute('aScaleVar', scaleVar);
         geo.setAttribute('aPhase', phase);

@@ -49,7 +49,7 @@ export async function makeVegetationScene(T, { terrain, plants, snowOf = () => g
         const matrix = toPlant.clone().multiply(source.matrixWorld), geometry = matrix.equals(new T.Matrix4()) ? source.geometry : source.geometry.clone().applyMatrix4(matrix);
         const mesh = new T.InstancedMesh(geometry, own(source.material), count);
         owned.geometries.add(source.geometry).add(geometry);
-        mesh.count = 0; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        mesh.count = 0; mesh.receiveShadow = true; mesh.frustumCulled = false;
         // (to the snow on the ground a stem is crown as well, no floor of its own)
         mesh.userData.snowSoft = source.userData.snowSoft ?? 'wood';
         if (source.userData.snowSoft === true) source.material.userData.snowSoft = true;

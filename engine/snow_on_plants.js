@@ -553,7 +553,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     };
     // Copies: for every level where they stand, and how each turns and sizes what rises from its rest (x z about the upright, y its size; of stones one divided by it).
     const sets = [], setOf = (level) => {
-        const listed = (each) => new T.InstancedBufferAttribute(new Float32Array(copies * each), each).setUsage(T.DynamicDrawUsage);
+        const listed = (each) => new T.InstancedBufferAttribute(new Float32Array(copies * each), each);
         return sets[level] ??= { matrices: listed(16), turns: listed(3), roots: bends && listed(4), count: 0, meshes: [] };
     };
     let here = 0;
