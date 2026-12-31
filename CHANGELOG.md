@@ -94,7 +94,8 @@ from as it sets (`rg.direction`, `rg.lightHeight(up)`) and how bright the hits o
 A small pass finds that distance first for blocks of pixels, so rays start close to
 their cloud. Skies without low clouds skip the volume. A reflection refresh is spread over
 several frames. Performance still shows a panorama, and draws the clouds live only
-while a tornado or a storm line is near. Far rain takes as many steps as a ray is long. In
+while a tornado or a storm line is near. The panorama moves with the wind by a smooth map of how far the clouds are, so
+that nothing in it tears at soft edges. Far rain takes as many steps as a ray is long. In
 clear air no material works out any mist, and a material marked `noPuddles` gets a shader
 without puddles. What falls is drawn once instead of twice, and the sun's shadow no longer works
 out the colour of wet ground. Under a closed deck, where the light is even, one look at it answers for a whole ray, and a ray

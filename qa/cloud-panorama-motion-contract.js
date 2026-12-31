@@ -54,8 +54,8 @@
   check('long crossfades include intermediate weights',samples.filter(s=>s.blend>.1&&s.blend<.9).length>30);
   const publicationErrors=samples.filter((s,i)=>i&&s.captures!==samples[i-1].captures).map(s=>s.error);
   check('publication does not break world alignment',publicationErrors.every(e=>e<.012),{publicationErrors});
-  check('distance storage is one extra half-float channel',cache.records.every(r=>r.target.textures[1].format===T.RedFormat)
-   &&cache.stats.textureBytes===1024*512*10*3);
+  check('distance storage is one extra half-float channel, and a small map of distances by direction',cache.records.every(r=>r.target.textures[1].format===T.RedFormat
+   &&r.depths.texture.format===T.RedFormat&&r.depths.width===256)&&cache.stats.textureBytes===(1024*512*10+256*128*2)*3);
   // Recover from the deliberately slow capture cadence above. Waiting for a
   // fade is not drawing time and must not keep later snapshots seconds old.
   const publicationDelays=[];let count=cache.stats.captures;
