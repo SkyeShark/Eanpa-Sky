@@ -32,12 +32,14 @@ const snowOver = async (thing, {deep = DEEP, eye = [0.3, 1.82, 0]} = {}) => {
 const SPOTS = [[1 / 3, 1 / 3], [0.6, 0.2], [0.2, 0.6], [0.2, 0.2], [0.45, 0.45], [0.1, 0.45], [0.45, 0.1], [0.85, 0.08], [0.08, 0.85], [0.07, 0.07]];
 /** The triangles of a mesh that are drawn and taller than `most`: its own pixel shader is asked at ten places of each. (`few`: so many of
  *  them may be there: at its ends, where a cell still lies on the snow of either level.) */
-const tall = ({cpu, camera}, mesh, most, few = 0) => {
+const tall = ({cpu, camera, at:picture, field}, mesh, most, few = 0) => {
+    // (what dives under the snow, at the end of an edge, nobody sees)
+    const hidden = p => { const [x, y, z] = [0, 1, 2].map(k => (p[0][k] + p[1][k] + p[2][k]) / 3); return y < picture('ground', x, z) + field.uniforms.floorY.value + picture('cover', x, z) - 0.02; };
     const c = cpu.corners(mesh, camera), f = c.program.fragment, W = c.width, a = c.all, y = c.at.v_positionWorld[0], whole = c.at.vSnowWhole[0], names = f.inputs.filter(i => !i.builtin).map(i => ({o:c.at[i.name][0], n:i.n})), found = []; let drawn = 0;
     for (let i = 0; i < c.many; i++) for (let t = 0; t < c.index.length; t += 3) {
         const v = [0, 1, 2].map(k => (i * c.n + c.index[t + k]) * W); if (v.some(o => !(a[o + whole] > 0))) continue; drawn++;
         const p = v.map(o => [a[o + y], a[o + y + 1], a[o + y + 2]]), high = Math.max(...p.map(q => q[1])) - Math.min(...p.map(q => q[1])), wide = Math.max(...[0, 1, 2].map(k => Math.hypot(p[k][0] - p[(k + 1) % 3][0], p[k][2] - p[(k + 1) % 3][2])));
-        if (!(high > most(wide))) continue; const e = new T.Triangle(...p.map(q => new T.Vector3(...q))); if (e.getArea() < 1e-5) continue;
+        if (!(high > most(wide))) continue; const e = new T.Triangle(...p.map(q => new T.Vector3(...q))); if (e.getArea() < 1e-5 || hidden(p)) continue;
         const at = (o, s, t1) => a[v[0] + o] * (1 - s - t1) + a[v[1] + o] * s + a[v[2] + o] * t1;
         if (SPOTS.filter(([s, t1]) => { const args = []; for (const {o, n} of names) for (let j = 0; j < n; j++) args.push(at(o + j, s, t1)); for (const {o, n} of names) for (const [ds, dt] of [[0.02, 0], [0, 0.02]]) for (let j = 0; j < n; j++) args.push(at(o + j, s + ds, t1 + dt) - at(o + j, s, t1)); f.main(...args); return !f.gone; }).length > few) found.push(`${high.toFixed(2)} m at ${p[0].map(q => q.toFixed(2))}`);
     }

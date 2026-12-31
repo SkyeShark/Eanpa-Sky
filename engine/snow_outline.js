@@ -15,7 +15,8 @@
 //   x z of both ends | the way toward the higher side, x z of both | drop of both, how round the rim
 //   may be of both (metres to the middle of a narrow thing) | room of both, 1 a cushion's rim or -1 the
 //   ground's, 1 for a piece that runs on beyond the end of an edge, 2 (3) for one that runs into something
-//   higher: the snow there is as it is at its first (second) end; and a quarter more where the open snow goes on over the piece | height of its own
+//   higher: the snow there is as it is at its first (second) end; and an eighth more where the open snow goes on over its first end, a quarter
+//   where it does over the second | height of its own
 //   ground at both, in the world, good to a few centimetres
 // On the ground's side "round" is half the width of the thing it runs up to. Room: how far a strip may
 // go on over the ground of its side until something else begins.
@@ -338,7 +339,7 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
         if (free) for (const q of pointsNear(x, z)) if (q !== p && sideOf[q] === c) { const u = (points[q * POINT] - x) * dx + (points[q * POINT + 1] - z) * dz; if (u > 0.01 && u < 0.25 && length(points[q * POINT] - x - dx * u, points[q * POINT + 1] - z - dz * u) < 0.12) free = false; }
         if (!free) continue;
         for (let k = 1, before = p; k <= 2; k++) {
-            grow(); runsOn.add(n); const q = n * POINT;
+            grow(); runsOn.add(n); silent.add(n); const q = n * POINT;
             for (let i = 0; i < POINT; i++) points[q + i] = points[p * POINT + i];
             points[q] = x + dx * 0.085 * k; points[q + 1] = z + dz * 0.085 * k; points[q + 2] = wx; points[q + 3] = wz; points[q + 4] *= Math.max(0, 1 - k / 2);
             pieces.push(before, n, c); before = n++;
@@ -394,8 +395,9 @@ export function* tracing({ picture, size, stride = size * 4, cell, left, top, ba
     for (let i = 0; i < chosen.length && count < most; i++) {
         if (i % 700 === 699) yield;
         if (chosen.length > most && !(away[i] < limit)) continue;
-        const from = chosen[i], p0 = pieces[from], q0 = pieces[from + 1], c = pieces[from + 2], p = points; let a = p0 * POINT, b = q0 * POINT, on = (runsOn.has(q0) ? 1 : runsInto.has(q0) ? 2 : 0) + (silent.has(p0) && silent.has(q0) ? 0.25 : 0);
+        const from = chosen[i], p0 = pieces[from], q0 = pieces[from + 1], c = pieces[from + 2], p = points; let a = p0 * POINT, b = q0 * POINT, on = runsOn.has(q0) ? 1 : runsInto.has(q0) ? 2 : 0;
         const side = (p[b] - p[a]) * (p[a + 3] + p[b + 3]) - (p[b + 1] - p[a + 1]) * (p[a + 2] + p[b + 2]); if (side < 0 !== (c === 1)) { [a, b] = [b, a]; if (on >= 2) on += 1; }
+        if (silent.has(a / POINT)) on += 0.125; if (silent.has(b / POINT)) on += 0.25;
         const o = count++ * PIECE;
         data[o] = p[a]; data[o + 1] = p[a + 1]; data[o + 2] = p[b]; data[o + 3] = p[b + 1]; data[o + 4] = p[a + 2]; data[o + 5] = p[a + 3]; data[o + 6] = p[b + 2]; data[o + 7] = p[b + 3];
         data[o + 8] = p[a + 4]; data[o + 9] = p[b + 4]; data[o + 10] = p[a + 5]; data[o + 11] = p[b + 5]; data[o + 12] = p[a + 6]; data[o + 13] = p[b + 6]; data[o + 14] = c ? -1 : 1; data[o + 15] = on; data[o + 16] = p[a + 7]; data[o + 17] = p[b + 7];

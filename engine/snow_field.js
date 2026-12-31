@@ -483,7 +483,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         const p = mix(ends.xy, ends.zw, here1), way = normalize(mix(ways.xy, ways.zw, here1)), upper = rooms.z.greaterThan(0), into = way.mul(rooms.z), free = select(upper, mix(shape.z, shape.w, here1), mix(rooms.x, rooms.y, here1));
         const stays = d => bedMap.sample(p.add(into.mul(d)).sub(u.center).div(u.span).add(0.5)).level(0).r, near1 = min(select(upper, texel * 2.2, texel * 3.2), free.mul(0.5));
         const lies = min(stays(near1).mul(1.35), stays(min(near1.add(0.10), free.mul(0.9)))).mul(u.depth);          // (as snow_surface.js has it)
-        const xz = p.add(way.mul(side.mul(HALF)).mul(select(abs(rooms.w.sub(1)).lessThan(0.5).or(fract(rooms.w).greaterThan(0.1)).or(lies.lessThan(0.012)), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
+        const xz = p.add(way.mul(side.mul(HALF)).mul(select(abs(rooms.w.sub(1)).lessThan(0.5).or(fract(rooms.w).greaterThan(0.3)).or(lies.lessThan(0.012)), 0, 1))), ndc = xz.sub(u.center).div(u.span).mul(2);
         besidePass.vertexNode = vec4(ndc.x, ndc.y.negate(), 0.5, 1); besidePass.fragmentNode = vec4(abs(T.varying(side)), 0, 0, 1);
         Object.assign(besidePass, { side: T.DoubleSide, forceSinglePass: true, transparent: true, blending: T.CustomBlending, blendEquation: T.MinEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor, blendEquationAlpha: T.MinEquation, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneFactor });
     }

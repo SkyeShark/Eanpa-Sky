@@ -221,15 +221,21 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         x.assign(select(x.lessThan(0), x.mul(rim), x)); face.assign(normalize(mix(vec2(0, 1), normalize(face.add(vec2(0, 1e-5))), rim)));
         // The height of the untouched snow: some way in as the net has it, close to the edge from the ground of its own side
         // (and level below the thing, however the ground may rise toward it).
+        // Toward the end of an edge the net goes on over it, down to the other side. There the strip lies close below the net, whatever the height of
+        // its own side is: else it looks out of it in scraps. (And where the net has a gap there, it still closes it.) (Said for each end of a piece, so that it goes over from one to the other.)
+        const said = fract(rooms.w).toVar(), quiet = mix(select(said.greaterThan(0.3).or(said.greaterThan(0.06).and(said.lessThan(0.19))), float(1), float(0)), select(said.greaterThan(0.19), float(1), float(0)), here).mul(smoothstep(1.9, 2.4, drop.div(max(deep, 0.01))).oneMinus()).toVar();          // (it never hangs over a high one)
         const inside = mix(float(1), smoothstep(clear.sub(texel * 0.7), clear.add(texel), x), rim).toVar(), spot = p.add(into.mul(x)).toVar(), top = field.top(from.add(into.mul(max(x, 0)))).toVar();
         // (All of it softly: two strips that share an end must not decide differently about it.)
         const there = top.x.sub(top.y).toVar(), here1 = own.add(rises(max(x, 0))).toVar(), past = strays(there, here1, max(x, 0)).toVar(), wrong = smoothstep(0.8, 1.2, past).toVar();
+        quiet.mulAssign(wrong.oneMinus());          // (nor where the ground falls away at the end of the edge)
         // What rises suddenly above the level of this side is the ramp of a texel at the next thing. (On the upper side the ground may well rise,
         // on a roof or a rock; but a rail that runs in below a cornice does not climb up to it.)
         const level = g1.add(rises(select(upper, x, max(x, 0)))).sub(lean.mul(near1)).add(deep).toVar(), snowed = top.x.sub(top.y.mul(slim.oneMinus())).toVar();
         wrong.assign(max(wrong, smoothstep(select(upper, 0.06, 0.03), select(upper, 0.14, 0.07), snowed.sub(level).sub(max(x.sub(clear), 0).mul(select(upper, 0.5, 0.35))))));
         inside.mulAssign(min(wrong.oneMinus(), mix(float(1), open(from.add(into.mul(max(x, 0)))), smoothstep(0.05, 0.25, rim).mul(smoothstep(0, texel, x)))));
-        const full = mix(level, snowed, inside).add(climbs).toVar();
+        // (Over the brink itself a cell of the net runs straight from one level to the other, and is halfway down there on the mean.)
+        const lower = min(deep.mul(0.2), 0.03).add(select(upper, drop.mul(0.55).mul(smoothstep(0, cells.mul(1.6), max(x, 0)).oneMinus()), float(0)));
+        const full = mix(mix(level, snowed, inside), clamp(snowed, level.sub(deep.mul(0.75)), level.add(deep.mul(0.75))).sub(lower), quiet).add(climbs).toVar();
         const look = from.add(into.mul(min(max(x, near1.add(0.09)), max(room.sub(0.05), 0.02)))).toVar();
         vDeep.assign(mix(deep, top.y.mul(slim), inside)); vSunk.assign(float(0)); vSlope.assign(mix(into.mul(lean), clamp(field.slope(look, float(0.055)), -1.4, 1.4), open(look)));
         vRim.assign(vec3(face, mix(float(1), mix(row.z, float(1), select(upper, smoothstep(0.02, 0.12, hollow).mul(0.6), airy.mul(0.55))), rim))); vOut.assign(into.negate()); vFlat.assign(p.add(into.mul(rolled)));
