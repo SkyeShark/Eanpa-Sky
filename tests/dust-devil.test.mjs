@@ -103,3 +103,12 @@ test('the box in the panel is the switch, survives a new weather, and says in wo
     const words = new Set(); for (const lacks of ['sun', 'snow', 'dry', 'calm', 'clear']) { second.run(.1, lacks); keep(); words.add(says.textContent); assert.ok(says.textContent.length > 8 && says.textContent.length < 40, says.textContent); } assert.equal(words.size, 5);
     box.checked = false; keep(); assert.equal(second.devils.enabled, false); assert.equal(says.hidden, true); scene._weather = null; keep();
 });
+
+test('whoever has to cast a ray for the height of the land is asked twice a frame at most, and the slope is right all the same', async () => {
+    const {makeWorld} = await import('./fixtures/real-shaders.mjs'), land = (x, z) => 6 * Math.sin(x / 90) + 5 * Math.cos(z / 70), log = console.log; console.log = () => {}; let asked = 0;
+    const w = await makeWorld('earth'); w.weather.dispose(); const weather = await globalThis.makeWeatherSystem({scene:w.scene, sky:w.sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:(x, z) => { asked++; return land(x, z); }}}); console.log = log; let t = 2; const step = dt => { t += dt; w.sky.update(t, w.camera); weather.update(t, w.camera); };
+    weather.setWeather('tornado', 1); step(.1); weather.tornado.clear(); weather.tornado.spawn({x:400, z:-700, radius:30, heading:1, speed:9, age:60}); for (let i = 0; i < 40; i++) step(1 / 30);
+    asked = 0; for (let i = 0; i < 90; i++) step(1 / 30); assert.ok(asked <= 180, `${(asked / 90).toFixed(1)} questions a frame`);
+    const f = w.sky.cloudVolume.funnel.uniforms, {x, z} = weather.tornado.position ?? f.foot.value, reach = Math.max(30, f.dustRadius.value * .8), slope = [(land(x + reach, z) - land(x - reach, z)) / 2 / reach, (land(x, z + reach) - land(x, z - reach)) / 2 / reach];
+    assert.ok(Math.hypot(f.tilt.value.x - slope[0], f.tilt.value.y - slope[1]) < .02, `it leans ${f.tilt.value.x.toFixed(3)} ${f.tilt.value.y.toFixed(3)}, the land ${slope.map(v => v.toFixed(3))}`); weather.dispose(); w.sky.dispose();
+});

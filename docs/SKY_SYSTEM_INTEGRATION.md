@@ -156,8 +156,8 @@ The display looks up a world ray, so camera rotation remains immediate. Between
 captures, integrated wind, cloud stretch and observer
 translation approximately reproject the image using its visible cloud distance.
 The extra R16F channel stores a premultiplied distance moment so filtering at
-clear edges does not collapse depth toward zero. Thin edges use a conservative
-altitude prior. Current light colour and eclipse
+clear edges does not collapse depth toward zero. The distances are spread over
+some degrees in a small second picture, so a rim moves with its cloud. Current light colour and eclipse
 visibility affect radiance immediately; lightning adds a transient spatial
 flash. Reflection bakes sample the completed cloud images without that flash,
 then use the existing native PMREM convolution and stable environment target.

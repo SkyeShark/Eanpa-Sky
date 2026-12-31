@@ -1876,7 +1876,7 @@ import { makeSnowPaint } from './snow_paint.js';
                 cut = pending; coming = line; hold = held;
                 ownAir = standing && standing.ahead <= 0 ? 1 : air;
                 if (next.sand > 0.5 && (standing ? standing.ahead > 0 : !(fromDef.sand > 0.5))) {
-                    wall = { ahead: 5000, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(next), coming: true };
+                    wall = { ahead: 5000, strength: 0, air: airOf(fromDef), ...standing, dust: airOf(state.def), coming: true };      // (setWeather above has just put the target there, with the host's own dust)
                     wall.from = wall.ahead;
                     if (!standing?.coming) wall.rain = snap.s[0] / Math.max(air, 0.05);
                 } else if (standing) wall = { ...standing, coming: false, passed: !(standing.ahead > 0) };

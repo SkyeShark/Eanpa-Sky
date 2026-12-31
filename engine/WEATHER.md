@@ -37,7 +37,7 @@ renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for 
 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes
 and the dust wall stand on it, and the dust that a storm drives ahead of it follows it over hills and
-through hollows. Without it they use y = 0.
+through hollows. Without it they use y = 0. While a tornado, a dust devil or a dust wall is there it is asked about twice in every frame: look the height up in a map rather than cast a ray.
 
 Wetness, snow, mist and cloud shadow add six pictures to a material (`material.userData.noPuddles` and
 `noSnow` save one each). A browser gives a page 16 a shader unless it asks for more, and rich bark or
@@ -299,7 +299,7 @@ A cloud preset or a weather's `over` may set:
 | Setting | Meaning |
 |---|---|
 | `largeT`, `largeA` | threshold and gain on the weather map. A lower `largeT` covers more sky |
-| `start`, `height` | base above the ground and depth of the layer, in metres |
+| `start`, `height` | base above the ground and depth of the layer, in metres. Separate cumulus never stand much taller than they are wide: above some 840 m (at `cellScale` 1) only a smaller `cellScale` makes them taller |
 | `cellK` | 1 = separate cumulus, 0 = one broad deck |
 | `cellScale` | above 1 = smaller clouds, closer together |
 | `relief` | metres between the highest and the lowest part of the underside |

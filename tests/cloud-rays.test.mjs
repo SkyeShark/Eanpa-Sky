@@ -9,10 +9,10 @@ const quietly = async work => { const log = console.log; console.log = () => {};
 const picture = () => Object.assign(new T.DataTexture(new Uint8Array(16 * 16 * 4).fill(90), 16, 16), {wrapS:T.RepeatWrapping, wrapT:T.RepeatWrapping, needsUpdate:true});
 const STEPS = 160;
 
-/** the sky of a weather, in numbers: the real systems say what every uniform holds. `eye`: where the viewer stands; `change`: `seconds` into a change `to` another weather that takes 45; `front`: a storm line comes, {distance, heading} */
-const skyOf = (weatherName, prepare = () => {}, {eye = [0, 1.7, 0], change = null, front = null} = {}) => quietly(async () => {
+/** the sky of a weather, in numbers: the real systems say what every uniform holds. `eye`: where the viewer stands; `change`: `seconds` into a change `to` another weather that takes 45; `front`: a storm line comes, {distance, heading}; `at`: seconds that the wind has blown */
+const skyOf = (weatherName, prepare = () => {}, {eye = [0, 1.7, 0], change = null, front = null, at = 40} = {}) => quietly(async () => {
     const w = await makeWorld('earth', {hours:14}), {sky:real, weather, camera} = w; camera.position.set(...eye); camera.updateMatrixWorld(true);
-    weather.setWeather(weatherName, 1); prepare(weather); let now = 40; const pass = (steps, dt) => { for (let i = 0; i < steps; i++) { now += dt; real.update(now, camera); weather.update(now, camera); } }; pass(6, 1 / 30);
+    weather.setWeather(weatherName, 1); prepare(weather); let now = 40; const pass = (steps, dt) => { for (let i = 0; i < steps; i++) { now += dt; real.update(now, camera); weather.update(now, camera); } }; pass(6, 1 / 30); pass(at - 40, 1);
     if (front) { weather.stormFront.clear(); weather.stormFront.start(camera, front); weather.stormFront.pace = 0; pass(120, 1 / 10); }
     if (change) { pass(60, 1 / 20); weather.transitionTo(change.to, 1, 45); pass(change.seconds * 20, 1 / 20); }
     const kept = globalThis.THREE; globalThis.THREE = T; await import(`../engine/sky_system.js?in-numbers=${weatherName}${change?.to ?? ''}${front?.distance ?? ''}`);        // (a copy of its own: it takes THREE as it finds it)
@@ -87,11 +87,11 @@ test('a closed deck is walked in few strides by the rays that rise into it, and 
     assert.ok(rays.every(([, clear]) => clear < 0.02), 'no hole in it'); assert.ok(mean < 14.5, `${mean.toFixed(1)} steps on the mean`); assert.ok(Math.max(...rays.map(r => r[0])) < 36, `${Math.max(...rays.map(r => r[0]))} steps at most`);
 });
 
-/** what lines of sight all around miss of a sky, against a walk three times as careful with all the steps it wants: [from, to] degrees up; the difference in what is seen, 0..1, and the steps */
-const missed = (sky, count, [low, high]) => {
+/** what lines of sight all around miss of a sky, against a walk three times as careful with all the steps it wants: [from, to] degrees up; `around`: only that way, [from, to] in degrees; `wide`: the angle of a pixel; the difference in what is seen, 0..1, and the steps */
+const missed = (sky, count, [low, high], {around = null, wide = 2 * Math.tan(Math.PI / 6) / 1080} = {}) => {
     const u = sky.uniforms, off = []; let steps = 0; for (let k = 0; k < count; k++) {
-        const a = k * 2.399963, up = Math.sin((low + (high - low) * ((k * 0.618034) % 1)) * Math.PI / 180), ahead = Math.sqrt(1 - up * up), dir = new Vec([Math.cos(a) * ahead, up, Math.sin(a) * ahead]);
-        const see = (care, steps) => sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(Math.max(0, (u.cloudStart.value - 700) / up)), t1:new Num(Math.min(u.fadeDist.value, 7000 / up)), pixel:new Num(2 * Math.tan(Math.PI / 6) / 1080), steps, mu:u.cloudLightDir.dot(dir), care});
+        const a = around ? (around[0] + (around[1] - around[0]) * ((k * 0.754878) % 1)) * Math.PI / 180 : k * 2.399963, up = Math.sin((low + (high - low) * ((k * 0.618034) % 1)) * Math.PI / 180), ahead = Math.sqrt(1 - up * up), dir = new Vec([Math.cos(a) * ahead, up, Math.sin(a) * ahead]);
+        const see = (care, steps) => sky.cloudVolume.march({dir, org:new Vec([0, 1.7, 0]), t0:new Num(Math.max(0, (u.cloudStart.value - 700) / up)), t1:new Num(Math.min(u.fadeDist.value, 7000 / up)), pixel:new Num(wide), steps, mu:u.cloudLightDir.dot(dir), care});
         const usual = see(1, STEPS), careful = see(3, 2500), light = ray => ray.radiance.d[0] * 0.2126 + ray.radiance.d[1] * 0.7152 + ray.radiance.d[2] * 0.0722; steps += usual.taken.v / count; off.push(Math.max(Math.abs(usual.transmittance.v - careful.transmittance.v), Math.abs(light(usual) - light(careful)) / Math.max(light(careful), 0.15)));
     }
     off.sort((a, b) => a - b); return {mean:off.reduce((a, b) => a + b, 0) / count, bad:off.filter(v => v > 0.06).length / count, worst:off.at(-1), steps};
@@ -102,4 +102,16 @@ test('no ray strides over the fringes of far heaps, and none sees less of a clos
     const say = r => `off by ${(r.mean * 100).toFixed(2)} % on the mean, ${(r.bad * 100).toFixed(1)} % of the rays by more than 6 %, worst ${(r.worst * 100).toFixed(0)} %, ${r.steps.toFixed(1)} steps`;
     const heaps = missed(await skyOf('fair'), 110, [1.6, 7]); assert.ok(heaps.mean < 0.036 && heaps.bad < 0.15, say(heaps));
     const deck = missed(await skyOf('darkstorm'), 60, [8, 50]); assert.ok(deck.mean < 0.002 && deck.worst < 0.02 && deck.steps < 15.5, say(deck));
+});
+
+test('from below a storm no ray leaps over a hanging fold of its deck into the hollow behind: no bright hole with torn edges', async () => {
+    // (with nothing that looks ahead for it: the panorama of the Performance setting, a mirror, a host that shows the plain dome)
+    const deck = missed(await skyOf('storm', () => {}, {at:2140}), 90, [27, 39], {around:[130, 144], wide:0.002}); assert.ok(deck.bad < 0.06 && deck.mean < 0.03, `${(deck.bad * 100).toFixed(0)} % of the rays are off by more than 6 %, ${(deck.mean * 100).toFixed(1)} % on the mean, worst ${(deck.worst * 100).toFixed(0)} %, ${deck.steps.toFixed(1)} steps`);
+});
+
+test('a picture of the sky knows how far off its ice is, so that a display which moves the picture does not let it drift like something near', async () => {
+    const sky = await skyOf('clear', weather => weather.sky?.setClouds?.('cirrus')); sky.setClouds?.('cirrus'); const u = sky.uniforms, sheet = u.cloudStart.value + u.cloudHeight.value + 1000; let looked = 0;
+    for (let k = 0; k < 60; k++) { const a = k * 2.399963, up = (15 + 60 * ((k * 0.618034) % 1)) * Math.PI / 180, dir = new Vec([Math.cos(a) * Math.cos(up), Math.sin(up), Math.sin(a) * Math.cos(up)]), far = new Num(0), c = sky.tslClouds(dir, new Vec([0, 1.7, 0]), {pixel:new Num(0.002), flash:new Num(0), captureDistance:far, withIce:new Num(1)}), cover = c.d[3];
+        if (cover < 0.08) continue; looked++; const told = far.v * 1000 / cover, usual = sheet / Math.sin(up); assert.ok(Math.abs(told / usual - 1) < 0.25 || Math.abs(far.v / cover / usual - 1) < 0.25, `${(up * 180 / Math.PI).toFixed(0)} degrees up it is told ${told.toFixed(0)} m, the sheet is at ${usual.toFixed(0)}`); }
+    assert.ok(looked > 6, `${looked} rays meet ice`);
 });

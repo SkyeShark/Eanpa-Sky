@@ -9,12 +9,15 @@
 
 /**
  * look({ org, dir, t0, t1, pixel, mu }) returns { radiance, transmittance, distance }. `span`: the stretch of a ray that can meet it.
- * `around()`: metres of air to every side of its axis that the rectangle has to hold, `before()`: how far in front of its foot it stands.
+ * `around()`: metres of air to every side of its axis that the rectangle has to hold, `before(away)`: how far in front of its foot it stands, for a
+ * viewer `away` metres from it. (A quarter of its dust: land nearer than that hides the dust which a ray finds below the ground. Whoever stands in the dust
+ * has it all around: there it stands farther out.)
  * `below()`: metres that a ray goes on below the land around the foot, which is a plane here and uneven out there. (For something as low as
  * a dust devil none: one would see the dust below the ground lying over the ground in front of it, cut off like a box.)
  */
 export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name = 'column', span: spanOf = funnel.span,
-    below = () => funnel.uniforms.dustHeight.mul(0.12), around = () => funnel.uniforms.rTop.value * 1.9 + 40, before = () => funnel.uniforms.dustRadius.value * 0.8 }) {
+    below = () => funnel.uniforms.dustHeight.mul(0.12), around = () => funnel.uniforms.rTop.value * 1.9 + 40,
+    before = (away) => { const R = funnel.uniforms.dustRadius.value; return R * Math.min(0.8, Math.max(0.25, 1.35 - 0.55 * away / R)); } }) {
     const { Fn, vec3, vec4, float, If, max, min, mix, exp, pow, dot, normalize } = T;
     const shared = (value) => { const node = T.uniform(value); return T.frameGroup ? node.setGroup(T.frameGroup) : node; };
     const f = funnel.uniforms, su = sky.uniforms;
@@ -79,7 +82,7 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
         }
         rect.value.set(Math.max(-1, x0), Math.max(-1, y0), Math.min(1, x1), Math.min(1, y1));
         foot.copy(f.foot.value).applyMatrix4(camera.matrixWorldInverse);
-        depthAt.value = Math.min(-near, foot.z + before());
+        depthAt.value = Math.min(-near, foot.z + before(foot.length()));
         return closest < 0 || rect.value.x < rect.value.z;
     };
     return {

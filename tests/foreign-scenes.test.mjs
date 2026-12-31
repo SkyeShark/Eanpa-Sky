@@ -223,3 +223,10 @@ test('a host says what colour its land is, and the wall and the air inside the s
     // (photographs from inside such storms: tan to orange, green 0.6 to 0.75 of the red, blue 0.25 to 0.5)
     assert.ok(own.air[0] > .55 && own.air[0] < .75 && own.air[1] > .25 && own.air[1] < .5, `${own.air.map(v => v.toFixed(2))}`); assert.ok(Math.abs(own.light / usual.light - 1) < .08, 'and it is as bright as before');
 });
+
+test('a dust storm that rolls in as a wall has the colour of the land behind it as well, and nothing leaps when it has arrived', async () => {
+    const w = await makeWorld('earth'); w.weather.dispose(); const weather = await globalThis.makeWeatherSystem({scene:w.scene, sky:w.sky, opts:{rainCount:20, splashCount:2, strikeHeightAt:() => 0, dustColor:[.62, .355, .21]}}); let t = 2; const step = dt => { t += dt; w.sky.update(t, w.camera); weather.update(t, w.camera); };
+    weather.setWeather('fair', 1); for (let i = 0; i < 10; i++) step(.1); weather.transitionTo('sandstorm', 1, 45); const seen = [], colour = () => weather.mist.uniforms.color.value.toArray(); let most = 0, before = null;
+    for (let i = 0; i < 480; i++) { step(.1); const c = colour(); if (i > 330 && before) most = Math.max(most, ...c.map((v, k) => Math.abs(v - before[k]) / Math.max(before[k], .02))); before = c; if (i > 400) seen.push(c[1] / c[0]); }
+    assert.ok(most < .02, `the colour of the air leaps by ${(most * 100).toFixed(0)} % in one frame`); assert.ok(Math.max(...seen) < .75, `green is ${Math.max(...seen).toFixed(2)} of its red: khaki and not the land's tan`); weather.dispose(); w.sky.dispose();
+});

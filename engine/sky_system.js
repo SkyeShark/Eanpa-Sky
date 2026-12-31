@@ -802,6 +802,8 @@ function weatherMapValues() {
                 if (captureDistance) ordinaryDistance.addAssign(shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1500)).mul(share));
             });
             const ice = iceLayer(dir, org).mul(withIce).toVar();
+            // (ice has a distance too, or a panorama takes it for near and lets it drift too fast)
+            if (captureDistance) ordinaryDistance.addAssign(max(shellFar(org, dir, u.cloudStart.add(u.cloudHeight).add(1000)), 0).min(u.fadeDist).mul(ice.a).mul(Tr));
             col.addAssign(ice.rgb.mul(Tr));
             Tr.mulAssign(ice.a.oneMinus());
             // clouds end softly at the horizon; a coming storm stands dark right down to it

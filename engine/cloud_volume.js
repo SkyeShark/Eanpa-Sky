@@ -855,7 +855,8 @@ export function makeCloudVolume(T, {
                 // how steep the field really is here decides how far it can be trusted
                 If(tLast.greaterThanEqual(0).and(t.greaterThan(tLast.add(0.5))), () => {
                     rate.assign(s.sub(sLast).div(t.sub(tLast)));
-                    steep.assign(max(max(steep.mul(0.75), min(abs(rate).mul(1.35), 5)), mix(float(1.25), float(0.6), bold)));
+                    // (The low one only near the deck: from hundreds of metres below it a ray would leap over a whole hanging fold and come out in the hollow behind.)
+                    steep.assign(max(max(steep.mul(0.75), min(abs(rate).mul(1.35), 5)), mix(float(1.25), float(0.6), bold.mul(smoothstep(-200 * unit, -80 * unit, s)))));
                 });
                 sLast.assign(s);
                 tLast.assign(t);
