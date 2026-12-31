@@ -795,7 +795,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
                     if (nextOne() === me) goOn(4);
                 }
             }
-            for (const mesh of made) mesh.visible = lies && built;
+            // (what lies on no copy now is not drawn at all: a draw of nothing costs as much as one of something)
+            for (const mesh of made) mesh.visible = lies && built && (!copies || mesh.count > 0);
             // (Whoever gave the snow on the ground the light of the sky may not have met this one.)
             const ground = snow.surface?.material; if (ground?.envMap && lies) for (const key of worn) { const { material } = skins.get(key); if (!material.envMap) { material.envMap = ground.envMap; material.envMapIntensity = ground.envMapIntensity; material.needsUpdate = true; } }
         },
@@ -805,7 +806,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             const set = setOf(level), count = set.count = Math.min(copies, matrices.length);
             for (let i = 0; i < count; i++) { const e = matrices[i].elements, size = rock ? Math.hypot(e[0], e[4], e[8]) || 1 : 1; matrices[i].toArray(set.matrices.array, i * 16); set.turns.setXYZ(i, e[0] / size, rock ? 1 / size : e[5], e[8] / size); }
             if (count) for (const a of [set.matrices, set.turns]) { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; }
-            for (const mesh of set.meshes) mesh.count = count;
+            for (const mesh of set.meshes) { mesh.count = count; mesh.visible = depth.value > 0.002 && built && count > 0; }
         },
         /** Throws off that share of what lies there (0..1); new snow fills it up again. */
         shake(strength = 1) { thrown.value = Math.max(thrown.value, Math.min(1.05, strength)); },

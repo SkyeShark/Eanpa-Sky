@@ -27,5 +27,6 @@ test('the bushes of the desert carry clumps of snow where they stand, the near o
         p.set(p.x * Math.cos(yaw) - p.z * Math.sin(yaw), p.y, p.x * Math.sin(yaw) + p.z * Math.cos(yaw)); p.set(p.x, p.y * Math.cos(tx) - p.z * Math.sin(tx), p.y * Math.sin(tx) + p.z * Math.cos(tx)); p.set(p.x * Math.cos(tz) - p.y * Math.sin(tz), p.x * Math.sin(tz) + p.y * Math.cos(tz), p.z);
         p.add(new T.Vector3(aPosRot.getX(i), aPosRot.getY(i), aPosRot.getZ(i))); assert.ok(p.distanceTo(q) < 2e-3, `${p.distanceTo(q)} m beside its bush`); found = true;
     } }
+    look(60, 90, 3); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => o.visible === o.count > 0), 'what lies on no bush now is not drawn'); look(4000, 4000, 4); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => !o.visible), 'far from all of them nothing is'); look(60, 90, 5); snow.update(0.016, camera, {}); assert.ok(bodies().some(o => o.visible));
     assert.ok(found, 'its bush is there'); snow.set(0); snow.update(0.016, camera, {}); assert.ok(bodies().every(o => !o.visible)); dressing.updateSnow(null); assert.equal(group.children.length, own); dressing.dispose(); w.dispose();
 }));
