@@ -449,9 +449,12 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
         }
         // around a trunk or along a wall lies a shallow well
         const well = smoothstep(0, 0.32, near.x.negate()).oneMinus().mul(step(near.x, 0)).mul(smoothstep(0.35, 0.8, near.z)).mul(0.26).oneMinus();
+        // A ledge narrower than a hand and a half (it lies outside of both, see the outline) wears paint alone: no strip runs along it, and
+        // a cushion without its round end would hang over a lamp or a sill like a handle, open below.
+        const narrow = max(near.x, near.y).lessThan(0).and(min(near.x, near.y).greaterThan(-wide * 1.2));
         const blown = airMap.sample(T.screenUV).level(0).toVar();
         const uneven = T.mx_noise_float(xz.mul(0.34)).mul(0.11).add(T.mx_noise_float(xz.mul(1.25)).mul(0.05)).add(1);
-        return vec4(atCell(holdMap, p).r.mul(thins).mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well), h.sub(below), 0, 1);
+        return vec4(atCell(holdMap, p).r.mul(thins).mul(step(1e-3, h)).mul(blown.r).mul(mix(0.25, 1, blown.g)).mul(uneven).mul(well).mul(select(narrow, 0, 1)), h.sub(below), 0, 1);
     })());
     /** The same for a texel: from those of the four cells around it that lie on its own level, or the ground's snow would creep up a wall's last row. */
     const staysAt = p => {

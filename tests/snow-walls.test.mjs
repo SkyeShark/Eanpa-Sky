@@ -118,3 +118,29 @@ test('under a cornice the snow lies up to the wall that carries it, and no trenc
     const beside = q => Math.abs(q[5]) > 0.98 && Math.abs(q[1] + 1.7) < 0.05 && Math.abs(q[0]) < 1.2, near = behind(car, 0.10, beside), deeper = behind(car, 0.30, beside);
     assert.ok(near > 0.75 && deeper > 0.05 && deeper < 0.5, `below the car ${near.toFixed(2)}, then ${deeper.toFixed(2)} of the depth`); car.surface.dispose(); car.field.dispose();
 });
+
+test('a lamp on a wall, too narrow for a rim of its own, wears paint and no cushion open below; a shelf as wide as an arm is long keeps its snow', async () => {
+    const g = new T.Group(), stone = new T.MeshStandardNodeMaterial({side:T.DoubleSide}), box = (w, h, d, x, y, z) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), stone); m.position.set(x, y, z); g.add(m); };
+    box(9, 5, 0.6, 0.31, 2.5, -4.3); box(0.65, 0.16, 0.085, -1.52, 2.5, -4.0 + 0.0425); box(1.4, 0.12, 0.42, 1.63, 2.1, -4.0 + 0.21);
+    const w = await snowOver(g, {eye:[0.3, 1.82, 0]}), deepest = (x, z0, z1) => { let most = 0; for (let z = z0; z <= z1; z += 0.012) for (const dx of [-0.2, 0, 0.2]) most = Math.max(most, w.at('cover', x + dx, z)); return most; };
+    assert.ok(Math.abs(w.at('heights', -1.52, -3.965) - w.at('heights', -1.52, -3.6) - 2.58) < 0.1, 'the lamp is seen from above');
+    assert.ok(deepest(-1.52, -3.98, -3.93) < 0.01, `${deepest(-1.52, -3.98, -3.93).toFixed(3)} m of snow on a lamp of eight centimetres`); assert.ok(deepest(1.63, -3.9, -3.65) > 0.12, `only ${deepest(1.63, -3.9, -3.65).toFixed(3)} m on the shelf`); assert.ok(w.at('cover', 0.3, -2) > 0.2, 'and the ground has all of it');
+    w.surface.dispose(); w.field.dispose();
+});
+
+test('before the sky the snow on a wall ends in a smooth line, not like torn paper; thin snow on open ground has its holes', async () => {
+    // (a wall whose top slants off to the front too steep for snow, a good hand and a half wide: there the cushion thins out to a round shoulder)
+    const thing = new T.Group(), s = new T.Shape(); [[0, 0], [1.6, 0], [1.6, 6.18], [1.3, 6.84], [0, 6.84]].forEach(([z, y], i) => (i ? s.lineTo(z, y) : s.moveTo(z, y))); const half = new T.ExtrudeGeometry(s, {depth:5.2, bevelEnabled:false}).rotateY(-Math.PI / 2).translate(2.917, 0, -3.91);
+    thing.add(new T.Mesh(half, new T.MeshStandardNodeMaterial({side:T.DoubleSide})));
+    const w = await snowOver(thing), {cpu, surface, field} = w, W = 480, H = 270, look = new T.PerspectiveCamera(9, W / H, 0.1, 500), rib = 0.31; look.position.set(0.3, 1.9, 0.6); look.lookAt(rib, 6.98, -2.6); look.updateMatrixWorld(true);
+    const into = {d:new Float32Array(W * H * 4), w:W, h:H, c:4, type:T.FloatType}, depth = new Float32Array(W * H).fill(1), stone = new Float32Array(W * H).fill(1); surface.update(look);
+    cpu.mesh(surface.mesh, look, into, {depth}); cpu.mesh(surface.hem, look, into, {depth}); const snow = (x, y) => into.d[(y * W + x) * 4 + 3] > 0;
+    // the highest snow in every column of the picture, over the middle of the rib
+    const px = X => { const p = new T.Vector3(X, 6.9, -2.3).project(look); return Math.round((p.x * 0.5 + 0.5) * W); }, line = []; for (let x = px(rib - 0.6); x <= px(rib + 0.6); x++) { let y = 0; while (y < H && !snow(x, y)) y++; if (y < H) line.push(y); }
+    assert.ok(line.length > 60, `snow stands in ${line.length} columns`); let up = 0; for (let i = 1; i < line.length; i++) up += Math.abs(line[i] - line[i - 1]);
+    assert.ok(up < 12, `on ${line.length} pixels its edge goes up and down by ${up}`);
+    // one centimetre of it on the open ground: some of it is missing, for tufts and stones
+    field.set(0.012); for (const t of [0.04, 0.06]) { await field.prepare(cpu, w.camera, t); await field.traced; } const down = new T.PerspectiveCamera(40, 1, 0.1, 100); down.position.set(0.3, 1.82, 1.4); down.up.set(0, 0, -1); down.lookAt(0.3, 0, 1.4); down.updateMatrixWorld(true); surface.update(down);
+    const g = {d:new Float32Array(160 * 160 * 4), w:160, h:160, c:4, type:T.FloatType}; cpu.mesh(surface.mesh, down, g, {depth:new Float32Array(160 * 160).fill(1)}); let there = 0; for (let i = 0; i < 160 * 160; i++) if (g.d[i * 4 + 3] > 0) there++; const share = there / 160 / 160; assert.ok(share > 0.1 && share < 0.95, `${(share * 100).toFixed(0)} % of the thin sheet is there`);
+    w.surface.dispose(); w.field.dispose();
+});

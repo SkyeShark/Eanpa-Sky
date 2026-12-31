@@ -330,15 +330,16 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
         material.normalNode = shading.toView(facing);
         // A hollow sees less of the sky, but white walls throw most of it back.
         material.aoNode = mix(float(1), float(0.76), hollow).mul(light);
-        // Where the cover gets thin, tufts and stones stand out of it. (Cells that reach over an edge have a
-        // corner that counts as none: such a cell is left out as a whole.)
+        // Where the cover gets thin, tufts and stones stand out of it: in snow that is thin everywhere. In deep snow a thin place is the round
+        // end of a cushion, on a wall or before a steep face, and that is a smooth line: with holes in it, it hung before the sky like torn
+        // paper. (Cells that reach over an edge have a corner that counts as none: such a cell is left out as a whole.)
         material.maskNode = Fn(() => {
-            const thin = here.x.lessThan(0.026).toVar(), grain = float(0.5).toVar();
-            If(thin.and(shape.z.lessThan(0.04)), () => {
+            const thin = here.x.lessThan(0.026).toVar(), grain = float(0.5).toVar(), young = (field.uniforms.depth ? smoothstep(0.035, 0.08, field.uniforms.depth).oneMinus() : float(1)).toVar();
+            If(thin.and(shape.z.lessThan(0.04)).and(young.greaterThan(0)), () => {
                 const tuft = shading.noise(seat.mul(13), float(21)).x.mul(0.6).add(shading.noise(seat.mul(41), float(22)).x.mul(0.4));
-                grain.assign(mix(tuft, float(0.5), smoothstep(0.01, 0.04, shape.z)));
+                grain.assign(mix(tuft, float(0.5), smoothstep(0.01, 0.04, shape.z).max(young.oneMinus())));
             });
-            return vWhole.greaterThan(0).and(hangs.lessThan(0.5)).and(here.x.greaterThan(grain.mul(0.022).add(0.002)));
+            return vWhole.greaterThan(0).and(hangs.lessThan(0.5)).and(here.x.greaterThan(grain.mul(mix(0.006, 0.022, young)).add(0.002)));
         })();
         // Prints, tracks and heaps throw their own shadow: a short walk toward the sun over the
         // snow. Walls and roofs are left to the shadow map.
