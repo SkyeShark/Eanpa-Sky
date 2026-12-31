@@ -32,15 +32,9 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 
 ## Still to fix
 
-**Repaired, and still to be looked at in the running scene** (the playable page above still shows the state before these repairs)
-- [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
-- [x] No straight lines run together overhead any more, in any weather.
-- [x] In the Performance setting the clouds no longer tear into slivers and hooks at soft edges as they drift.
-- [x] The storm that rolls in brings its rain, and seen from afar its towers are round and softly lit. The tornado keeps its cloud as long as it can be seen, and the clouds in the gaps beside it have no grain.
-- [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
-- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, which melts into the terraces beside it without a gap; under a cornice it lies up to the wall; on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet. Walls, terraces, roofs of any pitch and rocks wear their snow from afar too, and bushes carry clumps of it.
-- [x] Against a low sun the desert's bushes and grass no longer burn white, and dry ground no longer shines as if it were wet.
-- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them, whose broken face is solid rock now, with its layers, slabs and rubble.
+**Snow and clouds**
+- [ ] On large boulders the snow has small folds and holes where the stone is steep.
+- [ ] The ragged rims of a tornado's storm show some grain from close by.
 
 **Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.
@@ -50,6 +44,16 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 **Speed and compatibility**
 - [ ] Three closed skies cost more graphics time than on `main`: overcast, cyclone and dark storm 1.6 to 2 times as much, about 2.1 ms a frame at 1080p on the test machine. Rain, storm and fair skies cost the same, a sunshower a tenth less, and the High setting up to 55 % less. The Performance setting costs 1.5 to 1.8 times as much (0.45 to 0.7 ms).
 - [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere. Another quality, or a change between Earth and Shieldworld, compiles only the shaders of the sky and the weather again, no longer those of the land. (Ringworld's own shadow falls on the land, so there the land is compiled too.)
+
+**Repaired** (the playable page above shows this state)
+- [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
+- [x] No straight lines run together overhead any more, in any weather.
+- [x] In the Performance setting the clouds no longer tear into slivers and hooks at soft edges as they drift.
+- [x] The storm that rolls in brings its rain, and seen from afar its towers are round and softly lit. The tornado keeps its cloud as long as it can be seen.
+- [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
+- [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, which melts into the terraces beside it without a gap; under a cornice it lies up to the wall; on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet. Walls, terraces, roofs of any pitch and rocks wear their snow from afar too, and bushes carry clumps of it.
+- [x] Against a low sun the desert's bushes and grass no longer burn white, and dry ground no longer shines as if it were wet.
+- [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them, whose broken face is solid rock now, with its layers, slabs and rubble.
 
 Older limits that also hold here are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
