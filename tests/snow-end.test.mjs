@@ -50,6 +50,18 @@ test('a track goes on without a step where the thick snow ends and the painted s
     material.dispose(); target.dispose(); snow.field.clear();
 });
 
+test('where thin snow has holes the paint below it is just as white: no flecks of two tones', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 2, 0.1, 500), cpu = new Cpu(), land = new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial({roughness:0.9})); scene.add(land);
+    camera.position.set(0, EYE, 0); camera.lookAt(0, 0, -3.4); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const THINLY = 0.015, snow = makeSnow(T, {scene, quality:{field:{radius:12, resolution:512, nearResolution:64}, surface:{cell:0.04, side:8, levels:3}}}), {field, surface, shading} = snow; cpu.floorY = () => field.uniforms.floorY.value;
+    snow.set(THINLY); snow.wind.set(5, 2); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t, {wind:snow.wind}); await field.traced; } surface.update(camera);
+    makeSnowPaint(T, {shading, cover:T.uniform(1), deep:T.uniform(THINLY), pixelWorldScale:T.uniform(0.004)}).coat(land.material, {seen:(beyond, wide) => snow.seen(T.positionWorld, T.normalWorldGeometry, beyond ?? T.float(1), wide)});
+    const sky = new T.HemisphereLight(0xffffff, 0xffffff, 2); sky.position.set(0, 1, 0); sky.updateMatrixWorld(true); const world = {lit:true, lights:[sky], scene:new T.Scene(), camera}, W = 200, H = 100, into = {d:new Float32Array(W * H * 4), w:W, h:H, c:4, type:T.FloatType}, depth = new Float32Array(W * H).fill(1);
+    cpu.mesh(land, camera, into, {depth, world}); let sheet = 0; const painted = Float32Array.from({length:W * H}, (_, k) => into.d[k * 4 + 1]); cpu.mesh(surface.mesh, camera, into, {depth, world, keep:() => { sheet++; }});
+    const off = Array.from(painted, (v, k) => Math.abs(into.d[k * 4 + 1] / v - 1)); assert.ok(sheet > W * H * 0.02 && sheet < W * H * 0.9, `the sheet shows in ${sheet} of ${W * H} pixels, beside the paint`);
+    assert.ok(Math.max(...off) < 0.05, `the sheet is up to ${(Math.max(...off) * 100).toFixed(1)} % brighter or darker than the paint it lies on`); snow.field.clear();
+});
+
 test('stairs lower than the snow is deep are lit as the slope they make, treads and risers alike; higher ones as they are', async () => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial(), RISE = 0.2, RUN = 0.3, STEPS = 40;
     scene.add(new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone)); for (let k = 0; k < STEPS; k++) { const step = new T.Mesh(new T.BoxGeometry(8, (k + 1) * RISE, RUN), stone); step.position.set(0.13, (k + 1) * RISE / 2, -k * RUN - 0.07); scene.add(step); }

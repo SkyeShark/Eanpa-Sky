@@ -320,9 +320,11 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             return normalize(n.sub(vec3(across.x, 0, across.y).mul(dot(own, across))).add(climbs.mul(dot(own, outward))));
         })().toVar();
         const light = vRim.z;
+        // (As white where it is thin as where it is thick: under its holes lies the paint, which shows bare ground by itself. Darker, a thin
+        // sheet lay on that paint in flecks, as camouflage does.)
         // From below, the underside of a cover that hangs over the eaves: a dark, blue line.
         const under = mix(vec3(0.36, 0.40, 0.45), vec3(1), smoothstep(-0.45, -0.05, rim.y)), shade = mix(vec3(0.52, 0.55, 0.60), vec3(1), smoothstep(0.25, 0.70, light));
-        material.colorNode = vec4(shading.colour({ slope: slope.add(own), depth: here.w, trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(shade), 1);
+        material.colorNode = vec4(shading.colour({ slope: slope.add(own), trampled: here.z, hollow, footprint: shape.z }).mul(under).mul(shade), 1);
         material.roughnessNode = shading.roughness;
         material.metalnessNode = shading.metalness;
         material.normalNode = shading.toView(facing);
