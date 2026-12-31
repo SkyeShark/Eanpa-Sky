@@ -218,6 +218,7 @@ export function makeDustDevils(T, { pass, sky = null, groundAt = () => 0, clearA
             live.z += (Math.sin(way) * 2.4 + wind.z * 0.5) * dt;
             const swell = 1 + Math.sin(now * 0.8 + live.seed) * 0.12;
             u.foot.value.set(live.x, groundAt(live.x, live.z), live.z);
+            u.tilt.value.set(groundAt(live.x + 4, live.z) - groundAt(live.x - 4, live.z), groundAt(live.x, live.z + 4) - groundAt(live.x, live.z - 4)).divideScalar(8);
             u.height.value = 60;
             u.strength.value = 0;
             u.rGround.value = u.rTop.value = 1;

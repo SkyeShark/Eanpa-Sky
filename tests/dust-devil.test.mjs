@@ -47,6 +47,15 @@ const keeper = (options = {}) => {
     const devils = makeDustDevils(Numbers, {pass:{uniforms, mesh:{visible:false}, place:() => true}, ...options}), still = {x:.4, z:.1};
     return {devils, uniforms, camera, run(seconds, lacks = null, each = () => {}) { for (let i = 0; i < seconds * 20; i++) { devils.update(.05, camera, still, lacks); each(i / 20); } }};
 };
+test('it stands on the land, level or sloping: nothing of it shows over the ground in front of it', () => {
+    for (const tilt of [[0, 0], [.12, -.1]]) {
+        const funnel = devil(), f = funnel.uniforms; f.foot.value.set(0, 0, -16); f.tilt.value.set(...tilt); const land = (x, z) => tilt[0] * x + tilt[1] * (z + 16), eye = land(0, 0) + 1.8;
+        /** what hides the ground at a place */
+        const over = (x, z) => { screen.eye.d = [0, eye, 0]; const d = [x, land(x, z) - eye, z], l = Math.hypot(...d); looking = new Vec(d.map(v => v / l)); const {material} = makeDustPass(T, {sky, funnel}); return num(material.opacityNode); };
+        let before = 0; for (let x = -6; x <= 6; x += 1.5) before = Math.max(before, over(x, -6.4), over(x, -7.6)); const foot = Math.max(...[-2, -1, 0, 1, 2].map(x => over(x, -15)));
+        assert.ok(before < .06, `${before.toFixed(2)} of the ground ten metres before it is hidden`); assert.ok(foot > .5, `its foot is there: ${foot.toFixed(2)}`);
+    }
+});
 test('nobody gets a dust devil unasked, and whoever asks sees one within five seconds', () => {
     const {devils, uniforms, camera, run} = keeper(); let seen = false; run(300, null, () => { seen ||= devils.active; });
     assert.equal(devils.enabled, false); assert.equal(seen, false, 'the switch is off at first');

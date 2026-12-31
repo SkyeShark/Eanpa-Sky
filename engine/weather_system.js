@@ -1768,6 +1768,7 @@ import { makeSnowPaint } from './snow_paint.js';
         const stormFront = sky ? makeStormFront(T3, { sky, along: opts.frontAlong ? V(...opts.frontAlong) : null }) : null;
         const dustFront = sky ? makeDustFront(T3, { sky, mist, name: 'weather_dust_front' }) : null;
         if (dustFront) scene.add(dustFront.mesh);
+        if (dustFront && opts.dustColor) dustFront.uniforms.color.value.set(...opts.dustColor);
         const frontWay = V(1, 0, 0), sandWay = V(1, 0, 0), wind = makeWind({ unit: sky?.cloudUnit ?? 1, start: opts.windFrom ?? null });
         let lastCamera = null, cut = false;      // cut: set at once, not blended
         // A storm line lays its numbers over those of the weather below it. These are kept and

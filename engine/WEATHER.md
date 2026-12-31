@@ -318,7 +318,9 @@ A cloud preset or a weather's `over` may set:
 `snow`, `sand` (what falls), `wet`, `windK`, `lightning`, `tornado`, `front`, `sunDim`,
 `cloudSun` (sunlight that reaches the clouds), `grey`, `dark` and `horMul` (how the sky's
 colours change), `under` (light in the air below a closed deck, as a share of the horizon's:
-a far deck fades into its own grey and not into bright sky), `virga` (rain that dries up on
+a far deck fades into its own grey and not into bright sky), `far` (light of the haze before far
+land, as a share of a clear day's) and `farFall` (how fast that haze darkens the higher the land
+stands, for a storm whose sky is pale at its foot alone), `virga` (rain that dries up on
 its way down and hangs from the cloud in streaks).
 
 ## Look at a weather

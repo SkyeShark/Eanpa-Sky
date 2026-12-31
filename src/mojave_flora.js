@@ -123,7 +123,7 @@ export const FLORA_SPECIES = {
         footRadius: 0.65,
         baseScale: [0.75, 1.3], clump: 0.45,
         wind: { base: 0.08, gust: 0.18, gustFreq: 0.3, flutter: 1.0 },
-        leafTint: [0.40, 0.50, 0.50], through: [0.050, 0.060, 0.028], usual: 0.51, rough: 0.9, pushScale: 0.45,
+        leafTint: [0.50, 0.58, 0.56], through: [0.050, 0.060, 0.028], usual: 0.51, rough: 0.9, pushScale: 0.45,
     },
     yucca: {
         // real geometry rosette — dense golden-spiral crown of V-folded
@@ -1169,7 +1169,8 @@ export async function createFloraField(opts = {}) {
         side: T3.DoubleSide, metalness: 0, roughness: spec.rough,
         alphaTest: 0.35, transparent: false,
     });
-    mat.envMapIntensity = 0.32;
+    // (the light of sky and land around it, less what the plant itself hides of them)
+    mat.envMapIntensity = spec.archetype === 'yucca' ? 0.32 : 0.85;
     if (spec.archetype !== 'yucca') leavesMirrorEveryWay(T3, mat);
     // (vertex colour is read in colorNode below — setting material.vertexColors
     // too would apply it twice and square the colour toward black)
@@ -1323,7 +1324,7 @@ export async function createFloraField(opts = {}) {
             metalness: 0, roughness: 0.9,
             color: spec.stemColor ?? 0x7a6a55,
         });
-        smat.envMapIntensity = 0.34;
+        smat.envMapIntensity = 0.7;
         const tint = spec.stemTint ?? [1, 1, 1];
         smat.colorNode = texNode(stemMaps.albedo).rgb.mul(own(tint)).mul(shade);
         smat.roughnessNode = texNode(stemMaps.rough).r.mul(0.95);

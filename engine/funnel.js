@@ -26,6 +26,7 @@ export function makeFunnelUniforms(T) {
         strength: shared(0),                        // 0 no funnel .. 1 full
         foot: shared(new T.Vector3(0, 0, -2000)),   // where the axis meets the ground
         height: shared(700),                        // ground to the hanging cloud base
+        tilt: shared(new T.Vector2(0, 0)),          // slope of the land it stands on: metres up for each metre along x and along z
         lean: shared(new T.Vector2(220, 60)),       // how far the top stands from above the foot
         hook: shared(1.35),                         // 1 leans evenly .. 2.5 stands upright and turns away below the cloud
         sway: shared(new T.Vector2(0, 0)),          // slow bend of the middle
@@ -186,7 +187,7 @@ export function makeFunnel(T, { f, billows, detail }) {
      * x: what it takes away per metre, y: 0 in a crease .. 1 on a thread, z: how far to the side of the light the place lies, -1 .. 1.
      */
     const whirl = (p, pixel) => {
-        const y = p.y.sub(f.foot.y).toVar(), size = f.dustRadius, up = y.div(f.dustHeight).toVar(), climb = y.div(size).toVar();
+        const y = p.y.sub(f.foot.y).sub(dot(f.tilt, p.xz.sub(f.foot.xz))).toVar(), size = f.dustRadius, up = y.div(f.dustHeight).toVar(), climb = y.div(size).toVar();
         const from = p.xz.sub(shape.axis(y.div(f.height))).toVar(), r = length(from).toVar(), slow = f.spin.mul(0.42).toVar(), c = cos(slow), s = sin(slow);
         // Shreds that turn with it, in metres. (Their climb is added after the division, or it would race up and down whenever the column breathes.)
         const k = size.mul(1.25).toVar(), b = detail.sample(vec3(from.x.mul(c).sub(from.y.mul(s)).div(k), y.div(k.mul(1.6)).sub(f.time.mul(1558 / 3600)), from.x.mul(s).add(from.y.mul(c)).div(k))).level(0).oneMinus().sub(0.5).toVar();
@@ -220,6 +221,12 @@ export function makeFunnel(T, { f, billows, detail }) {
         return left.greaterThan(0).select(vec2(max(t.sub(half), first), min(t.add(half), last)), vec2(0, -1));
     });
 
+    /** How far a ray gets before it meets the land around the foot, taken as a plane; very far for one that never does. */
+    const toLand = (org, dir) => {
+        const high = org.y.sub(f.foot.y).sub(dot(f.tilt, org.xz.sub(f.foot.xz))), falls = dot(f.tilt, dir.xz).sub(dir.y);
+        return falls.greaterThan(1e-4).select(max(high, 0).div(max(falls, 1e-4)), float(1e6));
+    };
+
     /** a stride that cannot step over the tube or over the debris */
     const stride = (p, d, pixel) => {
         const y = p.y.sub(f.foot.y), h = y.div(f.height);
@@ -232,5 +239,5 @@ export function makeFunnel(T, { f, billows, detail }) {
         return min(toTube, f.dust.greaterThan(0.001).select(toDust, float(1e5)));
     };
 
-    return { uniforms: f, shape, around, span, distance, body, extinction, lee, debris, stride, whirl, whirlSpan };
+    return { uniforms: f, shape, around, span, distance, body, extinction, lee, debris, stride, whirl, whirlSpan, toLand };
 }
