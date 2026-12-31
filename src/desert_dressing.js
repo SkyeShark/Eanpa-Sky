@@ -8,6 +8,7 @@
 // policy: deterministic seeded generation, authored-scene exclusion zones,
 // slope rejection, and 9-tap footprint seating over terrain_real heights.
 
+import { makeLaidSnow, modelOf } from './laid_snow.js';
 import {
     createFloraField,
     FLORA_SPECIES,
@@ -191,6 +192,37 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         fields.push({ definition, field });
     }
 
+    // ── snow in soft clumps on the bushes: near, farther and far ones ────────
+    const bushes = fields.filter(({ field }) => field.archetype === 'shrub').map(({ field }) => ({
+        field,
+        measured: new T3.MeshStandardNodeMaterial({ map: field.crown.map, alphaTest: field.crown.alphaTest, side: T3.DoubleSide }),
+        // (where each stands, how high it is, how it is turned and leans, as the vertex stage in mojave_flora.js has it)
+        matrices: field.placements.map((p) => new T3.Matrix4().makeTranslation(p.x, p.y, p.z)
+            .multiply(new T3.Matrix4().makeRotationZ(p.tz ?? 0)).multiply(new T3.Matrix4().makeRotationX(p.tx ?? 0)).multiply(new T3.Matrix4().makeRotationY(-p.yaw))
+            .scale(new T3.Vector3(p.scale, p.scale * (0.85 + p.colorVar * 0.3), p.scale))),
+    }));
+    const BUSH_LEVELS = [28, 70, 150];
+    const bushesShown = bushes.map(() => BUSH_LEVELS.map(() => []));
+    let bushStamp = 0, bushKey = '';
+    const bushSnow = makeLaidSnow(T3, {
+        models: bushes.map(({ field, measured }) => modelOf(T3, BUSH_LEVELS.map(() => field.crown.geometry), measured)),
+        shown: bushesShown,
+        copies: bushes.map(({ field }) => field.count),
+        into: group,
+        options: { dust: false, ridges: false, cell: 0.042, thick: 0.12 },
+    });
+    const sortBushes = ({ x, y, z }) => {
+        let key = '';
+        bushes.forEach(({ matrices }, kind) => {
+            for (const list of bushesShown[kind]) list.length = 0;
+            matrices.forEach((matrix, i) => {
+                const m = matrix.elements, away = Math.hypot(m[12] - x, m[13] - y, m[14] - z), level = BUSH_LEVELS.findIndex((far) => away < far);
+                if (level >= 0) { bushesShown[kind][level].push(matrix); key += `${kind}${level}${i},`; }
+            });
+        });
+        if (key !== bushKey) { bushKey = key; bushStamp++; }
+    };
+
     // ── per-frame drive: wind clock, player pusher, throttled LOD rewrite ────
     const pusher = { x: 0, y: 0, z: 0, r: 1.35 };
     let lastLodUpdate = -Infinity;
@@ -214,6 +246,7 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         if (!force && !lodDirty && t - lastLodUpdate < 0.28) return;
         lastLodUpdate = t;
         for (const { field } of fields) field.updateVisibility(camera.position, force || lodDirty);
+        sortBushes(camera.position);
         lodDirty = false;
         refreshStats();
     };
@@ -248,6 +281,8 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
     const dispose = () => {
         if (disposed) return;
         disposed = true;
+        bushSnow.dispose();
+        for (const { measured } of bushes) measured.dispose();
         group.removeFromParent();
         group.clear();
         for (const mesh of ownedInstances) mesh.dispose?.();
@@ -266,6 +301,8 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
     return {
         group,
         update,
+        /** once a frame: the snow of the weather, or nothing */
+        updateSnow(snow) { if (!disposed) bushSnow.update(snow, bushStamp); },
         setQuality(nextQuality) {
             setQuality(nextQuality);
             if (globalThis._desertDressingStats) globalThis._desertDressingStats.quality = nextQuality;

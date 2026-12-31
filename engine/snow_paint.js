@@ -18,7 +18,8 @@
 // lower than the snow is deep lies in it, whatever its shape (steps, stones, the foot of a wall).
 // sheet: this material shows both sides of thin things (a tin roof, a blade of grass): snow lies on the upper one, seen from below they
 // stay bare. (Not for leaves cut out of a picture: their normals are those of the whole crown, on both sides.)
-// card: such leaves; which side of them one sees is told by how they really lie, and from below they stay as good as bare.
+// card: such leaves. Which side of them one sees is told by how they really lie: from below they stay as good as bare. And snow lies on them in flecks,
+// some leaves white and others not, never as an even veil.
 // slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
@@ -46,14 +47,14 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
-    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false } = {}) => Fn(() => {
+    const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false } = {}) => Fn((builder) => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
-        const under = card ? shading.fromBelow().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
+        const under = card ? shading.fromBelow().toVar() : null, foot = card ? footprint().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
-            const foot = footprint().toVar();
-            out.assign(laid(positionWorld, n, foot, cover, windy));
+            const wide = foot ?? footprint().toVar();
+            out.assign(laid(positionWorld, n, wide, cover, windy));
             If(out.w.greaterThan(0.002), () => {
-                if (seen) { const s = seen(rest, foot).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
+                if (seen) { const s = seen(rest, wide).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
             });
             if (rises) {
                 // (not where the land before it, taken as a whole, is too steep for snow: a slanted plinth is no flight of steps)
@@ -64,6 +65,10 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
                 out.assign(vec4(out.xy.add(over), mix(out.z, -1, lost), max(out.w, lost)));
             }
             out.w.mulAssign(under ? float(gate).mul(under.mul(-0.88).add(1)) : gate);
+            if (card && builder.hasGeometryAttribute('uv')) {
+                const fleck = mix(float(0.5), noise(T.uv().mul(23), 41).x.mul(0.6).add(noise(T.uv().mul(61), 43).x.mul(0.4)), smoothstep(0.004, 0.02, foot).oneMinus()).toVar();
+                out.w.assign(smoothstep(fleck.sub(0.11), fleck.add(0.11), out.w.mul(0.74)));
+            }
         });
         return out;
     })().toVar();

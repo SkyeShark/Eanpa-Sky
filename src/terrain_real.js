@@ -1,5 +1,5 @@
 import { makeProgressiveTextures } from './progressive_textures.js';
-import { makeRockSnow } from './rock_snow.js';
+import { makeLaidSnow, modelOf } from './laid_snow.js';
 
 // Real-scale Eanpa desert terrain. A dense local height field carries the
 // walkable scene while a concentric, progressively coarser ring supplies the
@@ -3017,15 +3017,16 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             wearsSnow: !isCliffCluster && dimensions.height * uniformScale - burialDepth > 0.35,
         };
     });
-    // What the cushions of snow on the rocks need to know (rock_snow.js): which copies are shown at which level of detail, and whether that has changed.
+    // What the cushions of snow on the rocks need to know (laid_snow.js): which copies are shown at which level of detail, and whether that has changed.
     const rocksInSnow = desertRockLibrary.levels.map((pieceLevels) => pieceLevels.map(() => []));
     let rocksShown = 0;
-    const rockSnow = makeRockSnow(T3, {
-        levels: desertRockLibrary.levels,
+    const rockSnow = makeLaidSnow(T3, {
+        models: desertRockLibrary.levels.map((pieceLevels) => modelOf(T3, pieceLevels, desertRockLibrary.material)),
         shown: rocksInSnow,
         copies: desertRockLibrary.levels.map((_, piece) =>
             rockInstanceStates.filter((state) => state.wearsSnow && state.placement.piece === piece).length),
         into: rockGroup,
+        options: { rock: true },
     });
     terrain.updateSnow = (snow) => rockSnow.update(snow, rocksShown);
     const rockFrustum = new T3.Frustum();

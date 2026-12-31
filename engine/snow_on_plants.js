@@ -493,8 +493,9 @@ const nextOne = () => { const now = performance.now(); let best = null; for (con
  * where they stand whenever that changes (a foot, a turn about the upright, one size). into: the group its meshes go to.
  * rock: it is no plant but a stone. A cushion lies on its upper side, as thick on a large copy as on a small one, and gives way to the snow on the
  * ground where that has thickness itself, around the viewer: for that a stone is ground.
+ * cell: metres between the corners of the snow on leaves, thick: how thick it can lie there (both follow the size of the crown, if nothing is said).
  */
-export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, ridges = true, dust = true, copies = 0, into = object, rock = false } = {}) {
+export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, ridges = true, dust = true, copies = 0, into = object, rock = false, thick = null } = {}) {
     const { float, vec3, vec4, mix, smoothstep, attribute, varying } = T;
     const shade = snow.shading ?? null, depth = snow.uniforms?.depth ?? T.uniform(typeof snow.depth === 'number' ? snow.depth : 0);
     const thrown = T.uniform(0), stats = { triangles: 0, meshes: 0, bytes: 0, milliseconds: 0, levels: [] }, made = [], undo = [], marked = [];
@@ -661,7 +662,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             // (a long spray carries its snow as a cushion: whitened as well, it would look like a white fern)
             if (dust && bed) for (const [i, mesh] of leaves.entries()) yield* powder(mesh, parts[i].middles, bed, toPlant(mesh));
             if (pillows && bed) {
-                if (bed.tops?.length) report.pillows += yield* wearing(level, loavesOf(bed.tops, { cell: step * 1.2, high: Math.min(0.135, tall * 0.62), soft: step * 1.3, open: (x, y, z) => bed.openAt(x, y + 0.02, z) }), trunk, toPlant, coarse < 3);
+                if (bed.tops?.length) report.pillows += yield* wearing(level, loavesOf(bed.tops, { cell: step * 1.2, high: thick ?? Math.min(0.135, tall * 0.62), soft: step * 1.3, open: (x, y, z) => bed.openAt(x, y + 0.02, z) }), trunk, toPlant, coarse < 3);
                 const bodies = []; for (const mesh of sprays) { const more = yield* layCushions(T, mesh, toPlant(mesh), bed, { most: Math.round(1500 / (coarse * coarse) / sprays.length), stations: coarse > 1 ? 3 : 4 }); if (more.index.length) bodies.push(more); yield; }
                 for (const body of bodies) {
                     // The needles below cast nearly the same shadow already.

@@ -1417,6 +1417,9 @@ export async function createFloraField(opts = {}) {
         species: opts.species,
         archetype: spec.archetype,
         count,
+        placements,
+        // (for whoever lays snow on them: the leaves, cut out as they are drawn)
+        crown: { geometry: leafGeo, map: maps.albedo, alphaTest: 0.35 },
         farCull,
         woodRange,
         meshes,

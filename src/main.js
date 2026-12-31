@@ -1507,6 +1507,7 @@ async function buildSkybox() {
             // them the light of the sky and the clouds' shadows with everything else below.)
             vegetation.update(camera, t, true);
             terrain.updateSnow?.(globalThis._weather?.system?.snow);
+            dressing.updateSnow?.(globalThis._weather?.system?.snow);
             // (The camp's wall tops and the temple's terraces show their snow from afar as well. Its great stair lies in the snow as one
             // slope, and tiles, panels and fasteners are too small to carry any.)
             globalThis._weather?.system?.snow?.capBuilding?.(temple.group, { except: (mesh) => /staircase|inlay|inset|fastener|sphere/i.test(mesh.name) });
@@ -1898,6 +1899,7 @@ async function tick(now, dt) {
     terrain.updateSnow?.(globalThis._weather?.system?.snow);
     temple.update(t, camera, dt);
     dressing.update?.(camera, t, false, globalThis._weather?.system?.wind);
+    dressing.updateSnow?.(globalThis._weather?.system?.snow);
     showWind();
     vegetation.update(camera, t);
     if (document.getElementById('cycle').checked && active?.setTime) {

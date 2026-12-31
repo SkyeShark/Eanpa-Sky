@@ -101,7 +101,7 @@ const SHORT = { vec2f: 'vec2<f32>', vec3f: 'vec3<f32>', vec4f: 'vec4<f32>', vec2
 const inner = (t) => (t.startsWith('vec') || t.startsWith('mat') ? t.slice(5 + (t.startsWith('mat') ? 2 : 0), -1) : t);
 const sizeOf = (t) => (t.startsWith('vec') ? +t[3] : t.startsWith('mat') ? +t[3] * +t[5] : 1);
 const vecOf = (n, s) => (n === 1 ? s : `vec${n}<${s}>`);
-const F1 = { floor: 'Math.floor', ceil: 'Math.ceil', sqrt: 'Math.sqrt', sin: 'Math.sin', cos: 'Math.cos', tan: 'Math.tan', asin: 'Math.asin', acos: 'Math.acos', atan: 'Math.atan', exp: 'Math.exp', log: 'Math.log', log2: 'Math.log2', exp2: 'pow2', trunc: 'Math.trunc', sign: 'Math.sign', round: 'even', abs: 'Math.abs', inverseSqrt: 'rsqrt' };
+const F1 = { floor: 'Math.floor', ceil: 'Math.ceil', sqrt: 'Math.sqrt', sin: 'Math.sin', cos: 'Math.cos', tan: 'Math.tan', asin: 'Math.asin', acos: 'Math.acos', atan: 'Math.atan', sinh: 'Math.sinh', cosh: 'Math.cosh', tanh: 'Math.tanh', exp: 'Math.exp', log: 'Math.log', log2: 'Math.log2', exp2: 'pow2', trunc: 'Math.trunc', sign: 'Math.sign', round: 'even', abs: 'Math.abs', inverseSqrt: 'rsqrt' };
 
 export function translate(text, { channels = {} } = {}) {
     const file = new Parser(text).file(), { structs, globals, fns } = file;
