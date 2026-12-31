@@ -6,14 +6,17 @@
 //
 // Mirrors are the convex things a scene marks with userData.ssrConvexGroup (one name for all the meshes of one thing).
 // One side a frame, then the filter in slices, then the new picture flows into the old one. A small mirror gets a new
-// picture less often, one behind the viewer hardly ever.
+// picture less often, one behind the viewer hardly ever. But one that comes into view with an old picture is next, and so is one that
+// shows another weather than there is now: mirrors.watch(() => [snow, light, clouds ...]), numbers of about 0 to 1.
 import { makeReflectionEnvironment } from './reflection_environment.js';
 
 export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size = 256, most = 4, fade = 60, paintSky = null, now = () => performance.now() } = {}) {
     const mirrors = new Map(), owned = new Map();         // name of a group -> its mirror; material -> the environment it had before
     const eye = new T.Vector3(), sphere = new T.Sphere(), frustum = new T.Frustum(), view = new T.Matrix4();
     const stats = { mirrors: 0, captures: 0, faces: 0, lastCaptureMs: 0 };
-    let cube = null, rig = null, tile = null, current = null, face = -1, environment = null, hurried = false, disposed = false;
+    let cube = null, rig = null, tile = null, current = null, face = -1, environment = null, hurried = false, disposed = false, looks = null;
+    /** how much of what it shows has changed since its picture was taken */
+    const changed = (mirror, now) => { let most = 0; if (now && mirror.looks) now.forEach((v, i) => { most = Math.max(most, Math.abs(v - mirror.looks[i]) || 0); }); return most; };
     const shown = (object) => { for (let o = object; o; o = o.parent) if (!o.visible) return false; return true; };
     const lit = (material) => material?.isMeshStandardMaterial || material?.isMeshStandardNodeMaterial || material?.isMeshPhysicalMaterial || material?.isMeshPhysicalNodeMaterial;
 
@@ -66,18 +69,20 @@ export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size
     const next = () => {
         eye.setFromMatrixPosition(viewCamera.matrixWorld);
         frustum.setFromProjectionMatrix(view.multiplyMatrices(viewCamera.projectionMatrix, viewCamera.matrixWorldInverse), viewCamera.coordinateSystem, viewCamera.reversedDepth);
-        let found = null, longest = 1;
+        const here = looks?.() ?? null; let found = null, longest = 1;
         for (const mirror of mirrors.values()) {
             if (!place(mirror)) continue;
             const large = mirror.radius / Math.max(eye.distanceTo(mirror.at), mirror.radius);
-            const pause = frustum.intersectsSphere(sphere.set(mirror.at, mirror.radius)) ? Math.min(12, Math.max(2, 0.2 / large)) : 20;
+            const seen = frustum.intersectsSphere(sphere.set(mirror.at, mirror.radius)); if (seen && !mirror.seen) mirror.due = true; mirror.seen = seen;
+            let pause = seen ? (mirror.due ? 2 : Math.min(12, Math.max(2, 0.2 / large))) : 20; if (changed(mirror, here) > 0.1) pause = Math.min(pause, seen ? 1 : 6);
             const waited = (now() - mirror.taken) / (pause * 1000);
             if (waited >= longest) { longest = waited; found = mirror; }
         }
         return found;
     };
     const begin = (mirror) => {
-        current = mirror; face = 0; mirror.taken = now();
+        const here = looks?.() ?? null; if (changed(mirror, here) > 0.4) hurried = true;          // (it has jumped: no slow flowing in)
+        current = mirror; face = 0; mirror.taken = now(); mirror.due = false; mirror.looks = here && [...here];
         rig.position.copy(mirror.at); rig.updateMatrixWorld(true);
     };
     const drawFace = () => {
@@ -91,6 +96,7 @@ export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size
         owns: (material) => owned.has(material),
         has: (object) => mirrors.get(object?.userData?.ssrConvexGroup)?.objects.has(object) === true,
         setEnvironment(texture) { environment = texture; },
+        watch(what) { looks = what; },
         /** The light has jumped (another hour, an eclipse): everything anew, and quickly. */
         invalidate() { hurried = true; for (const mirror of mirrors.values()) mirror.taken = -Infinity; },
         /** All of it at once, before the first picture; two rounds where mirrors see each other. */

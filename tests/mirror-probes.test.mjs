@@ -83,6 +83,14 @@ test('a small mirror is renewed less often than a large one, and hardly ever beh
     assert.equal(mirrors.stats.faces, sides + 1, 'at once after a jump of the light');
 });
 
+test('one that comes into view with an old picture is next, and so is one that shows another weather', () => {
+    const { mirrors, camera, pass } = fixture(), settle = () => { const before = mirrors.stats.captures; for (let i = 0; i < 40 && mirrors.stats.captures === before; i++) mirrors.update(); }, looks = [0, 1, 0.4]; mirrors.watch(() => looks);
+    const wait = () => { const sides = mirrors.stats.faces; let ms = 0; while (mirrors.stats.faces === sides) { pass(250); ms += 250; mirrors.update(); assert.ok(ms < 60000); } settle(); return ms; };
+    settle(); const usual = wait(); assert.ok(usual >= 6000, `seen from afar it is renewed every ${usual} ms`);
+    camera.position.set(0, 4, -84); camera.updateMatrixWorld(); wait(); pass(9000); mirrors.update(); const sides = mirrors.stats.faces; camera.position.set(0, 4, 84); camera.updateMatrixWorld(); mirrors.update(); assert.equal(mirrors.stats.faces, sides + 1, 'the viewer turns around to it'); settle();
+    assert.ok(wait() >= 6000, 'and then as before'); looks[0] = 0.05; assert.ok(wait() >= 6000, 'a few flakes are no other weather'); looks[0] = 1; assert.ok(wait() <= 1250, 'snow lies now'); assert.ok(wait() >= 6000);
+});
+
 test('it waits while another capture draws, survives an error, and gives back what it has taken', () => {
     const { mirrors, renderer, ball, light, resources } = fixture();
     mirrors.update(true); assert.equal(mirrors.stats.faces, 0);

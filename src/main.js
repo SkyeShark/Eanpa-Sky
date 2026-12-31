@@ -1566,6 +1566,8 @@ async function buildSkybox() {
         reflectionPipeline.resize(innerWidth, innerHeight);
         if (globalThis._reflectionEnv) reflectionPipeline.setEnvironment(globalThis._reflectionEnv);
         globalThis._reflectionPipeline = reflectionPipeline;
+        // (what a mirror's picture ages by: snow on the land, the light under the clouds, the clouds themselves, haze)
+        reflectionPipeline.mirrors?.watch?.(() => { const w = globalThis._weather?.system, s = active?.sky?.uniforms; return [w?.uniforms?.snowCover?.value ?? 0, w?.hemiDim?.() ?? 1, s?.coverOpen?.value ?? 1, s?.stormCanopy?.value ?? 0, Math.min(1, (scene.fog?.density ?? 0) * 150)]; });
         globalThis._reflectionStats = {
             ...(globalThis._reflectionStats ?? {}),
             mode: reflectionPipeline.mode,
