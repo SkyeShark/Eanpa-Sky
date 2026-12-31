@@ -182,7 +182,8 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 					normal = normalize( cross( tangentX, tangentY ) ).toVar();
 					}
 					If( dot( normal, hitPosition ).greaterThan( 0 ), () => { normal.mulAssign( - 1 ); } );
-					If( dot( normal, viewReflectDir ).lessThan( 0 ), () => {
+					const facing = dot( normal, viewReflectDir ).negate().toVar();
+					If( facing.greaterThan( 0 ), () => {
 						// Filter incoming light over the projected specular cone, not
 						// neighbouring receivers with unrelated normals/materials.
 						const focalPixels = resolution.y.mul( projection[ 1 ][ 1 ] ).mul( 0.5 );
@@ -192,8 +193,12 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 						const color = sampleRadiance ? sampleRadiance(coord,lod) : colorNode.sample( coord ).level( lod );
 						const border = min( min( coord.x, coord.y ), min( coord.x.oneMinus(), coord.y.oneMinus() ) );
 						const fadeWidth = footprint.div( min( resolution.x, resolution.y ) ).mul( 2 ).clamp( 0.04, 0.15 );
+						// A ray that comes out deep behind its hit, or that only grazes it, hardly knows what it has met: it lets go of it by degrees.
+						// (All or nothing drew a torn edge into the metal of a wall, between the dark rib beside it and the bright sky.)
 						const confidence = border.smoothstep( 0.003, fadeWidth )
-							.mul( rayRoughness.smoothstep( 0.55, 0.8 ).oneMinus() );
+							.mul( rayRoughness.smoothstep( 0.55, 0.8 ).oneMinus() )
+							.mul( penetration.div( thickness ).smoothstep( 0.45, 1 ).oneMinus() )
+							.mul( facing.smoothstep( 0, 0.14 ) );
 						output.assign( vec4( color.rgb.mul( confidence ), color.a.mul( confidence ) ) );
 					} );
 				} );
