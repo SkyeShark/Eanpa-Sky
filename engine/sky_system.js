@@ -283,7 +283,7 @@ function weatherMapValues() {
             // cloud preset uniforms
             largeT: uniform(0.18), largeA: uniform(3.0), weatherT: uniform(0.28), finalMul: uniform(0.40),
             wScale: uniform(1.0), dScale: uniform(1.0),
-            cloudStart: uniform(700), cloudHeight: uniform(520),
+            cloudStart: uniform(700), cloudHeight: uniform(520), heapTall: uniform(1),       // (heapTall: how much taller than drawn the single cumulus are)
             stretch: uniform(V(1, 1, 1)),
             lightK: uniform(1.0),
             cloudTint: uniform(V(1, 1, 1)),
@@ -1202,12 +1202,14 @@ function weatherMapValues() {
             const drift = u.cloudDisplacement.value, stretch = u.stretch.value, scale = -0.00005 * u.wScale.value, ahead = u.mapShift.value;
             return [(z * stretch.z - drift.z) * scale + ahead.x, (x * stretch.x - drift.x) * scale + ahead.y];
         };
+        /** How much taller than drawn the single cumulus stand: with their layer, but never much more than they are wide. A deck may be any depth. */
+        const heapTall = () => (RING_R ? RING_THICK / 620 : Math.min(u.cloudHeight.value / 620, 1.35 / Math.max(0.05, u.cellScale.value)));
         /** the cumulus over a place: how tall it stands there (m), how close to the core of a large one, and its age */
         const cumulusAt = (x, z) => {
             const { cells, cumulus } = cloudVolume.shapes, map = cells.image, uv = weatherUV(x, z), at = uv.map((v, i) => v * u.cellScale.value / UNIT + u.cellShift.value.getComponent(i));
             const { lift, gain } = cloudVolume.region, region = Math.max(0, Math.min(1, (mapAt(wpix, WSZ, 2, ...uv) - u.largeT.value + lift) * u.largeA.value * gain)), less = 1 - ramp(0, 0.8, region);
             const read = (channel) => mapAt(map.data, map.width, channel, ...at) / 255;
-            return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * (RING_R ? RING_THICK : u.cloudHeight.value) / 620, core: read(3) - less, age: read(2) };
+            return { tall: Math.max(0, read(0) * cumulus.ceiling - less * 280) * heapTall(), core: read(3) - less, age: read(2) };
         };
 
         const state = { hours: 12, azBase: opts.azimuth ?? 1.9, elMax: opts.maxElevationDeg ?? 62, azSpanK: opts.azSpanK ?? 0.9, preset: 'cumulus', palette: tintPal(todAt(40)), air: airAt(40), high: 1, el: 40, foot: [[1, 1, 1], [1, 1, 1], [1, 1, 1]] };
@@ -2381,6 +2383,7 @@ function weatherMapValues() {
             },
             /** Lowest and highest point any low cloud reaches now. The weather calls it again once it has moved a storm line or a tornado. */
             fitLayer() {
+                u.heapTall.value = heapTall();
                 const ahead = patternDrift.shifts(u.cloudDisplacement.value, u.iceWay.value, scales());
                 for (const name of ['map', 'cell', 'lump', 'ice']) u[name + 'Shift'].value.set(...ahead[name]);
                 const f = cloudVolume.funnel.uniforms, front = u.front.value.w > 0.001;

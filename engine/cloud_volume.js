@@ -72,8 +72,9 @@ export function makeCloudVolume(T, {
      */
     const lineAt = stormLine(T, u.front), lineAhead = (p) => lineAt(p.x, p.z);
 
-    // Cumulus are stored for one size; `tall` and `size` say how much bigger these are.
-    const tall = () => thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
+    // Cumulus are stored for one size; `tall` and `size` say how much bigger these are. (Not by the depth of the layer alone: while a storm many
+    // times as deep forms or breaks up around them, they were drawn out to spires. sky_system.js says how tall they get.)
+    const tall = () => always === null && u.heapTall ? u.heapTall : thickness.div(DRAWN), size = () => min(tall(), float(unit).div(u.wScale.mul(u.cellScale)));
     // A coming storm grows as clouds do: its flat base is there first, and from it climbs tower beside
     // tower. A leaving one breaks up into holes and shreds from the height it had reached.
     const grown = () => max(max(u.frontGrown, u.front.w), 0.001);

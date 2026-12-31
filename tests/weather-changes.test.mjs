@@ -284,3 +284,16 @@ test('a strike asked for comes within a second, also if its weather has only jus
         assert.ok(waited < 1, `${before} s after the weather was chosen it took ${waited.toFixed(1)} s`); w.end();
     }
 });
+
+test('single clouds keep their proportions while a storm many times as deep forms or breaks up around them', async () => {
+    // (they are drawn for a layer of 620 m. Scaled with the depth of a forming storm they stood there as a forest of spires, four times as tall as they are)
+    const w = await world({fps:10}), tall = () => w.u.heapTall.value, own = {};
+    for (const name of ['clear', 'fair', 'sunshower', 'stormfront']) { w.weather.setWeather(name, 1); w.run(.5); own[name] = tall(); assert.ok(Math.abs(own[name] - w.u.cloudHeight.value / 620) < 1e-6, `${name}: as tall as their layer is deep`); }
+    assert.ok(own.sunshower > 1.9, 'the clouds of a shower tower, and are as much wider');
+    for (const [from, to] of [['clear', 'tornado'], ['fair', 'darkstorm'], ['fair', 'storm'], ['tornado', 'fair'], ['darkstorm', 'sunshower']]) {
+        w.weather.setWeather(from, 1); w.run(1); w.weather.transitionTo(to, 1, 45); let last = tall(), deep = 0;
+        w.run(50, () => { const now = tall(), wide = 1 / w.u.cellScale.value; assert.ok(now <= 1.35 * wide + 1e-6, `${from} to ${to}: ${(now / wide).toFixed(2)} times as tall as they are wide`); assert.ok(Math.abs(now - last) < .05, `${from} to ${to}: a leap`); last = now; if (w.u.cellK.value > .05) deep = Math.max(deep, w.u.cloudHeight.value / 620); });
+        assert.ok(deep > 1.35, `${from} to ${to}: single clouds are still there while the layer is already ${deep.toFixed(1)} times as deep`);
+    }
+    w.end();
+});
