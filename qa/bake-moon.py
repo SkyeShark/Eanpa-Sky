@@ -773,7 +773,7 @@ def along_view(g, light, box, sigma, depths):
 # in larger cells how far away any rock is at least; and how much of the old surface is left).
 # The moon always turns the same side to us, so its picture is worked out along the rays of the eye: one ray a pixel, and no pixel spans a cliff.
 EYE = 10.06          # how far away the eye stands, in radii: in the middle (of 1 / far) of 8.9 to 11.5, where it stands while the moon is up
-WINDOW = (-0.31, 0.95, -0.95, 1.05)          # what the picture of the break covers: x and y where a ray crosses z = 0
+WINDOW = (-0.33, 0.95, -0.97, 1.05)          # what the picture of the break covers: x and y where a ray crosses z = 0
 TAKE, WHOLE, UNDER = 0.32, 0.17, 0.06          # so far from the edge of the bite, on the old surface, one picture hands over to the other; from here on nothing has broken out; so far the old surface goes on below the other picture
 KEEP, ROOM = 0.04, 1.25          # (distances are kept up to so far; the larger cells reach so far from the middle)
 SIDE = math.radians(-32.5)          # the first of the eight directions of its horizons: so the star's way lies near three of them
@@ -913,9 +913,9 @@ def other_half(n, far, bites, edge):
         for i in range(n): x, y, z = polar((i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1, far); o[j, i] = min(max(0.5 + (broad(x, y, z, bites) - TAKE + UNDER) / (2 * edge), 0.0), 1.0)
     return o
 def under(grid):
-    """The net of the old surface is too coarse to follow a crack, so where it ends it lies a little beside the other one. It goes on below that, somewhat lower: whatever gap there is shows the same rock"""
+    """The net of the old surface is too coarse to follow a crack, so where it ends it lies a little beside the other one. It goes on for UNDER below that, down to under the deepest crack: whatever gap there is shows the same rock"""
     out = grid.copy()
-    for p in out.reshape(-1, 3): l = np.linalg.norm(p); p *= 1 - 0.03 * smooth(TAKE, TAKE - 0.03, broad(*(p / l), BITES))
+    for p in out.reshape(-1, 3): l = np.linalg.norm(p); p *= 1 - 0.12 * smooth(TAKE, TAKE - 0.045, broad(*(p / l), BITES))
     return out
 @wide
 def bake_break(n, S, skin, window, eye, turn_, hot, heights, more):
@@ -1333,13 +1333,13 @@ if __name__ == '__main__':
             col, nor, sky, long = bake_body(1024, r, FAR, skin, grid, normals, walls); cliffs(col, nor, grid, normals, walls, km, skin); np.savez(f'{W}/baked_old.npz', col=col, nor=nor, sky=sky, long=long, grid=grid); print(f'the old surface: {time.time() - t:.0f} s; drawn more than twice as long: {(long > 2).mean():.1%} of the pixels', flush=True)
         if 'old' in only: sys.exit()
         S = torn(); size = np.array([WINDOW[1] - WINDOW[0], WINDOW[3] - WINDOW[2]]); window = vec(WINDOW)
-        # what glows: some hundred places of it stand for all
+        # what glows: some hundred places of it stand for all. (Its light on the walls counts six times: beside the dust that glows before it nobody would see it otherwise)
         few = 256; z, _ = depth_of(few, 0.5, S, BITES, window, EYE); hot, o = [], np.empty(7)
         for j, i in zip(*np.nonzero(np.nan_to_num(z, nan=-9) > -8)):
             X, Y = ray(i + 0.5, j + 0.5, few, window); g = (EYE - z[j, i]) / EYE; x, y = X * g, Y * g
             if x * x + y * y + z[j, i] ** 2 < 0.55: shade(S, x, y, z[j, i], 1, skin, 0.002, o); N = leans(S, x, y, z[j, i], S[2], True); hot += [(x, y, z[j, i], *N, o[6] * size[0] * size[1] / few ** 2 / max(N[2], 0.25))] if o[6] > 0.01 else []
         hot = np.array(hot); most = np.random.default_rng(9).choice(len(hot), min(220, len(hot)), replace=False, p=hot[:, 6] / hot[:, 6].sum()); hot = np.column_stack([hot[most, :6], np.full(len(most), hot[:, 6].sum() / len(most))]); print(f'{len(hot)} places glow: {time.time() - t:.0f} s', flush=True)
-        col, nor, sky, there, near = bake_break(1024, S, skin, window, EYE, SIDE, hot, HEIGHTS, 1.4); print(f'the break: {time.time() - t:.0f} s', flush=True)
+        col, nor, sky, there, near = bake_break(1024, S, skin, window, EYE, SIDE, hot, HEIGHTS, 6.0); print(f'the break: {time.time() - t:.0f} s', flush=True)
         # where it ends: how far every pixel lies inside of its outline; and what lies beyond goes on with what is nearest, for the small mip levels
         _, own = depth_of(2048, 0.5, S, BITES, window, EYE); px = size[::-1] / 2048; free = distance_transform_edt(own, sampling=px) - distance_transform_edt(~own, sampling=px); col[..., 3] = np.clip(0.5 + free / (2 * EDGE), 0, 1).reshape(1024, 2, 1024, 2).mean((1, 3)); far_, (J, I) = distance_transform_edt(~there, return_indices=True)
         for a in (col[..., :3], nor): a[:] = a[J, I]; a[far_ > 40] = a[there].mean(0)
