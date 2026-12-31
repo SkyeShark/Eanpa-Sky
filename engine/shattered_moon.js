@@ -15,9 +15,10 @@
 // time can be shown at once, and the paths were chosen so that no piece ever touches another or the body.
 //
 // All of it was worked out beforehand (qa/bake-moon.py, from the relief of the real moon, NASA LOLA, and
-// the same picture of it that the sky of the Earth uses; every plate wears the piece it broke out of). Two maps
-// make the body: the old surface seen from its middle, and the broken face seen straight on; where they cut
-// each other the picture is clipped. For shadows every place knows how high its horizon stands in eight
+// the same picture of it that the sky of the Earth uses; every plate wears the piece it broke out of). Two pictures
+// make the body: its old surface, laid round the side that looks at us, and the break, a solid of thick blocks, worked
+// out along the rays of the eye. That can be, since the moon always turns the same side to the viewer: so no pixel of
+// the break is ever drawn out over a cliff. For shadows every place knows how high its horizon stands in eight
 // directions. It is so far away that only its direction counts, never the viewer's place.
 const decode = (text, Kind = Float32Array) => {
     const raw = atob(text), bytes = new Uint8Array(raw.length);
@@ -188,22 +189,16 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     // ---------------------------------------------------------------- the body
     {
         const n = info.grid, row = n + 1, all = decode(info.bodies), count = row * row * 2, up = new Float32Array(count * 3), side = new Float32Array(count * 3), uv = new Float32Array(count * 2), index = [];
-        const B = info.breakTo, U = info.breakAcross;
         for (let half = 0; half < 2; half++) for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
             const o = (half * row + j) * row + i, [x, y, z] = all.subarray(o * 3, o * 3 + 3), l = Math.hypot(x, y, z);
             uv.set([(half + i / n) / 2, 1 - j / n], o * 2);
-            if (half) { up.set(B, o * 3); side.set(U, o * 3); continue; }
+            if (half) { up.set([0, 0, 1], o * 3); side.set(info.breakSide, o * 3); continue; }          // (its horizons stand over the plane of the picture)
             const u = [x / l, y / l, z / l], a = 1 / (1 + Math.max(u[2], -0.9999));
             up.set(u, o * 3); side.set([1 - u[0] * u[0] * a, -u[0] * u[1] * a, -u[0]], o * 3);
         }
-        // what the other map has cut away for certain is not drawn at all
-        const at = (o) => [all[o * 3], all[o * 3 + 1], all[o * 3 + 2]], height = (p) => p[0] * B[0] + p[1] * B[1] + p[2] * B[2];
-        const outside = (p) => { const h = height(p), r2 = p[0] ** 2 + p[1] ** 2 + p[2] ** 2; return r2 > 1.3 || r2 - h * h > 1.12; };
-        for (let half = 0; half < 2; half++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-            const a = (half * row + j) * row + i, corners = [a, a + 1, a + row, a + row + 1];
-            if (half ? corners.every((o) => outside(at(o))) : Math.hypot((i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1) > 1.02 || corners.every((o) => height(at(o)) > 0.72)) continue;
-            index.push(a, a + 1, a + row + 1, a, a + row + 1, a + row);
-        }
+        // (only the cells in which anything of their picture counts)
+        const shown = decode(info.cells, Uint8Array);
+        for (let c = 0; c < n * n * 2; c++) if (shown[c >> 3] >> (7 - c % 8) & 1) { const a = (Math.floor(c / n / n) * row + Math.floor(c / n) % n) * row + c % n; index.push(a, a + 1, a + row + 1, a, a + row + 1, a + row); }
         const g = new T.BufferGeometry();
         for (const [name, array, size] of [['position', all, 3], ['up', up, 3], ['side', side, 3], ['uv', uv, 2]]) g.setAttribute(name, new T.BufferAttribute(array, size));
         g.setIndex(index); g.computeBoundingSphere();

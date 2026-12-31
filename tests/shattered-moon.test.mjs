@@ -42,6 +42,12 @@ const placed = (p, gone, out = []) => {
     out[0] = Math.sin(a) * bend; out[1] = (Math.cos(a) - 1) * bend + 0.05 * q + across[1] * u + over[1] * v; out[2] = 0.16 * q + 0.06 * (Math.sqrt(q * q + 0.25) - 0.5) + across[2] * u + over[2] * v; out[3] = size * p.r; return out;
 };
 
+// ---- the body: a net for its old surface and one for its break, seen along the rays of an eye that stands `eye` radii away
+const {grid, eye} = data, row = grid + 1, places3 = numbers('bodies'), corner = (half, i, j) => { const o = ((half * row + j) * row + i) * 3; return [places3[o], places3[o + 1], places3[o + 2]]; };
+const bytes = name => Uint8Array.from(atob(data[name]), c => c.charCodeAt(0)), cellBits = bytes('cells'), drawn = (half, i, j) => { const c = (half * grid + j) * grid + i; return i >= 0 && j >= 0 && i < grid && j < grid && !!(cellBits[c >> 3] >> (7 - c % 8) & 1); }, thick = bytes('thick');
+/** where a place is seen in the picture of the break, in cells of its net */
+const [left, right, low, high] = data.window, seenAt = ([x, y, z], far = eye) => { const k = far / (far - z); return [(x * k - left) / (right - left) * grid, (high - y * k) / (high - low) * grid]; };
+
 test('the shader puts every piece where these numbers say', () => {
     for (let k = 0; k < 400; k++) {
         const p = loose[(k * 37) % loose.length], seconds = k * 977.3 % 40000, hours = (k * 1.37) % 24 - 12, now = new Vec(momentOf(seconds, hours, orbits));
@@ -75,14 +81,14 @@ const evenness = () => { const net = netOf(data.layout); return corners.map(list
     } return out; }); };
 
 test('every piece is as fine as the body beside it, on every side: no pixel large, none stretched', () => {
-    const body = 1024 / data.span / 2, kinds = evenness(), share = (list, good) => list.reduce((s, x) => s + (good(x) ? x.surface : 0), 0) / list.reduce((s, x) => s + x.surface, 0);
-    // all large pieces together, each at its own size (450 pixels to a radius of the moon; the body's broken face has 457)
+    const kinds = evenness(), share = (list, good) => list.reduce((s, x) => s + (good(x) ? x.surface : 0), 0) / list.reduce((s, x) => s + x.surface, 0);
+    // all large pieces together, each at its own size (450 pixels to a radius of the moon)
     const large = loose.filter(p => p.rank).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))), even = share(large, x => Math.abs(x.dense / 450 - 1) <= 0.25);
-    assert.ok(Math.abs(body - 457) < 1 && even > 0.95, `${(even * 100).toFixed(1)} % of their surface lies within a quarter of 450`);
-    // and the body's old surface comes near to that: its map gives every part of what we see of it the same share, up to 64 degrees from the middle
-    const grid = data.grid, spot = (i, j) => numbers('bodies').subarray((j * (grid + 1) + i) * 3, (j * (grid + 1) + i) * 3 + 2), cell = 1024 / grid, seen = [];
-    for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) for (const far of [10, 20, 30]) { const i = Math.round(a * far), j = Math.round(b * far), [x, y] = spot(grid / 2 + i, grid / 2 + j); seen.push(Math.hypot(i, j) * cell / Math.hypot(x, y)); }
-    assert.ok(Math.min(...seen) > 350 && Math.max(...seen) < 520, `the body has ${Math.min(...seen).toFixed(0)} to ${Math.max(...seen).toFixed(0)} pixels to a radius`);
+    assert.ok(even > 0.95, `${(even * 100).toFixed(1)} % of their surface lies within a quarter of 450`);
+    // and the body's old surface comes near to that (where its net runs on below the break it does not count): its map gives every part of what we see of it the same share, up to 64 degrees from the middle
+    const spot = (i, j) => corner(0, i, j), cell = 1024 / grid, seen = [];
+    for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) for (const far of [10, 20, 30]) { const i = Math.round(a * far), j = Math.round(b * far), [x, y, z] = spot(grid / 2 + i, grid / 2 + j); if (Math.hypot(x, y, z) < 0.96) continue; seen.push(Math.hypot(i, j) * cell / Math.hypot(x, y)); }
+    assert.ok(seen.length > 10 && Math.min(...seen) > 350 && Math.max(...seen) < 520, `the body has ${Math.min(...seen).toFixed(0)} to ${Math.max(...seen).toFixed(0)} pixels to a radius`);
     assert.ok(share(large, x => x.long <= 1.6) > 0.99, 'no pixel is much longer one way than the other');
     // the small ones may be finer, never coarser
     const small = loose.filter(p => !p.rank && p.size > 0.05).flatMap(p => kinds[p.kind].map(x => ({...x, surface:x.surface * p.size ** 2, dense:x.dense / p.size}))); assert.ok(share(small, x => x.dense > 337) > 0.995);
@@ -142,13 +148,18 @@ test('nothing ever runs through anything: all pieces, as whole balls, through al
     assert.deepEqual(touching, []); assert.ok(looks > 1000 && nearest > 0, `${looks} looks closer, the nearest two pass ${nearest.toFixed(4)} radii apart`);
 });
 
+/** how far from the middle of the old surface's picture, 0 to 1, lies what is so far round: evenly as we see it up to 64 degrees, evenly on the surface beyond */
+const onRound = a => { const even = 1.117, rim = Math.sin(even), k = Math.cos(even); return (a < even ? Math.sin(a) : rim + (a - even) * k) / (rim + k * (data.round - even)); };
+/** > 0: beyond the edge of the great bite, where the old surface stands whole */
+const gone = ([x, y, z]) => 0.5175 * Math.hypot(x, y, z) - (0.8988 * x + 0.2197 * y + 0.3795 * z);
+
 test('and nothing runs through the body', () => {
-    // solid is what lies under the old surface and under the broken face, both of them maps
-    const all = numbers('bodies'), n = data.grid, B = data.breakTo, U = data.breakAcross, V = [U[1] * B[2] - U[2] * B[1], U[2] * B[0] - U[0] * B[2], U[0] * B[1] - U[1] * B[0]], dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-    const tap = (half, s, t, of) => { const x = Math.max(0, Math.min(n - 1e-6, (s * 0.5 + 0.5) * n)), y = Math.max(0, Math.min(n - 1e-6, (t * 0.5 + 0.5) * n)), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, at = (i, j) => { const o = ((half * (n + 1) + j) * (n + 1) + i) * 3; return of([all[o], all[o + 1], all[o + 2]]); };
-        return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
-    const solid = p => { const l = Math.hypot(...p); if (l > 1.12) return false; if (l < 0.1) return true; const across_ = Math.hypot(p[0], p[1]), round = Math.atan2(across_, p[2]) / data.round, k = across_ > 1e-9 ? round / across_ : 0;
-        return l < (round < 1 ? tap(0, p[0] * k, p[1] * k, q => Math.hypot(...q)) : 1) && dot(p, B) < tap(1, dot(p, U) / data.span, dot(p, V) / data.span, q => dot(q, B)); };
+    // solid is what lies under the old surface, and behind the rock that the eye sees in the break
+    const tap = (half, x, y, of) => { x = Math.max(0, Math.min(grid - 1e-6, x)); y = Math.max(0, Math.min(grid - 1e-6, y)); const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, at = (i, j) => of(corner(half, i, j)); return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
+    const solid = p => { const l = Math.hypot(...p); if (l > 1.12) return false; if (l < 0.1) return true; const across_ = Math.hypot(p[0], p[1]), round = Math.atan2(across_, p[2]) / data.round, k = across_ > 1e-9 ? onRound(round * data.round) / across_ : 0, [u, v] = seenAt(p), broke = drawn(1, Math.floor(u), Math.floor(v));
+        // (below the break's picture the net of the old surface goes on a little lower than it is: there the ball counts)
+        if (l > Math.max(round < 1 ? tap(0, (p[0] * k * 0.5 + 0.5) * grid, (p[1] * k * 0.5 + 0.5) * grid, q => Math.hypot(...q)) : 1, broke ? 1.01 : 0)) return false;
+        return broke ? p[2] < tap(1, u, v, q => q[2]) : gone(p) > 0; };
     assert.ok(solid([0, 0, 0.5]) && solid([-0.9, 0, 0]) && !solid([0.9, 0.2, 0.3]) && !solid([0, 0, 1.2]), 'the break is open');
     const rays = Array.from({length:240}, (_, k) => { const z = 1 - (k + 0.5) / 120, r = Math.sqrt(1 - z * z), w = k * 2.39996; return [r * Math.cos(w), r * Math.sin(w), z]; }), wrong = []; let near = 0;
     for (const p of loose) for (let m = 0, end = (p.laps ? orbits / Math.abs(p.laps) : 1) * 200; m < end; m++) {
@@ -156,6 +167,38 @@ test('and nothing runs through the body', () => {
         near++; for (let k = 0; k < 240; k += p.rank ? 1 : 12) { const [a, b, c] = rays[k]; if (solid([x + a * r, y + b * r, z + c * r])) { wrong.push(p.i); break; } }
     }
     assert.deepEqual([...new Set(wrong)], []); assert.ok(near > 1000);
+});
+
+test('the break is worked out along the rays of the eye: nothing in it is ever drawn out over a cliff', () => {
+    // every corner of its net lies on the ray that its place in the picture stands for; and there are more pixels than the largest picture of it needs
+    let cells = 0; const fine = [1024 / (right - left), 1024 / (high - low)]; assert.ok(Math.min(...fine) > 450, `${fine.map(Math.round)} pixels to a radius`);
+    for (let j = 0; j <= grid; j++) for (let i = 0; i <= grid; i++) { const [u, v] = seenAt(corner(1, i, j)); assert.ok(Math.hypot(u - i, v - j) < 1e-3, `corner ${i}, ${j} lies at ${u.toFixed(3)}, ${v.toFixed(3)}`); }
+    // it is seen from 8.9 to 11.5 radii away: how much longer than from the eye's own place is any cell of it then? (Over a cliff a net drawn from another side would be longer without end)
+    const long = []; for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) { if (!drawn(1, i, j)) continue; cells++; for (const far of [8.9, 11.5]) { const [a, b, c, d] = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => seenAt(corner(1, i + x, j + y), far)), size = Math.max(...[[a, b, 0], [c, d, 0], [a, c, 1], [b, d, 1]].map(([p, q, k]) => q[k] - p[k])); long.push(size); } }
+    long.sort((a, b) => a - b); assert.ok(cells > 2500 && long[Math.floor(long.length * 0.999)] < 1.6 && long[Math.floor(long.length * 0.99)] < 1.25, `the longest ${long.at(-1).toFixed(2)}, 99 of 100 under ${long[Math.floor(long.length * 0.99)].toFixed(2)}`);
+});
+
+test('what stands in the break is thick: no leaf anywhere, and no narrow strip before the depth', () => {
+    const rock = []; for (let j = 0; j <= grid; j++) for (let i = 0; i <= grid; i++) if ([[0, 0], [-1, 0], [0, -1], [-1, -1]].every(([x, y]) => drawn(1, i + x, j + y)) && thick[j * row + i]) rock.push([i, j]);
+    // (thick: the largest ball that fits into the rock within 0.03 of the place, its width in thousandths of a radius. At the edge of a block that is still a thick one, in a leaf never more than the leaf. What is thinner are tips of blocks and ridges between two cracks)
+    const thin = rock.filter(([i, j]) => thick[j * row + i] < 30).length / rock.length; assert.ok(rock.length > 2500 && thin < 0.03, `${(thin * 100).toFixed(1)} % of it is thinner than 3 % of the moon's radius`);
+    // across: a strip with an edge on both sides, behind which it goes down at once. (The leaves that stood here before: 6.3 % too thin, 2.8 % on such strips)
+    const z = (i, j) => corner(1, i, j)[2], wide = [(right - left) / grid, (high - low) / grid], drop = 0.07; let narrow = 0;
+    for (const [i, j] of rock) if ([[1, 0], [0, 1], [1, 1], [1, -1]].some(([x, y]) => { let sum = 0; for (const side of [1, -1]) { let a = i, b = j, k = 0; for (; k < 6; k++) { const c = a + x * side, d = b + y * side; if (c < 0 || d < 0 || c > grid || d > grid) return false; const step = z(a, b) - z(c, d); if (step > drop) break; if (step < -drop) return false; a = c; b = d; } if (k === 6) return false; sum += k + 0.5; } return sum * Math.hypot(x * wide[0], y * wide[1]) < 0.03; })) narrow++;
+    assert.ok(narrow / rock.length < 0.015, `${(narrow / rock.length * 100).toFixed(1)} % of it stands free and is narrower than 3 %`);
+});
+
+test('no open edge of the body can be seen: where a net ends its picture no longer counts, and the two take over from each other', async () => {
+    const p = pixelsOf(await readFile(new URL('../assets/moon/body_horizons.png', import.meta.url))), high_ = p.high / 3, counts = (half, u, v) => { const x = Math.min(p.wide - 1, Math.floor((half + u / grid) / 2 * p.wide)), y = Math.min(high_ - 1, Math.floor(v / grid * high_)); return p.at(x, 2 * high_ + y, 2); };
+    for (const half of [0, 1]) { let edges = 0, seen = 0;
+        for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) if (drawn(half, i, j)) for (const [x, y, from, to] of [[-1, 0, [0, 0], [0, 1]], [1, 0, [1, 0], [1, 1]], [0, -1, [0, 0], [1, 0]], [0, 1, [0, 1], [1, 1]]]) { if (drawn(half, i + x, j + y)) continue; edges++; const inward = [i + 0.5 + x * 0.48, j + 0.5 + y * 0.48]; for (let k = 1; k < 4; k++) { const u = inward[0] + (from[0] + (to[0] - from[0]) * k / 4 - 0.5) * (x ? 0 : 1), v = inward[1] + (from[1] + (to[1] - from[1]) * k / 4 - 0.5) * (y ? 0 : 1); if (counts(half, u, v) > 0.5) { seen++; break; } } }
+        // (the old surface ends beyond the limb: there nobody sees it either)
+        assert.ok(edges > 100); if (half) assert.equal(seen, 0, `${seen} of ${edges} open edges of the break show`); }
+    // along the line where the two meet at least one of them counts everywhere: no gap
+    let line = 0, gap = 0; for (let j = 0; j < grid; j += 0.25) for (let i = 0; i < grid; i += 0.25) {
+        const a = Math.floor(i), b = Math.floor(j); if (!drawn(1, a, b)) continue; const s = i - a, t = j - b, m = [0, 1, 2].map(k => { const f = (x, y) => corner(1, a + x, b + y)[k]; return (f(0, 0) * (1 - s) + f(1, 0) * s) * (1 - t) + (f(0, 1) * (1 - s) + f(1, 1) * s) * t; }), l = Math.hypot(...m), across_ = Math.hypot(m[0], m[1]); if (Math.abs(l - 1) > 0.02 || m[2] < 0.3) continue;
+        const r = onRound(Math.atan2(across_, m[2])), other = counts(0, (m[0] / across_ * r * 0.5 + 0.5) * grid, (m[1] / across_ * r * 0.5 + 0.5) * grid); if (Math.abs(other - 0.5) < 0.15) { line++; if (other < 0.47 && counts(1, i, j) < 0.47) gap++; } }
+    assert.ok(line > 60 && gap === 0, `${gap} of ${line} places along the line belong to neither`);
 });
 
 test('each turns as a free body does: grains in less than a minute, plates in some minutes, and those show every side', () => {
@@ -302,9 +345,29 @@ test('drawn by its own shaders, a piece hides the dust behind it and wears what 
     assert.ok(seen.before > 100, `${seen.before} places before all of it`); assert.ok(steps.every((s, i) => !i || s > steps[i - 1]) && steps[0] < 0.35 && steps[3] > 0.7, steps.map(s => s.toFixed(2)).join(' ')); moon.disposeTextures();
 });
 
+test('drawn by its own shaders, from the nearest place and from the farthest, the body has no hole, least of all where its two pictures meet', async () => {
+    const file = pixelsOf(await readFile(new URL('../assets/moon/body_horizons.png', import.meta.url))), {wide:w, high:h} = file, marks = new Float32Array(w * h * 4).fill(1); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) marks[(y * w + x) * 4 + c] = file.at(x, h - 1 - y, c);          // (the lowest row comes first)
+    const moon = await makeShatteredMoon(T, {data, loadTexture:async (name, options) => name.endsWith('body_horizons.png') ? Object.assign(new T.DataTexture(marks, w, h, T.RGBAFormat, T.FloatType), {minFilter:T.LinearFilter, magFilter:T.LinearFilter, needsUpdate:true}) : picture(name, options)}), body = moon.group.children.find(m => m.name === 'broken moon');
+    const W = 420, H = 420, scale = 190, [near, end] = [1, 40]; let covers = 0;
+    for (const away of [8.9, 11.5]) {
+        const scene = new T.Scene(), camera = new T.PerspectiveCamera(Math.atan(H / 2 / scale / away) * 360 / Math.PI, W / H, near, end); scene.add(moon.group); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.position.set(0, 0, away); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); moon.uniforms.sunDir.value.set(0.6, -0.5, 0.6).normalize(); moon.update(0, camera, H); scene.updateMatrixWorld(true);
+        const cpu = Object.assign(new Cpu({width:W, height:H}), {camera, scene, target:new T.RenderTarget(W, H, {type:T.HalfFloatType})}), depth = new Float32Array(W * H).fill(1); cpu.mesh(body, camera, {d:new Float32Array(W * H * 4), w:W, h:H, c:4, type:T.FloatType}, {depth});
+        // what of the sky cannot be reached from the edge of the picture is a hole
+        const open = new Uint8Array(W * H), way = [0]; open[0] = 1; while (way.length) { const i = way.pop(), x = i % W; for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && !open[j] && depth[j] === 1) { open[j] = 1; way.push(j); } }
+        // (between two blocks at the far rim one may look out, that is no fault as long as it is rare; but the old surface and the line where it ends have no gap)
+        let gaps = 0, windows = 0; for (let i = 0; i < W * H; i++) {
+            if (depth[i] < 1) { covers++; continue; } if (open[i]) continue;
+            const X = (i % W + 0.5 - W / 2) / scale, Y = (H / 2 - Math.floor(i / W) - 0.5) / scale, q = X * X + Y * Y, a = 1 + q / away ** 2, z = (q / away + Math.sqrt(Math.max(0, q * q / away ** 2 - a * (q - 1)))) / a, k = 1 - z / away, l = Math.hypot(X * k, Y * k), r = onRound(Math.atan2(l, z));          // (where this ray meets the ball)
+            if (file.at(Math.floor((X * k / l * r * 0.5 + 0.5) * w / 2), 2 * h / 3 + Math.floor((Y * k / l * r * 0.5 + 0.5) * h / 3), 2) > 0.35) gaps++; else windows++;
+        }
+        assert.equal(gaps, 0, `${gaps} pixels of sky show through the old surface from ${away} radii away`); assert.ok(windows < 0.002 * covers, `${windows} pixels of sky show through the break`);
+    }
+    assert.ok(covers / 2 / scale ** 2 > 2.6 && covers / 2 / scale ** 2 < 3.1, `it covers ${(covers / 2 / scale ** 2).toFixed(2)} radii squared`); moon.disposeTextures();
+});
+
 test('it is light: few triangles, five draws, and its shaders read nothing before it is written', async () => {
     const w = await makeWorld('shieldworld'), moon = await make();
-    assert.ok(moon.stats.triangles < 90000, `${moon.stats.triangles} triangles`); assert.ok(moon.stats.draws <= 5);
+    assert.ok(moon.stats.triangles < 75000, `${moon.stats.triangles} triangles`); assert.ok(moon.stats.draws <= 5);
     w.scene.add(moon.group); moon.group.scale.setScalar(3500); moon.group.position.set(0, 24000, -12000); moon.update(12, w.camera, 1080);
     for (const mesh of moon.group.children) {
         const shader = shaderOf(w, mesh);
