@@ -30,7 +30,8 @@ land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the
 largest clouds only and dim what stands behind them. A rainbow stands opposite a
-low sun. Lightning is a branching channel whose light reaches a few hundred metres
+low sun. Flakes are loose, soft clumps, lit from below as well where the land is white.
+Lightning is a branching channel whose light reaches a few hundred metres
 instead of bleaching the sky. Ice clouds have fall trails, glow near the sun and
 show a halo. Rain, haze and mist take their light from the sky around them.
 
@@ -47,18 +48,22 @@ lies in it: from a distance, too, steps become a slope and a wall stands in the 
 anew as the viewer walks, in slices of a few milliseconds, so the picture does not hitch. Open snow has the grain of calm new snow
 in photographs, and `sky.exposure` closes by two thirds of a stop over snow in full sun, as a photographer does, so that it shows.
 `snow.capBuilding()` gives wall tops, terraces and roofs a lid with a round rim that is seen from any distance: from below,
-paint on a level top cannot be. The desert's loose rocks wear a cushion each, at every distance, and its bushes carry clumps. `snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
+paint on a level top cannot be. It follows a pitched or hipped roof and thins out where the roof sheds it, lies as one even cover on walls and
+floors made of pieces, leaves rooms, halls and porches bare, and goes down with a gate that sinks. A model in centimetres, or one that lies on
+its side, will do as well; light, glass and leaves carry none. The first snow comes as crisp crumbs, down to a centimetre. The desert's loose rocks wear a cushion each, at every distance, and its bushes carry clumps, which sway with them and begin as narrow backs while
+the snow is thin. `snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
 heads, and ridges on what is built narrow: a fence, a railing, a bench. A leafy tree from anywhere wears soft, closed snow on its boughs, and leaves, cut out of a picture or not, are white above, in flecks, and keep their colour from below. They are in the light of the sky like all else, and the first flake
 builds no shader for them. Around a stem lies a shallow well. A plant can say itself where snow rests on it
 (`userData.snowSeats`), a smooth cactus wears caps from afar (`userData.snowCaps`), and a staircase that knows its
-steps becomes a slope from any distance (`userData.snowFloor`).
+steps becomes a slope from any distance (`userData.snowFloor`); if it also says how large they are (`userData.snowSteps`), thin snow lies
+evenly on it where a pixel is taller than a step. `snow.depthAt(x, z, y)` takes the height of the feet: in a house no snow lies on the floor.
 
 **The desert's plants.** The sample scene's saguaros and Joshua trees are SeedThree's new ones (0.2.0-alpha): a grown one in
 bloom and a young one of each, with three levels of detail and a far picture taken from every side, for about a tenth of the
 triangles. They wear loaves, lumps and caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
 `node qa/update-seedthree.mjs` takes a newer one. Against a low sun light comes through the leaves of the bushes in the leaves' own colour,
 as much as was measured on such leaves, and burns no white into them; in a dark storm they do not glow; and dry ground no longer
-shines toward the sun like wet mud (`src/low_sun_glare.js`).
+shines toward the sun like wet mud (`src/low_sun_glare.js`). Each bush throws a shadow in the shape of its crown (`src/bush_shade.js`).
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
 scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun
@@ -113,6 +118,9 @@ being written, up to sixteen at a time (`renderer.overlapCompilations()`, a smal
 materials are built with the still empty picture of the sky, which is drawn once its own large shader is ready
 (`sky.prepareBake()`). Plants and metals that differed only by a number in their shader's text share one now. Together
 this takes another third off the start: 19.5 seconds instead of 28.8 on the test machine.
+
+And what a mirror or the reflection of the near land shows is drawn with the shaders of the viewer's own picture (`src/scene_capture.js`):
+they had shaders of their own, for the same land. That is another fifth off the start, and a change to Ringworld takes three fifths of the time.
 
 **Another quality without compiling the land again.** Sky and weather are still built anew for another quality or world, but the
 shaders of rocks, walls and plants come out letter for letter the same in all three qualities, and under Shieldworld's star as on
