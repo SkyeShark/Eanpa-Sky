@@ -93,6 +93,22 @@ test('beyond the sheet steps lie in the snow from tread to tread, but a slanted 
     assert.ok(plinth < 0.004, `${(plinth * 100).toFixed(1)} % of the plinth is white`); assert.ok(stairs > 0.97, `${(stairs * 100).toFixed(1)} % of the stairs`); field.dispose();
 });
 
+test('near by the paint lies where the ground as a whole holds snow: no steep face stays bare in the middle of it, and no flank, wall or leaf turns white', async () => {
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera(56, 2, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial({color:0x101010, roughness:0.9, side:T.DoubleSide}), LEAN = Math.tan(58 * Math.PI / 180), FOOT = -3;
+    // from the left, each three metres wide: a face of 58 degrees that is 35 cm high, with level land before and behind it; one of two metres; a wall. And a leaf in the air that leans as they do.
+    const rise = (x, high, out) => { const s = new T.Shape(); [[0, 0], [0, high], [-9, high], [-9, 0]].map(([z, y]) => [y ? z - out : z, y]).forEach(([z, y], n) => (n ? s.lineTo(z, y) : s.moveTo(z, y))); return new T.Mesh(new T.ExtrudeGeometry(s, {depth:3, bevelEnabled:false}).rotateY(-Math.PI / 2).translate(x + 3, 0, FOOT), stone); };
+    const leaf = new T.Mesh(new T.PlaneGeometry(0.8, 0.5).rotateX(-Math.PI / 2 + 58 * Math.PI / 180).translate(-3, 0.95, -1.6), stone); leaf.userData.snowOnPlant = true;
+    const meshes = [new T.Mesh(new T.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), stone), rise(-4.5, 0.35, 0.35 / LEAN), rise(-1.5, 2, 2 / LEAN), rise(1.5, 2, 0), leaf]; scene.add(...meshes); camera.position.set(0, EYE, 3); camera.lookAt(0, 0.8, -4); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    const snow = makeSnow(T, {scene, quality:{field:{radius:12, resolution:512, nearResolution:64}}}), {field, shading} = snow; cpu.floorY = () => field.uniforms.floorY.value; snow.set(DEEP); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
+    makeSnowPaint(T, {shading, cover:T.uniform(1), deep:T.uniform(DEEP), pixelWorldScale:T.uniform(0.002)}).coat(stone, {seen:(beyond, wide) => snow.seen(T.positionWorld, T.normalWorldGeometry, beyond ?? T.float(1), wide)});
+    const sky = new T.HemisphereLight(0xffffff, 0xffffff, 2); sky.position.set(0, 1, 0); sky.updateMatrixWorld(true); const world = {lit:true, lights:[sky], scene:new T.Scene(), camera}, W = 480, H = 240, into = {d:new Float32Array(W * H * 4), w:W, h:H, c:4, type:T.FloatType}, depth = new Float32Array(W * H).fill(1); for (const mesh of meshes) cpu.mesh(mesh, camera, into, {depth, world});
+    const inverse = new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert(), p = new T.Vector3(), count = {face:[0, 0], flank:[0, 0], wall:[0, 0], leaf:[0, 0], land:[0, 0]};
+    const on = ({x, y, z}) => (z > -2.4 ? (y > 0.7 ? 'leaf' : y < 0.01 ? 'land' : null) : x > -4.3 && x < -1.7 && z < FOOT - 0.02 && y > 0.05 && y < 0.31 ? 'face' : x > -1.3 && x < 1.3 && y > 0.45 && y < 1.6 ? 'flank' : x > 1.7 && x < 4.3 && y > 0.1 && y < 1.97 ? 'wall' : null);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = j * W + i; if (depth[k] === 1) continue; const at = on(p.set((i + 0.5) / W * 2 - 1, 1 - (j + 0.5) / H * 2, depth[k]).applyMatrix4(inverse)); if (at) { count[at][0] += into.d[k * 4 + 1] > 0.25 ? 1 : 0; count[at][1]++; } }
+    const say = JSON.stringify(count), {face, flank, wall, land} = Object.fromEntries(Object.entries(count).map(([k, [white, all]]) => [k, white / all])); assert.ok(Object.values(count).every(([, all]) => all > 300), say);
+    assert.ok(land > 0.99 && face > 0.97, `the short face stays bare: ${say}`); assert.ok(flank < 0.01 && wall < 0.01 && count.leaf[0] / count.leaf[1] < 0.02, `too much is white: ${say}`); snow.field.clear();
+});
+
 test('snow lies over a crack between two pieces of the land; at the end of the land it ends', async () => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), stone = new T.MeshStandardNodeMaterial();
     for (const [from, to] of [[-30, 7.97], [8.03, 16]]) scene.add(new T.Mesh(new T.PlaneGeometry(to - from, 60).rotateX(-Math.PI / 2).translate((from + to) / 2, 0, 0), stone));

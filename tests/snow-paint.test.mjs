@@ -29,7 +29,7 @@ test('the paint goes on any lit material and keeps its own way of throwing light
     w.dispose();
 });
 
-test('in the material of anything else snow takes one texture and less than 15 000 signs', async () => {
+test('in the material of anything else snow takes one texture and less than 15 300 signs', async () => {
     const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
     const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), deep:snow.uniforms.depth, pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
     for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
@@ -38,7 +38,7 @@ test('in the material of anything else snow takes one texture and less than 15 0
         const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
         assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
         // (the leaves of a plant get a dusting on top of that, for some 1500)
-        assert.ok(more < 15000, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.ok(more < 15300, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
         assert.deepEqual(faults({white}), []);
     }
     // the same where the weather puts it on: beside the rain's own pictures there is one of the snow
@@ -87,7 +87,7 @@ test('where snow lies, the shade baked for the cracks of the ground is gone, and
 test('the first flakes are as fine as salt and grow together; near and far the same share is white, and a steep smooth face stays bare', async () => {
     const {Cpu} = await import('./fixtures/real-passes.mjs'), N = 256, cpu = new Cpu(), cover = T.uniform(0), size = T.uniform(1), foot = T.uniform(0.002), up = T.uniform(1), target = new T.RenderTarget(N, N, {type:T.FloatType, depthBuffer:false});
     const paint = makeSnowPaint(T, {shading:snowShading(T), cover, pixelWorldScale:T.uniform(0.001)}), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), eye = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    material.fragmentNode = T.Fn(() => paint.pattern(T.vec3(T.screenUV.x.mul(size), 0, T.screenUV.y.mul(size)), T.vec3(T.sqrt(up.mul(up).oneMinus()), up, 0), foot, cover, T.float(0)))();
+    material.fragmentNode = T.Fn(() => paint.pattern(T.vec3(T.screenUV.x.mul(size), 0, T.screenUV.y.mul(size)), up, foot, cover, T.float(0), T.float(0)))();
     const look = (c, metres = 0.5, steep = 1) => { Object.assign(cover, {value:c}); size.value = metres; foot.value = metres / N; up.value = steep; cpu.setRenderTarget(target); cpu.render(quad, eye); const d = cpu.picture(target.texture).d; let white = 0, turns = 0;
         for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { white += d[(j * N + i) * 4 + 3]; if (i && (d[(j * N + i) * 4 + 3] > 0.5) !== (d[(j * N + i - 1) * 4 + 3] > 0.5)) turns++; } return {share:white / N / N, grain:turns ? metres * N / turns / 1 : Infinity}; };
     assert.equal(look(0).share, 0); assert.ok(look(1).share > 0.9999, 'in the end it is closed');
