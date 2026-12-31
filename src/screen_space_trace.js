@@ -53,8 +53,11 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 
     return Fn(([origin, direction, geometricNormal, receiverKey, rayRoughness]) => {
         const viewPosition = origin.toVar();
-        const viewReflectDir = normalize(direction).toVar();
         const viewIncidentDir = normalize(viewPosition).toVar();
+        // A rough metal throws a whole cone back, and its small bumps are lost in that. One ray that follows every bump hits the thing beside it here and
+        // the sky there, and draws a torn edge into it: the rougher, the more the ray goes where the even surface sends it.
+        const evenDir = viewIncidentDir.reflect(normalize(geometricNormal));
+        const viewReflectDir = normalize(mix(normalize(direction), evenDir, rayRoughness.smoothstep(0.12, 0.42).mul(0.85))).toVar();
         const viewNormal = normalize(viewIncidentDir.negate().add(viewReflectDir));
         const receiverPlane = normalize(geometricNormal).toVar();
         const receiverId = receiverKey;
@@ -195,7 +198,21 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 						const fadeWidth = footprint.div( min( resolution.x, resolution.y ) ).mul( 2 ).clamp( 0.04, 0.15 );
 						// A ray that comes out deep behind its hit, or that only grazes it, hardly knows what it has met: it lets go of it by degrees.
 						// (All or nothing drew a torn edge into the metal of a wall, between the dark rib beside it and the bright sky.)
-						const confidence = border.smoothstep( 0.003, fadeWidth )
+						// How much of the cone does it meet? Beside its outline a part goes by: eight looks around the hit tell how much, and half of them is none.
+						// (One ray alone is all or nothing, and the bumps of a rough metal throw it to and fro over that outline.)
+						const met = float( 1 ).toVar();
+						If( footprint.greaterThan( 3 ), () => {
+							const reach = footprint.mul( 0.5 ).min( resolution.y.mul( 0.05 ) ).toVar(), here = hitPosition.z.negate().toVar();
+							// (a thing seen aslant lies deeper there by itself)
+							const slack = reach.mul( here ).div( focalPixels ).mul( 3 ).add( 0.03 ).toVar(), around = float( 0 ).toVar(), way = vec2( 1, 0 ).toVar();
+							Loop( 8, () => {
+								const there = getViewZ( sampleDepth( coord.add( way.mul( reach ).div( resolution ) ) ) ).negate();
+								around.addAssign( there.sub( here ).smoothstep( slack, slack.mul( 2 ) ).oneMinus() );
+								way.assign( vec2( way.x.sub( way.y ), way.x.add( way.y ) ).mul( Math.SQRT1_2 ) );
+							} );
+							met.assign( around.div( 8 ).smoothstep( 0.5, 0.95 ) );
+						} );
+						const confidence = border.smoothstep( 0.003, fadeWidth ).mul( met )
 							.mul( rayRoughness.smoothstep( 0.55, 0.8 ).oneMinus() )
 							.mul( penetration.div( thickness ).smoothstep( 0.45, 1 ).oneMinus() )
 							.mul( facing.smoothstep( 0, 0.14 ) );
