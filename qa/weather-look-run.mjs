@@ -210,7 +210,8 @@ try {
         if (view.frames) await drawFrames(view.frames); else await sleep((view.wait ?? 4) * 1000);
         return { preset: await evaluate('_sky.state.preset') };
     };
-    for (const view of views) {
+    // (a view that fails is told and left behind: the others are drawn all the same, unless the page itself does not start)
+    const draw = async (view) => {
         if (view.page === 'demo') {
             const key = `demo|${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`, begun = Date.now();
             if (loaded !== key) { await openDemo(view); loaded = key; console.log(`demo ready: ${key} in ${((Date.now() - begun) / 1000).toFixed(1)} s`); await traced(); }
@@ -226,7 +227,7 @@ try {
             if (entry.errors.length) { failed = true; console.log(`${view.name}: ERRORS ${entry.errors.join(' | ')}`); }
             report.push(entry);
             console.log(`${view.name}: ${entry.fps}`);
-            continue;
+            return;
         }
         const pageKey = `${view.sky ?? 'earth'}|${view.quality ?? 'balanced'}|${view.query ?? ''}`;
         const started = Date.now();
@@ -267,6 +268,12 @@ try {
         entry.seconds = (Date.now() - drawn) / 1000;
         report.push(entry);
         console.log(`${view.name}: ${entry.seconds.toFixed(1)} s${entry.gpu ? `, GPU ${entry.gpu.medianMs} ms a frame` : ''}`);
+    };
+    for (const view of views) {
+        try { await draw(view); } catch (error) {
+            if (/did not start/.test(String(error?.message))) throw error;
+            failed = true; report.push({ name: view.name, error: String(error?.message ?? error) }); console.log(`${view.name}: FAILED ${String(error?.stack ?? error).slice(0, 700)}`);
+        }
     }
 } catch (error) { failed = true; console.error(String(error?.stack ?? error)); }
 finally {
