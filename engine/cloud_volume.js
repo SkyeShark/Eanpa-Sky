@@ -970,8 +970,8 @@ export function makeCloudVolume(T, {
                 // left. Sent back from there it would come again, until its steps run out.)
                 // Where dry air has eaten deep into a deck, the shape is near and the water far: there the water counts. It comes back
                 // by no more than 3.4 m on a metre of the way.
-                const dry = wet.negate().div(3.4).mul(tatters).mul(heaped(body).oneMinus());
-                const go = max(clouds ? close.greaterThan(0.5).select(max(s.negate().div(steep.mul(grade)), dry), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit, 0).toVar();
+                const dry = () => wet.negate().div(3.4).mul(tatters).mul(heaped(body).oneMinus());
+                const go = max(clouds ? close.greaterThan(0.5).select(max(s.negate().div(steep.mul(grade)), dry()), s.negate().sub(slack).mul(0.8).add(slack.mul(0.3))) : limit, 0).toVar();
                 If(leap.greaterThan(free.add(go).add(fine)), () => {
                     // The last stride was longer than what is clear at both of its ends: go
                     // back and take only what is safe.

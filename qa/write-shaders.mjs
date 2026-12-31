@@ -13,7 +13,8 @@ if (!folder) { console.error('where to? node qa/write-shaders.mjs <folder> [worl
 fs.mkdirSync(folder, {recursive:true}); const awake = setInterval(() => {}, 1000);          // (its loop does not keep node awake)
 const page = await wholePage(kind, {weather:'fair', quality}), {T, scene, camera, renderer, active, sky, weather, pipeline} = page, kept = new Map(); let t = 1;
 const gather = why => { for (const stage of ['vertex', 'fragment', 'compute']) for (const [code, program] of renderer._pipelines.programs[stage]) if (!kept.has(code)) kept.set(code, `${stage}_${(program.name || why).replace(/[^\w]+/g, '_').slice(0, 50)}`); };
-const quietly = async work => { const before = {...console}; for (const k of ['log', 'warn', 'error']) console[k] = () => {}; try { return await work(); } finally { Object.assign(console, before); } };
+// (what the page complains of is kept: a shader that cannot be built is missing from the folder, and nobody would notice)
+const said = new Set(), quietly = async work => { const before = {...console}; for (const k of ['log', 'info', 'warn']) console[k] = () => {}; console.error = (...a) => said.add(a.map(v => v?.stack ?? String(v)).join(' ').slice(0, 600)); try { return await work(); } finally { Object.assign(console, before); } };
 const show = async (why, change, frames = 3, dt = 0.1) => {
     await quietly(async () => {
         await change?.();
@@ -42,4 +43,5 @@ if (kind === 'earth') {
 }
 let i = 0; for (const [code, name] of kept) fs.writeFileSync(`${folder}/${kind}_${quality}_${String(i++).padStart(3, '0')}_${name}.wgsl`, code);
 console.log(`${kind}, ${quality}: ${kept.size} shaders, ${([...kept.keys()].reduce((n, code) => n + code.length, 0) / 1e6).toFixed(2)} million characters`);
-clearInterval(awake); process.exit(0);
+for (const line of said) console.error(`${kind}, ${quality}: ${line}`);
+clearInterval(awake); process.exit(said.size ? 1 : 0);
