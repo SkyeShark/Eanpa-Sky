@@ -2,6 +2,7 @@
 // individuals, a grown one in bloom and a young one, with three levels of detail and a far picture taken from every side.
 // An individual stands many times over, in its own size and turn: every level is one instanced mesh for each of its materials.
 import { impostorForest, impostorPlugin, impostorSnow } from '../vendor/seedthree/impostor-loader.js';
+import { SHADE_LAYER } from './bush_shade.js';
 import { createVegetationCollisionStreamer, setCollisionTemplate, setConvexHullLibrary, stemsOf } from './vegetation_collision.js';
 
 const FOLDER = './assets/vegetation/', LAYOUT = FOLDER + 'desert_vegetation_layout_v1.json?v=c9c3e56c';
@@ -11,7 +12,7 @@ const KINDS = {
     saguaro: { file: 'saguaro.glb', grown: 'saguaro_grown', young: 'saguaro_young', share: 0.3, height: 8.39, foot: 0.72 },
     joshua: { file: 'joshua_tree.glb', grown: 'joshua_tree_grown', young: 'joshua_tree_young', share: 0.35, height: 5.65, foot: 1.15 },
 };
-const FARTHEST = 1450, SHADED = 200, SHADE_LAYER = 3;      // metres; the last is the layer that the sun's camera alone sees
+const FARTHEST = 1450, SHADED = 200;      // metres
 
 /** Both files, by kind. */
 export async function loadPlants(loader) {

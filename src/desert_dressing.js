@@ -9,6 +9,7 @@
 // slope rejection, and 9-tap footprint seating over terrain_real heights.
 
 import { makeLaidSnow, modelOf } from './laid_snow.js';
+import { bushShades } from './bush_shade.js';
 import {
     createFloraField,
     FLORA_SPECIES,
@@ -192,14 +193,22 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         fields.push({ definition, field });
     }
 
+    // (where each stands, how high it is, how it is turned and leans, as the vertex stage in mojave_flora.js has it)
+    const matricesOf = (field) => field.placements.map((p) => new T3.Matrix4().makeTranslation(p.x, p.y, p.z)
+        .multiply(new T3.Matrix4().makeRotationZ(p.tz ?? 0)).multiply(new T3.Matrix4().makeRotationX(p.tx ?? 0)).multiply(new T3.Matrix4().makeRotationY(-p.yaw))
+        .scale(new T3.Vector3(p.scale, p.scale * (0.85 + p.colorVar * 0.3), p.scale)));
+
+    // ── the shadows of all that is higher than grass ─────────────────────────
+    const shades = bushShades(T3, fields.filter(({ field }) => field.archetype !== 'blades').map(({ definition, field }) => ({
+        name: definition.species, crown: field.crown.geometry, matrices: matricesOf(field), ...(field.archetype === 'yucca' ? { open: 0.35, inner: 0.5 } : {}),
+    })));
+    group.add(...shades.meshes);
+
     // ── snow in soft clumps on the bushes: near, farther and far ones ────────
     const bushes = fields.filter(({ field }) => field.archetype === 'shrub').map(({ field }) => ({
         field,
         measured: new T3.MeshStandardNodeMaterial({ map: field.crown.map, alphaTest: field.crown.alphaTest, side: T3.DoubleSide }),
-        // (where each stands, how high it is, how it is turned and leans, as the vertex stage in mojave_flora.js has it)
-        matrices: field.placements.map((p) => new T3.Matrix4().makeTranslation(p.x, p.y, p.z)
-            .multiply(new T3.Matrix4().makeRotationZ(p.tz ?? 0)).multiply(new T3.Matrix4().makeRotationX(p.tx ?? 0)).multiply(new T3.Matrix4().makeRotationY(-p.yaw))
-            .scale(new T3.Vector3(p.scale, p.scale * (0.85 + p.colorVar * 0.3), p.scale))),
+        matrices: matricesOf(field),
     }));
     const BUSH_LEVELS = [28, 70, 150];
     const bushesShown = bushes.map(() => BUSH_LEVELS.map(() => []));
@@ -282,6 +291,7 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         if (disposed) return;
         disposed = true;
         bushSnow.dispose();
+        shades.dispose();
         for (const { measured } of bushes) measured.dispose();
         group.removeFromParent();
         group.clear();
