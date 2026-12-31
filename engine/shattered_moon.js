@@ -171,20 +171,25 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
     // (four pictures in one; its outermost rows are empty and never looked at, or a small mip level would mix in the edge of the next)
     const [x0, x1, y0, y1] = info.dust.box, wide = vec2(x1 - x0, y1 - y0), sheet = (at, k) => texture(clouds, vec2(at.x, clamp(at.y, 0.01, 0.99).add(3 - k).div(4)));
     /** The dust on the way to a place: its light, and how much it covers. here: where the view to it crosses the middle of the moon; z: how near to us it lies,
-     *  so that only what floats before it counts (without z: all of it) */
-    const dustTo = (here, z = null) => {
+     *  so that only what floats before it counts (without z: all of it). glow: the light of all the dust there, before and behind. */
+    const dustAt = (here, z = null) => {
         const flat = here.sub(vec2(x0, y0)).div(wide).toVar(), slow = vec2(sin(flat.y.mul(21).add(uniforms.time.mul(0.021))), cos(flat.x.mul(34).add(uniforms.time.mul(0.017)))).mul(0.0022);
         const carried = dustOf(T, here, uniforms.now, info.stream), one = flat.add(slow).sub(carried.one.div(wide)).toVar(), two = flat.add(slow).sub(carried.two.div(wide)).toVar(), share = carried.share.toVar(), both = (k) => mix(sheet(one, k), sheet(two, k), share).toVar();
         const a = both(0), b = both(1), c = both(2), w = sun.mul(sun), sq = (v) => v.mul(v), right = step(0, sun.x), up = step(0, sun.y), front = step(0, sun.z);
         const glows = w.x.mul(mix(sq(a.g), sq(a.r), right)).add(w.y.mul(mix(sq(b.r), sq(a.b), up))).add(w.z.mul(mix(sq(b.b).mul(1.8), sq(b.g), front))).mul(info.dust.most);          // (dust before the star shines)
         const core = sq(c.g).mul(info.dust.core * 0.9).mul(uniforms.ember), all = sq(c.r).toVar();
-        const light = star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(vec3(here, here.x.mul(0.2)), 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(info.dust.most * 0.15))).add(vec3(4.2, 1.1, 0.25).mul(core));
-        if (!z) return vec4(light, all);
+        const light = star.mul(vec3(0.215, 0.215, 0.225)).mul(glows).mul(behind(vec3(here, here.x.mul(0.2)), 0.80, 1.15)).add(uniforms.shield.mul(sq(a.b).add(sq(b.g)).mul(info.dust.most * 0.15))).add(vec3(4.2, 1.1, 0.25).mul(core)).toVar();
+        if (!z) return { glow: light, seen: vec4(light, all) };
         const covers = all.oneMinus().max(1e-3).pow(beforeOf(T, both(3), z, info.dust.depths)).oneMinus().toVar();
-        return vec4(light.mul(covers.div(max(all, 1e-3))), covers);
+        return { glow: light, seen: vec4(light.mul(covers.div(max(all, 1e-3))), covers) };
     };
-    /** something solid, seen through the dust before it */
-    const through = (colour, place) => { const seen = dustTo(place.xy.mul(uniforms.far.div(uniforms.far.sub(place.z))).toVar(), place.z).toVar(); return colour.mul(seen.a.oneMinus()).add(seen.rgb); };
+    /** Something solid of the colour `skin`, seen through the dust before it. That dust and what is behind it also throws light on it from all around:
+     *  what is turned away from the star is black in empty space only. */
+    const AROUND = 0.7;            // how much of the sky over a stone is dust as bright as what we see there
+    const through = (colour, skin, place) => {
+        const dust = dustAt(place.xy.mul(uniforms.far.div(uniforms.far.sub(place.z))).toVar(), place.z), seen = dust.seen.toVar();
+        return colour.add(skin.mul(dust.glow).mul(AROUND)).mul(seen.a.oneMinus()).add(seen.rgb);
+    };
 
     // ---------------------------------------------------------------- the body
     {
@@ -214,7 +219,8 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const free = smoothstep(-0.07, 0.07, T.asin(clamp(dot(sun, u), -1, 1)).sub(horizon));
             const open = clamp(dot(max(first.sub(0.5), 0).add(max(last.sub(0.5), 0)), vec4(1)).mul(-0.30).add(1), 0.12, 1);
             const warm = sheet(at, 2).b, flicker = sin(uniforms.time.mul(0.23).add(at.x.mul(90))).mul(sin(uniforms.time.mul(0.31).add(at.y.mul(70)))).mul(0.12).add(1);
-            return through(texture(skin, at).rgb.mul(0.5).mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker))), varying(attribute('position', 'vec3')).toVar());
+            const own = texture(skin, at).rgb.mul(0.5).toVar();
+            return through(own.mul(star.mul(lit(n, free)).add(uniforms.shield.mul(cool(n)).mul(open))).add(hot(warm.mul(warm).mul(flicker))), own.mul(open), varying(attribute('position', 'vec3')).toVar());
         })();
         add(g, material, 'broken moon');
     }
@@ -261,7 +267,8 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         })();
         material.colorNode = Fn(() => {
             const n = normalize(quatTurn(normalize(turned), texture(facets, at).rgb.mul(2).sub(1))).toVar();
-            return through(texture(stone, at).rgb.mul(0.5).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n)))), where);
+            const own = texture(stone, at).rgb.mul(0.5).toVar();
+            return through(own.mul(star.mul(lit(n, behind(where, 0.90, 1.02))).add(uniforms.shield.mul(cool(n)))), own.mul(max(n.z, 0).mul(0.4).add(0.6)), where);
         })();
         add(net(false, big), material, 'plates and boulders'); add(net(true, middling), material, 'rubble');
     }
@@ -278,7 +285,8 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
             const n = normalize(mix(vec3(round, sqrt(max(dot(round, round).oneMinus(), 0))), quatTurn(spin, face), seen.whole)).toVar();          // (a dot is lit like a ball, or it would blink from face to face)
             // when one of its faces stands between the star and the eye it glints, for a second or two
             const glint = abs(dot(quatTurn(spin, vec3(0.36, 0.48, 0.80)), normalize(sun.add(vec3(0, 0, 1))))).pow(24).mul(1.6).add(0.92);
-            return vec4(through(vec3(0.17, 0.165, 0.155).mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)), where).mul(cover), cover);
+            const own = vec3(0.17, 0.165, 0.155);
+            return vec4(through(own.mul(star.mul(lit(n, behind(where, 0.90, 1.02))).mul(glint).add(uniforms.shield)), own, where).mul(cover), cover);
         })();
         material.colorNode = both.rgb; material.opacityNode = both.a;
         const g = new T.InstancedBufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -291,7 +299,7 @@ export async function makeShatteredMoon(T, { base = './assets/moon/', loadTextur
         const depth = 2.7, g = new T.PlaneGeometry(x1 - x0, y1 - y0), material = alone(own({ ...premultiplied, side: T.DoubleSide, forceSinglePass: true })), mesh = add(g, material, 'dust'); g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0); mesh.position.z = -depth;
         material.positionNode = vec3(T.positionGeometry.xy.mul(uniforms.far.add(depth).div(uniforms.far)), 0);
         // (colour and cover come out of one sum)
-        const both = Fn(() => dustTo(T.uv().mul(wide).add(vec2(x0, y0)).toVar()))(); material.colorNode = both.rgb; material.opacityNode = both.a;
+        const both = Fn(() => dustAt(T.uv().mul(wide).add(vec2(x0, y0)).toVar()).seen)(); material.colorNode = both.rgb; material.opacityNode = both.a;
     }
 
     const towards = new T.Vector3(), right = new T.Vector3(), up = new T.Vector3(), eye = new T.Vector3(), basis = new T.Matrix4(), back = new T.Quaternion(), size = new T.Vector2();
