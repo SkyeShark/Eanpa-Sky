@@ -26,7 +26,7 @@ globalThis.fetch = async (url, options) => {
     try { const b = readFileSync(at); return {ok:true, status:200, json:async () => JSON.parse(b), text:async () => String(b), blob:async () => new Blob([b]), arrayBuffer:async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)}; } catch { return {ok:false, status:404}; }
 };
 
-export async function wholePage(kind = 'earth', {weather:name = 'rain', quality:level = 'balanced'} = {}) {
+export async function wholePage(kind = 'earth', {weather:name = 'rain', quality:level = 'balanced', options = {}} = {}) {
     const T = globalThis.THREE = {...await import('three'), ...await import('three/tsl')}; globalThis.EANPA_NO_MRT = true;
     const from = path => import(new URL(path, root).href), [{skyQualityPresets}, {makeNativeReflectionPipeline}, {fxaa}, factory] = await Promise.all([from('engine/quality_presets.js'), from('src/native_reflection_pipeline.js'), import('three/addons/tsl/display/FXAANode.js'),
         {earth:() => from('src/weathersky.js').then(m => m.makeWeatherSky), ringworld:() => from('src/ringsky.js').then(m => m.makeRingworld), shieldworld:() => from('src/shieldworld.js').then(m => m.makeShieldworld)}[kind]()]);
@@ -43,7 +43,7 @@ export async function wholePage(kind = 'earth', {weather:name = 'rain', quality:
         const add = (material, geometry, ...at) => { const m = new T.Mesh(geometry, material); m.position.set(...at); m.castShadow = m.receiveShadow = true; scene.add(m); return m; };
         add(new T.MeshStandardNodeMaterial({name:'stone', color:0x807466}), new T.BoxGeometry(180, 0.4, 180), 0, -0.2, 0);
         const ball = add(new T.MeshStandardNodeMaterial({name:'chrome', metalness:1, roughness:0.06}), new T.SphereGeometry(1.3, 24, 12), 0, 1.4, -3); Object.assign(ball.userData, {noWet:true, ssrConvexGroup:'ball'});
-        const active = await factory({THREE:T, scene, camera, renderer, sun, hemi, loadEngine:file => from('engine/' + file), quality, hours:11, cloudPreset:'cumulus', weatherState:'none', weatherOptions:{strikeHeightAt:null}});
+        const active = await factory({THREE:T, scene, camera, renderer, sun, hemi, loadEngine:file => from('engine/' + file), quality, hours:11, cloudPreset:'cumulus', weatherState:'none', weatherOptions:{strikeHeightAt:null, ...options}});
         await active.preloadWeather?.(); const {sky} = active, weather = globalThis.__eanpaWeatherByScene.get(scene);
         weather.wrapScene({budget:Infinity}); weather.setWeather(name, 1); active.update(0); sky.wrapCloudShadows(scene);
         const around = Object.assign(new T.DataTexture(new Uint16Array(64 * 32 * 4).fill(15000), 64, 32, T.RGBAFormat, T.HalfFloatType), {mapping:T.EquirectangularReflectionMapping, needsUpdate:true});
