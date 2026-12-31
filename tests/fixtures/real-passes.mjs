@@ -61,7 +61,7 @@ export class Cpu {
         let p = this.kept.get(texture); if (p && texture.isDepthTexture) return p;
         if (!p && !target && !texture.isRenderTargetTexture && texture.image?.data) {
             const { data, width: w, height: h } = texture.image, c = CH.get(texture.format) ?? 4, d = texture.type === T.HalfFloatType ? Float32Array.from(data, T.DataUtils.fromHalfFloat) : texture.type === T.UnsignedByteType ? Float32Array.from(data, (v) => v / 255) : Float32Array.from(data);
-            p = { d, w, h, c }; this.kept.set(texture, p);
+            p = { d, w, h, c, n: texture.image.depth ?? 1, repeatR: texture.wrapR === T.RepeatWrapping }; this.kept.set(texture, p);
         }
         if (!p || (target && (p.w !== target.width || p.h !== target.height || p.c !== CH.get(texture.format)))) { const w = target?.width ?? texture.image?.width ?? 1, h = target?.height ?? texture.image?.height ?? 1, c = CH.get(texture.format) ?? 4; p = { d: new Float32Array(w * h * c), w, h, c }; this.kept.set(texture, p); }
         if (texture.isDepthTexture) return p;

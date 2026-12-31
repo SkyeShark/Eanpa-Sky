@@ -36,8 +36,8 @@ const MEAN = 0.27;                                  // of the square of a lump's
 const ROUND = 1.6;                                  // 1 a straight ramp .. 2 an upright quarter of an ellipse
 const REACH = 215, OUT = REACH + 260;               // how far lobes stand out of the plain body, and the wall in front of its plane
 const STEEP = 3;                                    // how fast the distance to the dust can change along a ray
-const SKIN = 12, DENSE = 0.11;                      // metres until the dust is thick, and what it takes away there per metre
-const AIRY = 14, THIN = 0.012;                      // the thin dust in front of it: metres over which it fades, and what it takes away at the surface
+const SKIN = 22, DENSE = 0.075;                     // metres until the dust is thick, and what it takes away there per metre
+const AIRY = 13, THIN = 0.014;                      // the thin dust in front of it: metres over which it fades, and what it takes away at the surface
 const NOTES = 2;                                    // places where a ray can look up the light
 const BEHIND = 110;                                 // metres behind its foot at which the card stands
 
@@ -116,15 +116,15 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             const stir = a.a.sub(0.5).mul(110).toVar();
             const small = vec3(along.add(stir).add(f.y.sub(MEAN).mul(40)), high(at.own.x).mul(0.85).add(stir.mul(0.6)).add(f.x.sub(MEAN).mul(40)), at.own.y.mul(0.85).sub(stir.mul(0.8))).toVar();
             const b = detail.sample(small.add(vec3(0, u.roll.mul(0.64), u.roll)).div(SMALL)).level(0).toVar(), g = squares(b.rgb, vec3(160, 73, 35), px).toVar();
-            s.addAssign(b.a.sub(0.5).mul(60).mul(seen(float(95), px)).add(dot(vec3(MEAN).sub(g), vec3(60, 36, 18)).mul(rough)));
-            hollow.addAssign(dot(g.sub(MEAN), vec3(0.224, 0.126, 0.07)));
+            s.addAssign(b.a.sub(0.5).mul(60).mul(seen(float(95), px)).add(dot(vec3(MEAN).sub(g), vec3(60, 31, 13)).mul(rough)));
+            hollow.addAssign(dot(g.sub(MEAN), vec3(0.224, 0.085, 0.02)));
             spent.addAssign(1);
             If(most.greaterThan(2.5).and(near(-8, 12)).and(px.lessThan(14)), () => {
                 const more = b.a.sub(0.5).mul(60).toVar();
                 const c = detail.sample(vec3(small.x.add(more), small.y.div(0.85).sub(more.mul(0.7)).add(u.roll.mul(0.64)), small.z.div(0.85).add(more.mul(0.5)).add(u.roll)).div(FINE).add(0.37)).level(0).toVar();
                 const e = squares(c.rgb, vec3(40, 18, 8.7), px).toVar();
-                s.addAssign(c.a.sub(0.5).mul(16).mul(seen(float(24), px)).add(dot(vec3(MEAN).sub(e), vec3(14, 8, 3.5)).mul(rough)));
-                hollow.addAssign(dot(e.sub(MEAN), vec3(0.07, 0.042, 0)));
+                s.addAssign(c.a.sub(0.5).mul(16).mul(seen(float(24), px)).add(dot(vec3(MEAN).sub(e), vec3(9, 4.5, 1.6)).mul(rough)));
+                hollow.addAssign(e.x.sub(MEAN).mul(0.02));
                 spent.addAssign(1);
             });
         });
@@ -270,12 +270,14 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
                 If(one.w.greaterThan(0.004), () => {
                     const side = from.add(sideward.mul(one.x)).toVar(), y = eye.add(dir.y.mul(one.x)).toVar(), inside = speed.mul(one.x).sub(ahead).toVar(), px = one.x.mul(pixel).toVar(), unused = float(0).toVar();
                     // How clear the way to the light is at four distances: up to a few metres every lobe counts, far off only the large ones.
+                    // (The further off, the more it counts: a shade that a small lobe throws beside itself drowns in the light within the dust.
+                    // With all four alike the wall looked like stone.)
                     const d = float(9).toVar(), past = float(0).toVar(), depth = float(0).toVar(), mean = float(0).toVar(), narrowest = float(1).toVar();
                     Loop({ start: 0, end: 4, type: 'int' }, ({ i: n }) => {
                         const j = float(n).toVar(), beside = side.add(toLight.x.mul(d)).toVar(), there = body(beside, y.add(toLight.y.mul(d)), inside.sub(toLight.z.mul(d)));
                         If(there.s.greaterThan(-170), () => { lobes(there, beside, max(px, d.mul(0.22)), select(j.lessThan(0.5), float(3), select(j.lessThan(2.5), float(2), float(1))).toVar(), unused); });
                         const clear = clamp(one.y.sub(there.s).div(d), -1, 1.1).toVar(), until = d.mul(1.6).toVar();
-                        mean.addAssign(clear.mul(select(j.lessThan(0.5), float(0.8), float(1))));
+                        mean.addAssign(clear.mul(j.mul(0.4).add(0.35)));
                         If(j.greaterThan(1.5), () => { narrowest.assign(min(narrowest, clear)); });
                         depth.addAssign(clamp(there.s.add(d.mul(0.15)).div(d.mul(0.5).add(SKIN)), 0, 1).mul(DENSE).mul(until.sub(past)));
                         past.assign(until);
@@ -303,7 +305,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             });
             // The thin dust in front lies in the open light, but glows only where the sun comes through to it.
             const haze = exp(veil.mul(-THIN)).oneMinus().mul(mix(float(0.5), float(1), cover)).toVar(), away = select(cover.greaterThan(0.1), distance.div(max(cover, 0.1)), t).toVar();
-            const front = u.color.mul(skylight.mul(0.62).add(shine.mul(clamp(toLight.z.mul(0.5).add(0.5), 0, 1).mul(0.55).add(0.10).add(forward.mul(0.5).mul(sunny)))));
+            const front = u.color.mul(skylight.mul(0.80).add(shine.mul(clamp(toLight.z.mul(0.5).add(0.5), 0, 1).mul(0.60).add(0.24).add(forward.mul(0.5).mul(sunny)))));
             radiance.assign(mix(radiance, mix(su.horizon, front, exp(pow(away.div(su.hazeDist), 1.5).negate())), haze));
             cover.assign(through.mul(haze.oneMinus()).oneMinus());
             // Dust driven ahead over the land lies before its foot, the same layer that every material of the scene stands in: so

@@ -219,6 +219,7 @@ export function translate(text, { channels = {} } = {}) {
         if (n === 'textureDimensions') return { type: 'vec2<u32>', c: [`${T}.w`, `${T}.h`] };
         const back = (c) => ({ type: depth ? 'f32' : `vec4<${s}>`, c: depth ? [c[0]] : c });
         if (n === 'textureLoad') { const at = val(args[1]), x = keep(at.c[0]), y = keep(at.c[1]), i = keep(`(${x}>=0&&${y}>=0&&${x}<${T}.w&&${y}<${T}.h?(${y}*${T}.w+${x})*${C}:-1)`), d = keep2(`${T}.d`); return back([0, 1, 2, 3].map((j) => (j < C ? keep(`(${i}<0?0:${d}[${i}+${j}])`) : j === 3 ? '1' : '0'))); }
+        if (/3d/.test(type) && !/Compare/.test(n)) { const at = val(args[2]); code.push(`trilinear(${T},${at.c[0]},${at.c[1]},${at.c[2]});`); return back([0, 1, 2, 3].map((j) => (j < C ? keep2(`r${j}`) : j === 3 ? '1' : '0'))); }
         const layered = /array|cube|3d/.test(type), uv = val(args[2]); if (layered) { if (/Compare/.test(n)) return { type: 'f32', c: ['1'] }; return { type: `vec4<f32>`, c: ['0', '0', '0', '1'] }; }
         if (/Compare/.test(n)) return { type: 'f32', c: ['1'] };
         code.push(`bilinear(${T},${uv.c[0]},${uv.c[1]});`); return back([0, 1, 2, 3].map((j) => (j < C ? keep2(`r${j}`) : j === 3 ? '1' : '0')));
@@ -284,6 +285,9 @@ export function translate(text, { channels = {} } = {}) {
     const js = `"use strict";let ${Array.from({ length: 16 }, (_, i) => `r${i}=0`).join()},gone=false;const out=new Float64Array(${outputs.reduce((s, o) => s + o.n, 0)});
 const smooth=(a,b,x)=>{const t=(x-a)/(b-a),u=t>0?(t<1?t:1):0;return u*u*(3-2*u)},pow2=(x)=>Math.pow(2,x),rsqrt=(x)=>1/Math.sqrt(x),even=(x)=>{const f=Math.floor(x),d=x-f;return d<0.5?f:d>0.5?f+1:f%2===0?f:f+1};
 const F=new Float32Array(1),I=new Int32Array(F.buffer),bitsOf=(x)=>{F[0]=x;return I[0]},floatOf=(x)=>{I[0]=x;return F[0]};
+function trilinear(T,u,v,s){const w=T.w,h=T.h,n=T.n,c=T.c,d=T.d,x=u*w-0.5,y=v*h-0.5,z=s*n-0.5,xf=Math.floor(x),yf=Math.floor(y),zf=Math.floor(z),fx=x-xf,fy=y-yf,fz=z-zf,on=(i,m)=>T.repeat?((i%m)+m)%m:i<0?0:i<m?i:m-1,
+ x0=on(xf,w),x1=on(xf+1,w),y0=on(yf,h),y1=on(yf+1,h),z0=T.repeatR?((zf%n)+n)%n:zf<0?0:zf<n?zf:n-1,z1=T.repeatR?(((zf+1)%n)+n)%n:zf+1<0?0:zf+1<n?zf+1:n-1,of=(j)=>{const g=(z)=>{const a=(z*h+y0)*w,b=(z*h+y1)*w,p=d[(a+x0)*c+j],q=d[(a+x1)*c+j],r=d[(b+x0)*c+j],t=d[(b+x1)*c+j],e=p+(q-p)*fx;return e+(r+(t-r)*fx-e)*fy},k=g(z0);return k+(g(z1)-k)*fz};
+ r0=of(0);r1=c>1?of(1):0;r2=c>2?of(2):0;r3=c>3?of(3):1}
 function bilinear(T,u,v){const w=T.w,h=T.h,c=T.c,d=T.d;let x=u*w-0.5,y=v*h-0.5;if(!T.linear){x=Math.floor(u*w);y=Math.floor(v*h);if(T.repeat){x=((x%w)+w)%w;y=((y%h)+h)%h}x=x>0?(x<w?x:w-1):0;y=y>0?(y<h?y:h-1):0;const i=(y*w+x)*c;r0=d[i];r1=c>1?d[i+1]:0;r2=c>2?d[i+2]:0;r3=c>3?d[i+3]:1;return}
 let x0=Math.floor(x),y0=Math.floor(y),x1=x0+1,y1=y0+1;const fx=x-x0,fy=y-y0;if(T.repeat){x0=((x0%w)+w)%w;x1=((x1%w)+w)%w;y0=((y0%h)+h)%h;y1=((y1%h)+h)%h}else{x0=x0>0?(x0<w?x0:w-1):0;x1=x1>0?(x1<w?x1:w-1):0;y0=y0>0?(y0<h?y0:h-1):0;y1=y1>0?(y1<h?y1:h-1):0}
 const a=(y0*w+x0)*c,b=(y0*w+x1)*c,e=(y1*w+x0)*c,f=(y1*w+x1)*c,ka=(1-fx)*(1-fy),kb=fx*(1-fy),ke=(1-fx)*fy,kf=fx*fy;r0=d[a]*ka+d[b]*kb+d[e]*ke+d[f]*kf;if(c>1)r1=d[a+1]*ka+d[b+1]*kb+d[e+1]*ke+d[f+1]*kf;if(c>2)r2=d[a+2]*ka+d[b+2]*kb+d[e+2]*ke+d[f+2]*kf;if(c>3)r3=d[a+3]*ka+d[b+3]*kb+d[e+3]*ke+d[f+3]*kf}
