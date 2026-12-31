@@ -1,4 +1,5 @@
 import { makeProgressiveTextures } from './progressive_textures.js';
+import { makeRockSnow } from './rock_snow.js';
 
 // Real-scale Eanpa desert terrain. A dense local height field carries the
 // walkable scene while a concentric, progressively coarser ring supplies the
@@ -3012,8 +3013,21 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             distance: Infinity,
             projectedDiameterPixels: 0,
             visible: true,
+            // (Those of the cliffs lie askew and half buried, and what stands hardly higher than the snow vanishes in it.)
+            wearsSnow: !isCliffCluster && dimensions.height * uniformScale - burialDepth > 0.35,
         };
     });
+    // What the cushions of snow on the rocks need to know (rock_snow.js): which copies are shown at which level of detail, and whether that has changed.
+    const rocksInSnow = desertRockLibrary.levels.map((pieceLevels) => pieceLevels.map(() => []));
+    let rocksShown = 0;
+    const rockSnow = makeRockSnow(T3, {
+        levels: desertRockLibrary.levels,
+        shown: rocksInSnow,
+        copies: desertRockLibrary.levels.map((_, piece) =>
+            rockInstanceStates.filter((state) => state.wearsSnow && state.placement.piece === piece).length),
+        into: rockGroup,
+    });
+    terrain.updateSnow = (snow) => rockSnow.update(snow, rocksShown);
     const rockFrustum = new T3.Frustum();
     // The collision bake uses the same bottom-centred piece-local geometry.
     // Feed the exact rendered transform, including hillside tilt and burial.
@@ -3066,6 +3080,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
     const updateRockInstances = (camera) => {
         if (!camera?.position) return;
         for (const batch of rockBatches.values()) batch.count = 0;
+        for (const lists of rocksInSnow) for (const list of lists) list.length = 0;
         const useProjection = Boolean(
             camera.projectionMatrix && camera.matrixWorldInverse,
         );
@@ -3134,7 +3149,9 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             batch.setMatrixAt(batch.count, state.matrix);
             batch.count++;
             active++;
+            if (state.wearsSnow) rocksInSnow[state.placement.piece][state.lod].push(state.matrix);
         }
+        rocksShown++;
         for (const batch of rockBatches.values()) {
             batch.visible = batch.count > 0;
             batch.instanceMatrix.needsUpdate = batch.count > 0;
@@ -3513,6 +3530,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         cliffMaterials.forEach((material) => material.dispose());
         cliffTextures.forEach((texture) => texture.dispose());
         for (const rockGeometry of rockGeometries) rockGeometry.dispose();
+        rockSnow.dispose();
         desertRockLibrary.material.dispose();
         desertRockLibrary.textures.forEach((texture) => texture.dispose());
         if (streaming) streaming.dispose();

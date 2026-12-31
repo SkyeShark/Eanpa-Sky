@@ -9,6 +9,7 @@
 // cell: metres between the corners of the body. wall(x, y, z): is wood there? Where it stands upright a loaf runs into it at full height and does not end.
 // open(x, y, z): how much of the sky a place sees, 0..1. held(x, y, z): do blades stand there that could carry a lump? wood(x, y, z): is there
 // wood within a hand's breadth? Then the loaf lies there, and no lump.
+// over: how far a loaf hangs out over the edge of what carries it, 0 (it ends there) to 0.3 (about as far as `soft`).
 // Both bodies are: rest (where a corner lies without snow), way (where it moves as the snow grows), normal, index, and
 // lie = [thickness of the body there, 0 at its lowest border .. 1, how open to the sky, chance].
 //
@@ -80,7 +81,7 @@ function* sheetsOf(points, { cell, gap = 0.07, slope = 2.4, layers = 5 }) {
     return { i0, j0, nx, nz, cell, limit, real, Y, C, W, spans, at, put, to, steps, nearest, lean, X, Z };
 }
 
-export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip = 0.04, soft = 0.048, wall = null, open = () => 1 } = {}) {
+export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip = 0.04, soft = 0.048, over = 0, wall = null, open = () => 1 } = {}) {
     if (!points.length) return null;
     const sheets = yield* sheetsOf(points, { cell, gap: Math.max(0.07, cell * 0.9) }), { real, Y, C, W, spans, at, put, to, steps, nearest, lean, X, Z } = sheets, usual = W.slice().sort((a, b) => a - b)[real >> 1];
     // It slides off what is steep: full up to some 48 degrees, gone at 66. (Steeper still, neighbours lose sight of each other: there the height
@@ -116,10 +117,12 @@ export function* loavesOf(points, { cell = 0.042, stride = 1, high = 0.13, dip =
     const blur = (v) => { const out = new Float32Array(count); for (let a = 0; a < count; a++) { let sum = v[a] * 4; for (let s = 0; s < 4; s++) { const b = to[s][a]; if (b >= 0) sum += v[b]; } out[a] = sum / 8; } return out; };
     for (let round = Math.max(1, Math.round(4 * (soft / cell) ** 2)); round > 0; round--) { inside = blur(inside); near = blur(near); }
     yield;
+    // (Out over the edge hangs only what is broad enough to hold it: on a narrow ledge that would be a pointed scrap.)
+    let broad = null; if (over) { broad = inside.slice(); for (let round = 0; round < 4; round++) { const next = broad.slice(); for (let a = 0; a < count; a++) for (let s = 0; s < 4; s++) if (to[s][a] >= 0) next[a] = Math.max(next[a], broad[to[s][a]]); broad = next; } yield; }
     const under = Math.max(dip, cell * stride * 0.8), p = { middle: new Float32Array(count), up: new Float32Array(count), down: new Float32Array(count), floor: Y, inside, thick: new Float32Array(count), sky: new Float32Array(count) };
     for (let a = 0; a < count; a++) {
         const x = X(C[a]), y = Y[a], z = Z(C[a]), o = p.sky[a] = open(x, y, z), wave = lumps(x / 0.27, y / 0.3, z / 0.27) * 0.65 + lumps(x / 0.11 + 9, y / 0.13, z / 0.11) * 0.35;
-        inside[a] = Math.min(1, (inside[a] - 0.5) * 2); const tall = Math.max(0.012, high * (0.80 + 0.40 * wave) * (0.22 + 0.78 * holds[a]) * Math.sqrt(Math.max(0.1, o)) * (1 + 0.5 * near[a]));
+        inside[a] = Math.min(1, (inside[a] - 0.5 + (broad ? over * smooth(0.75, 0.97, broad[a]) : 0)) * 2); const tall = Math.max(0.012, high * (0.80 + 0.40 * wave) * (0.22 + 0.78 * holds[a]) * Math.sqrt(Math.max(0.1, o)) * (1 + 0.5 * near[a]));
         p.middle[a] = y + tall * 0.22; p.up[a] = tall * 0.78; p.down[a] = tall * 0.22 + under; p.thick[a] = tall * Math.sqrt(Math.max(0, inside[a]));
         if (a % 2500 === 2499) yield;
     }

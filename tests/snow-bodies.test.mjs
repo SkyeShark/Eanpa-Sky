@@ -5,6 +5,7 @@ import {diskLoader, loadPlants} from './fixtures/real-plants.mjs';
 import {clumpsOf, HIDDEN, loavesOf, lumpsOn} from '../engine/snow_bodies.js';
 import {dressPlant} from '../engine/snow_on_plants.js';
 import {snowShading} from '../engine/snow_shading.js';
+import {makeRockSnow} from '../src/rock_snow.js';
 
 const all = work => { let r; do r = work.next(); while (!r.done); return r.value; };
 const corner = (b, i) => [0, 1, 2].map(c => b.rest[i * 3 + c] + b.way[i * 3 + c]);
@@ -102,6 +103,21 @@ test('a crown of leaves from anywhere wears closed bodies too, on its boughs and
     // (seen from above: how much of the boughs it covers)
     const cells = list => { const s = new Set(); for (let i = 0; i < list.length; i += 3) s.add(Math.floor(list[i] / 0.1) + ',' + Math.floor(list[i + 2] / 0.1)); return s.size; }, share = cells(body.rest) / cells(at);
     assert.ok(share > 0.4 && share < 1.05, `${share.toFixed(2)} of the crown`); assert.ok(own.index.count / 3 < 16000, `${own.index.count / 3} triangles`); handle.dispose(); assert.equal(root.children.length, 1);
+});
+
+test('a stone wears a closed cushion on its upper side, as thick on a large copy as on a small one, and it lies on the copies that are shown', async () => {
+    const {scene} = await diskLoader().loadAsync('assets/terrain/Desert_rock_chunks_12_pieces_runtime_2k_lods.glb'); scene.updateMatrixWorld(true); const pieces = []; scene.traverse(o => { const m = /^DesertRockPiece(\d\d)_LOD(\d)$/.exec(o.name); if (m) (pieces[+m[1]] ??= [])[+m[2]] = o.geometry.clone().applyMatrix4(o.matrixWorld); });
+    const into = new T.Group(), shown = pieces.map(p => p.map(() => [])), snow = {uniforms:{depth:T.uniform(0.25)}, shading:snowShading(T), depth:0.25, near:() => T.float(0), dressPlant:(object, options) => dressPlant(T, object, {snow, ...options})};
+    const at = (x, size) => new T.Matrix4().compose(new T.Vector3(x, 0, 0), new T.Quaternion().setFromEuler(new T.Euler(0.1, x, 0)), new T.Vector3(size, size, size)); shown[0][0].push(at(0, 2), at(5, 6)); shown[0][2].push(at(9, 3));
+    const copies = pieces.map((_, i) => (i === 3 || i === 11 ? 0 : 4)), cushions = makeRockSnow(T, {levels:pieces, shown, copies, into}); cushions.update(snow, 1); assert.deepEqual(cushions.handles.map(h => !!h), copies.map(n => n > 0)); const most = [2500, 1100, 320];
+    for (const [i, handle] of cushions.handles.entries()) if (handle) { handle.update(); assert.equal(handle.meshes.length, 3, `piece ${i}`); handle.meshes.forEach((mesh, level) => {
+        const g = mesh.geometry, of = name => g.attributes[name].array, body = {rest:of('position'), way:of('snowWay'), lie:of('snowLie'), index:g.index.array}, top = pieces[i][0].boundingBox ?? (pieces[i][0].computeBoundingBox(), pieces[i][0].boundingBox); assert.equal(holes(body), 0, `piece ${i}, level ${level}`);
+        let high = 0; for (let k = 1; k < body.way.length; k += 3) { high = Math.max(high, body.way[k]); assert.ok(body.rest[k] < top.max.y + 0.02 && body.rest[k] > top.min.y - 0.02); } assert.ok(high > 0.11 && high < 0.32, `piece ${i}: ${high.toFixed(2)} m thick`); assert.ok(body.index.length / 3 < most[level], `piece ${i}, level ${level}: ${body.index.length / 3} triangles`);
+    }); }
+    // what the numbers of a copy say: how it is turned, and one divided by its size, for the snow on it is no thicker than on the ground
+    const [near, , far] = cushions.handles[0].meshes, turns = near.geometry.attributes.snowTurn; assert.equal(near.count, 2); assert.equal(far.count, 1); assert.ok(Math.abs(turns.getY(0) - 1 / 2) < 1e-5 && Math.abs(turns.getY(1) - 1 / 6) < 1e-5); assert.ok(Math.abs(Math.hypot(turns.getX(1), turns.getZ(1)) - 1) < 0.02);
+    // other copies are laid only when it is said that others are shown; without snow, or with another sky's, nothing of it stays
+    shown[0][0].pop(); cushions.update(snow, 1); assert.equal(near.count, 2); cushions.update(snow, 2); assert.equal(near.count, 1); cushions.update(null, 3); assert.equal(cushions.handles.length, 0); assert.equal(into.children.length, 0); cushions.dispose();
 });
 
 test('the desert\'s own plants: no hole in any body at any distance, none on the foot of a stem, and not too many triangles', async () => {
