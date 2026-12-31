@@ -232,7 +232,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
     const dress = (name, place, sheet) => {
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide });
         material.name = name; material.positionNode = place();
-        const footprint = shading.pixel(), root = T.positionWorld.xz;
+        const footprint = shading.pixel(), grain = shading.pixelMean().toVar(), root = T.positionWorld.xz;
         /** How far it is pressed there, as deep as the sheet stands up (its shading knows the whole depth, as the paint does farther out). */
         const pressed = (xz) => { const l = field.lying(xz).toVar(); return l.y.mul(l.w); };
         /** x: how much lower than around here the place lies on the mean, y: how much has been pressed or pushed up near here */
@@ -303,7 +303,7 @@ export function makeSnowSurface(T, { field, shading, quality = {} } = {}) {
             return out;
         })().toVar();
         const outward = normalize(vOut).toVar(), rim = normalize(vRim.xy).toVar(), flat = vFlat.add(seat.sub(root)).toVar();
-        const relief = shading.relief(flat, shape.z, here.z, windy).toVar();
+        const relief = shading.relief(flat, grain, here.z, windy).toVar();
         // Thin snow is soft on bumps of the ground below it and has little of its own shape.
         const body = smoothstep(0.004, 0.05, here.w).toVar(), own = relief.xy.mul(body.mul(0.8).add(0.2)).toVar();
         const slope = vSlope.add(shape.xy).toVar(), dip = relief.z.mul(body).toVar(), hollow = clamp(here.y.add(dip.mul(0.4)), 0, 1).toVar();

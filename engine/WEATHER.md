@@ -32,7 +32,7 @@ scene.fog.color.multiplyScalar(weather.hemiDim());
 weather.snowLight({ sun, hemi });
 await weather.prepareFrame(renderer, camera);
 await sky.prepareCloudShadows(renderer, camera);
-renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for the sky of the moment (ACES)
+renderer.toneMappingExposure = sky.exposure;   // if you like: a camera set for the sky of the moment (ACES), and for snow in the sun
 ```
 
 `strikeHeightAt(x, z)` returns the height of your ground. Lightning, tornadoes

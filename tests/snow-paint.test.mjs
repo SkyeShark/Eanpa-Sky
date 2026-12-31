@@ -109,3 +109,16 @@ test('a thin thing that shows both its sides is white above and bare below, one 
     const tin = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide}), above = look(tin(), 4), below = look(tin(), 0.4); assert.ok(above > 0.3, `${above}`); assert.ok(below < above * 0.15, `${below} from below, ${above} from above`);
     const leaf = () => new T.MeshStandardNodeMaterial({color:0x101010, side:T.DoubleSide, alphaTest:0.4}); assert.ok(look(leaf(), 0.4) > above * 0.5, 'the normals of cut-out leaves are those of the crown, on both sides'); w.dispose();
 });
+
+test('open snow in the sun is no blank sheet: it has the grain that photographs of calm new snow show, near and far, and no more', () => {
+    // (there the light of a palm of sunlit snow varies by some 1 to 5 % from place to place, half of it from grain a few pixels wide)
+    const shading = snowShading(T), cpu = new Cpu(), N = 160, target = new T.RenderTarget(N, N, {type:T.FloatType, depthBuffer:false}), pixel = T.uniform(0.004), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false});
+    material.fragmentNode = T.Fn(() => shading.relief(T.screenUV.mul(pixel.mul(N)).add(T.vec2(3.1, 7.7)), pixel, T.float(0), T.float(0.3)))(); const quad = new T.QuadMesh(material);
+    for (const [metres, least, most] of [[0.004, 1, 5], [0.012, 1, 6], [0.03, 0.8, 7]]) {
+        pixel.value = metres; cpu.setRenderTarget(target); cpu.render(quad, new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)); const {d} = cpu.picture(target.texture, target), high = Math.sin(48 * Math.PI / 180), level = Math.cos(48 * Math.PI / 180), light = [];
+        for (let i = 0; i < N * N; i++) { const x = d[i * 4], z = d[i * 4 + 1]; light.push(0.2 + 0.8 * Math.max(0, (high - level * (0.8 * x + 0.6 * z)) / Math.hypot(x, 1, z)) / high); }
+        const mean = light.reduce((a, b) => a + b, 0) / light.length, spread = Math.sqrt(light.reduce((a, b) => a + (b - mean) ** 2, 0) / light.length) / mean * 100; let fine = 0, n = 0; for (let j = 0; j < N; j++) for (let i = 1; i < N - 1; i++) { fine += (light[j * N + i] - (light[j * N + i - 1] + light[j * N + i + 1]) / 2) ** 2; n++; } fine = Math.sqrt(fine / n) / mean * 100;
+        assert.ok(spread > least && spread < most, `${spread.toFixed(1)} % at ${metres * 1000} mm a pixel`); assert.ok(fine > 0.25 && fine < 3, `${fine.toFixed(2)} % from pixel to pixel at ${metres * 1000} mm`);
+    }
+    target.dispose();
+});

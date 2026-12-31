@@ -1341,7 +1341,7 @@ function weatherMapValues() {
              */
             /** how bright land fades into the distance beside a clear day; the weather sets it every frame */
             farShare: 1,
-            /** the exposure a photographer would choose for this weather under a high sun: 0.7 on a fair day, more in rain and over snow */
+            /** the exposure a photographer would choose for this weather under a high sun: 0.7 on a fair day, more in rain and snowfall, less over snow in the sun */
             lens: 0.7,
             /** how much farther it is opened under a closed sky in this world, whose star may be dimmer than ours */
             lensUnderGrey: opts.lensUnderGrey ?? 1,

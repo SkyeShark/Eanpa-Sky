@@ -103,18 +103,19 @@ export function snowShading(T, { glints = true } = {}) {
         // (who hooked in after this still calls it: taken away, it does nothing any more)
         return { off() { on = false; material.needsUpdate = true; } };
     };
-    /** size of a pixel on the surface, in metres */
+    /** size of a pixel on the surface, in metres: its longest side; and the mean of both, for grain that is seen at a low angle (as snow_paint.js has it farther out) */
     const pixel = () => max(length(T.dFdx(T.positionWorld)), length(T.dFdy(T.positionWorld)));
+    const pixelMean = () => T.sqrt(length(T.dFdx(T.positionWorld)).mul(length(T.dFdy(T.positionWorld))));
 
-    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
+    return { uniforms, noise, scatter, sizes: SIZES, turned, relief, between, colour, normal, toView, light, pixel, pixelMean, seen, glint: crystals, roughness: float(0.92), metalness: float(0) };
 }
 
 const functions = oncePerPage((T) => {
     const { Fn, If, float, vec2, vec3, vec4, uint, int, floor, fract, mix, smoothstep, clamp, max, normalize, dot, length } = T;
     const turned = (v, c, s) => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
     const seen = (metres, footprint) => smoothstep(metres * 0.12, metres * 0.45, footprint).oneMinus();
-    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0058, 0.8], [0.095, 0.28, -0.96, 4, 0.0032, 1.0],
-        [0.041, -0.5, 0.87, 8, 0.0017, 1.2], [0.0165, 0.72, 0.69, 5, 0.0010, 1.4], [0.0061, -0.35, 0.94, 6, 0.0006, 1.2]];
+    const SIZES = [[2.7, 0.8, 0.6, 1, 0.13, 0], [0.83, 0.96, -0.28, 2, 0.052, 1.1], [0.23, 0.6, 0.8, 3, 0.0075, 0.8], [0.095, 0.28, -0.96, 4, 0.0046, 1.0],
+        [0.041, -0.5, 0.87, 8, 0.0031, 1.2], [0.0165, 0.72, 0.69, 5, 0.0023, 1.4], [0.0061, -0.35, 0.94, 6, 0.0013, 1.2]];
     const shadedFar = l => T.exp(max(l.y.div(max(length(l.xz), 0.02)), 0).mul(-7)).mul(-0.25).add(1);
     const scatter = Fn(([cell, seed]) => {
         const x = uint(int(cell.x)), y = uint(int(cell.y));

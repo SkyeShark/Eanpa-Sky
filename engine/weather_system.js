@@ -2529,6 +2529,8 @@ import { makeSnowPaint } from './snow_paint.js';
                     // Far land fades into the sky that stands behind it (the host dims its fog by hemiDim).
                     sky.farShare = (1 - (1 - farLight(w)) * k) / sys.hemiDim();
                     sky.lens = 0.7 + ((w.lens ?? 0.7) - 0.7) * k;
+                    // (Snow in full sun is brighter than all else: a photographer closes the lens by two thirds of a stop, or it would be a blank sheet.)
+                    sky.lens *= 1 - 0.37 * u.snowCover.value * Math.max(0, Math.min(1, (1 - (1 - (w.sunDim ?? 1)) * k - 0.55) / 0.4));
                     const zn = mixG(pal.zen, 1.0);
                     sky.uniforms.zenith.value.set(...zn);
                     const hz = mixG(pal.hor, horMul);

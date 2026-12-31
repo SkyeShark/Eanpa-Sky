@@ -172,6 +172,13 @@ test('the camera closes for a bright day and opens for storms, low suns and nigh
     w.weather.dispose?.(); w.sky.dispose?.();
 });
 
+test('over snow in the sun the camera is closed farther, as a photographer does; not under cloud, at a low sun or at night', async () => {
+    const w = await world(), at = (weather, tod, white) => { w.sky.setTime(tod); w.weather.setWeather(weather, 1); w.weather.uniforms.snowCover.value = white; w.weather.update(1, w.camera); w.weather.uniforms.snowCover.value = white; w.weather.update(1, w.camera); return w.sky.exposure; };
+    const bare = at('fair', 12, 0), white = at('fair', 12, 1); assert.ok(white / bare > .58 && white / bare < .70, `${(Math.log2(white / bare)).toFixed(2)} stops`); const half = at('fair', 12, .5); assert.ok(half < bare && half > white, 'little by little');
+    for (const name of ['overcast', 'snow', 'blizzard', 'storm', 'fog']) assert.ok(Math.abs(at(name, 12, 1) - at(name, 12, 0)) < .02, name);
+    assert.ok(Math.abs(at('fair', 23, 1) - 1) < 1e-6); assert.ok(at('fair', 17.9, 1) > .9, 'a sunset over snow keeps its colours'); w.weather.dispose?.(); w.sky.dispose?.();
+});
+
 test('the stars wheel with the hour about a pole of their own, the way the moon goes', async () => {
     const {sky} = await world(), {starX, starY, starZ} = sky.uniforms, map = (d) => [d.dot(starX.value), d.dot(starY.value), d.dot(starZ.value)];
     const frame = () => [starX, starY, starZ].map((n) => n.value.clone());
