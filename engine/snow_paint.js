@@ -28,7 +28,7 @@
 //
 // It goes into the material of every other thing in the scene, so it has to be small: one texture at
 // most (what `open` reads), four looks at the noise and four more only while the ground is not yet white, and a text
-// that adds less than 14 800 signs to a shader (tests/snow-paint.test.mjs holds it to that).
+// that adds less than 15 000 signs to a shader (tests/snow-paint.test.mjs holds it to that).
 import { snowShading, oncePerPage } from './snow_shading.js';
 
 export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null, pixelWorldScale, echo = 1, wind = null } = {}) {
@@ -45,18 +45,19 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
 
     // The first flakes lie apart, as fine as salt; they gather into crumbs and clumps, and those grow together. So how much of a place is
     // white is one smooth number (it grows fast at first and slowly toward the end: more and more flakes fall on white), and lumps of
-    // all sizes, down to the grain, decide where the white is: as far as a pixel can show them, beyond that the number itself is seen. From a steep surface snow slides as a whole: at 48 degrees it is closed, from
-    // 54 on it is bare (patches on a smooth face look like a torn cloth). Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
+    // all sizes, down to the grain, decide where the white is: as far as a pixel can show them, beyond that the number itself is seen. From a steep surface snow slides as a whole: up to 51 degrees
+    // it is closed, beyond them bare, and that border is as sharp as a pixel and waves by a hand's breadth (not farther: patches on a smooth face look like a torn cloth. And as wide as so many
+    // degrees it was a blur of another width on every triangle of a coarse rock). Its relief has four sizes of lumps: three always, the fourth close by a crumb and farther off a
     // clump. (One function for all materials: whatever it needs is handed in.)
     const laid = paintOf(T);
 
     // Without snow all this costs nothing.
     const lies = ({ open = null, seen = null, gate = float(1), beyond = null, above = null, slopes = null, sheet = false, card = false, steps = null } = {}) => Fn((builder) => {
         // (what others use as well is worked out before the branch, or it would exist in the branch alone)
-        const under = card ? shading.fromBelow().toVar() : null, foot = card ? footprint().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null;
+        const under = card ? shading.fromBelow().toVar() : null, foot = card ? footprint().toVar() : null, out = vec4(0).toVar(), n = (sheet ? normalWorldGeometry.mul(T.faceDirection) : normalWorldGeometry).toVar(), rest = beyond ? float(beyond).toVar() : null, rises = above && deep ? float(above).div(max(deep, 0.01)).toVar() : null, turns = T.fwidth(n.y).toVar();
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
             const wide = foot ?? footprint().toVar();
-            out.assign(laid(positionWorld, n, wide, cover, windy));
+            out.assign(laid(positionWorld, n, wide, cover, windy, turns));
             If(out.w.greaterThan(0.002), () => {
                 if (seen) { const s = seen(rest, wide).toVar(); out.assign(vec4(out.xy.add(s.xy), s.z, out.w.mul(s.w))); } else if (open) out.w.mulAssign(open(rest));
             });
@@ -76,7 +77,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
         });
         if (steps && rises) {
             const afar = fromAfar(steps).toVar(); If(cover.greaterThan(0.002).and(afar.x.greaterThan(0.002)).and(float(above).lessThan(900)), () => {
-                const risers = clamp(deep.div(steps.rise), 0, 1).mul(smoothstep(0.03, 0.08, deep)).toVar(), treads = laid(positionWorld, vec3(0, 1, 0), float(9), cover, windy).w;
+                const risers = clamp(deep.div(steps.rise), 0, 1).mul(smoothstep(0.03, 0.08, deep)).toVar(), treads = laid(positionWorld, vec3(0, 1, 0), float(9), cover, windy, float(0)).w;
                 out.assign(mix(out, vec4(vec2(...steps.toward).mul(-steps.rise / steps.run).mul(risers), -1, mix(risers, treads, afar.y).mul(rest ?? 1).mul(gate)), afar.x));
             });
         }
@@ -121,14 +122,15 @@ const paintOf = oncePerPage((T) => {
         const v = noise(turned(xz, c, s).div(metres).add(push), seed).toVar();
         return vec3(v.x, turned(v.yz, c, s.negate()).div(metres));
     }).setLayout({ name: 'snowLump', type: 'vec3', inputs: ['xz', 'metres', 'c', 's', 'seed', 'push'].map((name, i) => ({ name, type: i ? 'float' : 'vec2' })) });
-    const laid = Fn(([at, n, foot, cover, windy]) => {
+    // turns: how much n.y changes from this pixel to the next
+    const laid = Fn(([at, n, foot, cover, windy, turns]) => {
         const xz = at.xz, up = n.y, [first, second, clump, third, crumb] = sizes, gone = ([metres], a = 0.12, b = 0.45) => smoothstep(metres * a, metres * b, foot);
         const near = step(foot, 0.012).toVar(), of = mix(vec4(...clump.slice(0, 4)), vec4(...crumb.slice(0, 4)), near).toVar(), rest = mix(vec2(...clump.slice(4)), vec2(...crumb.slice(4)), near).toVar();
         const a = lump(xz, first[0], first[1], first[2], first[3], 0).toVar(), k1 = gone(second).oneMinus().toVar(), k2 = gone(third).oneMinus().toVar();
         const b = lump(xz, second[0], second[1], second[2], second[3], a.x.sub(0.5).mul(second[5])).toVar(), c = lump(xz, third[0], third[1], third[2], third[3], b.x.sub(0.5).mul(third[5])).toVar();
         const k3 = mix(gone(clump).oneMinus().mul(smoothstep(0.012, 0.018, foot)), gone(crumb).oneMinus().mul(smoothstep(0.008, 0.012, foot).oneMinus()), near).toVar();
         const d = lump(xz, of.x, of.y, of.z, of.w, mix(b.x, c.x, near).sub(0.5).mul(rest.y)).toVar();
-        const holds = smoothstep(0.585, 0.665, up.add(b.x.sub(0.5).mul(0.04))), much = cover.mul(float(2).sub(cover)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
+        const soft1 = turns.mul(1.2).clamp(0.003, 0.04).toVar(), waves = turns.div(max(foot, 1e-4)).mul(0.16).min(0.08), holds = smoothstep(soft1.negate(), soft1, up.sub(0.628).add(b.x.add(a.x).mul(0.5).sub(0.5).mul(waves))), much = cover.mul(float(2).sub(cover)).mul(2).sub(1).toVar(), covers = float(1).toVar(), flat = smoothstep(0.55, 0.80, up);
         If(much.lessThan(0.97), () => {
             // Which places are white first, the lumps by their share: hands, clods, crumbs and grains, each size pushed aside by one before it. A size
             // is seen until two pixels are as wide as one of its lumps; whoever lets go of it sooner paints the ground a few steps off as a blur. And how soft
@@ -142,6 +144,6 @@ const paintOf = oncePerPage((T) => {
         covers.mulAssign(holds);
         const slope = a.yz.mul(gone(first).oneMinus().mul(first[4])).add(b.yz.mul(k1.mul(windy.mul(0.5).add(1)).mul(second[4]))).add(c.yz.mul(k2.mul(third[4]))).add(d.yz.mul(k3.mul(rest.x)));
         return vec4(slope.mul(flat.mul(0.8).add(0.2)).mul(smoothstep(0.5, 1, covers.mul(cover)).mul(0.8).add(0.2)), 0, covers);
-    }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }] });
+    }).setLayout({ name: 'snowLaid', type: 'vec4', inputs: [{ name: 'at', type: 'vec3' }, { name: 'n', type: 'vec3' }, { name: 'foot', type: 'float' }, { name: 'cover_', type: 'float' }, { name: 'windy', type: 'float' }, { name: 'turns', type: 'float' }] });
     return laid;
 });

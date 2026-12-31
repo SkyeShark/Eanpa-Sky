@@ -60,6 +60,8 @@ test('a plinth too steep for snow carries none, up to its very edge, and nothing
     for (const [x, out] of [[rib, 1.95], [bay, 1.33]]) {
         const foot = -3.41 + out;
         for (let d = 0.04; d < 0.6; d += 0.04) { const cover = w.at('cover', x, foot - d), over = w.at('ground', x, foot - d) - w.at('heights', x, foot - d); assert.ok(cover < 0.01, `${cover} m of snow ${d.toFixed(2)} m inside its edge`); assert.ok(over < 0.03, `the ground of the snow stands ${over} m before the plinth`); }
+        // (nor does the paint: its picture says of such a flank that something lies above it, so a level facet in it wears no scrap of white)
+        const over = d => w.at('paint', x, foot - d) - w.at('heights', x, foot - d) + 300; for (const d of [0.2, 0.3, 0.4]) assert.ok(over(d) > 0.4, `${over(d).toFixed(2)} on the plinth`); for (const d of [-0.5, -0.9]) assert.ok(over(d) < 0.1, `${over(d).toFixed(2)} on the ground`);
         assert.ok(w.at('cover', x, foot + 0.5) > 0.2, 'deep on the ground before it'); assert.ok(w.at('cover', x, -3.41) > 0.2, 'and on the wall');
         // up there it thins out before the bevel: ending at its full depth it would hang in the air, and from the ground one would look in below it
         const edge = foot - 0.82, near = w.at('cover', x, edge - 0.03), inside = w.at('cover', x, edge - 0.32); assert.ok(near < 0.09 && inside > 0.17, `${near} m at the edge, ${inside} m a foot inside`);

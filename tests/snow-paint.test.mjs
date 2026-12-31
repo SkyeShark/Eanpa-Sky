@@ -29,7 +29,7 @@ test('the paint goes on any lit material and keeps its own way of throwing light
     w.dispose();
 });
 
-test('in the material of anything else snow takes one texture and less than 14 800 signs', async () => {
+test('in the material of anything else snow takes one texture and less than 15 000 signs', async () => {
     const w = await makeWorld('earth'), snow = makeSnow(T, {scene:w.scene}), pictures = shader => shader.textures.length;
     const paint = makeSnowPaint(T, {shading:snow.shading, cover:T.uniform(1), deep:snow.uniforms.depth, pixelWorldScale:T.uniform(0.001), wind:T.vec2(1, 0)});
     for (const make of [() => new T.MeshStandardNodeMaterial(), () => new T.MeshPhysicalNodeMaterial({clearcoat:1})]) {
@@ -38,7 +38,7 @@ test('in the material of anything else snow takes one texture and less than 14 8
         const white = shaderOf(w, mesh, {lit:true}), more = white.fragment.length - bare.fragment.length;
         assert.ok(pictures(white) - pictures(bare) <= 1, `${pictures(white) - pictures(bare)} textures for snow`);
         // (the leaves of a plant get a dusting on top of that, for some 1500)
-        assert.ok(more < 14800, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
+        assert.ok(more < 15000, `${more} signs for snow`); assert.ok((white.fragment.match(/snowNoise\(|snowLump\(/g) ?? []).length <= 8, 'four looks at the noise, two more on steep faces');
         assert.deepEqual(faults({white}), []);
     }
     // the same where the weather puts it on: beside the rain's own pictures there is one of the snow
@@ -143,4 +143,16 @@ test('thin snow on a great staircase: step by step from close by, one even share
     const w = whites, say = JSON.stringify(whites); assert.ok(w['told, close'].scatter > 0.1 && Math.abs(w['told, close'].mean - w['untold, close'].mean) < 0.02, `close by nothing changes: ${say}`);
     assert.ok(w['untold, far'].scatter > 0.15 && w['untold, far and high'].scatter > 0.35, `(untold it is chance: ${say})`); for (const far of ['told, far', 'told, far and high']) assert.ok(w[far].scatter < 0.035, `${far}: ${say}`);
     assert.ok(w['told, far'].mean > 0.05 && w['told, far'].mean < 0.35, `seen from below it is what lies before the risers: ${say}`); assert.ok(w['told, far and high'].mean > w['told, far'].mean + 0.1, `from higher up one sees the treads: ${say}`); assert.ok(Math.abs(w['told, far and high'].mean - w['untold, far and high'].mean) < 0.03, `and on the mean it is as white as step by step: ${say}`); stairs.clear();
+});
+
+test('on a coarse rock the white ends in a line that waves a little, not in a blur as wide as its triangles', () => {
+    const cover = T.uniform(1), scale = T.uniform(1), M = 220, paint = makeSnowPaint(T, {shading:snowShading(T), cover, deep:T.uniform(0.05), pixelWorldScale:scale}), material = new T.MeshBasicNodeMaterial(); material.colorNode = T.vec4(paint.lies({}).w, 0, 0, 1);
+    // (a boulder of 320 large faces with one normal at every corner, three metres wide, seven metres away)
+    const g = new T.IcosahedronGeometry(1.5, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 1 + 0.10 * Math.sin(p.getX(i) * 2.3 + 1) * Math.cos(p.getZ(i) * 1.9); p.setXYZ(i, p.getX(i) * k * 1.2, p.getY(i) * k * 0.9, p.getZ(i) * k); }
+    const at = new Map(), n = new T.Vector3(), a = new T.Vector3(), b = new T.Vector3(), key = i => [p.getX(i), p.getY(i), p.getZ(i)].map(v => v.toFixed(4)).join(); for (let i = 0; i < p.count; i += 3) { n.subVectors(a.fromBufferAttribute(p, i + 1), b.fromBufferAttribute(p, i)).cross(a.fromBufferAttribute(p, i + 2).sub(b)); for (let k = 0; k < 3; k++) at.set(key(i + k), (at.get(key(i + k)) ?? new T.Vector3()).clone().add(n)); } const N = g.attributes.normal; for (let i = 0; i < p.count; i++) { n.copy(at.get(key(i))).normalize(); N.setXYZ(i, n.x, n.y, n.z); }
+    const mesh = new T.Mesh(g, material), camera = new T.PerspectiveCamera(28, 1, 0.1, 100); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.position.set(0, 2.2, 7); camera.lookAt(0, 0.3, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); mesh.updateMatrixWorld(true); scale.value = 2 * Math.tan(14 * Math.PI / 180) / M;
+    const cpu = Object.assign(new Cpu(), {camera}), into = {d:new Float32Array(M * M * 4).fill(-1), w:M, h:M, c:4, type:T.FloatType}; cpu.mesh(mesh, camera, into, {depth:new Float32Array(M * M).fill(1)});
+    // down every column from white to bare: how many pixels does it take?
+    let long = 0, columns = 0, most = 0; for (let x = 0; x < M; x++) { let white = false, between = 0; for (let y = 0; y < M; y++) { const i = (y * M + x) * 4; if (into.d[i + 3] !== 1) continue; const w = into.d[i]; if (w > 0.95) { white = true; between = 0; } else if (white && w > 0.05) between++; else if (white) { long += between; most = Math.max(most, between); columns++; break; } } }
+    assert.ok(columns > 80, `${columns} columns cross the border`); assert.ok(long / columns < 3 && most < 12, `the border is ${(long / columns).toFixed(1)} pixels wide on the mean, ${most} at most`);
 });
