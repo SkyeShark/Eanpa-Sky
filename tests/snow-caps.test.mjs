@@ -41,6 +41,21 @@ test('copies, turned and moved groups: the caps lie where the things stand', () 
     const {at} = bodyOf({caps}); for (let i = 0; i < 3; i++) assert.ok(at.some(p => Math.hypot(p[0] - i * 5, p[2]) < 1.2 && Math.abs(p[1] - 2.25) < 1e-6), `copy ${i}`); assert.equal(caps.meshes[0].parent, group);
 });
 
+test('the snow on a gate goes down with the gate; what is hidden or taken away takes its snow along, and a house that moves as a whole keeps all of it', () => {
+    let gate, wall, shed; const {caps, depth, group} = capped(g => { wall = box(g, 6, 3, 0.8, 0, 1.5, 0); gate = box(g, 4, 3, 0.5, 6, 1.5, 0); shed = box(g, 2, 1, 2, 0, 0.5, 6); }), frame = () => { group.updateMatrixWorld(true); caps.update(0.016); };
+    const drawn = m => m.visible && m.parent, area = (g, t) => { const [a, b, c] = [0, 1, 2].map(k => new T.Vector3(...placed(g, g.index.getX(t + k), 0.25))); return b.sub(a).cross(c.sub(a)).length(); };
+    /** the highest snow above a place, wherever it is drawn */
+    const high = (x, z) => { let top = -Infinity; group.updateMatrixWorld(true); for (const m of caps.meshes.filter(drawn)) for (let t = 0; t < m.geometry.index.count; t += 3) if (area(m.geometry, t) > 1e-6) for (let k = 0; k < 3; k++) { const p = new T.Vector3(...placed(m.geometry, m.geometry.index.getX(t + k), 0.25)).applyMatrix4(m.matrixWorld); if (Math.abs(p.x - x) < 1.2 && Math.abs(p.z - z) < 1.2) top = Math.max(top, p.y); } return top; };
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} instead of ${b}`); frame(); assert.equal(caps.meshes.length, 1, 'one body as long as nothing moves'); near(high(5, 0), 3.25);
+    for (const down of [0.4, 2.2, 3.34]) { gate.position.y = 1.5 - down; frame(); near(high(5, 0), 3.25 - down); near(high(-1.5, 0), 3.25); }
+    assert.equal(caps.meshes.length, 2); gate.position.y = 1.5; frame(); near(high(5, 0), 3.25);
+    wall.visible = false; frame(); assert.equal(high(-1.5, 0), -Infinity, 'hidden with its wall'); wall.visible = true; frame(); near(high(-1.5, 0), 3.25);
+    group.remove(shed); frame(); assert.equal(high(0, 6), -Infinity, 'gone with the shed'); const many = caps.meshes.length;
+    group.position.set(40, 2, -7); group.rotation.y = 0.4; frame(); assert.equal(caps.meshes.length, many, 'a house that moves as a whole needs no new bodies'); group.position.set(0, 0, 0); group.rotation.y = 0; frame(); near(high(5, 0), 3.25);
+    depth.value = 0; caps.update(0.016); assert.ok(caps.meshes.every(m => !m.visible), 'without snow none of them is there'); depth.value = 0.25; frame(); near(high(5, 0), 3.25); caps.dispose(); assert.equal(caps.meshes.length, 0);
+    assert.ok(!group.children.some(o => /snow/.test(o.name)));
+});
+
 test('it is built in slices by the first snow, hidden without snow, and gone when it is put away', () => {
     const {caps, depth, group} = capped(g => { for (let i = 0; i < 40; i++) box(g, 3, 2, 1, i * 4, 1, 0); }, 0); assert.equal(caps.built, false); assert.equal(caps.early.length, 1, 'one corner stands ready for the compiler');
     depth.value = 0.03; let turns = 0; while (!caps.built && turns++ < 500) caps.update(1 / 60); assert.ok(caps.built); assert.equal(caps.meshes[0].visible, true); depth.value = 0; caps.update(1 / 60); assert.equal(caps.meshes[0].visible, false);

@@ -10,6 +10,7 @@
 // the snow is deep, and a rounded rim along every edge below which it goes down. Tops under a roof carry none, nor do
 // tops narrower than a hand. What stands as steps should be left out (userData.noSnowCap): a stair lies in the snow as
 // one slope. The bodies are worked out once, in slices, when the first snow lies; its depth moves them in the vertex stage.
+// What moves later (a gate, a lift, a drawbridge) takes its snow along, and what is hidden or taken away its snow with it.
 const LEAST = 0.12;                 // metres: narrower tops wear none
 const STEP = 1.1;                   // metres between two corners of a rim
 const LEVEL = 0.72;                 // how far up a face looks for snow to lie on it
@@ -107,7 +108,9 @@ export function capBuilding(T, object, { snow, except = null } = {}) {
     const shade = snow?.shading ?? null, depth = snow?.uniforms?.depth ?? T.uniform(0), stats = { triangles: 0, corners: 0, milliseconds: 0 };
     const { float, vec3, vec4, attribute, varying, mix, min, normalize } = T;
     const skips = (o) => o.userData.noSnowCap || o.userData.noSnow || o.userData.snowSurface || except?.(o) || (Array.isArray(o.material) ? o.material[0] : o.material)?.userData?.noSnow;
-    let mesh = null, work = null, built = false, gone = false;
+    let mesh = null, work = null, built = false, gone = false, shown = false;
+    // Which corners lie on which mesh, and where that one stood: { o, first, count, then, last, own }
+    const parts = [], back = new T.Matrix4(), now = new T.Matrix4();
 
     const materialOf = () => {
         const material = new T.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.92, side: T.DoubleSide }); material.name = 'snow on what is built';
@@ -139,18 +142,42 @@ export function capBuilding(T, object, { snow, except = null } = {}) {
         object.updateMatrixWorld(true); const into = new T.Matrix4().copy(object.matrixWorld).invert(), meshes = [], cover = coverOf(), out = { position: [], side: [], row: [], index: [] };
         object.traverseVisible((o) => { if (o.isMesh && o.geometry?.attributes.position && !o.userData.snowSurface) meshes.push(o); });
         for (const o of meshes) yield* triangles(T, o, into, (a, b, c, up) => { if (Math.abs(up) > 0.05) cover.add(a, b, c); });
-        for (const o of meshes) if (!skips(o)) yield* capsOn(T, o, into, cover, out);
+        for (const o of meshes) if (!skips(o)) {
+            const first = out.index.length, last = o.matrixWorld.clone(); yield* capsOn(T, o, into, cover, out);
+            if (out.index.length > first) parts.push({ o, first, count: out.index.length - first, then: new T.Matrix4().multiplyMatrices(into, last), last, here: true, own: null });
+        }
         if (gone || !out.index.length) return;
         const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(out.position, 3)); g.setAttribute('capSide', new T.Float32BufferAttribute(out.side, 4)); g.setAttribute('capRow', new T.Float32BufferAttribute(out.row, 4));
         g.setIndex(out.position.length / 3 > 65535 ? new T.Uint32BufferAttribute(out.index, 1) : new T.Uint16BufferAttribute(out.index, 1)); g.computeBoundingSphere(); g.boundingSphere.radius += 1;
         mesh = new T.Mesh(g, early.material); mesh.name = 'snow caps'; mesh.castShadow = false; mesh.receiveShadow = true; mesh.visible = false;
         Object.assign(mesh.userData, nothing); object.add(mesh); Object.assign(stats, { triangles: out.index.length / 3, corners: out.position.length / 3 });
     }
+    const stands = (o) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === object) return true; } return false; };
+    const same = (a, b) => { for (let i = 0; i < 16; i++) if (Math.abs(a.elements[i] - b.elements[i]) > 2e-4) return false; return true; };
+    /** The snow of what has moved or gone becomes a body of its own, which goes where that thing goes. Most frames nothing has moved. */
+    const follow = (lies) => {
+        back.identity(); let known = false;
+        for (const p of parts) {
+            const here = stands(p.o); if (here !== p.here || !p.o.matrixWorld.equals(p.last)) {
+                if (!known) { back.copy(object.matrixWorld).invert(); known = true; }
+                p.here = here; p.last.copy(p.o.matrixWorld); now.multiplyMatrices(back, p.last);          // (the whole house may move, that is no matter)
+                if (!p.own && here && same(now, p.then)) continue;
+                if (!p.own) {
+                    const g = new T.BufferGeometry(), all = mesh.geometry.index; for (const name of ['position', 'capSide', 'capRow']) g.setAttribute(name, mesh.geometry.attributes[name]);
+                    g.setIndex(new T.BufferAttribute(all.array.slice(p.first, p.first + p.count), 1)); g.boundingSphere = mesh.geometry.boundingSphere;
+                    all.array.fill(all.array[p.first], p.first, p.first + p.count); all.needsUpdate = true;          // (triangles without area)
+                    p.own = new T.Mesh(g, early.material); p.own.name = 'snow caps on the move'; p.own.receiveShadow = true; p.own.matrixAutoUpdate = false; Object.assign(p.own.userData, nothing); object.add(p.own); p.back = p.then.clone().invert();
+                }
+                p.own.matrix.multiplyMatrices(now, p.back); p.own.matrixWorldNeedsUpdate = true;
+            }
+            if (p.own) p.own.visible = lies && p.here;
+        }
+    };
     const nothing = { snowSurface: true, noSnow: true, noRainOcclusion: true, noSupportCheck: true, noWet: true };
     // One corner of it stands ready from the start, so that its shader is compiled with all the others and not in the first snow.
     const early = (() => { const g = new T.BufferGeometry(); for (const [name, size] of [['position', 3], ['capSide', 4], ['capRow', 4]]) g.setAttribute(name, new T.Float32BufferAttribute(new Float32Array(size * 3), size)); g.setIndex(new T.Uint16BufferAttribute([0, 1, 2], 1)); const m = new T.Mesh(g, materialOf()); m.receiveShadow = true; m.visible = false; m.frustumCulled = false; Object.assign(m.userData, nothing); object.add(m); return m; })();
     return {
-        stats, get early() { return mesh ? [] : [early]; }, get meshes() { return mesh ? [mesh] : []; }, get built() { return built; },
+        stats, get early() { return mesh ? [] : [early]; }, get meshes() { return mesh ? [mesh, ...parts.flatMap((p) => p.own ?? [])] : []; }, get built() { return built; },
         /** With a time it goes on building for some milliseconds; without one, or when deep snow lies at once, to the end. */
         update(dt) {
             const lies = depth.value > 0.02; if (gone) return;
@@ -159,10 +186,10 @@ export function capBuilding(T, object, { snow, except = null } = {}) {
                 do done = work.next().done; while (!done && (whole || performance.now() - began < 3));
                 stats.milliseconds += performance.now() - began; if (done) { built = true; early.removeFromParent(); }
             }
-            if (mesh) mesh.visible = lies;
+            if (mesh) mesh.visible = lies; if (mesh && built && (lies || shown)) follow(lies); shown = lies;
             // (whoever gave the snow on the ground the light of the sky may not have met this one)
             const { material } = early, ground = snow?.surface?.material; if (lies && ground?.envMap && !material.envMap) { material.envMap = ground.envMap; material.envMapIntensity = ground.envMapIntensity; material.needsUpdate = true; }
         },
-        dispose() { gone = true; for (const m of [mesh, early]) { m?.removeFromParent(); m?.geometry.dispose(); } early.material.dispose(); mesh = null; },
+        dispose() { gone = true; for (const m of [mesh, early, ...parts.map((p) => p.own)]) { m?.removeFromParent(); m?.geometry.dispose(); } early.material.dispose(); mesh = null; parts.length = 0; },
     };
 }
