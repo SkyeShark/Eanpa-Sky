@@ -56,6 +56,14 @@ test('it stands on the land, level or sloping: nothing of it shows over the grou
         assert.ok(before < .06, `${before.toFixed(2)} of the ground ten metres before it is hidden`); assert.ok(foot > .5, `its foot is there: ${foot.toFixed(2)}`);
     }
 });
+test('the dust of a tornado follows the land as well: on a hillside it reaches down the slope and does not end in a flat line in front of it', () => {
+    const f = makeFunnelUniforms(T), funnel = makeFunnel(T, {f, billows:T.texture3D(billows), detail:T.texture3D(detail)}); f.foot.value.set(0, 40, 0); f.dust.value = 1; f.lean.value.set(60, 20);
+    /** mean dust a few metres above the land, a hundred metres from the foot on the side where a slope falls away */
+    const above = (x, tilt) => { f.tilt.value.set(...tilt); let sum = 0, n = 0; for (let z = -60; z <= 60; z += 12) for (const up of [3, 9, 18]) { sum += num(funnel.debris(new Vec([x, 40 + tilt[0] * x + tilt[1] * z + up, z]), .001).x); n++; } return sum / n; };
+    const level = above(-85, [0, 0]), down = above(-85, [.35, -.1]), up = above(85, [.35, -.1]), other = above(85, [0, 0]);
+    assert.ok(level > 1e-3 && other > 1e-3, 'there is dust on level land'); assert.ok(Math.abs(down / level - 1) < .35, `${(down / level).toFixed(2)} of it down the slope`); assert.ok(Math.abs(up / other - 1) < .35, `${(up / other).toFixed(2)} of it up the slope`);
+    f.tilt.value.set(.35, -.1); const eye = new Vec([-300, 0, 0]), way = new Vec([Math.cos(.05), -Math.sin(.05), 0]), far = num(funnel.toLand(eye, way)); assert.ok(Math.abs(40 + .35 * (-300 + Math.cos(.05) * far) + Math.sin(.05) * far) < .01, 'its rays end on that slope');
+});
 test('nobody gets a dust devil unasked, and whoever asks sees one within five seconds', () => {
     const {devils, uniforms, camera, run} = keeper(); let seen = false; run(300, null, () => { seen ||= devils.active; });
     assert.equal(devils.enabled, false); assert.equal(seen, false, 'the switch is off at first');

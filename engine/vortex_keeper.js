@@ -24,6 +24,12 @@ const STORM = 4100, ASIDE = 2000;               // radius of its storm's base, a
 const ease = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const pick = (n, salt) => { const x = Math.sin(n * 91.7 + salt * 47.3) * 43758.5453; return x - Math.floor(x); };
 
+/** Tilts it with the land around its foot, over `reach` metres to every side: metres up for each metre along x and along z. `share`: how far it goes there at once. */
+const tiltTo = (tilt, groundAt, x, z, reach, share = 1) => {
+    const a = (groundAt(x + reach, z) - groundAt(x - reach, z)) / (2 * reach), b = (groundAt(x, z + reach) - groundAt(x, z - reach)) / (2 * reach), least = Math.min(1, 0.6 / Math.max(1e-6, Math.hypot(a, b)));
+    tilt.set(tilt.x + (a * least - tilt.x) * share, tilt.y + (b * least - tilt.y) * share);
+};
+
 export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor = [0.27, 0.235, 0.21] }) {
     const f = pass.uniforms, view = new T.Vector3(), unit = sky.cloudUnit ?? 1;
     const FORMING = 34, ROPING = 24;
@@ -134,6 +140,8 @@ export function makeTornadoKeeper(T, { pass, sky, groundAt = () => 0, dustColor 
             f.bend.value.set(Math.cos(now * 0.07 + live.seed * 1.9) * wind, Math.sin(now * 0.061 + live.seed * 0.7) * wind);
             f.dustRadius.value = (live.radius * 7.0 * like.dust + f.rGround.value * 0.6) * grown;
             f.dustHeight.value = live.radius * (3 + 3.6 * like.dust) * grown;
+            // (it wanders over hills: the slope under its dust turns gently)
+            tiltTo(f.tilt.value, groundAt, live.x, live.z, Math.max(30, f.dustRadius.value * 0.8), live.stands ? 1 - Math.exp(-dt / 1.5) : 1); live.stands = true;
             // its storm stands to one side of it, so on the other the open sky is near
             const settle = Math.exp(-dt / 40), ox = Math.cos(live.open), oz = Math.sin(live.open);
             storm.dx *= settle; storm.dz *= settle;
@@ -218,7 +226,7 @@ export function makeDustDevils(T, { pass, sky = null, groundAt = () => 0, clearA
             live.z += (Math.sin(way) * 2.4 + wind.z * 0.5) * dt;
             const swell = 1 + Math.sin(now * 0.8 + live.seed) * 0.12;
             u.foot.value.set(live.x, groundAt(live.x, live.z), live.z);
-            u.tilt.value.set(groundAt(live.x + 4, live.z) - groundAt(live.x - 4, live.z), groundAt(live.x, live.z + 4) - groundAt(live.x, live.z - 4)).divideScalar(8);
+            tiltTo(u.tilt.value, groundAt, live.x, live.z, 4);
             u.height.value = 60;
             u.strength.value = 0;
             u.rGround.value = u.rTop.value = 1;

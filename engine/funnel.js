@@ -74,6 +74,9 @@ export function makeFunnel(T, { f, billows, detail }) {
     const { Fn, If, vec2, vec3, vec4, float, clamp, smoothstep, mix, max, min, sqrt, dot, exp, length, sin, cos } = T;
     const TAU = Math.PI * 2, shape = funnelShape(T, f);
 
+    /** height above the land around the foot, taken as a plane with its slope. (Measured from the foot alone, the dust of a tornado on a hillside ended in a flat line and hung in front of the hill.) */
+    const overLand = (p) => p.y.sub(f.foot.y).sub(dot(f.tilt, p.xz.sub(f.foot.xz)));
+
     /** upright cylinder that holds everything: middle and radius */
     const around = () => {
         const middle = f.foot.xz.add(f.lean.mul(0.45));
@@ -153,9 +156,9 @@ export function makeFunnel(T, { f, billows, detail }) {
 
     /** debris in the air, per metre: a skirt on the ground, thrown up in ragged, turning columns around the foot */
     const debris = (p, pixel) => {
-        const y = p.y.sub(f.foot.y).toVar(), up = y.div(f.dustHeight).toVar();
+        const tall = p.y.sub(f.foot.y).toVar(), y = overLand(p).toVar(), up = y.div(f.dustHeight).toVar();
         // the bush stands on the ground and leans only a little after the funnel, whose lower end sways
-        const along = p.xz.sub(shape.axis(y.div(f.height))).toVar(), size = f.dustRadius;
+        const along = p.xz.sub(shape.axis(tall.div(f.height))).toVar(), size = f.dustRadius;
         const from = mix(p.xz.sub(f.foot.xz), along, smoothstep(0, 1.7, up)).toVar();
         // it climbs in a spiral, so its lumps lean
         const slow = f.spin.mul(0.42).add(y.div(size).mul(0.9)).toVar(), c = cos(slow), s = sin(slow);
@@ -172,10 +175,10 @@ export function makeFunnel(T, { f, billows, detail }) {
         const bush = smoothstep(0, 0.80, near.add(lumps.sub(0.56).mul(2.5)).add(crumbs))
             .mul(smoothstep(0.55, 1.55, up.add(lumps.sub(0.5).mul(1.1))).oneMinus());
         // and it winds up along the funnel itself, in torn puffs that grow rarer with height
-        const wrap = float(1).sub(length(along).div(shape.radius(y.div(f.height)).mul(1.15).add(size.mul(0.15))));
+        const wrap = float(1).sub(length(along).div(shape.radius(tall.div(f.height)).mul(1.15).add(size.mul(0.15))));
         const sheath = smoothstep(0, 0.75, wrap.add(lumps.sub(0.56).mul(2.2)).add(crumbs).sub(up.max(0).mul(0.22))).mul(smoothstep(1.1, 2.5, up.add(lumps.sub(0.5).mul(1.8))).oneMinus());
         // (all of it ends below the cloud base, where the pass in front of the land ends)
-        const amount = max(bush, sheath).mul(smoothstep(0.66, 0.97, y.div(f.height)).oneMinus());
+        const amount = max(bush, sheath).mul(smoothstep(0.66, 0.97, tall.div(f.height)).oneMinus());
         // (it is thickest near the ground, where it is torn loose)
         const across = size.mul(up.clamp(0, 1.2).mul(0.95).add(0.36));
         return vec2(amount.mul(f.dust).mul(1.9).div(max(across, 1)).mul(smoothstep(-0.12, 0.0, up)), clamp(lumps.add(crumbs.mul(0.35)), 0, 1));
@@ -187,7 +190,7 @@ export function makeFunnel(T, { f, billows, detail }) {
      * x: what it takes away per metre, y: 0 in a crease .. 1 on a thread, z: how far to the side of the light the place lies, -1 .. 1.
      */
     const whirl = (p, pixel) => {
-        const y = p.y.sub(f.foot.y).sub(dot(f.tilt, p.xz.sub(f.foot.xz))).toVar(), size = f.dustRadius, up = y.div(f.dustHeight).toVar(), climb = y.div(size).toVar();
+        const y = overLand(p).toVar(), size = f.dustRadius, up = y.div(f.dustHeight).toVar(), climb = y.div(size).toVar();
         const from = p.xz.sub(shape.axis(y.div(f.height))).toVar(), r = length(from).toVar(), slow = f.spin.mul(0.42).toVar(), c = cos(slow), s = sin(slow);
         // Shreds that turn with it, in metres. (Their climb is added after the division, or it would race up and down whenever the column breathes.)
         const k = size.mul(1.25).toVar(), b = detail.sample(vec3(from.x.mul(c).sub(from.y.mul(s)).div(k), y.div(k.mul(1.6)).sub(f.time.mul(1558 / 3600)), from.x.mul(s).add(from.y.mul(c)).div(k))).level(0).oneMinus().sub(0.5).toVar();
@@ -221,23 +224,23 @@ export function makeFunnel(T, { f, billows, detail }) {
         return left.greaterThan(0).select(vec2(max(t.sub(half), first), min(t.add(half), last)), vec2(0, -1));
     });
 
-    /** How far a ray gets before it meets the land around the foot, taken as a plane; very far for one that never does. */
-    const toLand = (org, dir) => {
-        const high = org.y.sub(f.foot.y).sub(dot(f.tilt, org.xz.sub(f.foot.xz))), falls = dot(f.tilt, dir.xz).sub(dir.y);
-        return falls.greaterThan(1e-4).select(max(high, 0).div(max(falls, 1e-4)), float(1e6));
+    /** How far a ray gets before it is `below` metres under the land around the foot; very far for one that never is. */
+    const toLand = (org, dir, below = 0) => {
+        const falls = dot(f.tilt, dir.xz).sub(dir.y);
+        return falls.greaterThan(1e-4).select(max(overLand(org).add(below), 0).div(max(falls, 1e-4)), float(1e6));
     };
 
     /** a stride that cannot step over the tube or over the debris */
     const stride = (p, d, pixel) => {
-        const y = p.y.sub(f.foot.y), h = y.div(f.height);
+        const h = p.y.sub(f.foot.y).div(f.height);
         // the loose wisps reach 1.2 of its radius and a little out
         const R = shape.radius(h), inside = max(R.mul(0.13).min(11), pixel.mul(1.5)).max(1.2);
         const toTube = max(d.sub(R.mul(0.95).add(24)).mul(0.72), inside);
         // the debris reaches 1.6 of its radius out and 1.7 of its height up
-        const above = y.sub(f.dustHeight.mul(1.7)), beside = d.add(R).sub(f.dustRadius.mul(1.6));
+        const above = overLand(p).sub(f.dustHeight.mul(1.7)), beside = d.add(R).sub(f.dustRadius.mul(1.6));
         const toDust = max(max(above, beside).mul(0.9), f.dustRadius.mul(0.11));
         return min(toTube, f.dust.greaterThan(0.001).select(toDust, float(1e5)));
     };
 
-    return { uniforms: f, shape, around, span, distance, body, extinction, lee, debris, stride, whirl, whirlSpan, toLand };
+    return { uniforms: f, shape, overLand, around, span, distance, body, extinction, lee, debris, stride, whirl, whirlSpan, toLand };
 }

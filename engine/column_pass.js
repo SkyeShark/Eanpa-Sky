@@ -10,11 +10,11 @@
 /**
  * look({ org, dir, t0, t1, pixel, mu }) returns { radiance, transmittance, distance }. `span`: the stretch of a ray that can meet it.
  * `around()`: metres of air to every side of its axis that the rectangle has to hold, `before()`: how far in front of its foot it stands.
- * `toLand(org, dir)`: metres to the land, where that is known. (Without it a ray goes on a little way below the foot, for uneven land;
- * of something as low as a dust devil one would see the part below the ground lying over the ground in front of it, cut off like a box.)
+ * `below()`: metres that a ray goes on below the land around the foot, which is a plane here and uneven out there. (For something as low as
+ * a dust devil none: one would see the dust below the ground lying over the ground in front of it, cut off like a box.)
  */
 export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name = 'column', span: spanOf = funnel.span,
-    toLand = null, around = () => funnel.uniforms.rTop.value * 1.9 + 40, before = () => funnel.uniforms.dustRadius.value * 0.8 }) {
+    below = () => funnel.uniforms.dustHeight.mul(0.12), around = () => funnel.uniforms.rTop.value * 1.9 + 40, before = () => funnel.uniforms.dustRadius.value * 0.8 }) {
     const { Fn, vec3, vec4, float, If, max, min, mix, exp, pow, dot, normalize } = T;
     const shared = (value) => { const node = T.uniform(value); return T.frameGroup ? node.setGroup(T.frameGroup) : node; };
     const f = funnel.uniforms, su = sky.uniforms;
@@ -26,9 +26,8 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
         const dir = normalize(T.cameraWorldMatrix.mul(vec4(normalize(view), 0)).xyz).toVar();
         const span = spanOf(org, dir).toVar();
         // down to the land around the foot, up to where the clouds take over
-        const down = org.y.sub(f.foot.y).add(f.dustHeight.mul(0.12)).div(max(dir.y.negate(), 1e-4));
         const up = f.foot.y.add(tall).sub(org.y).div(max(dir.y, 1e-4));
-        const t1 = min(span.y, toLand ? min(toLand(org, dir), dir.y.lessThan(0).select(float(1e6), up)) : dir.y.lessThan(0).select(down, up)).toVar();
+        const t1 = min(span.y, min(funnel.toLand(org, dir, below()), dir.y.lessThan(0).select(float(1e6), up))).toVar();
         If(t1.greaterThan(span.x), () => {
             const pixel = su.tanHalfFov.mul(2).div(T.screenSize.y);
             const it = look({ org, dir, t0: span.x, t1, pixel, mu: dot(su.cloudLightDir, dir) });
@@ -68,9 +67,10 @@ export function makeColumnPass(T, { sky, mist = null, funnel, look, tall, name =
     const place = (camera, height) => {
         const lean = f.lean.value, wide = Math.max(lean.length() * 0.62 + f.sway.value.length() + f.bend.value.length() + around(), f.dustRadius.value * 1.7 + lean.length() * 0.45) * 1.05;
         const x = f.foot.value.x + lean.x * 0.45, z = f.foot.value.z + lean.y * 0.45, near = camera.near * 2;
+        const low = Math.max(8, f.dustHeight.value * 0.15) + f.tilt.value.length() * f.dustRadius.value * 1.7;     // (on a hillside its dust reaches farther down)
         let x0 = 1, y0 = 1, x1 = -1, y1 = -1, closest = -Infinity;
         for (let i = 0; i < 8; i++) {
-            corner.set(x + (i & 1 ? wide : -wide), f.foot.value.y + (i & 2 ? height : -Math.max(8, f.dustHeight.value * 0.15)), z + (i & 4 ? wide : -wide), 1).applyMatrix4(camera.matrixWorldInverse);
+            corner.set(x + (i & 1 ? wide : -wide), f.foot.value.y + (i & 2 ? height : -low), z + (i & 4 ? wide : -wide), 1).applyMatrix4(camera.matrixWorldInverse);
             closest = Math.max(closest, corner.z);
             if (corner.z > -near) { x0 = y0 = -1; x1 = y1 = 1; continue; }     // around or beside the viewer
             corner.applyMatrix4(camera.projectionMatrix);
@@ -122,5 +122,5 @@ export function makeDustPass(T, { sky, mist, funnel, steps = 44 }) {
         return { radiance, transmittance: through, distance };
     };
     const wide = () => f.dustRadius.value * 1.9;
-    return makeColumnPass(T, { sky, mist, funnel, look, tall: max(f.dustHeight.mul(1.8), 1), name: 'weather_dust_devil', span: funnel.whirlSpan, toLand: funnel.toLand, around: wide, before: wide });
+    return makeColumnPass(T, { sky, mist, funnel, look, tall: max(f.dustHeight.mul(1.8), 1), name: 'weather_dust_devil', span: funnel.whirlSpan, below: () => 0, around: wide, before: wide });
 }

@@ -863,7 +863,7 @@ export function makeCloudVolume(T, {
                     at.assign(funnel.body(p, px));
                     tube.assign(funnel.extinction(at, px).mul(share));
                 });
-                if (land) If(f.dust.greaterThan(0.001).and(y.lessThan(f.dustHeight.mul(2.7))), () => {
+                if (land) If(f.dust.greaterThan(0.001).and(funnel.overLand(p).lessThan(f.dustHeight.mul(2.7))), () => {
                     const it = funnel.debris(p, px).toVar();
                     debris.assign(it.x);
                     lumps.assign(it.y);
