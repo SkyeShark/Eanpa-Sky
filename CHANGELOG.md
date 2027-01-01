@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased: faster frames
+
+**What stands still is drawn from recordings.** In the sample scene the processor set the pace, whatever the quality of the
+sky: for the shadows, the reflections and the picture itself three.js prepared some two hundred and fifty draws anew in every
+frame, and nearly none of them had changed. Now land, camp, plants, bushes, rocks and the snow on them are recorded once for each pass
+and replayed with one call (`object.standing`, `src/standing.js`; how a host does the same is in
+[docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#what-stands-still)). Whatever changes is noticed in the same
+frame, and the picture is the same, draw by draw. Values that all materials share are compared once and not in each
+of them, the places of all things are worked out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew
+four times a second.
+
+**No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
+moment its haze stood before the sky in upright stripes.
+
 ## 0.3.0 clouds and weather — 2027-01-01
 
 **Clouds.** Cumulus are solid bodies now, heaps of bulbs with flat bases, and every

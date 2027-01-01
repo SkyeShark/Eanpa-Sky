@@ -14,13 +14,13 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
     renderer.initRenderTarget(cube);
     const generator = new T.PMREMGenerator(renderer);
     const initialState = T.RendererUtils.saveRendererState(renderer);
-    let filtered,back;
-    try { renderer.setMRT(null); filtered = generator.fromCubemap(cube.texture); back=generator.fromCubemap(cube.texture); }
+    let filtered,older,back;
+    try { renderer.setMRT(null); [filtered,older,back]=[0,1,2].map(()=>generator.fromCubemap(cube.texture)); }
     finally { T.RendererUtils.restoreRendererState(renderer, initialState); }
     filtered.texture.name = 'eanpa-local-probe-pmrem';
     const tex = T.texture(filtered.texture,T.screenUV);
     tex.updateMatrix = false;
-    const oldTex=T.texture(back.texture,T.screenUV);oldTex.updateMatrix=false;
+    const oldTex=T.texture(older.texture,T.screenUV);oldTex.updateMatrix=false;
     const shared = value => T.uniform(value).setGroup(T.renderGroup);
     const center = shared(new T.Vector3()), boxMin = shared(new T.Vector3()), boxMax = shared(new T.Vector3());
     const oldCenter=shared(new T.Vector3()),oldMin=shared(new T.Vector3()),oldMax=shared(new T.Vector3()),blend=shared(1);
@@ -64,8 +64,10 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
         const state = T.RendererUtils.saveRendererState(renderer);
         try { renderer.setMRT(null); generator.fromCubemap(cube.texture,back); }
         finally { T.RendererUtils.restoreRendererState(renderer,state); }
-        const previous=filtered;filtered=back;back=previous;
-        tex.value=filtered.texture;oldTex.value=back.texture;
+        // (Every material of the scene has bound the picture that is shown and the one it grows out of. Those are copied into: exchanged for
+        // others, all of it would have to be bound anew every three seconds.)
+        renderer.copyTextureToTexture(filtered.texture,older.texture);
+        renderer.copyTextureToTexture(back.texture,filtered.texture);
         oldCenter.value.copy(center.value);oldMin.value.copy(boxMin.value);oldMax.value.copy(boxMax.value);
         center.value.copy(pending);
         // The land is open: what the probe has seen stands far away, but for the ground. (As the walls of a room of 32 m they
@@ -141,6 +143,6 @@ export function makeLocalReflectionProbe(T, renderer, scene, viewCamera, {size =
             stats.lastCaptureMs=performance.now()-started;
             return true;
         },
-        dispose() { if(disposed)return;disposed=true;cube.dispose();filtered.dispose();back.dispose();generator.dispose();heroes.clear();convex.clear(); },
+        dispose() { if(disposed)return;disposed=true;cube.dispose();filtered.dispose();older.dispose();back.dispose();generator.dispose();heroes.clear();convex.clear(); },
     };
 }

@@ -20,11 +20,12 @@ function fixture(options={}) {
         updateMatrixWorld(){}
     }
     const renderer={contextNode:{original:true},target:null,mrt:null,outputColorSpace:'display',toneMapping:'aces',
-        coordinateSystem:2001,draws:[],initRenderTarget(){},setRenderTarget(target,face){this.target=target;this.face=face},
+        coordinateSystem:2001,draws:[],copies:[],initRenderTarget(){},copyTextureToTexture(from,to){this.copies.push([from,to])},setRenderTarget(target,face){this.target=target;this.face=face},
         setMRT(mrt){this.mrt=mrt},render(scene,camera){this.onDraw?.(scene,camera);this.draws.push(camera.face)},
         async compileAsync(scene,camera){this.onCompile?.(scene,camera)}};
+    const nodes=[];
     const T={Vector3,CubeRenderTarget:Target,CubeCamera,PMREMGenerator:Generator,
-        uniform:value=>({value,setGroup(){return this}}),texture:value=>({value}),context:value=>value,mrt:value=>value,
+        uniform:value=>({value,setGroup(){return this}}),texture:value=>{const node={value};nodes.push(node);return node},context:value=>value,mrt:value=>value,
         RendererUtils:{saveRendererState:r=>({contextNode:r.contextNode,target:r.target,mrt:r.mrt,toneMapping:r.toneMapping,outputColorSpace:r.outputColorSpace}),
             restoreRendererState:(r,state)=>Object.assign(r,state)}};
     const scene=new Scene(),camera=new PerspectiveCamera();camera.position.set(0,4,0);
@@ -33,7 +34,7 @@ function fixture(options={}) {
     scene.add(hero,light);scene.updateMatrixWorld(true);
     const probe=makeLocalReflectionProbe(T,renderer,scene,camera,options);
     const environment={name:'sky'};probe.setEnvironment(environment);
-    return {probe,renderer,scene,hero,light,environment,resources};
+    return {probe,renderer,scene,hero,light,environment,resources,nodes};
 }
 
 test('local probe publishes six complete faces and restores visible-scene state',()=>{
@@ -62,6 +63,14 @@ test('a refreshed probe blends over time and does not overwrite either capture d
     time=4000;for(let i=0;i<6;i++)probe.update();assert.equal(probe.stats.captures,2);assert.equal(probe.stats.blend,0);
     time=4200;probe.invalidate();probe.update();assert.equal(probe.stats.blend,.5);assert.equal(renderer.draws.length,12);
     time=4400;probe.update();assert.equal(probe.stats.blend,1);assert.equal(renderer.draws.length,13);
+    probe.dispose();
+});
+
+// (Every material of the scene has these two bound: exchanged for others, all of it would be bound anew with each refresh.)
+test('materials look at the same two pictures all the time, and a refresh is copied into them',()=>{
+    let time=0;const {probe,renderer,nodes}=fixture({now:()=>time,blendSeconds:.4}),[shown,older]=nodes.map(node=>node.value);assert.notEqual(shown,older);
+    for(let round=1;round<4;round++){for(let i=0;i<6;i++)probe.update();assert.equal(probe.stats.captures,round);assert.deepEqual(nodes.map(node=>node.value),[shown,older]);
+        const [kept,fresh]=renderer.copies.splice(0);assert.ok(kept[0]===shown&&kept[1]===older,'what was shown is what it grows out of');assert.ok(fresh[1]===shown&&fresh[0]!==shown&&fresh[0]!==older);time+=4000;probe.update();time+=1;}
     probe.dispose();
 });
 
