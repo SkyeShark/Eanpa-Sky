@@ -14,7 +14,7 @@ const box = (s = 2) => new T.BoxGeometry(s, s, s), plain = (name, more = {}) => 
 
 /** A world: build(w) fills w.scene, w.put(thing, set, x, y, z) joins a thing to a set if this world is a recorded one. */
 async function world(standing, build, options) {
-    const gpu = pretendGPU(), renderer = await gpu.renderer(T, options), scene = new T.Scene(), eye = (x, y, z) => { const c = new T.PerspectiveCamera(60, 1, 0.1, 500); c.position.set(x, y, z); c.updateMatrixWorld(true); return c; };
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T, options); renderer.backend.jobs.together = standing; const scene = new T.Scene(), eye = (x, y, z) => { const c = new T.PerspectiveCamera(60, 1, 0.1, 500); c.position.set(x, y, z); c.updateMatrixWorld(true); return c; };
     const into = (name, more = {}) => { const t = new T.RenderTarget(64, 64, {type:T.HalfFloatType, ...more}); t.texture.name = name; return t; }, w = {gpu, renderer, scene, eye, into, camera:eye(0, 2, 12), target:into('view'), stats:renderer.standing.stats};
     w.put = (thing, set, x = 0, y = 1, z = 0) => { thing.position.set(x, y, z); thing.frustumCulled = false; if (standing && set) thing.standing = set; (thing.parent ?? scene).add(thing); return thing; };
     w.look = (target = w.target, camera = w.camera, what = scene) => { renderer.setRenderTarget(target); renderer.render(what, camera); renderer.setRenderTarget(null); };
@@ -34,7 +34,7 @@ async function host(why, {build, each, options, order = false, frames = 14, quie
         assert.equal(y.length, x.length, `${why}, picture ${i}: as many draws (${names(x)} / ${names(y)})`); const [p, q] = [sorted(told(x)), sorted(told(y))]; p.forEach((d, k) => assert.deepEqual(JSON.parse(q[k]), JSON.parse(d), `${why}, picture ${i}, draw ${k}`));
         if (order) assert.deepEqual(names(y), names(x), `${why}, picture ${i}: in the same order`);
     }
-    assert.deepEqual(b.gpu.faults, a.gpu.faults, why); return {a, b, stats:b.stats};
+    assert.deepEqual(b.gpu.faults, a.gpu.faults, why); assert.ok(![...a.gpu.faults, ...b.gpu.faults].some(f => /written again/.test(f)), why); return {a, b, stats:b.stats};
 }
 const habits = (title, all) => test(title, async () => { for (const [why, spec] of Object.entries(all)) await host(why, spec); });
 const second = w => { w.other = w.eye(9, 2, 3); w.map = w.into('second view'); };

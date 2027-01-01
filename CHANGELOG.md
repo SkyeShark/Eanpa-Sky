@@ -11,6 +11,11 @@ frame, and the picture is the same, draw by draw; what cannot be recorded, glass
 always. Values that all materials share are no longer compared part by part in each of them, the places of all things are worked
 out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew four times a second.
 
+**All passes of a frame go to the card together.** A frame has thirty-one passes, and each was handed to the browser's graphics
+process by itself, which cost that process more time than anything that was in them. They go in three parts now: each waits
+for the others as long as nothing comes too early or too late by that (`JobQueue`, described in
+[vendor/three/EANPA_PATCHES.md](vendor/three/EANPA_PATCHES.md)).
+
 **No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
 everything stands is drawn first and handed to the cloud pass (`reflectionPipeline.look()`, `behind` in
 [docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display)). What is seen of the sky is the

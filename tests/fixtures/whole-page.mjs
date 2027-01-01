@@ -50,6 +50,6 @@ export async function wholePage(kind = 'earth', {weather:name = 'rain', quality:
         const pipeline = makeNativeReflectionPipeline(T, renderer, scene, camera, sky, quality, fxaa); pipeline.setEnvironment(around);
         for (let i = 0; i < 3; i++) { active.update(0.1 + i / 60, 1 / 60); scene.updateMatrixWorld(true); await weather.prepareFrame(renderer, camera); await sky.prepareCloudShadows(renderer, camera); await pipeline.render(); }
         const pictures = material => pipelines.filter(p => p.label.includes(`_${material}_`)).map(p => p.layouts.flatMap(l => [...l.entries].filter(e => e.texture && e.visibility & 2).map(e => { const t = [...held.get(l) ?? []].find(h => h.binding === e.binding)?.resource?.texture; return {name:t?.label || 'no name', size:t ? `${t.width}x${t.height}` : ''}; }))).sort((a, b) => b.length - a.length)[0] ?? [];
-        return {T, scene, camera, renderer, active, sky, weather, pipeline, pipelines, pictures, said};
+        return {T, gpu, scene, camera, renderer, active, sky, weather, pipeline, pipelines, pictures, said};
     } finally { console.log = log; Object.assign(console, loud); }
 }

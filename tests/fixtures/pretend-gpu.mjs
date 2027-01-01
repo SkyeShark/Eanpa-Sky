@@ -6,7 +6,7 @@
 //   renderer.render(scene, camera);
 //   gpu.draws;      // [{ pipeline, target, width, count, instances, buffers: [Float32Array ...], textures: [name ...] }]
 //   gpu.faults;     // what a real one would refuse: a pipeline or a bundle in a pass of another form, something destroyed in
-//                   // a submit, a pass that samples what it draws into
+//                   // a submit, a pass that samples what it draws into. And a job that was written, and something it needs changed before it was handed over
 // (what a browser would bring along)
 globalThis.GPUTextureUsage ??= {COPY_SRC:1, COPY_DST:2, TEXTURE_BINDING:4, STORAGE_BINDING:8, RENDER_ATTACHMENT:16};
 globalThis.GPUBufferUsage ??= {MAP_READ:1, MAP_WRITE:2, COPY_SRC:4, COPY_DST:8, INDEX:16, VERTEX:32, UNIFORM:64, STORAGE:128, INDIRECT:256, QUERY_RESOLVE:512};
@@ -26,6 +26,7 @@ export function pretendGPU() {
         const self = {label, width, height, format, ...rest, id:++serial, destroy() { self.destroyed = true; }, createView:(d = {}) => ({texture:self, ...d})};
         return self;
     };
+    const needs = ({groups, vertices}) => [...groups.flatMap(g => g?.entries ?? []).map(e => e.resource?.texture ?? e.resource?.buffer), ...vertices].filter(Boolean);
     const pass = (descriptor, list = open) => {
         const state = {groups:[], pipeline:null, vertices:[]}, own = [...[...descriptor.colorAttachments ?? []].map(c => c?.view?.texture), descriptor.depthStencilAttachment?.view?.texture].filter(Boolean), [target] = own, depth = descriptor.depthStencilAttachment?.view?.texture;
         const form = descriptor.colorFormats ? formOf(descriptor.colorFormats, descriptor.depthStencilFormat, descriptor.sampleCount) : formOf(own.filter(t => t !== depth).map(t => t.format), depth?.format, target?.sampleCount);
@@ -43,33 +44,36 @@ export function pretendGPU() {
     const pipeline = d => ({label:d.label, form:formOf([...d.fragment?.targets ?? []].map(t => t?.format), d.depthStencil?.format, d.multisample?.count), groups:d.layout?.bindGroupLayouts?.length, slots:d.vertex?.buffers?.length, getBindGroupLayout:() => ({})});
     const queue = {
         writeBuffer(target, offset, data, from = 0, count) {
+            target.version = (target.version ?? 0) + 1;
             const unit = data.BYTES_PER_ELEMENT ?? 1, start = (data.byteOffset ?? 0) + from * unit, length = count === undefined ? data.byteLength - from * unit : count * unit;
             new Uint8Array(target.bytes).set(new Uint8Array(data.buffer ?? data, start, Math.min(length, target.size - offset)), offset);
         },
         // Here a pass sees its settings: as they are now, not as they were when it was described.
         submit(list) {
+            for (const {commands} of list) for (const c of commands) needs(c).forEach((thing, i) => { if (thing.version !== c.meant[i]) fault(`"${thing.label}" was written again before the job that draws "${c.pipeline}" into "${c.target}" was handed over`); });
             for (const {commands} of list) for (const {groups, vertices, ...draw} of commands) for (const thing of [...groups.flatMap(g => g.entries).map(e => e.resource?.texture ?? e.resource?.buffer), ...vertices]) if (thing?.destroyed) fault(`"${thing.label}" is destroyed, and a draw${draw.replayed ? ' that is replayed' : ''} into "${draw.target}" needs it`);
-            for (const {commands} of list) for (const {groups, vertices, ...draw} of commands) draws.push({...draw,
+            for (const {commands} of list) for (const {groups, vertices, meant, ...draw} of commands) draws.push({...draw,
                 textures:groups.flatMap(g => g.entries).map(e => e.resource?.texture?.label).filter(Boolean),
                 buffers:groups.flatMap(g => g.entries).map(e => e.resource?.buffer).filter(Boolean).map(b => new Float32Array(b.bytes.slice(0, b.size & ~3))),
                 vertices:vertices.filter(Boolean).map(b => new Float32Array(b.bytes.slice(0, b.size & ~3)))});
         },
-        writeTexture() {}, copyExternalImageToTexture() {}, onSubmittedWorkDone:async () => {},
+        writeTexture({texture:t}) { t.version = (t.version ?? 0) + 1; }, copyExternalImageToTexture(_, {texture:t}) { t.version = (t.version ?? 0) + 1; }, onSubmittedWorkDone:async () => {},
     };
     const names = ['core-features-and-limits', 'float32-filterable', 'depth32float-stencil8', 'texture-compression-bc', 'rg11b10ufloat-renderable'];
     const device = {
         features:new Set(names), limits:{maxUniformBufferBindingSize:65536, maxStorageBufferBindingSize:134217728, maxTextureDimension2D:16384, minUniformBufferOffsetAlignment:256, maxColorAttachments:8},
         lost:new Promise(() => {}), queue, addEventListener() {}, removeEventListener() {}, pushErrorScope() {}, popErrorScope:async () => null, destroy() {},
-        createBuffer:buffer, createTexture:texture, createSampler:d => ({...d}), createBindGroupLayout:d => ({...d}), createPipelineLayout:d => ({...d}), createBindGroup:({entries, ...d}) => ({...d, entries:[...entries]}),
+        createBuffer:buffer, createTexture:texture, importExternalTexture:() => ({label:'film'}), createSampler:d => ({...d}), createBindGroupLayout:d => ({...d}), createPipelineLayout:d => ({...d}), createBindGroup:({entries, ...d}) => ({...d, entries:[...entries]}),
         createShaderModule:d => ({...d, getCompilationInfo:async () => ({messages:[]})}), createRenderPipeline:pipeline, createRenderPipelineAsync:async d => pipeline(d),
         createComputePipeline:d => ({label:d.label}), createComputePipelineAsync:async d => ({label:d.label}), createQuerySet:() => later({}), createRenderBundleEncoder:d => { const recorded = [], p = pass({...d, colorFormats:[...d.colorFormats]}, recorded); for (const no of ['setBlendConstant', 'setStencilReference', 'setViewport', 'setScissorRect', 'beginOcclusionQuery', 'endOcclusionQuery', 'executeBundles', 'end']) delete p[no]; p.finish = () => ({recorded, form:p.form}); return p; },
         createCommandEncoder() {
             const from = open.length;
             return {beginRenderPass:pass, beginComputePass:() => pass({}), copyTextureToBuffer() {}, copyBufferToBuffer() {}, copyBufferToTexture() {}, copyTextureToTexture() {}, clearBuffer() {}, resolveQuerySet() {}, writeTimestamp() {},
-                finish:() => ({commands:open.splice(from)})};
+                finish:() => ({commands:open.splice(from).map(c => Object.assign(c, {meant:needs(c).map(thing => thing.version)}))})};
         },
     };
-    return {device, draws, faults,
+    // (jobs may wait to be handed over together: whoever looks sees all that were written so far)
+    return {device, get draws() { queue.submit([]); return draws; }, get faults() { queue.submit([]); return faults; },
         async renderer(T, options = {}) {
             const canvas = {style:{}, width:64, height:64, addEventListener() {}, removeEventListener() {}, setAttribute() {}, getContext:() => ({configure() {}, unconfigure() {}, getCurrentTexture:() => texture({label:'canvas', size:[64, 64], format:'bgra8unorm'})})};
             const kept = globalThis.navigator?.gpu;

@@ -210,6 +210,15 @@ class BloomNode extends TempNode {
 		this._separableBlurMaterials = [];
 
 		/**
+		 * EANPA: those of the vertical passes. Each direction has materials of its own, so nothing that a pass still needs is written anew for the next one
+		 * (that would hand over all jobs in between, ten times a picture).
+		 *
+		 * @private
+		 * @type {Array<NodeMaterial>}
+		 */
+		this._verticalBlurMaterials = [];
+
+		/**
 		 * The result of the luminance pass as a texture node for further processing.
 		 *
 		 * @private
@@ -332,6 +341,7 @@ class BloomNode extends TempNode {
 			this._renderTargetsVertical[ i ].setSize( resx, resy );
 
 			this._separableBlurMaterials[ i ].invSize.value.set( 1 / resx, 1 / resy );
+			this._verticalBlurMaterials[ i ].invSize.value.set( 1 / resx, 1 / resy );
 
 			resx = Math.floor( resx / 2 );
 			resy = Math.floor( resy / 2 );
@@ -377,8 +387,10 @@ class BloomNode extends TempNode {
 			_quadMesh.name = `Bloom [ Blur Horizontal - ${ i } ]`;
 			_quadMesh.render( renderer );
 
-			this._separableBlurMaterials[ i ].colorTexture.value = this._renderTargetsHorizontal[ i ].texture;
-			this._separableBlurMaterials[ i ].direction.value = _BlurDirectionY;
+			_quadMesh.material = this._verticalBlurMaterials[ i ];
+
+			this._verticalBlurMaterials[ i ].colorTexture.value = this._renderTargetsHorizontal[ i ].texture;
+			this._verticalBlurMaterials[ i ].direction.value = _BlurDirectionY;
 			renderer.setRenderTarget( this._renderTargetsVertical[ i ] );
 			_quadMesh.name = `Bloom [ Blur Vertical - ${ i } ]`;
 			_quadMesh.render( renderer );
@@ -427,6 +439,7 @@ class BloomNode extends TempNode {
 		for ( let i = 0; i < this._nMips; i ++ ) {
 
 			this._separableBlurMaterials.push( this._getSeparableBlurMaterial( sharedContext, kernelSizeArray[ i ] ) );
+			this._verticalBlurMaterials.push( this._getSeparableBlurMaterial( sharedContext, kernelSizeArray[ i ] ) );
 
 		}
 
@@ -489,6 +502,7 @@ class BloomNode extends TempNode {
 		for ( let i = 0; i < this._separableBlurMaterials.length; i ++ ) {
 
 			this._separableBlurMaterials[ i ].dispose();
+			this._verticalBlurMaterials[ i ].dispose();
 
 		}
 

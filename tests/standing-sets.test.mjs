@@ -12,7 +12,7 @@ const picture = (name, grey = 120) => Object.assign(new T.DataTexture(new Uint8A
 
 /** A yard with walls, trees in one instanced mesh, a ball that moves, sun and shadow. `standing`: whether walls, land and trees are recorded. */
 async function yard(standing) {
-    const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), seen = {};
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), seen = {}; renderer.backend.jobs.together = standing;
     renderer.shadowMap.enabled = true; camera.position.set(0, 2, 12); camera.updateMatrixWorld(true);
     const sun = new T.DirectionalLight(0xffffff, 2); sun.position.set(20, 30, 10); sun.castShadow = true; sun.shadow.mapSize.set(64, 64); scene.add(sun, sun.target, new T.HemisphereLight(0xffffff, 0x444444, 1));
     const wind = T.uniform(0).setGroup(T.renderGroup), tint = T.uniform(new T.Color(1, 1, 1)), own = T.uniform(0).onObjectUpdate(({object}) => object.userData.age ?? 0);

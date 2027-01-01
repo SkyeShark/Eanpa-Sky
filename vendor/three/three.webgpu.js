@@ -33824,7 +33824,7 @@ class Bindings extends DataMap {
 
 					if ( updated ) {
 
-						this.backend.updateBinding( binding );
+						this.backend.updateBinding( binding, bindGroup );
 
 					}
 
@@ -34073,7 +34073,7 @@ class Bindings extends DataMap {
 
 				if ( updated ) {
 
-					backend.updateBinding( binding );
+					backend.updateBinding( binding, bindGroup );
 
 					if ( ! binding.groupNode || binding.groupNode.shared !== true ) bindGroup.written = ( bindGroup.written || 0 ) + 1; // EANPA: (a recording of another view may rest on it)
 
@@ -62546,11 +62546,11 @@ class StandingSets {
 
 		if ( record.renderObjects.length === 0 ) return; // (none of them throws a shadow, say)
 
-		for ( const binding of record.shared ) {
+		for ( const [ binding, bindGroup ] of record.shared ) {
 
 			if ( nodes.updateGroup( binding ) === false ) continue;
 
-			if ( binding.update() ) backend.updateBinding( binding );
+			if ( binding.update() ) backend.updateBinding( binding, bindGroup );
 
 			if ( binding.updateRanges.length > 0 ) binding.clearUpdateRanges();
 
@@ -62571,7 +62571,7 @@ class StandingSets {
 	/** Takes note of all that a new recording depends on. Returns whether it is complete. */
 	gather( record, camera ) {
 
-		const { renderer } = this, { backend, _textures: textures } = renderer, states = new Set(), groups = new Set(), shared = new Set();
+		const { renderer } = this, { backend, _textures: textures } = renderer, states = new Set(), groups = new Set(), shared = new Map();
 		const materials = new Set(), geometries = new Set(), nodes = new Set(), pictures = new Map(), lists = new Map(), painted = new Set();
 		const before = new Map(), update = new Map(), after = new Map(), once = new Set(), asked = [], askedInTurn = [];
 
@@ -62655,12 +62655,12 @@ class StandingSets {
 
 					if ( binding.isNodeUniformsGroup === true ) {
 
-						if ( isShared ) shared.add( binding );
+						if ( isShared ) shared.set( binding, bindGroup );
 						else for ( const { nodeUniform } of binding.uniforms ) if ( ways.own.has( nodeUniform.node ) === false ) nodes.add( nodeUniform.node );
 
 					} else if ( binding.isNodeUniformBuffer === true ) {
 
-						if ( isShared ) shared.add( binding );
+						if ( isShared ) shared.set( binding, bindGroup );
 						else if ( ways.own.has( binding.nodeUniform ) === false ) nodes.add( binding.nodeUniform );
 
 					} else if ( binding.isSampledTexture === true ) {
@@ -79026,8 +79026,6 @@ class NodeStorageBuffer extends StorageBuffer {
 
 }
 
-const _commandList = [ null ];
-
 /**
  * A WebGPU backend utility module with common helpers.
  *
@@ -79321,20 +79319,183 @@ class WebGPUUtils {
 }
 
 /**
- * Submits a single GPU command to the device queue using a shared, module-scoped
- * array to avoid per-call array allocations.
+ * EANPA: jobs for the card that are handed over together.
+ *
+ * Every pass of a picture is a job of its own, and each that is handed over by itself costs the browser and the driver a fixed amount of work,
+ * however little there is in it. So the jobs wait for each other, as long as nothing comes too early or too late by that. They go at once when
+ *  - a value is written that one of those which wait still needs as it was (see `before()`),
+ *  - a list or a picture is uploaded, a buffer or a picture thrown away, something read back, or a host talks to the card himself,
+ *  - one of them has drawn the picture on the screen or in a headset (whoever looks at the canvas next shall find it), or uses what does not outlive this task, as a frame of a film.
+ * Whatever still waits at the end of a task goes then. The card is told the same, in the same order.
+ *
+ * `together = false` hands over each by itself (to compare), `stats` counts.
+ *
+ * @private
+ */
+class JobQueue {
+
+	/** The one of a device: all renderers that share it hand over their jobs in one order. */
+	static of( device ) {
+
+		let jobs = _jobQueues.get( device );
+
+		if ( jobs === undefined ) _jobQueues.set( device, jobs = new JobQueue( device ) );
+
+		return jobs;
+
+	}
+
+	constructor( device ) {
+
+		const { queue } = device;
+
+		this.waiting = [];
+		this.number = 1; // that of the job which is being written now. Whatever it uses carries it (`usedBy`).
+		this.oldest = Infinity; // with which the first of those that wait began
+		this.together = true;
+		this.planned = false;
+		this.isBrief = false; // (something in use will be gone after this task)
+		this.isBlind = false; // (something waits of which nobody knows what it uses)
+		this.stats = { jobs: 0, handedOver: 0 };
+
+		/** As those of the queue, but without handing over first: for whoever has asked `before()`. */
+		this.write = queue.writeBuffer.bind( queue );
+		this.submit = queue.submit.bind( queue );
+
+		// Whoever else uses the device need not know of this.
+
+		const first = ( object, name ) => {
+
+			const own = object[ name ];
+
+			if ( typeof own === 'function' ) object[ name ] = ( ...args ) => {
+
+				this.handOver();
+
+				return own.apply( object, args );
+
+			};
+
+		};
+
+		for ( const name of [ 'submit', 'writeBuffer', 'writeTexture', 'copyExternalImageToTexture', 'onSubmittedWorkDone' ] ) first( queue, name );
+
+		first( device, 'destroy' );
+		first( device, 'popErrorScope' ); // (a fault of a job is reported where it is handed over)
+
+		for ( const [ maker, names ] of [ [ 'createBuffer', [ 'destroy', 'mapAsync' ] ], [ 'createTexture', [ 'destroy' ] ], [ 'createQuerySet', [ 'destroy' ] ] ] ) {
+
+			const own = device[ maker ];
+
+			device[ maker ] = ( descriptor ) => {
+
+				const made = own.call( device, descriptor );
+
+				for ( const name of names ) first( made, name );
+
+				return made;
+
+			};
+
+		}
+
+		const film = device.importExternalTexture;
+
+		if ( typeof film === 'function' ) device.importExternalTexture = ( descriptor ) => {
+
+			this.hurry();
+
+			return film.call( device, descriptor );
+
+		};
+
+	}
+
+	/**
+	 * A job is ready.
+	 *
+	 * @param {GPUCommandBuffer} command - The job.
+	 * @param {number} [from=this.number] - The number with which it began. (A shadow may be drawn in the middle of a picture: that is a job of its own, and done before.)
+	 */
+	add( command, from = this.number ) {
+
+		this.waiting.push( command );
+		this.oldest = Math.min( this.oldest, from );
+		this.number ++;
+		this.stats.jobs ++;
+
+		if ( this.together === false ) {
+
+			this.handOver();
+
+		} else if ( this.planned === false ) {
+
+			this.planned = true;
+
+			setTimeout( () => {
+
+				this.planned = false;
+				this.handOver();
+
+			}, 0 );
+
+		}
+
+	}
+
+	/** What is being written now uses something that is gone after this task: all go as soon as whoever is drawing has come to an end. */
+	hurry() {
+
+		if ( this.isBrief ) return;
+
+		this.isBrief = true;
+
+		queueMicrotask( () => {
+
+			this.isBrief = false;
+			this.handOver();
+
+		} );
+
+	}
+
+	/** Values of this group are about to be written. */
+	before( bindGroup ) {
+
+		if ( this.waiting.length > 0 && ( bindGroup === undefined || bindGroup.usedBy >= this.oldest || this.isBlind ) ) this.handOver();
+
+	}
+
+	/** All that wait go now. */
+	handOver() {
+
+		if ( this.waiting.length === 0 ) return;
+
+		const list = this.waiting;
+
+		this.waiting = [];
+		this.oldest = Infinity;
+		this.isBlind = false;
+		this.stats.handedOver ++;
+
+		this.submit( list );
+
+	}
+
+}
+
+const _jobQueues = /*@__PURE__*/ new WeakMap();
+
+/**
+ * Submits a single GPU command to the device queue, together with others (see JobQueue).
  *
  * @private
  * @param {GPUDevice} device - The GPU device.
  * @param {GPUCommandBuffer} command - The command buffer to submit.
  */
-function submit( device, command ) {
+function submit( device, command, from ) {
 
-	_commandList[ 0 ] = command;
-
-	device.queue.submit( _commandList );
-
-	_commandList[ 0 ] = null;
+	JobQueue.of( device ).add( command, from ); // EANPA: (it waits for others)
 
 }
 
@@ -86471,7 +86632,7 @@ class WebGPUBindingUtils {
 
 		if ( updateRanges.length === 0 ) {
 
-			device.queue.writeBuffer(
+			backend.jobs.write(
 				buffer,
 				0,
 				array,
@@ -86497,7 +86658,7 @@ class WebGPUBindingUtils {
 
 				// keep merging while the next range is contiguous
 
-				if ( next !== undefined && next.start === end ) continue;
+				if ( next !== undefined && next.start - end <= 64 ) continue; // EANPA: nor if only a little lies between them (that is written as it was)
 
 				// write the merged range
 
@@ -86506,7 +86667,7 @@ class WebGPUBindingUtils {
 
 				const bufferOffset = dataOffset * ( isTyped ? array.BYTES_PER_ELEMENT : 1 ); // bufferOffset is always in bytes
 
-				device.queue.writeBuffer(
+				backend.jobs.write(
 					buffer,
 					bufferOffset,
 					array,
@@ -88821,6 +88982,13 @@ class WebGPUBackend extends Backend {
 
 		this.device = device;
 
+		/**
+		 * EANPA: hands over the jobs for the card, several at a time.
+		 *
+		 * @type {JobQueue}
+		 */
+		this.jobs = JobQueue.of( device );
+
 		this.trackTimestamp = this.trackTimestamp && this.hasFeature( GPUFeatureName.TimestampQuery );
 
 		this.updateSize();
@@ -89006,11 +89174,11 @@ class WebGPUBackend extends Backend {
 
 		if ( samples > 0 ) {
 
-			colorAttachment.resolveTarget = this.context.getCurrentTexture().createView();
+			colorAttachment.resolveTarget = this._getScreenTexture().createView();
 
 		} else {
 
-			colorAttachment.view = this.context.getCurrentTexture().createView();
+			colorAttachment.view = this._getScreenTexture().createView();
 
 		}
 
@@ -89408,6 +89576,8 @@ class WebGPUBackend extends Backend {
 	beginRender( renderContext ) {
 
 		const renderContextData = this.get( renderContext );
+
+		renderContextData.jobFrom = this.jobs.number; // EANPA
 
 		//
 
@@ -90088,7 +90258,9 @@ class WebGPUBackend extends Backend {
 
 		}
 
-		submit( this.device, renderContextData.encoder.finish() );
+		submit( this.device, renderContextData.encoder.finish(), renderContextData.jobFrom );
+
+		if ( renderContext.textures === null || this._hasExternalTexture( renderContext ) ) this.jobs.handOver(); // EANPA: (the picture on the screen, or in a headset)
 
 
 		//
@@ -90382,6 +90554,8 @@ class WebGPUBackend extends Backend {
 
 		const groupGPU = this.get( computeGroup );
 
+		groupGPU.jobFrom = this.jobs.number; // EANPA
+
 		//
 
 		const label = 'computeGroup_' + computeGroup.id;
@@ -90437,6 +90611,7 @@ class WebGPUBackend extends Backend {
 			const bindingsData = this.get( bindGroup );
 
 			passEncoderGPU.setBindGroup( i, bindingsData.group );
+			bindGroup.usedBy = this.jobs.number; // EANPA
 
 		}
 
@@ -90523,7 +90698,7 @@ class WebGPUBackend extends Backend {
 
 		groupData.passEncoderGPU.end();
 
-		submit( this.device, groupData.cmdEncoderGPU.finish() );
+		submit( this.device, groupData.cmdEncoderGPU.finish(), groupData.jobFrom );
 
 	}
 
@@ -90577,6 +90752,7 @@ class WebGPUBackend extends Backend {
 
 				passEncoderGPU.setBindGroup( i, bindGroupGPU );
 				currentBindingGroups[ i ] = bindGroupGPU;
+				bindGroup.usedBy = this.jobs.number; // EANPA
 
 			}
 
@@ -91261,6 +91437,21 @@ class WebGPUBackend extends Backend {
 
 		renderContextData.renderBundles.push( this.get( bundle ).bundleGPU );
 
+		this.jobs.isBlind = true; // EANPA: (what a bundle group uses is not noted)
+
+	}
+
+	/**
+	 * EANPA: the picture on the screen. The browser takes it after this task: whatever draws into it has to be handed over by then.
+	 *
+	 * @return {GPUTexture} The picture.
+	 */
+	_getScreenTexture() {
+
+		this.jobs.hurry();
+
+		return this.context.getCurrentTexture();
+
 	}
 
 	/**
@@ -91288,6 +91479,8 @@ class WebGPUBackend extends Backend {
 		const renderContextData = this.get( renderContext );
 
 		renderContextData.currentPass.executeBundles( [ this.get( bundle ).bundleGPU ] );
+
+		for ( let i = 0; i < bundle.groups.length; i ++ ) bundle.groups[ i ].bindGroup.usedBy = this.jobs.number;
 
 		// (after that a pass has forgotten its pipeline and all that was bound)
 
@@ -91396,7 +91589,9 @@ class WebGPUBackend extends Backend {
 	 *
 	 *  @param {Buffer} binding - The buffer binding to update.
 	 */
-	updateBinding( binding ) {
+	updateBinding( binding, bindGroup ) {
+
+		this.jobs.before( bindGroup ); // EANPA
 
 		this.bindingUtils.updateBinding( binding );
 
@@ -91650,7 +91845,7 @@ class WebGPUBackend extends Backend {
 
 			} else {
 
-				sourceGPU = this.context.getCurrentTexture();
+				sourceGPU = this._getScreenTexture();
 
 			}
 

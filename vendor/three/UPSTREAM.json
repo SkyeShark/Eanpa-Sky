@@ -59,7 +59,7 @@
       "path": "addons/tsl/display/BloomNode.js",
       "packagePath": "examples/jsm/tsl/display/BloomNode.js",
       "upstreamSha256": "f28a279656a37cf44bc09e45fd2de5df93a17cffad77f6da0a5bcd979cfd6525",
-      "patched": false
+      "patched": true
     },
     {
       "path": "addons/tsl/display/boxBlur.js",

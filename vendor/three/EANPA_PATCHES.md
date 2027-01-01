@@ -94,6 +94,15 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   last is kept with the value itself, and a group only asks whether it has that (`UniformsGroup.updateShared()`); before,
   a scene of fifty materials asked what kind each is, and compared it part by part with its own list, fifty times in every
   pass. And a value is asked once what kind it is, not in every update (`uniform.kind`).
+- Jobs for the card are handed over together (`JobQueue`, `renderer.backend.jobs`). Every pass is a job of its own, and each
+  that is handed over by itself costs the browser and the driver a fixed amount of work, however little there is in it. They
+  wait for each other until a value is written that one of them still needs, until something is uploaded, read back or thrown
+  away, the picture on the screen is drawn, or a host uses the device himself (his calls are caught), and at the latest until
+  the task ends. In the sample scene thirty-one jobs a picture go in three parts. `jobs.together = false` hands over each by
+  itself, `jobs.stats` counts. Covered by `tests/jobs-together.test.mjs`, where a pretended card checks for every job that
+  nothing it needs has changed since it was written.
+- Numbers of one buffer that lie at most 64 apart are written in one go.
+- `BloomNode` has materials for each direction of its blur. One for both had its direction written ten times a picture.
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.
