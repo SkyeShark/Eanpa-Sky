@@ -946,8 +946,13 @@ function weatherMapValues() {
             return veil.add(vec4(rgba).mul(veil.a.oneMinus()));
         };
         const cloudOut = Fn(() => {
-            const dir = screenRayDir().toVar();
-            return underMist(cloudBody(dir, cameraPosition, { withIce: u.iceInDome, screen: true }), dir, cameraPosition);
+            const seen = vec4(0).toVar();
+            // (less than nothing: land or a house covers this block of pixels and all around it, and nobody sees what is drawn here)
+            If(u.clearWay.lessThan(0.5).or(clearWayMap.sample(T3.screenUV).level(0).r.greaterThanEqual(0)), () => {
+                const dir = screenRayDir().toVar();
+                seen.assign(underMist(cloudBody(dir, cameraPosition, { withIce: u.iceInDome, screen: true }), dir, cameraPosition));
+            });
+            return seen;
         });
         // analytic ringworld band along a ray — SHARED by the env bake and the
         // live reflection hook. The band mesh is depthless by design (local
@@ -1366,18 +1371,25 @@ function weatherMapValues() {
              * For a pass that draws the cloud dome itself: render `material` into a target
              * with one texel per block of pixels, give its texture to `use`, draw the dome.
              * The picture is the same and takes a quarter fewer steps.
+             * open: a picture of the same size, 0 where a block of pixels is covered altogether by what stands in front of
+             * the clouds. Where its neighbours are covered too, no ray is sent at all.
              */
             clearWay: {
                 BLOCK: 8,
                 use(texture) { clearWayMap.value = texture ?? noClearWay; u.clearWay.value = texture ? 1 : 0; },
-                createMaterial() {
+                createMaterial(open = null) {
                     const material = new T3.NodeMaterial();
                     material.name = 'Clear way to the clouds';
                     material.depthTest = material.depthWrite = material.toneMapped = false;
                     material.fragmentNode = Fn(() => {
                         const dir = screenRayDir().toVar(), org = u.camWorld.mul(vec4(0, 0, 0, 1)).xyz.toVar(), block = screenPixel().toVar(), way = float(0).toVar();
+                        const free = float(open ? 0 : 1).toVar();
+                        if (open) {
+                            const here = screenCoordinate.xy.floor(), last = vec2(T3.textureSize(open, 0)).sub(1).toVar();
+                            for (const y of [-1, 0, 1]) for (const x of [-1, 0, 1]) free.assign(max(free, T3.textureLoad(open, T3.ivec2(clamp(here.add(vec2(x, y)), vec2(0), last))).r));
+                        }
                         // blocks on the horizon hold rays of every length: those start by themselves
-                        If(dir.y.greaterThan(block.add(0.003)).and(u.finalMul.greaterThan(0.0001)), () => {
+                        If(free.lessThan(0.5), () => { way.assign(-1); }).ElseIf(dir.y.greaterThan(block.add(0.003)).and(u.finalMul.greaterThan(0.0001)), () => {
                             // the upper rays of the block reach the clouds first
                             const [first] = layerSpan(normalize(dir.add(vec3(0, block.mul(0.75), 0))), org), [, last] = layerSpan(dir, org);
                             way.assign(cloudVolume.clearWay({ dir, org, t0: max(first, 0), t1: last, spread: block.mul(0.7072), pixel: block.div(8), steps: 64 }));

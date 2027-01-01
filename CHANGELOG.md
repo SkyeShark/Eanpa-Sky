@@ -11,6 +11,11 @@ frame, and the picture is the same, draw by draw. Values that all materials shar
 of them, the places of all things are worked out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew
 four times a second.
 
+**No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
+everything stands is drawn first and handed to the cloud pass (`reflectionPipeline.look()`, `behind` in
+[docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display)). What is seen of the sky is the
+same to the last digit.
+
 **No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
 moment its haze stood before the sky in upright stripes.
 

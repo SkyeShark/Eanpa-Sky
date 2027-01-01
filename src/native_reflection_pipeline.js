@@ -209,6 +209,14 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         hasHistory = true; historyValid.value = 1;
     };
     prepareHistory();
+    // (nothing moves between the passes of one picture: where everything stands is worked out once)
+    let placed = false;
+    const inPlace = async draw => {
+        const moves = scene.matrixWorldAutoUpdate;
+        if (moves) { if (!placed) scene.updateMatrixWorld(); placed = true; scene.matrixWorldAutoUpdate = false; }
+        try { return await draw(); } finally { scene.matrixWorldAutoUpdate = moves; }
+    };
+    let looked = false;
     return {supported:true, mode:'native-pbr-screen-space-radiance', pipeline, scenePass, history, trace, geometry, localProbe, mirrors, ambientOcclusion, skyLayers, registerObject, invalidateHistory,
         ssrImplementation:'current-geometry-motion-reprojected-radiance', ssrNode:params,
         ssrMaterialResponse:'native-three-base-clearcoat-anisotropy-iridescence-specular-ior',
@@ -245,15 +253,21 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
             }
             finally {for(const layer of skyLayers)layer.restoreVisibility();renderer.contextNode=savedContext;renderer.setRenderTarget(savedTarget);renderer.setMRT(savedMrt);}
         },
-        async render(){if(!disposed){
-            // (nothing moves between the passes of one picture: where everything stands is worked out once)
-            const moves=scene.matrixWorldAutoUpdate;if(moves){scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false;}
+        /**
+         * Draws where everything stands, the first step of render(), for whoever wants to know it earlier: what something covers
+         * of the sky needs no clouds. Gives a picture whose alpha is above zero where something stands that hides what lies behind it.
+         * Nothing may be moved between this and render().
+         */
+        async look(){if(disposed)return null;looked=placed=false;
+            await inPlace(()=>geometry.render());looked=true;return geometry.target.textures[1];
+        },
+        async render(){if(!disposed)await inPlace(async()=>{
             try{prepareHistory();for(const layer of skyLayers)await layer.render();
-            if(!auditing)mirrors.update(localProbe.update());await geometry.render();ambientOcclusion.render();
+            if(!auditing)mirrors.update(localProbe.update());if(!looked)await geometry.render();ambientOcclusion.render();
             emissionPresent=hasVisibleEmission(scene,camera);
             bloomWeight.value=bloomEnabled && emissionPresent ? 1 : 0;
             pipeline.render();if(!auditing)captureHistory();
-        }finally{scene.matrixWorldAutoUpdate=moves;for(const layer of skyLayers)layer.restoreVisibility();}}},
+        }finally{looked=placed=false;for(const layer of skyLayers)layer.restoreVisibility();}});},
         dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();mirrors.dispose();bodies?.dispose();capture.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
             display._quadMesh?.material?.dispose();display.renderTarget?.dispose();display.dispose();
             for(const [material,state]of installed){state.release();material.needsUpdate=true;}

@@ -1,6 +1,8 @@
 // Current geometry, with the previous position of each visible sample. This
 // inexpensive unlit pass lets native PBR trace moving/skinned objects without
 // intersecting their stale silhouettes in last frame's depth buffer.
+// The alpha of its second picture names the object: above zero where it hides what
+// lies behind it, below where it can be seen through, nothing where the sky is.
 export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const target=new T.RenderTarget(1,1,{count:2,type:T.HalfFloatType,samples:0,
         minFilter:T.NearestFilter,magFilter:T.NearestFilter});
@@ -11,7 +13,8 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const identity=new WeakMap();let nextId=1;
     const objectId=object=>{if(!identity.has(object))identity.set(object,nextId++);return identity.get(object);};
     const convex=T.uniform(1).onObjectUpdate(({object})=>receiverIds(object));
-    const key=T.uniform(0).onObjectUpdate(({object})=>objectId(object));
+    const hides=({material})=>Array.isArray(material)?material.every(part=>!part.transparent):!material.transparent;
+    const key=T.uniform(0).onObjectUpdate(({object})=>hides(object)?objectId(object):-objectId(object));
     const previousPosition=T.velocity.previousCameraViewMatrix.mul(T.velocity.previousModelWorldMatrix)
         .mul(T.vec4(T.positionPrevious,1));
     const previousZ=T.varying(previousPosition.z,'reflectionPreviousViewZ');

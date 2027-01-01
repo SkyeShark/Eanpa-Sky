@@ -32,9 +32,9 @@ function world({divisor = 2, capture = {width:64, height:32, bands:4, refreshSec
     /** builds whatever waits, or lets it fail */
     const finish = async error => { while (building.length) { const job = building.shift(); if (error) job.fail(error); else job.done(); await tick(); } };
     /** draws frames and tells what went into which picture */
-    const go = async (frames, dt = .1) => {
+    const go = async (frames, dt = .1, behind = null) => {
         drawn.length = 0;
-        for (let i = 0; i < frames; i++) { uniforms.time.value += dt; await pass.render(); }
+        for (let i = 0; i < frames; i++) { uniforms.time.value += dt; await pass.render(behind); }
         const count = name => drawn.filter(n => n.startsWith(name)).length;
         return {live:count('eanpa_current_spatial_clouds'), clear:count('eanpa_clear_way'), bands:count('eanpa-cloud-panorama'), order:[...drawn]};
     };
@@ -53,7 +53,7 @@ test('a storm is drawn live once its shader is built, and the panorama goes on f
     const w = world(); await w.start(); await w.go(5);
     w.sky.needsLiveClouds = true;
     const waiting = await w.go(30);
-    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']);
+    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_blocks_with_sky', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']);
     await w.finish();
     const fading = await w.go(16);
     assert.equal(fading.live, 16); assert.equal(fading.clear, 16);
@@ -107,6 +107,14 @@ test('Balanced looks up the clear way before every picture of the clouds, and ne
     assert.deepEqual(frames.order, Array(3).fill(['eanpa_current_spatial_background', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']).flat());
     w.sky.domes[1].visible = false; assert.equal((await w.go(3)).clear, 0);
     w.pass.dispose();
+});
+
+test('which blocks show the sky is asked only when something says what stands there, and only where clouds are drawn', async () => {
+    const stands = new WebGPU.DataTexture(new Float32Array(4), 1, 1, WebGPU.RGBAFormat, WebGPU.FloatType), asked = order => order.filter(name => name === 'eanpa_blocks_with_sky').length;
+    const live = world({capture:null}); await live.start();
+    assert.deepEqual((await live.go(2, .1, stands)).order, Array(2).fill(['eanpa_current_spatial_background', 'eanpa_blocks_with_sky', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']).flat());
+    assert.equal(asked((await live.go(2)).order), 0); live.sky.domes[1].visible = false; assert.equal(asked((await live.go(2, .1, stands)).order), 0); live.pass.dispose();
+    const resting = world(); await resting.start(); assert.equal(asked((await resting.go(20, .1, stands)).order), 0, 'a panorama holds the whole sky'); resting.pass.dispose();
 });
 
 test('a texel that no slope explains takes the light of its neighbours; slopes, edges, small lumps and every cover stay', async () => {

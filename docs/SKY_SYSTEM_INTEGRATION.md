@@ -141,6 +141,10 @@ anew. Put into one set what changes together. Your own values that change in eve
 [vendor/three/EANPA_PATCHES.md](../vendor/three/EANPA_PATCHES.md) under `object.standing`. Snow that lies on copies joins
 their set: `snow.dressPlant(model, { copies, into, standing: 'rocks' })`.
 
+The sets are drawn in the order in which the scene is gone through, and after those the ones that are named in
+`renderer.standing.last`. Name there what all the rest stands on: land that is drawn first is shaded below every house and
+tree, for nothing.
+
 ## Performance cloud display
 
 The existing three presets remain. Performance uses a periodically captured
@@ -206,13 +210,22 @@ await display.compileAsync();
 
 // In the host's serialized frame, after updating sky/weather uniforms:
 await sky.prepareCloudShadows(renderer, camera);
-await display.render();
+const behind = await hostReflectionPipeline.look?.();
+await display.render(behind);
 await hostReflectionPipeline.render();
 
 // Dispose the display before replacing its sky.
 display.dispose();
 sky.dispose();
 ```
+
+`behind` is optional. It is a picture of this frame, from the same camera and as large
+as the screen (RGBA, 32-bit floats), whose alpha is above zero wherever something stands
+that hides the sky. The clouds behind it are then not worked out; what is seen of the
+sky stays the same to the last digit. The pipeline in `src/` has such a picture, since it
+draws where everything stands before all else, and hands it out with `look()`. Nothing
+may be moved between `look()` and `render()`. Things that can be seen through (a
+`transparent` material) hide nothing.
 
 Custom hosts can instead import `makeCachedCloudDisplay` from
 `engine/cached_cloud_display.js`, register it with

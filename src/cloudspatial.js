@@ -11,6 +11,8 @@ import { makeCachedCloudDisplay } from '../engine/cached_cloud_display.js';
 // background and cloud volume use separate targets so authored layers can
 // remain between them (Ringworld background -100, structure -99, cloud -98,
 // curved high cloud -97) instead of being flattened into the wrong order.
+// Whoever knows by then what stands in front of the sky hands it to render():
+// clouds that land and houses cover are not worked out.
 
 const LUMINANCE = [0.2126, 0.7152, 0.0722];
 
@@ -41,6 +43,22 @@ export const evenLight = (T, texel) => T.Fn(() => {
     });
     return own;
 })();
+
+/**
+ * 1 where a block of pixels shows some of the sky, 0 where something covers all of it. stands(x, y): above zero where something stands
+ * that hides what lies behind it. from, to: the first pixel of the block, and the first one after it.
+ */
+export const showsSky = (T, stands, from, to) => T.Fn(() => {
+    const open = T.float(0).toVar(), first = from.toVar(), end = to.toVar();
+    T.Loop({ start: T.int(first.y), end: T.int(end.y), type: 'int', name: 'row' }, ({ row }) => {
+        T.Loop({ start: T.int(first.x), end: T.int(end.x), type: 'int', name: 'column' }, ({ column }) => {
+            T.If(stands(column, row).lessThanEqual(0), () => { open.assign(1); T.Break(); });
+        });
+        T.If(open.greaterThan(0.5), () => { T.Break(); });
+    });
+    return open;
+})();
+
 
 export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) {
     const T3 = THREE;
@@ -154,6 +172,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     // How far the air is clear, one texel per block of pixels. It is drawn first and
     // every ray then starts close to its cloud: the same picture in fewer steps.
     let clearTarget = null, clearQuad = null;
+    // And which of these blocks show any of the sky (`behind` in render()).
+    let openTarget = null, openQuad = null;
+    const nothing = new T3.DataTexture(new Float32Array(4), 1, 1, T3.RGBAFormat, T3.FloatType), anywhere = new T3.DataTexture(new Uint16Array([0x3c00]), 1, 1, T3.RedFormat, T3.HalfFloatType);
+    nothing.needsUpdate = anywhere.needsUpdate = true;
+    const standing = T3.texture(nothing), open = T3.texture(anywhere), blocks = T3.uniform(new T3.Vector2(1, 1));
+    standing.updateMatrix = open.updateMatrix = false;
     const clearSize = () => [width(), height()].map((n) => Math.max(1, Math.ceil(n / sky.clearWay.BLOCK)));
     const makeClearWay = () => {
         clearTarget = new T3.RenderTarget(...clearSize(), {
@@ -162,13 +186,29 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         clearTarget.texture.name = 'eanpa_clear_way';
         clearTarget.texture.colorSpace = T3.NoColorSpace;
         clearTarget.texture.generateMipmaps = false;
-        clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial());
+        openTarget = clearTarget.clone();
+        openTarget.texture.name = 'eanpa_blocks_with_sky';
+        openQuad = new T3.QuadMesh(new T3.NodeMaterial());
+        openQuad.name = openQuad.material.name = 'blocks that show some of the sky';
+        openQuad.material.depthTest = openQuad.material.depthWrite = openQuad.material.toneMapped = false;
+        openQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
+        {
+            const block = T3.screenCoordinate.xy.floor(), size = T3.vec2(T3.textureSize(standing, 0)), share = size.div(blocks);
+            openQuad.material.fragmentNode = T3.vec4(showsSky(T3, (x, y) => T3.textureLoad(standing, T3.ivec2(x, y)).a, block.mul(share).floor(), block.add(1).mul(share).ceil().min(size)), 0, 0, 1);
+        }
+        blocks.value.set(...clearSize());
+        clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial(open));
         // QuadMesh.render would swap the vertex graph, and what was compiled ahead would be built again.
         clearQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
         clearQuad.name = 'clear_way_to_the_clouds';
         sky.clearWay.use(clearTarget.texture);
     };
-    const drawClearWay = () => { renderer.setRenderTarget(clearTarget); renderer.render(clearQuad, clearQuad.camera); };
+    const drawClearWay = (behind = null) => {
+        open.value = behind ? openTarget.texture : anywhere;
+        if (behind) { standing.value = behind; renderer.setRenderTarget(openTarget); renderer.render(openQuad, openQuad.camera); }
+        renderer.setRenderTarget(clearTarget); renderer.render(clearQuad, clearQuad.camera);
+    };
+    const resizeClearWay = () => { clearTarget?.setSize(...clearSize()); openTarget?.setSize(...clearSize()); if (clearTarget) blocks.value.set(...clearSize()); };
 
     const savedClearColor = new T3.Color();
     let backgroundDome = null;
@@ -189,7 +229,10 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         try {
             dome.visible = true; renderer.setMRT(null);
             const building = [];
-            if (clearQuad) { renderer.setRenderTarget(clearTarget); building.push(renderer.compileAsync(clearQuad, clearQuad.camera)); }
+            if (clearQuad) {
+                renderer.setRenderTarget(openTarget); building.push(renderer.compileAsync(openQuad, openQuad.camera));
+                renderer.setRenderTarget(clearTarget); building.push(renderer.compileAsync(clearQuad, clearQuad.camera));
+            }
             renderer.setRenderTarget(cloudTarget);
             building.push(renderer.compileAsync(cloudScene, camera));
             renderer.setRenderTarget(evenTarget);
@@ -290,7 +333,8 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                     else{
                         renderer.setRenderTarget(cloudTarget);
                         await renderer.compileAsync(cloudScene,camera);
-                        if(clearQuad){renderer.setRenderTarget(clearTarget);await renderer.compileAsync(clearQuad,clearQuad.camera);}
+                        if(clearQuad){renderer.setRenderTarget(openTarget);await renderer.compileAsync(openQuad,openQuad.camera);
+                            renderer.setRenderTarget(clearTarget);await renderer.compileAsync(clearQuad,clearQuad.camera);}
                         renderer.setRenderTarget(evenTarget);
                         await renderer.compileAsync(evenQuad,evenQuad.camera);
                     }
@@ -312,15 +356,18 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 await renderer.backend.device.queue.onSubmittedWorkDone();
             }finally{cloudDome.visible=visible;T3.RendererUtils.restoreRendererState(renderer,state);}
         },
-        async render() {
+        /**
+         * behind: a picture as large as the screen and of this very frame, from the same camera, whose alpha is above zero where
+         * something stands that hides the sky (32-bit numbers, as reflectionPipeline.look() gives it). Without it all clouds are worked out.
+         */
+        async render(behind = null) {
             if (disposed || !backgroundDome || !cloudDome) return;
             const drawLive = cachedClouds ? chooseLive() : true;
             // (also behind the live clouds: reflections are made from the panorama)
             if(cachedClouds)await cachedClouds.update();
             // Center the shells on the observer. Their content uses either
             // current screen UV or a world ray, independently of shell position.
-            backgroundProxy.position.copy(camera.position);
-            proxy.position.copy(camera.position);
+            for(const shell of [backgroundProxy,proxy]){shell.position.copy(camera.position);shell.updateMatrixWorld();}
             const previousTarget = renderer.getRenderTarget();
             renderer.getClearColor(savedClearColor);
             const previousAlpha = renderer.getClearAlpha();
@@ -328,7 +375,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 renderer.setRenderTarget(backgroundTarget);
                 renderer.setClearColor(0x000000, 1);
                 await renderer.renderAsync(backgroundScene, camera);
-                if(drawLive){if(clearQuad&&cloudDome.visible)drawClearWay();
+                if(drawLive){if(clearQuad&&cloudDome.visible)drawClearWay(behind);
                 renderer.setRenderTarget(cloudTarget);
                 renderer.setClearColor(0x000000, 0);
                 await renderer.renderAsync(cloudScene, camera);
@@ -342,7 +389,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             if (!disposed) {
                 backgroundTarget.setSize(...full());
                 cloudTarget.setSize(width(), height()); evenTarget.setSize(width(), height());
-                clearTarget?.setSize(...clearSize());
+                resizeClearWay();
                 targetSize.value.set(width(), height());
             }
         },
@@ -353,7 +400,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             if (resolved === divisor) return false;
             divisor = resolved;
             cloudTarget.setSize(width(), height()); evenTarget.setSize(width(), height());
-            clearTarget?.setSize(...clearSize());
+            resizeClearWay();
             targetSize.value.set(width(), height());
             reduced.value = divisor > 1 ? 1 : 0;
             return true;
@@ -385,14 +432,15 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
                 attachedScene.remove(backgroundProxy, proxy);
             }
             if (clearTarget) sky.clearWay.use(null);
-            const owner = sky, way = clearTarget, quad = clearQuad;
+            const owner = sky, way = clearTarget, quad = clearQuad, openWay = openTarget, openDraw = openQuad;
             const release = () => {
                 backgroundTarget.dispose();
                 cloudTarget.dispose();
                 evenTarget.dispose();
                 evenQuad.material.dispose();
-                way?.dispose();
-                quad?.material.dispose();
+                way?.dispose(); openWay?.dispose();
+                quad?.material.dispose(); openDraw?.material.dispose();
+                nothing.dispose(); anywhere.dispose();
                 proxyGeometry.dispose();
                 backgroundMaterial.dispose();
                 proxyMaterial.dispose();
@@ -401,7 +449,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             // after the sky has been thrown away: tidy up behind it.
             if (liveCompiling) void livePipeline.finally(() => { release(); owner?.releaseDomes?.(); });
             else release();
-            clearTarget = clearQuad = null;
+            clearTarget = clearQuad = openTarget = openQuad = null;
             backgroundDome = null;
             cloudDome = null;
             sky = null;

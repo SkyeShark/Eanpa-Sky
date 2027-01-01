@@ -2004,8 +2004,11 @@ async function tick(now, dt) {
         if (jumped || eclipseChanged) reflectionPipeline?.mirrors?.invalidate();
     }
     if (spatialClouds) {
+        // (what land and houses cover of the sky gets no clouds: where everything stands is drawn first)
+        globalThis._frameStage = 'where-things-stand';
+        const behind = await reflectionPipeline?.look?.();
         globalThis._frameStage = 'spatial-clouds';
-        await spatialClouds.render();
+        await spatialClouds.render(behind);
     }
     if (reflectionPipeline) {
         globalThis._frameStage = 'reflection-pipeline';
