@@ -1,8 +1,12 @@
 // Current geometry, with the previous position of each visible sample. This
 // inexpensive unlit pass lets native PBR trace moving/skinned objects without
 // intersecting their stale silhouettes in last frame's depth buffer.
-// The alpha of its second picture names the object: above zero where it hides what
-// lies behind it, below where it can be seen through, nothing where the sky is.
+// The alpha of its second picture names the object: 2 and more where it hides what
+// lies behind it, below zero where it can be seen through, and 1 where nothing
+// stands (that is what a renderer empties all pictures but the first with).
+// Its depth is known before the main picture is drawn: what lies behind that need
+// not be shaded (`hidesAll`, native_reflection_pipeline.js). So a material must cut
+// the same holes here as there, and its surface lies a hair farther back.
 export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const target=new T.RenderTarget(1,1,{count:2,type:T.HalfFloatType,samples:0,
         minFilter:T.NearestFilter,magFilter:T.NearestFilter});
@@ -10,7 +14,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     target.textures[1].name='motion';
     target.name='reflection-current-geometry';
     target.depthTexture=new T.DepthTexture(1,1,T.FloatType);
-    const identity=new WeakMap();let nextId=1;
+    const identity=new WeakMap();let nextId=2;
     const objectId=object=>{if(!identity.has(object))identity.set(object,nextId++);return identity.get(object);};
     const convex=T.uniform(1).onObjectUpdate(({object})=>receiverIds(object));
     const hides=({material})=>Array.isArray(material)?material.every(part=>!part.transparent):!material.transparent;
@@ -29,8 +33,10 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const context=T.context({eanpaReflectionSurfacePass:false});
     const size=new T.Vector2();let disposed=false;
     const skipMaterial=new T.MeshBasicNodeMaterial({visible:false});
+    // (a hair: four of the smallest steps that a depth can take. Where a material is pushed or pulled itself, it is so here.)
+    const BEHIND=4;let seenThrough=0;
     const captureMaterial=source=>{
-        if(!source||!source.visible||!source.depthWrite)return skipMaterial;
+        if(!source||!source.visible||!source.depthWrite||source.colorWrite===false)return skipMaterial;
         let material=materials.get(source);
         if(material && versions.get(source)!==source.version){releases.get(source)();material=null;}
         if(material){
@@ -40,8 +46,12 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         material=new T.MeshBasicNodeMaterial({side:source.side,fog:false,toneMapped:false});
         material.name='reflection-geometry:'+source.name;
         for(const k of ['positionNode','vertexNode','displacementMap','displacementScale','displacementBias',
-            'alphaTest','alphaTestNode','alphaMap','maskNode','clippingPlanes','clipIntersection'])if(source[k]!==undefined)material[k]=source[k];
-        if(source.alphaTest>0||source.alphaTestNode){material.map=source.map;material.opacityNode=source.opacityNode;}
+            'alphaTest','alphaTestNode','alphaMap','alphaHash','maskNode','clippingPlanes','clipIntersection','wireframe'])if(source[k]!==undefined)material[k]=source[k];
+        // (what is cut away follows from the alpha of picture, colour and corners together)
+        if(source.alphaTest>0||source.alphaTestNode||source.alphaHash)for(const k of ['map','colorNode','opacityNode','vertexColors'])if(source[k]!==undefined)material[k]=source[k];
+        material.polygonOffset=true;
+        material.polygonOffsetFactor=source.polygonOffset?source.polygonOffsetFactor:0;
+        material.polygonOffsetUnits=(source.polygonOffset?source.polygonOffsetUnits:0)+BEHIND;
         material.mrtNode=mrt;
         const release=()=>{material.dispose();materials.delete(source);versions.delete(source);releases.delete(source);source.removeEventListener('dispose',release);};
         source.addEventListener('dispose',release);releases.set(source,release);
@@ -55,7 +65,9 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const draw=(object,inScene,view,geometry,material,...rest)=>{
         if(!isSource(object))return;
         const own=object.isMesh?captureMaterial(material):material;
-        if(own!==skipMaterial)renderer.renderObject(object,inScene,view,geometry,own,...rest);
+        if(own===skipMaterial)return;
+        if(material.transparent||!object.isMesh)seenThrough++;          // (never one of those that are replayed without being asked for)
+        renderer.renderObject(object,inScene,view,geometry,own,...rest);
     };
     const capture=async(callback,compiles=false)=>{
         const state=T.RendererUtils.saveRendererState(renderer),oldContext=renderer.contextNode;
@@ -79,7 +91,9 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         }
     };
     return {target,objectId,
-        render:()=>disposed?undefined:capture(()=>renderer.render(scene,camera)),
+        /** Whether all that the last picture holds hides what lies behind it. (Behind glass things must be drawn.) */
+        get hidesAll(){return seenThrough===0;},
+        render:()=>{if(disposed)return undefined;seenThrough=0;return capture(()=>renderer.render(scene,camera));},
         compileAsync:()=>capture(()=>renderer.compileAsync(scene,camera),true),
         dispose(){if(disposed)return;disposed=true;target.dispose();skipMaterial.dispose();for(const release of [...releases.values()])release();},
     };

@@ -220,12 +220,12 @@ sky.dispose();
 ```
 
 `behind` is optional. It is a picture of this frame, from the same camera and as large
-as the screen (RGBA, 32-bit floats), whose alpha is above zero wherever something stands
-that hides the sky. The clouds behind it are then not worked out; what is seen of the
-sky stays the same to the last digit. The pipeline in `src/` has such a picture, since it
-draws where everything stands before all else, and hands it out with `look()`. Nothing
-may be moved between `look()` and `render()`. Things that can be seen through (a
-`transparent` material) hide nothing.
+as the screen (RGBA, 32-bit floats), whose alpha is above one wherever something stands
+that hides the sky (an emptied picture holds one). The clouds behind it are then not
+worked out; what is seen of the sky stays the same to the last digit. The pipeline in
+`src/` has such a picture, since it draws where everything stands before all else, and
+hands it out with `look()`. Nothing may be moved between `look()` and `render()`. Things
+that can be seen through (a `transparent` material) hide nothing.
 
 Custom hosts can instead import `makeCachedCloudDisplay` from
 `engine/cached_cloud_display.js`, register it with

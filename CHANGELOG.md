@@ -16,6 +16,12 @@ everything stands is drawn first and handed to the cloud pass (`reflectionPipeli
 [docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display)). What is seen of the sky is the
 same to the last digit.
 
+**Nothing is shaded that something in front covers.** Each pixel of the land was shaded 1.6 to 2.2 times, since surfaces
+came as they came and were covered a moment later. Where everything stands is known before the picture is drawn, so the
+picture begins with that depth now and what lies behind is turned away beforehand: 1.2 to 1.5 times remain, most of it
+leaves. Holes in leaves, cork and grilles are cut the same way in both (for cork they were not: its shade was that
+of a solid piece).
+
 **No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
 moment its haze stood before the sky in upright stripes.
 

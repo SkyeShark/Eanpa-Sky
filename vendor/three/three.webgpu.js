@@ -51534,7 +51534,7 @@ class Background extends DataMap {
 			renderContext.stencilClearValue = renderer.getClearStencil();
 
 			renderContext.clearColor = renderer.autoClearColor === true;
-			renderContext.clearDepth = renderer.autoClearDepth === true;
+			renderContext.clearDepth = renderer.autoClearDepth === true && ( renderContext.renderTarget ? renderContext.renderTarget.keepsDepth !== true : true ); // EANPA: a target can begin with a depth that is known (`autoClearDepth` would hold for the shadow maps as well that are drawn in between)
 			renderContext.clearStencil = renderer.autoClearStencil === true;
 
 		} else {
@@ -84172,7 +84172,9 @@ ${ flowData.code }
 
 			for ( const { name, property, type } of builtins.values() ) {
 
-				snippets.push( `@builtin( ${name} ) ${property} : ${type}` );
+				// EANPA: two passes that work out a corner with the same words put it at the very same place
+
+				snippets.push( `@builtin( ${name} )${ name === 'position' && shaderStage === 'vertex' ? ' @invariant' : '' } ${property} : ${type}` );
 
 			}
 

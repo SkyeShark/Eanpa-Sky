@@ -172,12 +172,6 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     // How far the air is clear, one texel per block of pixels. It is drawn first and
     // every ray then starts close to its cloud: the same picture in fewer steps.
     let clearTarget = null, clearQuad = null;
-    // And which of these blocks show any of the sky (`behind` in render()).
-    let openTarget = null, openQuad = null;
-    const nothing = new T3.DataTexture(new Float32Array(4), 1, 1, T3.RGBAFormat, T3.FloatType), anywhere = new T3.DataTexture(new Uint16Array([0x3c00]), 1, 1, T3.RedFormat, T3.HalfFloatType);
-    nothing.needsUpdate = anywhere.needsUpdate = true;
-    const standing = T3.texture(nothing), open = T3.texture(anywhere), blocks = T3.uniform(new T3.Vector2(1, 1));
-    standing.updateMatrix = open.updateMatrix = false;
     const clearSize = () => [width(), height()].map((n) => Math.max(1, Math.ceil(n / sky.clearWay.BLOCK)));
     const makeClearWay = () => {
         clearTarget = new T3.RenderTarget(...clearSize(), {
@@ -194,7 +188,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
         openQuad.material.vertexNode = T3.vec4(T3.positionGeometry, 1);
         {
             const block = T3.screenCoordinate.xy.floor(), size = T3.vec2(T3.textureSize(standing, 0)), share = size.div(blocks);
-            openQuad.material.fragmentNode = T3.vec4(showsSky(T3, (x, y) => T3.textureLoad(standing, T3.ivec2(x, y)).a, block.mul(share).floor(), block.add(1).mul(share).ceil().min(size)), 0, 0, 1);
+            openQuad.material.fragmentNode = T3.vec4(showsSky(T3, (x, y) => T3.textureLoad(standing, T3.ivec2(x, y)).a.sub(1), block.mul(share).floor(), block.add(1).mul(share).ceil().min(size)), 0, 0, 1);
         }
         blocks.value.set(...clearSize());
         clearQuad = new T3.QuadMesh(sky.clearWay.createMaterial(open));
@@ -223,6 +217,12 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     // Performance only: share of the live picture, and how far its pipeline is.
     const live = T3.uniform(0);
     let livePipeline = null, liveCompiling = false, liveReady = false, lastTime = null, calmSince = null;
+    // Which blocks of the clear way show any of the sky (`behind` in render()).
+    let openTarget = null, openQuad = null;
+    const nothing = new T3.DataTexture(new Float32Array(4), 1, 1, T3.RGBAFormat, T3.FloatType), anywhere = new T3.DataTexture(new Uint16Array([0x3c00]), 1, 1, T3.RedFormat, T3.HalfFloatType);
+    nothing.needsUpdate = anywhere.needsUpdate = true;
+    const standing = T3.texture(nothing), open = T3.texture(anywhere), blocks = T3.uniform(new T3.Vector2(1, 1));
+    standing.updateMatrix = open.updateMatrix = false;
     const compileLive = async () => {
         const state = T3.RendererUtils.saveRendererState(renderer), dome = cloudDome, visible = dome.visible;
         liveCompiling = true;
@@ -357,8 +357,9 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
             }finally{cloudDome.visible=visible;T3.RendererUtils.restoreRendererState(renderer,state);}
         },
         /**
-         * behind: a picture as large as the screen and of this very frame, from the same camera, whose alpha is above zero where
-         * something stands that hides the sky (32-bit numbers, as reflectionPipeline.look() gives it). Without it all clouds are worked out.
+         * behind: a picture as large as the screen and of this very frame, from the same camera, whose alpha is above one where
+         * something stands that hides the sky (32-bit numbers, as reflectionPipeline.look() gives it; a picture that is emptied
+         * holds an alpha of one). Without it all clouds are worked out.
          */
         async render(behind = null) {
             if (disposed || !backgroundDome || !cloudDome) return;

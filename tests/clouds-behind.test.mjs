@@ -38,7 +38,7 @@ test('what stands in front of clouds takes none of those that are seen', async (
             const holes = [[20, 21]], right = Math.floor(wide * 0.8), stands = new Float32Array(wide * tall * 4), at = (x, y) => stands[(y * wide + x) * 4 + 3];
             for (let y = 0; y < tall; y++) for (let x = 0; x < wide; x++) {
                 const house = x < right && y > 6, glass = x > 3 && x < 9 && y > tall - 14 && y < tall - 9, slit = x === right - 20 && y > 30;
-                stands[(y * wide + x) * 4 + 3] = !house || slit || holes.some(([a, b]) => a === x && b === y) ? 0 : glass ? -4 : 3;
+                stands[(y * wide + x) * 4 + 3] = !house || slit || holes.some(([a, b]) => a === x && b === y) ? 1 : glass ? -4 : 3;          // (1: what a renderer empties it with, tests/depth-first.test.mjs)
             }
             const behind = Object.assign(new T.DataTexture(stands, wide, tall, T.RGBAFormat, T.FloatType), {name:'what stands there', needsUpdate:true});
             const shown = async cover => {
@@ -50,7 +50,7 @@ test('what stands in front of clouds takes none of those that are seen', async (
             let seen = 0, clouds = 0, covered = 0, spared = 0;
             for (let y = 0; y < tall; y++) for (let x = 0; x < wide; x++) {
                 const i = (y * wide + x) * 4;
-                if (at(x, y) > 0) { covered++; if (all[i + 3] - some[i + 3] > 0.05) spared++; continue; }
+                if (at(x, y) > 1) { covered++; if (all[i + 3] - some[i + 3] > 0.05) spared++; continue; }
                 seen++; if (all[i + 3] > 0.05) clouds++;
                 for (let k = 0; k < 4; k++) assert.equal(some[i + k], all[i + k], `${width} x ${height}: pixel ${x} ${y}, number ${k}`);
             }
