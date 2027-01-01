@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased — clouds and weather
+## 0.3.0 clouds and weather — 2027-01-01
 
 **Clouds.** Cumulus are solid bodies now, heaps of bulbs with flat bases, and every
 view ray knows the distance to their surface. Small ones, old ones and thin rims are

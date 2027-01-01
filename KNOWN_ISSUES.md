@@ -10,7 +10,8 @@ The final red giant and rain-arrival corrections are in
   environment preparation can take tens of seconds behind the loading screen.
   Version 0.2.1 reduces serialized compilation and redundant pass variants;
   [startup validation](STARTUP_REVIEW.md) separates this cost from downloads.
-  A fresh default demo visit still transfers about 345 MB of runtime assets.
+  A fresh default demo visit transfers several hundred megabytes of runtime
+  assets (about 345 MB when 0.2.1 was measured).
   These costs are separate from steady-state frame rates. Final rain capture
   variants now warm after all material wrapping, before the scene is revealed.
 - **Reflection visibility is approximate.** Native PBR receives screen-space,
