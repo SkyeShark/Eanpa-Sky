@@ -40,6 +40,7 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
     const depthToZ = renderer.logarithmicDepthBuffer ? T.logarithmicDepthToViewZ : camera.isPerspectiveCamera ? T.perspectiveDepthToViewZ : T.orthographicDepthToViewZ;
     const nearest = renderer.reversedDepthBuffer ? null : makeNearestBlocks(T, renderer, { depthNode: depth, distanceOf: d => depthToZ(d, eyeNear, eyeFar).negate(), into: target });
     const setSize = (width, height) => { node.setSize(width, height); nearest?.resize(width, height); };
+    const fit = () => { const { width, height } = geometry.target; if (node.width !== width || node.height !== height) setSize(width, height); };
     const data = T.texture(target.texture, T.screenUV).setSampler(false);
     data.updateMatrix = false;
     const signNotZero = v => T.select(v.greaterThanEqual(0), T.float(1), T.float(-1));
@@ -77,9 +78,14 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
         setEnabled(value) { node.enabled = !!value; enabled.value = value ? 1 : 0; },
         /** false while something else than the screen is drawn with the same shaders: this occlusion belongs to the viewer's pixels */
         onScreen(value) { enabled.value = value && node.enabled ? 1 : 0; },
+        /** How near the nearest thing stands all over the screen: once the geometry is drawn, and before the first ray. */
+        measure() {
+            fit(); if (!nearest) return;
+            rendererState = T.RendererUtils.saveRendererState(renderer, rendererState); eyeNear.value = camera.near; eyeFar.value = camera.far;
+            try { renderer.setMRT(null); renderer.setRenderObjectFunction(null); nearest.render(); } finally { T.RendererUtils.restoreRendererState(renderer, rendererState); }
+        },
         render() {
-            if (node.width !== geometry.target.width || node.height !== geometry.target.height)
-                setSize(geometry.target.width, geometry.target.height);
+            fit();
             rendererState = T.RendererUtils.saveRendererState(renderer, rendererState);
             const background = scene.background, xrEnabled = renderer.xr.enabled;
             try {
@@ -88,8 +94,6 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
                 renderer.setRenderObjectFunction(null);
                 renderer.setRenderTarget(target);
                 quad.render(renderer);
-                eyeNear.value = camera.near; eyeFar.value = camera.far;
-                nearest?.render();
             } finally {
                 scene.background = background; renderer.xr.enabled = xrEnabled;
                 T.RendererUtils.restoreRendererState(renderer, rendererState);

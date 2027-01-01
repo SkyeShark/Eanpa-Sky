@@ -5,6 +5,8 @@
 //
 // The numbers stand in a smaller level of a picture that every material has bound already: a picture of their own would be one too many
 // where sixteen are allowed.
+//
+// The same looks tell which blocks show some of the sky: clouds behind the others need not be worked out (cloudspatial.js).
 export const BLOCK = 8, LEVEL = Math.log2(BLOCK);
 export const AROUND = [4, 1, 0];          // so many blocks on each side: what red, green and blue hold, 72, 24 and 8 pixels wide
 
@@ -13,18 +15,18 @@ export const AROUND = [4, 1, 0];          // so many blocks on each side: what r
  * into: a target of four numbers a pixel (16 bits are enough), as large as the screen.
  */
 export function makeNearestBlocks(T, renderer, { depthNode, distanceOf, into }) {
-    const own = new T.RenderTarget(1, 1, { format: T.RedFormat, type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+    const own = new T.RenderTarget(1, 1, { format: T.RGFormat, type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
     own.texture.name = 'nearest thing in each block'; own.texture.generateMipmaps = false;
     const count = T.uniform(new T.Vector2(1, 1)).setGroup(T.renderGroup), trust = T.uniform(1), block = T.screenCoordinate.xy.floor();
     const quadOf = (name, fragment) => { const material = new T.NodeMaterial(); Object.assign(material, { name, depthTest: false, depthWrite: false, toneMapped: false, fragmentNode: fragment }); return new T.QuadMesh(material); };
     // (one pixel more on every side: where a ray leaves a block is rounded)
     const nearest = quadOf('nearest thing in each block', T.Fn(() => {
-        const size = T.vec2(T.textureSize(depthNode, 0)).toVar(), share = size.div(count), lowest = T.float(1).toVar();
+        const size = T.vec2(T.textureSize(depthNode, 0)).toVar(), share = size.div(count), lowest = T.float(1).toVar(), highest = T.float(0).toVar();
         const from = block.mul(share).floor().sub(1).max(0).toVar(), to = block.add(1).mul(share).ceil().add(1).min(size).toVar();
         T.Loop({ start: T.int(from.y), end: T.int(to.y), type: 'int', name: 'row' }, ({ row }) => {
-            T.Loop({ start: T.int(from.x), end: T.int(to.x), type: 'int', name: 'column' }, ({ column }) => { lowest.assign(T.min(lowest, T.textureLoad(depthNode, T.ivec2(column, row)).r)); });
+            T.Loop({ start: T.int(from.x), end: T.int(to.x), type: 'int', name: 'column' }, ({ column }) => { const here = T.textureLoad(depthNode, T.ivec2(column, row)).r.toVar(); lowest.assign(T.min(lowest, here)); highest.assign(T.max(highest, here)); });
         });
-        return T.vec4(distanceOf(lowest), 0, 0, 1);
+        return T.vec4(distanceOf(lowest), T.select(highest.greaterThanEqual(1), 1, 0), 0, 1);          // (1: nothing is drawn there)
     })());
     // (a thousandth nearer: numbers of 16 bits are rounded, and never to the wrong side)
     const source = T.texture(own.texture), [far] = AROUND, around = quadOf('nearest thing around each block', T.Fn(() => {
@@ -40,6 +42,8 @@ export function makeNearestBlocks(T, renderer, { depthNode, distanceOf, into }) 
     let ready = false;
     return {
         count, own, around: AROUND,
+        /** a picture with one texel for each block: red the distance, green 1 where anything of the sky shows */
+        get skyIn() { return ready ? own.texture : null; },
         /** 0: every ray looks everywhere (to compare: it finds the same) */
         trust,
         /** Call whenever `into` has got its size, before anything is drawn into it: it takes the levels along then. */

@@ -171,20 +171,6 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         if(on) kept = null;
         ambientOcclusion.onScreen(on);
     }});
-    // Every surface was shaded as it came, and much of it was covered a moment later: each pixel of the land up to twice. Where everything
-    // stands is known by then, so the picture begins with that depth, and what lies behind it is turned away before it is shaded.
-    // (A depth that a shader writes itself, as a logarithmic one, turns nothing away beforehand; and behind glass everything is drawn.)
-    const drawScene = scenePass.updateBefore.bind(scenePass), canKnow = !renderer.logarithmicDepthBuffer && !renderer.reversedDepthBuffer;
-    let depthFirst = canKnow;
-    scenePass.updateBefore = frame => {
-        const {renderTarget} = scenePass;
-        renderTarget.keepsDepth = depthFirst && geometry.hidesAll;
-        if (renderTarget.keepsDepth) {
-            renderer.getDrawingBufferSize(bufferSize); scenePass.setSize(bufferSize.x, bufferSize.y); renderer.initRenderTarget(renderTarget);
-            renderer.copyTextureToTexture(geometry.target.depthTexture, scenePass.getTexture('depth'));
-        }
-        return drawScene(frame);
-    };
     const sceneColor = scenePass.getTextureNode('output');
     const bloomWeight = T.uniform(1);
     const beauty = sceneColor;
@@ -234,6 +220,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         try { return await draw(); } finally { scene.matrixWorldAutoUpdate = moves; }
     };
     let looked = false;
+    const lookAround = async () => { await geometry.render(); ambientOcclusion.measure(); };
     return {supported:true, mode:'native-pbr-screen-space-radiance', pipeline, scenePass, history, trace, geometry, localProbe, mirrors, ambientOcclusion, skyLayers, registerObject, invalidateHistory,
         ssrImplementation:'current-geometry-motion-reprojected-radiance', ssrNode:params,
         ssrMaterialResponse:'native-three-base-clearcoat-anisotropy-iridescence-specular-ior',
@@ -242,8 +229,6 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         get bloomActive(){return bloomEnabled && emissionPresent},
         setAOEnabled(value){aoEnabled=!!value;ambientOcclusion.setEnabled(aoEnabled);return aoEnabled;},
         setBloomEnabled(value){bloomEnabled=!!value;return bloomEnabled;},
-        /** false: every surface is shaded, also what something in front covers (to compare: the picture is the same) */
-        setDepthFirst(value){depthFirst=!!value&&canKnow;return depthFirst;},
         setAuditContributions({ssr=true,sky=true,probe=true}={}){ssrWeight.value=ssr?1:0;skyWeight.value=sky?1:0;probeWeight.value=probe?1:0;auditing=!ssr||!sky||!probe;},
         setSsrParams(values={}){for(const k of ['maxDistance','thickness','quality','coarseDepthGate'])if(values[k]!==undefined)params[k].value=values[k];},
         setEnvironment(texture){environmentTexture=texture;invalidateHistory();localProbe.setEnvironment(texture);mirrors.setEnvironment(texture);
@@ -274,15 +259,15 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         },
         /**
          * Draws where everything stands, the first step of render(), for whoever wants to know it earlier: what something covers
-         * of the sky needs no clouds. Gives a picture whose alpha is above one where something stands that hides what lies behind it.
-         * Nothing may be moved between this and render().
+         * of the sky needs no clouds. Gives a small picture over the whole screen whose green is above zero in every block of pixels that
+         * shows some of the sky (null while something that can be seen through stands in view). Nothing may be moved between this and render().
          */
         async look(){if(disposed)return null;looked=placed=false;
-            await inPlace(()=>geometry.render());looked=true;return geometry.target.textures[1];
+            await inPlace(lookAround);looked=true;return geometry.hidesAll ? ambientOcclusion.nearest?.skyIn ?? null : null;
         },
         async render(){if(!disposed)await inPlace(async()=>{
             try{prepareHistory();for(const layer of skyLayers)await layer.render();
-            if(!auditing)mirrors.update(localProbe.update());if(!looked)await geometry.render();ambientOcclusion.render();
+            if(!auditing)mirrors.update(localProbe.update());if(!looked)await lookAround();ambientOcclusion.render();
             emissionPresent=hasVisibleEmission(scene,camera);
             bloomWeight.value=bloomEnabled && emissionPresent ? 1 : 0;
             pipeline.render();if(!auditing)captureHistory();

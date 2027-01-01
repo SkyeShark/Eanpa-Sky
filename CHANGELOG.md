@@ -14,13 +14,8 @@ four times a second.
 **No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
 everything stands is drawn first and handed to the cloud pass (`reflectionPipeline.look()`, `behind` in
 [docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display)). What is seen of the sky is the
-same to the last digit.
-
-**Nothing is shaded that something in front covers.** Each pixel of the land was shaded 1.6 to 2.2 times, since surfaces
-came as they came and were covered a moment later. Where everything stands is known before the picture is drawn, so the
-picture begins with that depth now and what lies behind is turned away beforehand: 1.2 to 1.5 times remain, most of it
-leaves. Holes in leaves, cork and grilles are cut the same way in both (for cork they were not: its shade was that
-of a solid piece).
+same to the last digit. (The cork of old cacti has holes that only the picture itself knew of: its soft shade was that of a
+solid piece.)
 
 **Reflections leap over empty air.** A traced reflection looked at up to 128 points along its ray, in every setting, and over
 open land nearly all of them hang in the air: that was nearly half of the card's work in the sample scene. How near

@@ -1371,22 +1371,29 @@ function weatherMapValues() {
              * For a pass that draws the cloud dome itself: render `material` into a target
              * with one texel per block of pixels, give its texture to `use`, draw the dome.
              * The picture is the same and takes a quarter fewer steps.
-             * open: a picture of the same size, 0 where a block of pixels is covered altogether by what stands in front of
-             * the clouds. Where its neighbours are covered too, no ray is sent at all.
+             * skyIn: a small picture over the whole screen whose green is above zero where any of the sky shows; blocks: how many
+             * blocks the picture of the clear way has across and down. Where a block and all around it is covered by what stands in
+             * front of the clouds, no ray is sent at all.
              */
             clearWay: {
                 BLOCK: 8,
                 use(texture) { clearWayMap.value = texture ?? noClearWay; u.clearWay.value = texture ? 1 : 0; },
-                createMaterial(open = null) {
+                createMaterial(skyIn = null, blocks = null) {
                     const material = new T3.NodeMaterial();
                     material.name = 'Clear way to the clouds';
                     material.depthTest = material.depthWrite = material.toneMapped = false;
                     material.fragmentNode = Fn(() => {
                         const dir = screenRayDir().toVar(), org = u.camWorld.mul(vec4(0, 0, 0, 1)).xyz.toVar(), block = screenPixel().toVar(), way = float(0).toVar();
-                        const free = float(open ? 0 : 1).toVar();
-                        if (open) {
-                            const here = screenCoordinate.xy.floor(), last = vec2(T3.textureSize(open, 0)).sub(1).toVar();
-                            for (const y of [-1, 0, 1]) for (const x of [-1, 0, 1]) free.assign(max(free, T3.textureLoad(open, T3.ivec2(clamp(here.add(vec2(x, y)), vec2(0), last))).r));
+                        const free = float(skyIn ? 0 : 1).toVar();
+                        if (skyIn) {
+                            const size = vec2(T3.textureSize(skyIn, 0)).toVar(), here = screenCoordinate.xy.floor(), share = size.div(blocks);
+                            const from = here.sub(1).mul(share).floor().max(0).toVar(), to = here.add(2).mul(share).ceil().min(size).toVar();
+                            T3.Loop({ start: T3.int(from.y), end: T3.int(to.y), type: 'int', name: 'row' }, ({ row }) => {
+                                T3.Loop({ start: T3.int(from.x), end: T3.int(to.x), type: 'int', name: 'column' }, ({ column }) => {
+                                    If(T3.textureLoad(skyIn, T3.ivec2(column, row)).g.greaterThan(0), () => { free.assign(1); T3.Break(); });
+                                });
+                                If(free.greaterThan(0.5), () => { T3.Break(); });
+                            });
                         }
                         // blocks on the horizon hold rays of every length: those start by themselves
                         If(free.lessThan(0.5), () => { way.assign(-1); }).ElseIf(dir.y.greaterThan(block.add(0.003)).and(u.finalMul.greaterThan(0.0001)), () => {

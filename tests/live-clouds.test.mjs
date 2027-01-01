@@ -6,7 +6,7 @@ import {makeSpatialCloudPass} from '../src/cloudspatial.js';
 // Performance shows a panorama that is seconds old, and the clouds themselves while a storm
 // line or a tornado is near. A renderer that draws nothing writes down what it is asked for.
 const tick = () => new Promise(done => setImmediate(done));
-function world({divisor = 2, capture = {width:64, height:32, bands:4, refreshSeconds:9, blendSeconds:9}} = {}) {
+function world({divisor = 2, capture = {width:64, height:32, bands:4, refreshSeconds:9, blendSeconds:9}, made = []} = {}) {
     globalThis.innerWidth = 800; globalThis.innerHeight = 450;
     const drawn = [], building = [];
     const renderer = {target:null, mrt:null, xr:{enabled:false}, autoClear:true, backend:{device:{queue:{async onSubmittedWorkDone() {}}}},
@@ -24,7 +24,7 @@ function world({divisor = 2, capture = {width:64, height:32, bands:4, refreshSec
     uniforms.lightningStrike = T.uniform(new T.Vector4());
     const material = () => new T.MeshBasicNodeMaterial(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
     const sky = {uniforms, domes:[material(), material()].map(m => new T.Mesh(new T.SphereGeometry(10, 8, 4), m)), needsLiveClouds:false, cloudCaptureOptions:capture, cachedCloudDisplay:null,
-        setCachedCloudDisplay(display) { this.cachedCloudDisplay = display; }, tslUnderMist:rgba => rgba, clearWay:{BLOCK:8, given:null, use(texture) { this.given = texture; }, createMaterial:material},
+        setCachedCloudDisplay(display) { this.cachedCloudDisplay = display; }, tslUnderMist:rgba => rgba, clearWay:{BLOCK:8, given:null, use(texture) { this.given = texture; }, createMaterial(...nodes) { made.push(...nodes); return material(); }},
         createCloudCaptureMaterial:() => ({material:material(), snapshot:{capture() {}, dispose() {}}})};
     sky.domes.forEach(dome => scene.add(dome));
     const pass = makeSpatialCloudPass(T, renderer, camera, {div:divisor});
@@ -53,7 +53,7 @@ test('a storm is drawn live once its shader is built, and the panorama goes on f
     const w = world(); await w.start(); await w.go(5);
     w.sky.needsLiveClouds = true;
     const waiting = await w.go(30);
-    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_blocks_with_sky', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']);
+    assert.equal(waiting.live, 0, 'nothing is shown that is not built'); assert.deepEqual(w.building.map(b => b.name), ['eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']);
     await w.finish();
     const fading = await w.go(16);
     assert.equal(fading.live, 16); assert.equal(fading.clear, 16);
@@ -109,12 +109,10 @@ test('Balanced looks up the clear way before every picture of the clouds, and ne
     w.pass.dispose();
 });
 
-test('which blocks show the sky is asked only when something says what stands there, and only where clouds are drawn', async () => {
-    const stands = new WebGPU.DataTexture(new Float32Array(4), 1, 1, WebGPU.RGBAFormat, WebGPU.FloatType), asked = order => order.filter(name => name === 'eanpa_blocks_with_sky').length;
-    const live = world({capture:null}); await live.start();
-    assert.deepEqual((await live.go(2, .1, stands)).order, Array(2).fill(['eanpa_current_spatial_background', 'eanpa_blocks_with_sky', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds']).flat());
-    assert.equal(asked((await live.go(2)).order), 0); live.sky.domes[1].visible = false; assert.equal(asked((await live.go(2, .1, stands)).order), 0); live.pass.dispose();
-    const resting = world(); await resting.start(); assert.equal(asked((await resting.go(20, .1, stands)).order), 0, 'a panorama holds the whole sky'); resting.pass.dispose();
+test('what is handed in about the sky costs the clouds no pass of their own, and holds for one frame', async () => {
+    const skyIn = new WebGPU.DataTexture(new Float32Array(2), 1, 1, WebGPU.RGFormat, WebGPU.FloatType), made = []; const live = world({capture:null, made}); await live.start(); const [asked] = made; assert.ok(asked?.isTextureNode, 'the clear way asks a picture where the sky shows');
+    const everywhere = asked.value, one = ['eanpa_current_spatial_background', 'eanpa_clear_way', 'eanpa_current_spatial_clouds', 'eanpa_even_clouds'];
+    assert.deepEqual((await live.go(2, .1, skyIn)).order, [...one, ...one]); assert.equal(asked.value, skyIn); await live.go(1); assert.equal(asked.value, everywhere, 'the next frame is not that of before'); assert.ok(everywhere.image.data[1] > 0); live.pass.dispose();
 });
 
 test('a texel that no slope explains takes the light of its neighbours; slopes, edges, small lumps and every cover stay', async () => {

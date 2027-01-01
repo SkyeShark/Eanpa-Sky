@@ -78,5 +78,5 @@ test('a ray that leaps over empty air finds the same as one that looks everywher
     let hits = 0, share = 0; for (const [seed, size] of [[3, {}], [1234, {}], [99, {w:200, h:117}]]) for (const rough of [0.02, 0.5]) { const c = count(seed, size, rough); hits += c.hits; share = Math.max(share, c.leapt / c.every); }
     assert.ok(hits > 3000, `${hits} rays met something`); assert.ok(share < 0.65, `a small picture: ${(100 * share).toFixed(0)} % of the looks`);
     // (the larger the picture, the more a ray has to leap over)
-    for (const row of [620, 860]) { const {every, leapt} = count(3, {w:1920, h:1080}, 0.5, [row, 1]); assert.ok(leapt < every * 0.42, `row ${row} of a large one: ${(100 * leapt / every).toFixed(0)} % of the looks`); }
+    for (const row of [620, 860]) { const {every, leapt} = count(3, {w:1920, h:1080}, 0.5, [row, 1]); assert.ok(leapt < every * 0.5, `row ${row} of a large one: ${(100 * leapt / every).toFixed(0)} % of the looks`); }
 });

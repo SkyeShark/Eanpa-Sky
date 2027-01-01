@@ -5,11 +5,38 @@
 import { textureSize, perspectiveDepthToViewZ, orthographicDepthToViewZ,
     viewZToPerspectiveDepth, logarithmicDepthToViewZ, getScreenPosition, getViewPosition,
     float, bool, int, vec2, vec3, vec4, Fn, If, Loop, Continue, Break, min, max, mix,
-    abs, sub, dot, cross, normalize, step, sqrt, select } from 'three/tsl';
+    abs, sub, dot, cross, normalize, sqrt, select } from 'three/tsl';
 
 // nearestIn: how near the nearest thing stands in every block of pixels (nearest_blocks.js): { count: how many blocks across and down,
 //   around: [blocks on each side ...], of(block): the distances for these surroundings, metres }. With it a ray leaps over empty air; what it finds is the same.
 // counted: a variable that counts the looks of a ray, for tests.
+// How a ray leaps: from `at` on, as long as it runs in front of all that stands in a block of pixels, or in all of its surroundings. Then
+// `at` is where that ends (beyond endS: nowhere), and `until` where the ray leaves the block in which something may stand in its way.
+// What is the same for all leaps of a ray is worked out once, and the three surroundings together, as the three parts of one vector.
+function makeLeap({ nearestIn, resolution, d0, delta, endS, invZ0, invZ1, z0, z1, perspective, counted }) {
+	const pixels = resolution.div(nearestIn.count).toVar(), reach = vec3(...nearestIn.around), run = {};
+	for (const axis of ['x', 'y']) {
+		const moves = abs(delta[axis]).greaterThan(0.0001);
+		// the far side of each of the surroundings from the corner of the block, and how fast the ray gets there
+		run[axis] = { side: select(delta[axis].greaterThan(0), reach.add(1), reach.negate()).mul(pixels[axis]).sub(d0[axis]).toVar(), pace: select(moves, delta[axis].reciprocal(), 0).toVar(), never: select(moves, 0, 1e9).toVar() };
+	}
+	// (into the next block for sure: a fiftieth of a pixel, and a pixel around each block has been looked at as well)
+	const nudge = float(0.02).div(max(abs(delta.x), abs(delta.y)).max(0.02)).toVar(), slope = (perspective ? invZ1.sub(invZ0) : z1.sub(z0)).toVar();
+	const depthAt = s => perspective ? vec3(s).mul(slope).add(invZ0).reciprocal().negate() : vec3(s).mul(slope).add(z0).negate();
+	return (at, until) => Loop({ start: int(0), end: int(128), type: 'int', condition: '<' }, () => {
+		counted?.addAssign(1);
+		const block = d0.add(delta.mul(at)).div(pixels).floor().toVar(), corner = block.mul(pixels);
+		const leaves = axis => run[axis].side.add(corner[axis]).mul(run[axis].pace).add(run[axis].never);
+		const out = min(leaves('x'), leaves('y')).clamp(at, endS).toVar();
+		// (between two places it is never farther from the eye than at one of them)
+		const room = nearestIn.of(block).sub(max(depthAt(out), depthAt(at))).toVar();
+		const way = select(room.x.greaterThan(0), out.x, select(room.y.greaterThan(0), out.y, select(room.z.greaterThan(0), out.z, -1))).toVar();
+		If(way.lessThan(0), () => { until.assign(out.z); Break(); });
+		If(way.greaterThanEqual(endS), () => { at.assign(endS.add(1)); Break(); });
+		at.assign(way.add(nudge));
+	});
+}
+
 export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampleRadiance, hitNormalNode,
     camera, projection, projectionInverse, near, far, maxDistance, thickness, quality,
     coarseDepthGate = float(1), nearestIn = null, counted = null,
@@ -113,7 +140,6 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 				: s => mix( viewPosition.z, d1viewPosition.z, s ).negate();
 			const uvAt = s => d0.add( delta.mul( s ) ).div( resolution );
 			const bias = max( viewPosition.z.abs().mul( 0.000002 ), 0.0002 ).toVar();
-			const previousS = float( 0 ).toVar();
 			const lo = float( 0 ).toVar();
 			const hi = float( 0 ).toVar();
 			const found = bool( false ).toVar();
@@ -129,44 +155,42 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 			// Quadratic spacing preserves nearby detail with a fixed cost.
 			const sAt = look => { const fraction = float( look ).div( totalStep ); return fraction.mul( fraction ).mul( endS ); };
 			const i = int( 1 ).toVar();
-			const known = float( - 1 ).toVar(); // up to there something in this block may stand in the way: every look counts
-			const blockPixels = nearestIn ? resolution.div( nearestIn.count ).toVar() : null;
-			const onward = step( vec2( 0 ), delta ).toVar(); // 1 where it goes to the right, or down
+
+			// Two short loops in turn: leap as long as that goes, then look at every point as long as the ray is in the block where it
+			// went no further. (One loop for both did a third of the looks and took as long as without: each of its rounds was heavy.)
+			const until = endS.mul( 2 ).toVar(); // up to there every look counts
+			const leap = nearestIn ? makeLeap( { nearestIn, resolution, d0, delta, endS, invZ0, invZ1, z0: viewPosition.z, z1: d1viewPosition.z, perspective: camera.isPerspectiveCamera, counted } ) : null;
 
 			Loop( i.lessThanEqual( totalStep ), () => {
-				counted?.addAssign( 1 );
-				const s = sAt( i ).toVar();
-				const coord = uvAt( s ).toVar();
-				const rayDepth = rayZAt(s).toVar();
-				if ( nearestIn ) If( s.greaterThan( known ), () => {
-					const block = coord.mul( nearestIn.count ).floor().toVar(), distances = nearestIn.of( block ).toVar(), leap = float( - 1 ).toVar();
-					nearestIn.around.forEach( ( reach, k ) => If( leap.lessThan( 0 ), () => {
-						// where it leaves these surroundings, and how far it has come from the eye by then: nowhere in between is it farther away
-						const edge = block.add( onward.mul( 2 * reach + 1 ) ).sub( reach ).mul( blockPixels ).sub( d0 );
-						const leaves = axis => select( abs( delta[ axis ] ).greaterThan( 0.0001 ), edge[ axis ].div( delta[ axis ] ), 1e9 );
-						const out = min( leaves( 'x' ), leaves( 'y' ) ).clamp( s, endS ).toVar();
-						If( max( rayDepth, rayZAt( out ) ).lessThan( distances[ 'xyz'[ k ] ] ), () => { leap.assign( out ); } ).Else( () => { known.assign( out ); } );
-					} ) );
-					If( leap.greaterThanEqual( 0 ), () => {
-						// the last look in there goes by as if it had been taken
-						const last = int( sqrt( leap.div( endS.max( 1e-9 ) ) ).mul( float( totalStep ) ).floor() ).clamp( i, totalStep ).toVar();
-						previousS.assign( sAt( last ) ); i.assign( last.add( 1 ) ); known.assign( leap );
-						Continue();
+				if ( leap ) {
+					const from = sAt( i ).toVar(), at = from.toVar();
+					leap( at, until );
+					// (everything up to the end hangs in empty air)
+					If( at.greaterThan( endS ), () => { Break(); } );
+					// the looks that it has leapt over go by as if they had been taken (the last of them is taken: which one it is, is rounded)
+					If( at.greaterThan( from ), () => { i.assign( max( i, int( sqrt( at.div( endS ) ).mul( float( totalStep ) ).floor() ) ) ); } );
+				}
+				Loop( i.lessThanEqual( totalStep ), () => {
+					const s = sAt( i ).toVar();
+					If( s.greaterThan( until ), () => { Break(); } );
+					counted?.addAssign( 1 );
+					const coord = uvAt( s ).toVar();
+					If( isSelf( coord ), () => { i.addAssign( 1 ); Continue(); } );
+					const rayDepth = rayZAt( s ).toVar();
+					const nearest = getViewZ( sampleDepth( coord ) ).negate().toVar();
+					// A crossing requires ray >= max(nearest, bilinear) + bias.
+					// ray < nearest + bias therefore cannot cross. Avoid the four
+					// interpolation reads on these empty steps without changing the
+					// accepted crossings, refinement, or first-occluder behavior.
+					If( coarseDepthGate.lessThan( .5 ).or( rayDepth.greaterThanEqual( nearest.add( bias ) ) ), () => {
+						const range = depthRange( coord, nearest ).toVar();
+						If( rayDepth.greaterThanEqual( range.y.add( bias ) ), () => {
+							lo.assign( sAt( i.sub( 1 ) ) ); hi.assign( s ); found.assign( true ); Break();
+						} );
 					} );
+					i.addAssign( 1 );
 				} );
-				If( isSelf( coord ), () => { previousS.assign( s ); i.addAssign( 1 ); Continue(); } );
-				const nearest = getViewZ(sampleDepth(coord)).negate().toVar();
-				// A crossing requires ray >= max(nearest, bilinear) + bias.
-				// ray < nearest + bias therefore cannot cross. Avoid the four
-				// interpolation reads on these empty steps without changing the
-				// accepted crossings, refinement, or first-occluder behavior.
-				If(coarseDepthGate.lessThan(.5).or(rayDepth.greaterThanEqual(nearest.add(bias))), () => {
-					const range = depthRange(coord, nearest).toVar();
-					If(rayDepth.greaterThanEqual(range.y.add(bias)), () => {
-						lo.assign(previousS); hi.assign(s); found.assign(true); Break();
-					});
-				} );
-				previousS.assign( s ); i.addAssign( 1 );
+				If( found, () => { Break(); } );
 			} );
 
 			If( found, () => {
