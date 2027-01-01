@@ -10,6 +10,18 @@ import { textureSize, perspectiveDepthToViewZ, orthographicDepthToViewZ,
 // nearestIn: how near the nearest thing stands in every block of pixels (nearest_blocks.js): { count: how many blocks across and down,
 //   around: [blocks on each side ...], of(block): the distances for these surroundings, metres }. With it a ray leaps over empty air; what it finds is the same.
 // counted: a variable that counts the looks of a ray, for tests.
+/** How much of what a ray finds is believed: all of it up to a roughness of 0.55, nothing from 0.8 on, where one ray says little about a wide cone. */
+export const believed = roughness => roughness.smoothstep(0.55, 0.8).oneMinus();
+
+/**
+ * How much of a surface's light the result of a ray can change at most: what the surface throws back of the light that comes from there (after
+ * Brian Karis, "Physically Based Shading on Mobile", 2014), times how far the ray is believed. f0: what it throws back when looked at straight.
+ */
+export const worthOf = (f0, roughness, facing) => {
+	const r = roughness.mul(vec4(-1, -0.0275, -0.572, 0.022)).add(vec4(1, 0.0425, 1.04, -0.04)).toVar(), a = min(r.x.mul(r.x), facing.mul(-9.28).exp2()).mul(r.x).add(r.y).toVar();
+	return f0.mul(a.mul(-1.04).add(r.z)).add(a.mul(1.04).add(r.w)).mul(believed(roughness));
+};
+
 // How a ray leaps: from `at` on, as long as it runs in front of all that stands in a block of pixels, or in all of its surroundings. Then
 // `at` is where that ends (beyond endS: nowhere), and `until` where the ray leaves the block in which something may stand in its way.
 // What is the same for all leaps of a ray is worked out once, and the three surroundings together, as the three parts of one vector.
@@ -262,7 +274,7 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 							met.assign( around.div( 8 ).smoothstep( 0.5, 0.95 ) );
 						} );
 						const confidence = border.smoothstep( 0.003, fadeWidth ).mul( met )
-							.mul( rayRoughness.smoothstep( 0.55, 0.8 ).oneMinus() )
+							.mul( believed( rayRoughness ) )
 							.mul( penetration.div( thickness ).smoothstep( 0.45, 1 ).oneMinus() )
 							.mul( facing.smoothstep( 0, 0.14 ) );
 						output.assign( vec4( color.rgb.mul( confidence ), color.a.mul( confidence ) ) );

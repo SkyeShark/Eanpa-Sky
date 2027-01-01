@@ -1,7 +1,7 @@
 import { makeAmbientOcclusion } from './ambient_occlusion.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { createConvexReceiverIds } from './reflection_receiver_id.js';
-import { makeScreenSpaceTrace } from './screen_space_trace.js';
+import { makeScreenSpaceTrace, worthOf } from './screen_space_trace.js';
 import { LEVEL } from './nearest_blocks.js';
 import { makeLocalReflectionProbe } from './local_reflection_probe.js';
 import { makeMirrorProbes } from './mirror_probes.js';
@@ -83,7 +83,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         camera, projection: T.cameraProjectionMatrix, projectionInverse: T.cameraProjectionMatrixInverse,
         near: T.cameraNear, far: T.cameraFar, ...params,
         logarithmicDepthBuffer: renderer.logarithmicDepthBuffer});
-    const ssrWeight = shared(1), skyWeight = shared(1), probeWeight = shared(1);
+    const ssrWeight = shared(1), skyWeight = shared(1), probeWeight = shared(1), raysFrom = shared(0.003);
     const installed = new Map();
     let environmentTexture = null;
     const registerObject = root => { capture.registerObject(root); mirrors.registerObject(root); localProbe.registerObject(root); root.traverse(object => {
@@ -106,7 +106,10 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                         const coatRadiance = model.clearcoatRadiance;
                         const baseNormal = material.anisotropy > 0 || material.useAnisotropy
                             ? T.bentNormalView : T.normalView;
-                        const applyLobe = (radiance, normal, roughness) => {
+                        // A ray that could not change one of the 255 steps in which the picture is kept is not sent. (Dry ground mirrors three or four hundredths and is so rough
+                        // that a tenth of that is believed. Two thirds of all rays were of that kind, and where one pixel in a few sends one, all of its neighbours wait for it.)
+                        const applyLobe = (radiance, normal, roughness, f0) => {
+                            const worth = worthOf(f0, roughness, normal.dot(T.positionViewDirection).clamp());
                             const reflected = T.positionViewDirection.negate().reflect(normal);
                             const direction = T.mix(reflected, normal, roughness.pow(4)).normalize();
                             const resolved = T.Fn(([incoming]) => {
@@ -116,7 +119,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                                 const fallback = incoming.mul(skyWeight).mul(influence.oneMinus())
                                     .add(probe.rgb.mul(influence)).toVar();
                                 const result = fallback.toVar();
-                                T.If(historyValid.greaterThan(0).and(ssrAllowed.greaterThan(0)).and(roughness.lessThan(0.8)), () => {
+                                T.If(historyValid.greaterThan(0).and(ssrAllowed.greaterThan(0)).and(roughness.lessThan(0.8)).and(worth.greaterThan(raysFrom)), () => {
                                     const origin = T.positionView;
                                     const ray = direction;
                                     const plane = T.normalViewGeometry;
@@ -129,8 +132,9 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                             })(radiance);
                             radiance.assign(resolved);
                         };
-                        applyLobe(nativeRadiance, baseNormal, T.roughness);
-                        if(coatRadiance) applyLobe(coatRadiance, T.clearcoatNormalView, T.clearcoatRoughness);
+                        const f0 = T.specularColorBlended;
+                        applyLobe(nativeRadiance, baseNormal, T.roughness, T.max(f0.r, f0.g, f0.b));
+                        if(coatRadiance) applyLobe(coatRadiance, T.clearcoatNormalView, T.clearcoatRoughness, T.float(0.04));
                         return T.vec3(0);
                     }
                 }();
@@ -230,6 +234,8 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
         setAOEnabled(value){aoEnabled=!!value;ambientOcclusion.setEnabled(aoEnabled);return aoEnabled;},
         setBloomEnabled(value){bloomEnabled=!!value;return bloomEnabled;},
         setAuditContributions({ssr=true,sky=true,probe=true}={}){ssrWeight.value=ssr?1:0;skyWeight.value=sky?1:0;probeWeight.value=probe?1:0;auditing=!ssr||!sky||!probe;},
+        /** the least that a ray must be able to change for it to be sent, as a share of white (0: every ray, to compare) */
+        raysFrom,
         setSsrParams(values={}){for(const k of ['maxDistance','thickness','quality','coarseDepthGate'])if(values[k]!==undefined)params[k].value=values[k];},
         setEnvironment(texture){environmentTexture=texture;invalidateHistory();localProbe.setEnvironment(texture);mirrors.setEnvironment(texture);
             for(const material of installed.keys())if(material.envMap!==texture){material.envMap=texture;material.needsUpdate=true;}

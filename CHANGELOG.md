@@ -21,7 +21,9 @@ solid piece.)
 open land nearly all of them hang in the air: that was nearly half of the card's work in the sample scene. How near
 the nearest thing stands is now known for every block of 8 x 8 pixels (`src/nearest_blocks.js`), and a ray leaps over
 blocks in which nothing stands as near as it runs. In Full HD about 40 looks are left of 120, and every ray finds the same as
-before, to the last digit.
+before. And a ray is sent only if what it finds could change one of the 255 steps in which the picture is kept: dry ground
+mirrors three or four hundredths of the light around it, and it is so rough that hardly a tenth of a ray's word is believed there.
+Two thirds of all rays were of that kind.
 
 **No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
 moment its haze stood before the sky in upright stripes. Seen from the land before it, as nearly everybody sees it, it is a

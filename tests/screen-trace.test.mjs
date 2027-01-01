@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {THREE as T} from './fixtures/real-shaders.mjs';
 import './fixtures/real-plants.mjs';          // (module names as the page has them)
 import {Cpu} from './fixtures/real-passes.mjs';
-const {makeScreenSpaceTrace} = await import('../src/screen_space_trace.js');
+const {makeScreenSpaceTrace, worthOf} = await import('../src/screen_space_trace.js');
 
 // Rays on the screen, computed on numbers: a wide floor of bumpy metal, and on it a dark box before an open sky.
 const W = 240, H = 135;
@@ -79,4 +79,20 @@ test('a ray that leaps over empty air finds the same as one that looks everywher
     assert.ok(hits > 3000, `${hits} rays met something`); assert.ok(share < 0.65, `a small picture: ${(100 * share).toFixed(0)} % of the looks`);
     // (the larger the picture, the more a ray has to leap over)
     for (const row of [620, 860]) { const {every, leapt} = count(3, {w:1920, h:1080}, 0.5, [row, 1]); assert.ok(leapt < every * 0.5, `row ${row} of a large one: ${(100 * leapt / every).toFixed(0)} % of the looks`); }
+});
+
+// A ray is sent only if what it finds can be seen in the end. (What a surface throws back of the light around it, worked out as it is defined: the mean over its small facets.)
+const thrownBack = (f0, rough, facing) => {
+    const a = rough * rough, k = a / 2, view = [Math.sqrt(1 - facing * facing), 0, facing], n = 4096; let sum = 0;
+    for (let i = 0; i < n; i++) { let bits = i, y = 0, f = 0.5; while (bits) { if (bits & 1) y += f; bits >>= 1; f /= 2; } const phi = 2 * Math.PI * (i + 0.5) / n, c = Math.sqrt((1 - y) / (1 + (a * a - 1) * y)), s = Math.sqrt(1 - c * c), h = [s * Math.cos(phi), s * Math.sin(phi), c], vh = Math.max(0, view[0] * h[0] + view[2] * h[2]), nl = 2 * vh * h[2] - view[2]; if (nl <= 0) continue; const g = facing / (facing * (1 - k) + k) * nl / (nl * (1 - k) + k); sum += (f0 + (1 - f0) * (1 - vh) ** 5) * g * vh / (c * facing); }
+    return sum / n;
+};
+test('what a ray could change is known before it is sent: wet ground, polished things and metal send theirs, dry ground none', () => {
+    const material = new T.NodeMaterial(), W1 = 21, H1 = 9, target = new T.RenderTarget(W1, H1, {type:T.FloatType, depthBuffer:false}), cpu = new Cpu({width:W1, height:H1}), f0 = T.uniform(0.04), facing = T.screenCoordinate.y.div(H1), rough = T.screenCoordinate.x.sub(0.5).div(W1 - 1);
+    material.fragmentNode = T.vec4(worthOf(f0, rough, facing), 0, 0, 1); const quad = new T.QuadMesh(material), worth = () => { cpu.setRenderTarget(target); quad.render(cpu); const {d} = cpu.picture(target.texture); return (r, v) => d[(v * W1 + Math.round(r * (W1 - 1))) * 4]; }, SENT = 0.003;
+    for (const metal of [0.04, 0.6]) {
+        f0.value = metal; const at = worth();
+        for (let v = 1; v < H1; v++) for (const r of [0.1, 0.3, 0.5, 0.65, 0.7, 0.75]) { const believed = 1 - ((x) => x * x * (3 - 2 * x))(Math.min(1, Math.max(0, (r - 0.55) / 0.25))), true1 = thrownBack(metal, r, (v + 0.5) / H1) * believed; /* (rather too much than too little) */ assert.ok(at(r, v) > true1 * 0.75 - 0.001 && at(r, v) < true1 * 1.4 + 0.01, `f0 ${metal}, roughness ${r}, facing ${((v + 0.5) / H1).toFixed(2)}: ${at(r, v).toFixed(4)}, and it is ${true1.toFixed(4)}`); }
+        for (let v = 0; v < H1; v++) { assert.ok(at(0.3, v) > SENT && at(0.6, v) > SENT, 'wet ground and worn paint'); assert.ok(metal < 0.1 ? at(0.8, v) < SENT : at(0.75, v) > SENT, metal < 0.1 ? 'dry sand' : 'rough metal'); }
+    }
 });
