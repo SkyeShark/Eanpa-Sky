@@ -62909,7 +62909,8 @@ class Renderer {
 
 				const { item, problem } = await Promise.race( Array.from( pendingPipelines, pending => pending.ready ) );
 				pendingPipelines.delete( item );
-				if ( problem ) { failure ??= problem; continue; }
+				// (In an overlap the failed one may belong to an earlier pass: then it is kept for the end, and this pass goes on.)
+				if ( problem ) { if ( overlapped === null ) failure ??= problem; else overlapped.failure ??= problem; continue; }
 				finishCompiled( this, item );
 				loaded ++;
 				if ( onProgress !== null ) onProgress( new ProgressEvent( 'progress', { lengthComputable: true, loaded, total } ) );
@@ -63020,6 +63021,7 @@ class Renderer {
 			}
 
 			this._overlappedPipelines = null;
+			failure = pending.failure ?? failure;
 			if ( failure ) throw failure;
 
 		} )();

@@ -249,7 +249,13 @@ const canvas = document.getElementById('view');
 // healthy and its scarred skin, needs up to 24 with shadow, environment, clouds, rain
 // and snow. Request a modest raised limit only after verifying support; older
 // adapters retain the portable default rather than failing device creation.
-const adapterProbe = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+// (A browser that has only just started can answer once that there is no adapter, and hand one out a moment later: seen on
+// Linux. Asked only once, the land was built for 16 textures there, and most of it stayed black.)
+let adapterProbe = null;
+for (let tries = 0; navigator.gpu && !adapterProbe && tries < 40; tries++) {
+    if (tries) await new Promise((done) => setTimeout(done, 75));
+    adapterProbe = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+}
 const adapterSampledTextureLimit = Number(
     adapterProbe?.limits?.maxSampledTexturesPerShaderStage ?? 16,
 );

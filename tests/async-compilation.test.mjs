@@ -103,6 +103,13 @@ test('a pipeline that fails inside an overlap is reported at its end, once all o
     assert.equal(f.renderer.compilationsOverlap, false); await assert.rejects(ready(), /Compilation failed/);
 });
 
+test('on a processor with few threads, where a later pass has to wait for the pipelines of an earlier one, a failure still waits for the end', async t => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', {value: 4, configurable: true}); t.after(() => { delete navigator.hardwareConcurrency; });
+    const f = overlapFixture({count: 5, fail: 1}, {count: 6}), ready = f.renderer.overlapCompilations();
+    await f.first(); await f.second(); assert.ok(f.stats.peak <= 4); assert.equal(f.stats.submitted.length, 11, 'nothing is left out');
+    await assert.rejects(ready(), /Compilation failed/); assert.deepEqual(inOrder(f.stats.after), [0, 2, 3, 4, 100, 101, 102, 103, 104, 105]);
+});
+
 test('a failed compilation drains outstanding driver work and restores the renderer', async () => {
     const f = compilerFixture({fail: 2});
     await assert.rejects(WebGPURenderer.prototype.compileAsync.call(f.renderer, f.scene, f.camera), /Compilation failed/);

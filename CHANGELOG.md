@@ -157,6 +157,10 @@ and without the noise of rays traced on the screen. Each has a picture of its ow
 changed. In rough metal the image of what stands beside it fades out softly instead of ending in a torn edge. `sky.bakeView(renderer, target, camera)`
 draws the sky for such a side of a cube.
 
+**Linux.** A browser that has only just started can answer once that it has no graphics card. The sample scene asked only once and then
+built its land for 16 textures a shader, and most of it stayed black: now it asks again. And on a processor with few threads a shader
+that fails no longer stops the group after its own.
+
 **For hosts of 0.2.1.** Give `scene.fogNode` the weather's mist, or land stands out of fog and
 rain. Multiply `scene.fog.color` by `weather.hemiDim()` in every frame, or far land shines under a
 dark storm. Take `skySamples` from `skyQualityPresets()`: 160 to 200, where 44 to 64 were right
