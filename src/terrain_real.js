@@ -1,6 +1,7 @@
 import { makeProgressiveTextures } from './progressive_textures.js';
 import { makeLaidSnow, modelOf } from './laid_snow.js';
 import { groundMirrorsAsGrains } from './low_sun_glare.js';
+import { rockShade } from './rock_shade.js';
 
 // Real-scale Eanpa desert terrain. A dense local height field carries the
 // walkable scene while a concentric, progressively coarser ring supplies the
@@ -3022,6 +3023,8 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             wearsSnow: !isCliffCluster && dimensions.height * uniformScale - burialDepth > 0.35,
         };
     });
+    const rocksShade = rockShade(T3, rockInstanceStates.map(({ placement, matrix }) => ({ geometry: desertRockLibrary.levels[placement.piece].at(-1), matrix })));
+    terrain.add(rocksShade);
     // What the cushions of snow on the rocks need to know (laid_snow.js): which copies are shown at which level of detail, and whether that has changed.
     const rocksInSnow = desertRockLibrary.levels.map((pieceLevels) => pieceLevels.map(() => []));
     let rocksShown = 0, rocksKey = -1;
@@ -3529,6 +3532,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
     terrain.dispose = () => {
         if (disposed) return;
         disposed = true;
+        rocksShade.geometry.dispose(); rocksShade.material.dispose();
         terrain.removeFromParent();
         terrain.clear();
         geometry.dispose();

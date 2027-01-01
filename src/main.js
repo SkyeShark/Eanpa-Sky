@@ -18,6 +18,7 @@ import { preloadTasks } from './asset_preload.js';
 import { FrameMetrics } from './frame_metrics.js';
 import { installShadowMaterialCache } from './shadow_material_cache.js';
 import { makeShadowRefreshPolicy } from './shadow_refresh.js';
+import { shadowWindow } from './shadow_window.js';
 import { makeReflectionEnvironment } from './reflection_environment.js';
 import { installRebuildResourceCache } from './rebuild_resource_cache.js';
 import { compileFirst } from './first_shader.js';
@@ -915,7 +916,9 @@ const controls = {
 const sun = new THREE.DirectionalLight(0xffffff, 2.5);
 const hemi = new THREE.HemisphereLight(0xbfd6e6, 0x54452e, 0.5);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+// How fine: drawing it costs the card next to nothing, for there is no colour in it; four times the texels are 50 MB, which the cheapest setting saves.
+const sunShadowSize = (quality) => (quality === 'performance' ? 2048 : 4096);
+sun.shadow.mapSize.setScalar(sunShadowSize(document.getElementById('quality').value));
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 420;
 sun.shadow.camera.left = -190;
@@ -930,7 +933,8 @@ sun.shadow.normalBias = 0.06;
 sun.shadow.camera.layers.enable(3);
 const sunShadowRefresh=makeShadowRefreshPolicy(THREE,sun);
 globalThis._sunShadowRefresh=sunShadowRefresh.stats;
-scene.add(sun, sun.target, hemi);
+const sunShadowWindow = shadowWindow(THREE, sun, { half: 190 });
+scene.add(sunShadowWindow.carrier, hemi);
 scene.fog = new THREE.FogExp2(0xb2a18d, 0.00105);
 // FogExp2's node path measures depth along the camera's FORWARD axis, so pure
 // camera rotation changed every distant mesh's haze wholesale (the whole-mesa
@@ -1455,6 +1459,7 @@ async function buildSkybox() {
         const wx = selection.weather;
         setWeatherStatus(weatherLabel(wx));
         const qualityName = document.getElementById('quality').value;
+        if (sun.shadow.mapSize.x !== sunShadowSize(qualityName)) { sun.shadow.mapSize.setScalar(sunShadowSize(qualityName)); sun.shadow.needsUpdate = true; }
         const q = QUALITY[qualityName] ?? QUALITY.balanced;
         globalThis._skyQualityStats = {
             name: q.name,
@@ -1927,6 +1932,7 @@ async function tick(now, dt) {
     const observerSunVisibility=active?.sky?.uniforms.solarVisibility?.value??1;
     temple.setAmbientLight?.(luma(sun.color)*sun.intensity*.25*observerSunVisibility+luma(hemi.color)*hemi.intensity-(active?.evenLight??0));
     const shadowHz={high:60,balanced:30,performance:20}[document.getElementById('quality').value]??30;
+    sunShadowWindow.update(camera);
     sunShadowRefresh.update(t,shadowHz);
     updateWeatherStatus();
     if (scene.fog) {
