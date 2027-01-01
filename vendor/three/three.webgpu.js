@@ -62007,12 +62007,15 @@ function finishCompiled( renderer, item ) {
  * asked as three asks it, and compared as well. What cannot be known beforehand is never recorded, but drawn as always: a mesh with an
  * `onBeforeRender()` of its own, a material that reads what is drawn already or that depends on the order of drawing, a pass with a
  * function of the host's that decides what is drawn (unless it says with `standing` that it goes by the object and its material alone: `true`, or
- * a function that says so of an object).
+ * a function that says so of a material).
  *
  * If something has changed, the set is drawn as always, and recorded anew once it has been still for two frames; the longer a set does not
  * come to rest, the longer it is left alone. So a set that changes in every frame costs what it always did: what moves together belongs into
  * one set, and what never moves into another. Values that all objects share (groups `frameGroup`, `renderGroup`) are brought up to date in
  * every pass. Another `object.standingVersion` has a set recorded anew, whatever the reason.
+ *
+ * Marks of objects that hardly ever change (what of `userData` says whether snow lies on it, say) need not be asked for in every picture: a node
+ * with `inTurn = true` is asked for one object in eight.
  *
  * @private
  */
@@ -62033,7 +62036,7 @@ class StandingSets {
 		this.pass = 0;
 		this.frame = 0;
 		this.takesAny = false;
-		this.decides = null; // what a function of the host's says of an object
+		this.decides = null; // what a function of the host's says of a material
 		this.clippingContext = null;
 		this.stats = { recorded: 0, replayed: 0, drawn: 0 };
 
@@ -62120,11 +62123,12 @@ class StandingSets {
 
 			material._standsAt = this.pass;
 			material._stands = Array.isArray( material ) === false && material.visible === true && material.transparent !== true && ! ( material.transmission > 0 ) && ! material.transmissionNode && ! material.backdropNode &&
-				material.stencilWrite !== true && ( material.blending === NormalBlending || material.blending === NoBlending ) && looksTheSameInAnyOrder( material );
+				material.stencilWrite !== true && ( material.blending === NormalBlending || material.blending === NoBlending ) && looksTheSameInAnyOrder( material ) &&
+				( this.decides === null || this.decides( material ) );
 
 		}
 
-		return material._stands === true && ( this.decides === null || this.decides( object ) );
+		return material._stands === true;
 
 	}
 
@@ -62272,7 +62276,7 @@ class StandingSets {
 			record = {
 				id: _standingId ++, name, home: records, usedAt: 0, ready: false, settle: 2, changedAt: - 10, left: 0, replays: 0, fails: 0, refused: false,
 				items: [], scene: null, override: null, lightsNode: null, light: 0, turned: undefined, key: 0, clipping: null,
-				renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], painted: [], lists: [], groups: [], before: [], update: [], asked: [], after: [], shared: [], uses: [],
+				renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], painted: [], lists: [], groups: [], before: [], update: [], asked: [], askedInTurn: [], turn: 0, after: [], shared: [], uses: [],
 				counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 }, meanwhile: { drawCalls: 0, triangles: 0, points: 0, lines: 0 }
 			};
 
@@ -62378,29 +62382,33 @@ class StandingSets {
 	/** Has the nodes of a recording that work for each object do so, as three would. Returns whether one of them says something else now. */
 	asks( record, camera ) {
 
-		const { asked } = record, nodes = this.renderer._nodes;
+		const { asked, askedInTurn } = record, turn = record.turn = ( record.turn + 1 ) % 8;
 
-		for ( let i = 0; i < asked.length; i ++ ) {
+		for ( let i = 0; i < asked.length; i ++ ) if ( this.saysOther( asked[ i ], camera ) ) return true;
+		for ( let i = turn; i < askedInTurn.length; i += 8 ) if ( this.saysOther( askedInTurn[ i ], camera ) ) return true;
 
-			const { asker, plain, last, others } = asked[ i ];
+		return false;
 
-			asker.camera = camera;
+	}
 
-			const frame = nodes.getNodeFrameForRender( asker );
+	/** Asks the nodes that work for one object. Returns whether one of them says something else than before. */
+	saysOther( { asker, plain, last, others }, camera ) {
 
-			for ( let k = 0; k < plain.length; k ++ ) {
+		asker.camera = camera;
 
-				const node = plain[ k ];
+		const frame = this.renderer._nodes.getNodeFrameForRender( asker );
 
-				node.update( frame );
+		for ( let i = 0; i < plain.length; i ++ ) {
 
-				if ( node.value !== last[ k ] ) return true;
+			const node = plain[ i ];
 
-			}
+			node.update( frame );
 
-			for ( let k = 0; k < others.length; k ++ ) if ( isAnotherAnswer( others[ k ], frame ) ) return true;
+			if ( node.value !== last[ i ] ) return true;
 
 		}
+
+		for ( let i = 0; i < others.length; i ++ ) if ( isAnotherAnswer( others[ i ], frame ) ) return true;
 
 		return false;
 
@@ -62565,12 +62573,12 @@ class StandingSets {
 
 		const { renderer } = this, { backend, _textures: textures } = renderer, states = new Set(), groups = new Set(), shared = new Set();
 		const materials = new Set(), geometries = new Set(), nodes = new Set(), pictures = new Map(), lists = new Map(), painted = new Set();
-		const before = new Map(), update = new Map(), after = new Map(), once = new Set(), asked = [];
+		const before = new Map(), update = new Map(), after = new Map(), once = new Set(), asked = [], askedInTurn = [];
 
-		let complete = true;
+		let complete = true, moves = false;
 
 		const take = ( node, picture, place ) => pictures.set( node !== null ? node : picture, { node, picture, version: picture.version, data: textures.get( picture ), generation: textures.get( picture ).generation, place: place ? placeOf( picture ) : null } );
-		const note = ( asker, ways ) => {
+		const note = ( asker, ways, list = asked ) => {
 
 			if ( ways.length === 0 ) return;
 
@@ -62591,7 +62599,7 @@ class StandingSets {
 
 			}
 
-			asked.push( entry );
+			list.push( entry );
 
 		};
 
@@ -62628,6 +62636,9 @@ class StandingSets {
 			}
 
 			note( renderObject, ways.each );
+			note( renderObject, ways.inTurn, askedInTurn );
+
+			if ( ways.moves ) moves = true;
 
 			// (lists that a node brings, beside those of the geometry, which are looked at there)
 
@@ -62680,7 +62691,7 @@ class StandingSets {
 		const simple = ( node ) => node.value === null || typeof node.value !== 'object', { scene } = record;
 
 		record.before = [ ...before.values() ]; record.update = [ ...update.values() ]; record.after = [ ...after.values() ]; record.shared = [ ...shared ]; record.painted = [ ...painted ];
-		record.materials = Array.from( materials, ( material ) => new MaterialAsItWas( material ) );
+		record.materials = Array.from( materials, ( material ) => new MaterialAsItWas( material, moves ) );
 		record.geometries = Array.from( geometries, ( geometry ) => new GeometryAsItWas( geometry ) );
 		record.numbers = [ ...nodes ].filter( simple ).map( ( node ) => ( { node, last: node.value } ) );
 		record.values = [ ...nodes ].filter( ( node ) => simple( node ) === false ).map( ( node ) => ( { node, last: copyOf( node.value ) } ) );
@@ -62688,6 +62699,7 @@ class StandingSets {
 		record.lists = [ ...lists.values() ];
 		record.groups = Array.from( groups, ( bindGroup ) => { const data = backend.get( bindGroup ); return { data, group: data.group, bindGroup, written: bindGroup.written }; } );
 		record.asked = asked;
+		record.askedInTurn = askedInTurn;
 		record.light = scene.environmentIntensity;
 		record.turned = copyOf( scene.environmentRotation );
 		record.key = record.renderObjects.length > 0 ? record.renderObjects[ 0 ].getDynamicCacheKey() : 0;
@@ -62701,7 +62713,8 @@ class StandingSets {
 	 * How the values of a shader are followed that three works out for each object, or once a render.
 	 *
 	 * `own`: values that are not simply compared, since a node sets them for each object. Where they come from is known (the place of the object,
-	 * a property of its material) and looked at there, or the node is asked: `once` if it answers the same for all objects, else `each`.
+	 * a property of its material) and looked at there, or the node is asked: `once` if it answers the same for all objects, else `each`, or
+	 * `inTurn` if it says that it may wait. `moves`: whether pictures may lie elsewhere on their surface.
 	 * `update`, `before`, `after`: what is worked out once a render or a frame, or for all objects together.
 	 */
 	getWays( state ) {
@@ -62713,7 +62726,7 @@ class StandingSets {
 		const own = new Set(), brought = new Set();
 
 		ways = {
-			recordable: true, own, before: [], update: [], once: [], each: [], after: [],
+			recordable: true, moves: false, own, before: [], update: [], once: [], each: [], inTurn: [], after: [],
 			isBrought: ( node ) => { for ( ; node; node = node.referenceNode ) if ( brought.has( node ) ) return true; return false; }
 		};
 
@@ -62752,7 +62765,13 @@ class StandingSets {
 
 				// (how the picture lies: looked at there)
 
-				if ( node._matrixUniform ) own.add( node._matrixUniform );
+				if ( node._matrixUniform ) {
+
+					own.add( node._matrixUniform );
+					ways.moves = true;
+
+				}
+
 				if ( node._flipYUniform ) own.add( node._flipYUniform );
 
 			} else {
@@ -62774,7 +62793,7 @@ class StandingSets {
 
 				}
 
-				if ( parts.length > 0 && isKnown( node ) === false ) ( isFixed ? ways.once : ways.each ).push( { node, parts } );
+				if ( parts.length > 0 && isKnown( node ) === false ) ( isFixed ? ways.once : node.inTurn === true ? ways.inTurn : ways.each ).push( { node, parts } );
 
 			}
 
@@ -62939,7 +62958,7 @@ const _materialNames = /*@__PURE__*/ new Set( [ ..._materialNumbers, ..._materia
  */
 class MaterialAsItWas {
 
-	constructor( material ) {
+	constructor( material, moves ) {
 
 		const has = ( name ) => material[ name ] !== undefined;
 
@@ -62951,7 +62970,7 @@ class MaterialAsItWas {
 		this.pictureNames = _materialPictures.filter( ( name ) => has( name ) && material[ name ] !== null ); // (one that it does not have yet comes with another `version`, as three asks for it)
 		this.pictures = this.pictureNames.map( ( name ) => material[ name ] );
 		this.versions = this.pictures.map( ( picture ) => picture.version );
-		this.places = this.pictures.map( ( picture ) => picture.offset !== undefined ? placeOf( picture ) : null );
+		this.places = this.pictures.map( ( picture ) => moves && picture.offset !== undefined ? placeOf( picture ) : null );
 
 	}
 

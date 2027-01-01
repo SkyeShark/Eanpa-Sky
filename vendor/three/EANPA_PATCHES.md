@@ -67,7 +67,8 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   on is looked at. What is known is compared: which meshes are shown, with which matrix, geometry, number and list of
   instances, every property of their materials, their pictures and how they lie, the light around the scene, the values
   that a host sets itself, what is bound, and what another view has written there since. What a node works out for each
-  mesh (`onObjectUpdate()`, `reference()`) is asked as three asks it, and compared as well. Another `standingVersion` of a
+  mesh (`onObjectUpdate()`, `reference()`) is asked as three asks it, and compared as well; one that says `inTurn = true`,
+  for marks that hardly ever change, is asked for one mesh in eight a picture. Another `standingVersion` of a
   mesh has its set recorded anew, for whatever reason. A set of which something has changed is drawn as always, in the
   same frame, and recorded anew once it has been still for two; the longer it does not come to rest, the longer it is left
   alone. So what changes together belongs into one set, and values that change from frame to frame into `renderGroup` or
@@ -75,8 +76,8 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   What cannot be known beforehand is never recorded, but drawn as always: meshes that are transparent, skinned, morphing
   or batched, have several materials, a `renderOrder`, a stencil or a callback of their own (`onBeforeRender()` ..),
   materials that read what is drawn already or whose look depends on the order of drawing, and passes with a function of
-  the host's (`setRenderObjectFunction()`), unless that says with `standing = true` (or a function that answers for a mesh)
-  that it goes by the mesh and its material alone. If anything else in a pass depends on the order, a sky that asks for no
+  the host's (`setRenderObjectFunction()`), unless that says with `standing = true` (or a function that answers for a
+  material) that it goes by the mesh and its material alone. If anything else in a pass depends on the order, a sky that asks for no
   depth, say, all of it is sorted and drawn as three does.
   Meshes of a set are not culled. Who looks is no part of a recording: the six sides of a cube have one together, and a
   host that draws several cubes with one camera names the one it draws in `camera.standingView`. A view that nobody has

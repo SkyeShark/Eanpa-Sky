@@ -2,6 +2,7 @@ import { makeAmbientOcclusion } from './ambient_occlusion.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { createConvexReceiverIds } from './reflection_receiver_id.js';
 import { makeScreenSpaceTrace, worthOf } from './screen_space_trace.js';
+import { seldom } from './standing.js';
 import { LEVEL } from './nearest_blocks.js';
 import { makeLocalReflectionProbe } from './local_reflection_probe.js';
 import { makeMirrorProbes } from './mirror_probes.js';
@@ -30,11 +31,11 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
     const receiverIds = createConvexReceiverIds();
     const geometry = makeReflectionGeometry(T,renderer,scene,camera,receiverIds);
     const ambientOcclusion = makeAmbientOcclusion(T,renderer,scene,camera,geometry);
-    const receiverId = T.uniform(1).onObjectUpdate(({object}) => receiverIds(object));
-    const sourceReceiverId = T.uniform(1).onObjectUpdate(({object,material}) =>
-        object.userData?.noSSRSource || material.depthWrite === false ? 0 : receiverIds(object));
-    const ssrAllowed = T.uniform(1).onObjectUpdate(({object}) =>
-        object.userData?.noSSR || object.userData?.noSkyReflection ? 0 : 1);
+    const receiverId = seldom(T.uniform(1).onObjectUpdate(({object}) => receiverIds(object)));
+    const sourceReceiverId = seldom(T.uniform(1).onObjectUpdate(({object,material}) =>
+        object.userData?.noSSRSource || material.depthWrite === false ? 0 : receiverIds(object)));
+    const ssrAllowed = seldom(T.uniform(1).onObjectUpdate(({object}) =>
+        object.userData?.noSSR || object.userData?.noSkyReflection ? 0 : 1));
     const shared = value => T.uniform(value).setGroup(T.renderGroup);
     const history = new T.RenderTarget(1, 1, {count: 2, type: T.HalfFloatType});
     history.texture.name = 'Reflection radiance history';

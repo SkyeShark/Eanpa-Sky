@@ -513,7 +513,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
         const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide, shadowSide: T.BackSide, metalness: 0, roughness: 0.92 });
         // Its relief is read off the full shape of the body, whatever has grown of it so far, and from three sides: off the place where it rests, or from
         // above alone, a steep flank shows folds like a cloth.
-        const metres = T.uniform(1).onObjectUpdate(({ object }) => object.geometry.userData.metres ?? 1), at = varying(shape.mul(metres)), along = (x, z) => at.xz.add(at.y.mul(T.vec2(x, z))), xz = along(0.71, 0.37), faces = varying(T.normalGeometry);
+        const metres = Object.assign(T.uniform(1).onObjectUpdate(({ object }) => object.geometry.userData.metres ?? 1), { inTurn: true }), at = varying(shape.mul(metres)), along = (x, z) => at.xz.add(at.y.mul(T.vec2(x, z))), xz = along(0.71, 0.37), faces = varying(T.normalGeometry);
         // Clumps and grains from the noise alone. shade.relief is one shader function for all materials and reads uniforms by
         // the numbers of the first material that was built with it: in a second one these are other values, or do not compile.
         const relief = () => T.Fn(() => {
@@ -593,7 +593,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
      *  that would wear a hood all around.) */
     const shellMaterial = (place) => skinOf(kindOf('shell ', place), (off) => {
         // (up: the plant's upright as the mesh has it, metres: how long one of the mesh's own units is)
-        const up = T.uniform(new T.Vector3(0, 1, 0)).onObjectUpdate(({ object }, node) => node.value.copy(object.geometry.userData.up ?? object.up)), metres = T.uniform(1).onObjectUpdate(({ object }) => object.geometry.userData.metres ?? 1);
+        const up = T.uniform(new T.Vector3(0, 1, 0)).onObjectUpdate(({ object }, node) => node.value.copy(object.geometry.userData.up ?? object.up)), metres = T.uniform(1).onObjectUpdate(({ object }) => object.geometry.userData.metres ?? 1); up.inTurn = metres.inTurn = true;
         const at = T.positionGeometry.mul(metres), n = T.normalGeometry, clump = shade ? shade.noise(at.xz.add(at.y.mul(0.6)).div(0.17), float(33)).x : float(0.6);
         const top = smoothstep(SHELL, 0.85, T.dot(n, up)), height = laid.mul(0.067).mul(clump.mul(0.6).add(0.7)).mul(top).mul(smoothstep(off.sub(0.02), off.add(0.02), clump));
         return Object.assign(snowMaterial({ lies: varying(height), edge: varying(top), open: float(1), position: place.add(turned(T.normalize(n.add(up.mul(0.45))).mul(height.div(metres)))) }), { name: 'snow on wood' });

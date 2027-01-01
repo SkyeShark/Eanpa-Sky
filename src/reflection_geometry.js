@@ -6,6 +6,7 @@
 // A material must cut the same holes here as in the main picture, or things cast soft
 // shade where there is nothing, and clouds are missing where there is a hole. If it
 // cannot be told whether it does, it counts as something that one can see through.
+import { seldom } from './standing.js';
 export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const target=new T.RenderTarget(1,1,{count:2,type:T.HalfFloatType,samples:0,
         minFilter:T.NearestFilter,magFilter:T.NearestFilter});
@@ -15,8 +16,8 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     target.depthTexture=new T.DepthTexture(1,1,T.FloatType);
     const identity=new WeakMap();let nextId=2;
     const objectId=object=>{if(!identity.has(object))identity.set(object,nextId++);return identity.get(object);};
-    const convex=T.uniform(1).onObjectUpdate(({object})=>receiverIds(object));
-    const key=T.uniform(0).onObjectUpdate(({object})=>objectId(object));
+    const convex=seldom(T.uniform(1).onObjectUpdate(({object})=>receiverIds(object)));
+    const key=seldom(T.uniform(0).onObjectUpdate(({object})=>objectId(object)));
     const previousPosition=T.velocity.previousCameraViewMatrix.mul(T.velocity.previousModelWorldMatrix)
         .mul(T.vec4(T.positionPrevious,1));
     const previousZ=T.varying(previousPosition.z,'reflectionPreviousViewZ');
@@ -62,7 +63,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const isSource=object=>{for(let o=object;o;o=o.parent)if(o.userData?.noSSRSource||o.userData?.farPicture)return false;return true;};
     // Whether a thing hides all that lies behind it where it is drawn here. Glass does not (three draws it after the clouds, with what is behind it), and neither
     // does a thing with holes that are not cut here. (A decal has soft edges too, but it lies on a surface, for which it is pulled nearer, and that one hides what is behind.)
-    const hides=(object,material)=>object.isMesh===true&&!(material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))
+    const hides=material=>!(material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))
         &&!(material.transmission>0)&&!material.transmissionNode&&!material.backdropNode
         &&(cuts(material)||material.maskNode||renderer.leavesOutPixels(material)===false);
     // (three records what is in a bundle group by itself, and does not ask for it again)
@@ -72,11 +73,11 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         if(!isSource(object))return;
         const own=object.isMesh?captureMaterial(material):material;
         if(own===skipMaterial)return;
-        if(!hides(object,material)){seenThrough++;if(groupOf(object))bundled.set(object,material);}
+        if(!object.isMesh||!hides(material)){seenThrough++;if(groupOf(object))bundled.set(object,material);}
         renderer.renderObject(object,inScene,view,geometry,own,...rest);
     };
     // (what it does with a thing that hides what is behind it follows from the thing and its material alone, so the draws of such things may be recorded)
-    draw.standing=object=>hides(object,object.material);
+    draw.standing=material=>hides(material);
     const capture=async(callback,compiles=false)=>{
         const state=T.RendererUtils.saveRendererState(renderer),oldContext=renderer.contextNode;
         const background=scene.background,override=scene.overrideMaterial,shadows=renderer.shadowMap.enabled;
@@ -103,7 +104,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         get hidesAll(){return seenThrough===0;},
         render:()=>{
             if(disposed)return undefined;
-            seenThrough=0;for(const [object,material]of bundled)if(!isShown(object)||hides(object,material))bundled.delete(object);else seenThrough++;
+            seenThrough=0;for(const [object,material]of bundled)if(!isShown(object)||object.isMesh&&hides(material))bundled.delete(object);else seenThrough++;
             return capture(()=>renderer.render(scene,camera));
         },
         compileAsync:()=>capture(()=>renderer.compileAsync(scene,camera),true),

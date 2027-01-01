@@ -1,5 +1,6 @@
 import { N8AONode } from './vendor/n8ao/N8AONode.js';
 import { makeNearestBlocks } from './nearest_blocks.js';
+import { seldom } from './standing.js';
 
 // Occlusion is worked out as if everything around a place were black. In a hollow of something bright the walls throw light at each
 // other: snow in shade stays bright. The polynomial is fitted to hollows of every brightness, traced ray by ray. It counts for what is as
@@ -26,8 +27,8 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
     const enabled = T.uniform(1).setGroup(T.renderGroup);
     // The reflection prepass deliberately excludes viewmodels and surfaces
     // without depth writes. Never apply the background's AO to those pixels.
-    const receiver = T.uniform(1).onObjectUpdate(({object, material}) =>
-        object.userData?.noSSRSource || material.depthWrite === false ? 0 : 1);
+    const receiver = seldom(T.uniform(1).onObjectUpdate(({object, material}) =>
+        object.userData?.noSSRSource || material.depthWrite === false ? 0 : 1));
     const visibility = node.getOcclusionTextureNode().sample(T.screenUV).r.clamp();
     // Share the existing reflection geometry binding: octahedral normal RG,
     // visibility B, convex receiver ID A. Complex host materials already use

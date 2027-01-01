@@ -118,3 +118,17 @@ test('renderer.info counts what the card was given', async () => {
     const all = []; for (const standing of [false, true]) { const w = await world(standing, w => { w.sun(); for (let i = 0; i < 5; i++) { const m = w.put(new T.Mesh(box(), lit('wall')), 'camp', i * 3); m.castShadow = m.receiveShadow = true; } }); all.push(Array.from({length:7}, () => { const {render} = w.renderer.info, before = [render.drawCalls, render.triangles], draws = w.frame(); return [render.drawCalls - before[0], render.triangles - before[1], draws.length]; })); }
     assert.deepEqual(all[1], all[0]); assert.deepEqual(all[0][6], [10, 120, 10]);
 });
+
+// (A mark that hardly ever changes, whether snow may lie on a thing, say, need not be asked of two hundred things in every picture.)
+test('a mark that says it may wait is asked of a few things in turn, and seen within eight pictures', async () => {
+    let asked = 0; const w = await world(true, w => { const mark = T.uniform(0).onObjectUpdate(({object}) => { asked++; return object.userData.mark ?? 0; }); mark.inTurn = true; w.posts = Array.from({length:40}, (_, i) => w.put(new T.Mesh(box(1), w.post ??= plain('post', {colorNode:mark.toVec3()})), 'yard', i - 20)); });
+    for (let i = 0; i < 8; i++) w.frame(); asked = 0; for (let i = 0; i < 8; i++) w.frame(); assert.equal(asked, 40, 'each once in eight pictures');
+    for (const k of [0, 17, 39]) { w.posts[k].userData.mark = 0.5; let waited = 0; for (let i = 1; i < 12 && !waited; i++) if (w.frame().some(d => d.buffers.some(b => [...b].includes(0.5)))) waited = i; assert.ok(waited > 0 && waited <= 8, `post ${k}: seen in picture ${waited}`); w.posts[k].userData.mark = 0; for (let i = 0; i < 20; i++) w.frame(); }
+});
+
+test('a function of the host that draws a pass is asked whether it goes by the material alone', async () => {
+    const w = await world(true, w => { for (const x of [-4, 0, 4]) w.put(new T.Mesh(box(), plain(`wall ${x}`)), 'yard', x); w.seen = []; w.by = (object, ...rest) => { w.seen.push(object.material.name); w.renderer.renderObject(object, ...rest); }; w.draw = () => { w.renderer.setRenderObjectFunction(w.by); w.look(); w.renderer.setRenderObjectFunction(null); }; });
+    const last = () => { w.seen.length = 0; assert.equal(w.frame().length, 3); return [...w.seen].sort().join(); }, all = 'wall -4,wall 0,wall 4';
+    for (let i = 0; i < 6; i++) assert.equal(last(), all, 'it says nothing: it is called for each, every time'); w.by.standing = true; for (let i = 0; i < 6; i++) last(); assert.equal(last(), '');
+    w.by.standing = material => material.name !== 'wall 0'; for (let i = 0; i < 6; i++) last(); assert.equal(last(), 'wall 0');
+});

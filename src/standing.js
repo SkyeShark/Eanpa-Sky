@@ -15,6 +15,9 @@ export function standStill(object, set, moves = null) {
     return many;
 }
 
+/** For a node that works for each thing from marks that hardly ever change (what its userData says): a recording asks it for a few things in turn, and not for all in every picture. */
+export const seldom = (node) => { node.inTurn = true; return node; };
+
 /** The sets of the sample scene. Rocks come and go as the viewer turns, plants and bushes as he walks, the rest never. */
 export function standingScene({ terrain = null, temple = null, dressing = null, vegetation = null }) {
     const rocks = new Set(); terrain?.traverse((object) => { if (object.name === 'eanpa_instanced_desert_rock_chunks') object.traverse((rock) => rocks.add(rock)); });

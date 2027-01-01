@@ -1328,19 +1328,21 @@ import { makeSnowPaint } from './snow_paint.js';
             };
             // A shared material may be used on a roof, a sheltered floor, and
             // foliage. Receiver flags must follow the draw, not the first mesh.
-            const wetGate = uniform(1).onObjectUpdate(({ object }) =>
+            // (Marks like these hardly ever change. Where draws are recorded, a few things in turn are asked for them: `inTurn`, vendor/three/EANPA_PATCHES.md.)
+            const seldom = (node) => Object.assign(node, { inTurn: true });
+            const wetGate = seldom(uniform(1).onObjectUpdate(({ object }) =>
                 object.userData.noWet || mat.userData?.noWet ? 0
-                    : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)));
+                    : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1))));
             // Leaves hold no pools: a material that says so gets a shader without them, half as long.
             const pools = !mat.userData?.noPuddles;
-            const puddleGate = uniform(1).onObjectUpdate(({ object }) =>
-                object.userData.noPuddles || mat.userData?.noPuddles ? 0 : 1);
+            const puddleGate = seldom(uniform(1).onObjectUpdate(({ object }) =>
+                object.userData.noPuddles || mat.userData?.noPuddles ? 0 : 1));
             // No snow on what is marked so, or on anything it belongs to: hands, a car that drives. A material that says so
             // gets a shader without any.
             const snows = !(mat.userData?.noSnow || mat.userData?.noWet);
             const spared = (object) => { for (let o = object; o; o = o.parent) if (o.userData.noSnow) return true; return object.userData.noWet === true; };
             // (snowPaint: the leaves of a dressed plant take their snow from it)
-            const snowGate = uniform(1).onObjectUpdate(({ object }) => mat.userData?.noSnow || mat.userData?.noWet || spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)) * (mat.userData?.snowPaint ?? 1)), snowCapped = uniform(0).onObjectUpdate(({ object }) => (object.userData.snowCapped ? 1 : 0));
+            const snowGate = seldom(uniform(1).onObjectUpdate(({ object }) => mat.userData?.noSnow || mat.userData?.noWet || spared(object) ? 0 : Math.max(0, Math.min(1, object.userData.wetnessFactor ?? 1)) * (mat.userData?.snowPaint ?? 1))), snowCapped = seldom(uniform(0).onObjectUpdate(({ object }) => (object.userData.snowCapped ? 1 : 0)));
             // Exposure and pooling use the mesh slope, before its mapped/wet
             // normal. Using normalWorld here recursively asks normalNode for
             // the same puddle mask and leaves dry receivers with a zero normal.
