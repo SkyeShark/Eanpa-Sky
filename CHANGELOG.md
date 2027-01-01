@@ -25,7 +25,7 @@ fresh wind now, and their lumps climb faster. Grass and bushes keep their length
 
 **Tornado.** The funnel is part of the storm cloud: it grows out of a lowered,
 turning base and is drawn by the same walk and light. When the weather changes it leaves first, and its storm after it; called back, the same one grows down again. Rays that pass beside it have as many steps left for the clouds
-behind as any other: those had grain there, and no longer do. The part in front of the
+behind as any other, so that those show no grain there. The part in front of the
 land shares its density, so nothing shows where one ends and the other begins.
 
 **Other weather.** Fog, light snow, snow, blizzard and sandstorm are new. Showers fall from the
@@ -110,11 +110,11 @@ without puddles. What falls is drawn once instead of twice, and the sun's shadow
 out the colour of wet ground. Under a closed deck, where the light is even, one look at it answers for a whole ray, and a ray
 that rises into it strides by the depth of its soft base: a quarter fewer steps for the same picture. What that saves pays for finer edges:
 around heaps and rags no stride leaps over more than a pixel, so far clouds keep their smallest fringes. The lists of plants, rocks and snow go to
-the graphics card only when they have changed: in the sample scene 8 to 30 kB a frame, where it was 2.6 to 3.5 MB.
+the graphics card only when they have changed: in the sample scene 8 to 30 kB a frame, where sending them all would be 2.6 to 3.5 MB.
 
 **A shorter start.** Groups of rocks and plants that share a material share its shader now: each group used to
 write and compile its own. And what the loading screen has prepared is no longer written a second time for the
-first frame. The sample scene compiles 9 million characters of shader where it used to compile 32 million.
+first frame. The sample scene compiles 9 million characters of shader; without all this it would be some 32 million.
 
 It no longer waits in turns either. The graphics driver is asked for one shader after the other while the next is
 being written, up to sixteen at a time (`renderer.overlapCompilations()`, a small addition to the vendored three), and
@@ -147,7 +147,7 @@ Dust devils are for dry, flat land only: `opts.dustDevils` says that a scene has
 `weather.dustDevils.enabled` is their switch, off at first (in the sample scene a box in the panel). They are dust down to the ground now, with a ragged
 skirt at their foot and threads that wind up around them.
 
-**The dust storm has a foot.** Its wall no longer ends in a line on the land: dust runs ahead of it in low surges that follow
+**The dust storm has a foot.** Its wall does not end in a line on the land: dust runs ahead of it in low surges that follow
 the ground and take in what stands there by distance and height, the haze before it is brown and not blue, a wall before the sun throws
 its shade ahead, and its head is its darkest part.
 
