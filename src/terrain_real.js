@@ -3035,7 +3035,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         copies: desertRockLibrary.levels.map((_, piece) =>
             rockInstanceStates.filter((state) => state.wearsSnow && state.placement.piece === piece).length),
         into: rockGroup,
-        options: { rock: true },
+        options: { rock: true, standing: 'rocks' },
     });
     terrain.updateSnow = (snow) => rockSnow.update(snow, rocksShown);
     const rockFrustum = new T3.Frustum();

@@ -169,7 +169,7 @@ function capMaterial(T, snow, depth) {
 }
 
 /** See the head of this file. object: with `copies` a model at the origin that nobody draws, a group or a LOD; without, a stone in the scene. near: metres up to which a copy gets a cap of its own, own: so many at most. */
-export function dressStone(T, object, { snow = {}, copies = 0, into = object, near = 70, own = 40 } = {}) {
+export function dressStone(T, object, { snow = {}, copies = 0, into = object, near = 70, own = 40, standing = null } = {}) {
     const depth = snow.uniforms?.depth ?? T.uniform(typeof snow.depth === 'number' ? snow.depth : 0), stats = { triangles: 0, meshes: 0, bytes: 0, milliseconds: 0, levels: [], own: 0 }, made = [], early = [], marked = [];
     const skins = snow.skins ??= new Map(), skin = skins.get('stone') ?? { plants: 0, material: capMaterial(T, snow, depth) }; skins.set('stone', skin); skin.plants++;
     const levels = object.isLOD ? object.levels.map((l) => l.object) : [object], meshesOf = (level) => { const found = []; level.updateWorldMatrix(true, true); level.traverse((o) => { if (o.isMesh && o.geometry?.attributes.position && !o.userData.snowOnPlant) found.push(o); }); return found; };
@@ -178,7 +178,7 @@ export function dressStone(T, object, { snow = {}, copies = 0, into = object, ne
     const wear = (body, many, wide, name = 'snow on stones') => {
         const g = new T.BufferGeometry(); for (const [key, list, each] of [['position', body.place, 3], ['snowShape', body.shape, 4], ['snowSlope', body.slope, 4]]) g.setAttribute(key, new T.BufferAttribute(Float32Array.from(list), each));
         g.setIndex(new T.BufferAttribute((body.place.length / 3 > 65535 ? Uint32Array : Uint16Array).from(body.index), 1)); g.setAttribute('snowStandX', listed(many, 4)); g.setAttribute('snowStandZ', listed(many, 4));
-        const mesh = new T.InstancedMesh(g, skin.material, many); mesh.name = name; mesh.castShadow = false; mesh.receiveShadow = true; mesh.visible = false; mesh.frustumCulled = false; mesh.count = 0; Object.assign(mesh.userData, nothing, { wide }); into.add(mesh); return mesh;
+        const mesh = new T.InstancedMesh(g, skin.material, many); mesh.name = name; mesh.castShadow = false; mesh.receiveShadow = true; mesh.visible = false; mesh.frustumCulled = false; mesh.count = 0; if (standing) mesh.standing = standing; Object.assign(mesh.userData, nothing, { wide }); into.add(mesh); return mesh;
     };
     const stand = (mesh, i, m) => {
         const q = m.elements, size = Math.hypot(q[0], q[1], q[2]) || 1, { snowStandX: a, snowStandZ: b } = mesh.geometry.attributes; mesh.setMatrixAt(i, m);

@@ -23,13 +23,18 @@ export function pretendGPU() {
         const self = {label, width, height, format, ...rest, id:++serial, destroy() {}, createView:(d = {}) => ({texture:self, ...d})};
         return self;
     };
-    const pass = descriptor => {
+    const pass = (descriptor, list = open) => {
         const state = {groups:[], pipeline:null, vertices:[]}, target = [...descriptor.colorAttachments ?? []][0]?.view?.texture ?? descriptor.depthStencilAttachment?.view?.texture;
-        const draw = (count, instances = 1) => open.push({pipeline:state.pipeline?.label ?? '', target:target?.label ?? '', width:target?.width, height:target?.height, count, instances, viewport:state.viewport, groups:[...state.groups], vertices:[...state.vertices]});
+        const draw = (count, instances = 1) => list.push({pipeline:state.pipeline?.label ?? '', target:target?.label ?? '', width:target?.width, height:target?.height, count, instances, viewport:state.viewport,
+            // (only what the pipeline asks for: in the slots behind may still be what an earlier draw has left there)
+            groups:state.groups.slice(0, state.pipeline?.groups), vertices:state.vertices.slice(0, state.pipeline?.slots)});
         return {setPipeline(p) { state.pipeline = p; }, setBindGroup(i, g) { state.groups[i] = g; }, setVertexBuffer(i, b) { state.vertices[i] = b; }, setIndexBuffer() {}, setViewport(...v) { state.viewport = v; }, setScissorRect() {},
-            setStencilReference() {}, setBlendConstant() {}, pushDebugGroup() {}, popDebugGroup() {}, beginOcclusionQuery() {}, endOcclusionQuery() {}, executeBundles() {}, end() {},
+            setStencilReference() {}, setBlendConstant() {}, pushDebugGroup() {}, popDebugGroup() {}, beginOcclusionQuery() {}, endOcclusionQuery() {}, end() {},
+            // (a recording draws into whatever pass it is replayed in, and the pass has forgotten its settings afterwards)
+            executeBundles(bundles) { for (const {recorded} of bundles) for (const d of recorded) list.push({...d, target:target?.label ?? '', width:target?.width, height:target?.height, viewport:state.viewport, replayed:true}); Object.assign(state, {groups:[], pipeline:null, vertices:[]}); },
             draw:(n, i) => draw(n, i), drawIndexed:(n, i) => draw(n, i), dispatchWorkgroups() {}};
     };
+    const pipeline = d => ({label:d.label, groups:d.layout?.bindGroupLayouts?.length, slots:d.vertex?.buffers?.length, getBindGroupLayout:() => ({})});
     const queue = {
         writeBuffer(target, offset, data, from = 0, count) {
             const unit = data.BYTES_PER_ELEMENT ?? 1, start = (data.byteOffset ?? 0) + from * unit, length = count === undefined ? data.byteLength - from * unit : count * unit;
@@ -49,8 +54,8 @@ export function pretendGPU() {
         features:new Set(names), limits:{maxUniformBufferBindingSize:65536, maxStorageBufferBindingSize:134217728, maxTextureDimension2D:16384, minUniformBufferOffsetAlignment:256, maxColorAttachments:8},
         lost:new Promise(() => {}), queue, addEventListener() {}, removeEventListener() {}, pushErrorScope() {}, popErrorScope:async () => null, destroy() {},
         createBuffer:buffer, createTexture:texture, createSampler:d => ({...d}), createBindGroupLayout:d => ({...d}), createPipelineLayout:d => ({...d}), createBindGroup:({entries, ...d}) => ({...d, entries:[...entries]}),
-        createShaderModule:d => ({...d, getCompilationInfo:async () => ({messages:[]})}), createRenderPipeline:d => ({label:d.label, getBindGroupLayout:() => ({})}), createRenderPipelineAsync:async d => ({label:d.label, getBindGroupLayout:() => ({})}),
-        createComputePipeline:d => ({label:d.label}), createComputePipelineAsync:async d => ({label:d.label}), createQuerySet:() => later({}), createRenderBundleEncoder:() => { const p = pass({}); p.finish = () => ({}); return p; },
+        createShaderModule:d => ({...d, getCompilationInfo:async () => ({messages:[]})}), createRenderPipeline:pipeline, createRenderPipelineAsync:async d => pipeline(d),
+        createComputePipeline:d => ({label:d.label}), createComputePipelineAsync:async d => ({label:d.label}), createQuerySet:() => later({}), createRenderBundleEncoder:() => { const recorded = [], p = pass({}, recorded); delete p.setBlendConstant; delete p.setStencilReference; p.finish = () => ({recorded}); return p; },
         createCommandEncoder() {
             const from = open.length;
             return {beginRenderPass:pass, beginComputePass:() => pass({}), copyTextureToBuffer() {}, copyBufferToBuffer() {}, copyBufferToTexture() {}, copyTextureToTexture() {}, clearBuffer() {}, resolveQuerySet() {}, writeTimestamp() {},

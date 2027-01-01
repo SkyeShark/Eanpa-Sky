@@ -46,19 +46,27 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     };
     const resize=()=>{renderer.getDrawingBufferSize(size);if(size.x!==target.width||size.y!==target.height){
         target.setSize(size.x,size.y);renderer.initRenderTarget(target);}};
-    const capture=async callback=>{
+    // A picture asks for every thing as it is drawn, and for what stands still once, as its draws are recorded. Only a compiler, which visits
+    // everything at once, is handed the scene with other materials on it.
+    const isSource=object=>{for(let o=object;o;o=o.parent)if(o.userData?.noSSRSource||o.userData?.farPicture)return false;return true;};
+    const draw=(object,inScene,view,geometry,material,...rest)=>{
+        if(!isSource(object))return;
+        const own=object.isMesh?captureMaterial(material):material;
+        if(own!==skipMaterial)renderer.renderObject(object,inScene,view,geometry,own,...rest);
+    };
+    const capture=async(callback,compiles=false)=>{
         const state=T.RendererUtils.saveRendererState(renderer),oldContext=renderer.contextNode;
         const background=scene.background,override=scene.overrideMaterial,shadows=renderer.shadowMap.enabled;
         try{
             resize();scene.background=null;scene.overrideMaterial=null;renderer.shadowMap.enabled=false;
-            scene.traverseVisible(object=>{
+            if(compiles)scene.traverseVisible(object=>{
                 // (a far picture of a plant turns to the viewer: its card is no surface to find)
                 if(object.userData?.noSSRSource||object.userData?.farPicture){hidden.push(object);object.visible=false;return;}
                 if(!object.isMesh)return;
                 const source=object.material;
                 swapped.push([object,source]);object.material=Array.isArray(source)?source.map(captureMaterial):captureMaterial(source);
             });
-            renderer.contextNode=context;renderer.setMRT(mrt);renderer.setRenderTarget(target);
+            renderer.contextNode=context;renderer.setMRT(mrt);renderer.setRenderTarget(target);if(!compiles)renderer.setRenderObjectFunction(draw);
             renderer.setClearColor(0,0);return await callback();
         }finally{
             for(const [object,material]of swapped)object.material=material;swapped.length=0;
@@ -69,7 +77,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     };
     return {target,objectId,
         render:()=>disposed?undefined:capture(()=>renderer.render(scene,camera)),
-        compileAsync:()=>capture(()=>renderer.compileAsync(scene,camera)),
+        compileAsync:()=>capture(()=>renderer.compileAsync(scene,camera),true),
         dispose(){if(disposed)return;disposed=true;target.dispose();skipMaterial.dispose();for(const release of [...releases.values()])release();},
     };
 }

@@ -492,13 +492,16 @@ const nextOne = () => { const now = performance.now(); let best = null; for (con
  * rock: it is no plant but a stone (see dressStone in snow_on_stones.js).
  * bends: how wind moves a place on a copy, { reads: names of what the leaves carry at their corners for it, offset: (place, root, phase) => metres, as nodes }.
  * root: where the copy stands, phase: a number of its own (matrix.phase). Then its snow goes with it.
+ * standing: the set of things that stand still to which copies belong, if the host has such (`object.standing`, vendor/three/EANPA_PATCHES.md): their snow joins it.
  * cell: metres between the corners of the snow on leaves, thick: how thick it can lie there (both follow the size of the crown, if nothing is said).
  */
-export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, ridges = true, dust = true, copies = 0, into = object, rock = false, thick = null, bends = null } = {}) {
-    if (rock) return dressStone(T, object, { snow, copies, into });
+export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, ridges = true, dust = true, copies = 0, into = object, rock = false, thick = null, bends = null, standing = null } = {}) {
+    if (rock) return dressStone(T, object, { snow, copies, into, standing });
     const { float, vec3, vec4, mix, smoothstep, attribute, varying } = T;
     const shade = snow.shading ?? null, depth = snow.uniforms?.depth ?? T.uniform(typeof snow.depth === 'number' ? snow.depth : 0);
-    const thrown = T.uniform(0), stats = { triangles: 0, meshes: 0, bytes: 0, milliseconds: 0, levels: [] }, made = [], undo = [], marked = [];
+    // (each mesh asks for it as it is drawn. One that is drawn from a recording has to be told.)
+    const thrown = T.uniform(0), throwOff = (share) => { if (share === thrown.value) return; thrown.value = share; object.traverse((o) => { o.standingVersion = (o.standingVersion ?? 0) + 1; }); for (const mesh of made) mesh.standingVersion = (mesh.standingVersion ?? 0) + 1; };
+    const stats = { triangles: 0, meshes: 0, bytes: 0, milliseconds: 0, levels: [] }, made = [], undo = [], marked = [];
     // Twice as much snow on the ground is not twice as much on a bough: it slides and drops.
     const laid = depth.div(FULL).max(0).pow(0.7).min(1.45);
     // (as bright as the snow on the ground: under a closed cover light goes to and fro between white land and cloud)
@@ -546,7 +549,7 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
     const turned = (way) => { if (!copies) return way; const t = attribute('snowTurn', 'vec3'); return vec3(way.x.mul(t.x).add(way.z.mul(t.z)), way.y.mul(t.y), way.z.mul(t.x).sub(way.x.mul(t.z))); };
     const add = (parent, geometry, material, name, shadow = true) => {
         const set = copies ? setOf(here) : null, mesh = set ? new T.InstancedMesh(geometry, material, copies) : new T.Mesh(geometry, material);
-        mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.visible = false; Object.assign(mesh.userData, nothing, { snowThrown: thrown });
+        mesh.name = name; mesh.castShadow = shadow; mesh.receiveShadow = true; mesh.visible = false; Object.assign(mesh.userData, nothing, { snowThrown: thrown }); if (set && standing) mesh.standing = standing;
         if (set) { mesh.instanceMatrix = set.matrices; geometry.setAttribute('snowTurn', set.turns); if (bends) geometry.setAttribute('snowRoot', set.roots); mesh.count = set.count; mesh.frustumCulled = false; set.meshes.push(mesh); }
         (set ? into : parent).add(mesh); made.push(mesh);
         const triangles = geometry.index.count / 3;
@@ -822,8 +825,8 @@ export function dressPlant(T, object, { snow = {}, cell = null, pillows = true, 
             for (const mesh of set.meshes) { mesh.count = count; mesh.visible = depth.value > 0.002 && built && count > 0; }
         },
         /** Throws off that share of what lies there (0..1); new snow fills it up again. */
-        shake(strength = 1) { thrown.value = Math.max(thrown.value, Math.min(1.05, strength)); },
-        settle(share) { thrown.value = Math.max(0, thrown.value - share); },
+        shake(strength = 1) { throwOff(Math.max(thrown.value, Math.min(1.05, strength))); },
+        settle(share) { throwOff(Math.max(0, thrown.value - share)); },
         dispose() {
             waiting.delete(me); built = true;
             for (const mesh of [...made.splice(0), ...early.splice(0)]) { mesh.removeFromParent(); mesh.geometry.dispose(); if (![...skins.values()].some((skin) => skin.material === mesh.material)) mesh.material.dispose(); }

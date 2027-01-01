@@ -219,7 +219,7 @@ export async function makeDesertDressing(T3, { terrain, quality = 'balanced' } =
         copies: bushes.map(({ field }) => field.count),
         into: group,
         // (their snow sways, leans and gives way to whoever walks by as they do)
-        options: (kind) => ({ dust: false, ridges: false, cell: 0.042, thick: 0.12, bends: { reads: ['aH'], offset: (place, root, phase) => bushes[kind].field.swayed(place, root, T3.attribute('aH', 'float'), phase) } }),
+        options: (kind) => ({ standing: 'bushes', dust: false, ridges: false, cell: 0.042, thick: 0.12, bends: { reads: ['aH'], offset: (place, root, phase) => bushes[kind].field.swayed(place, root, T3.attribute('aH', 'float'), phase) } }),
     });
     const sortBushes = ({ x, y, z }) => {
         let key = '';

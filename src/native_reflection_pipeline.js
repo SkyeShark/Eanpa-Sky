@@ -245,12 +245,15 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
             }
             finally {for(const layer of skyLayers)layer.restoreVisibility();renderer.contextNode=savedContext;renderer.setRenderTarget(savedTarget);renderer.setMRT(savedMrt);}
         },
-        async render(){if(!disposed){try{prepareHistory();for(const layer of skyLayers)await layer.render();
+        async render(){if(!disposed){
+            // (nothing moves between the passes of one picture: where everything stands is worked out once)
+            const moves=scene.matrixWorldAutoUpdate;if(moves){scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false;}
+            try{prepareHistory();for(const layer of skyLayers)await layer.render();
             if(!auditing)mirrors.update(localProbe.update());await geometry.render();ambientOcclusion.render();
             emissionPresent=hasVisibleEmission(scene,camera);
             bloomWeight.value=bloomEnabled && emissionPresent ? 1 : 0;
             pipeline.render();if(!auditing)captureHistory();
-        }finally{for(const layer of skyLayers)layer.restoreVisibility();}}},
+        }finally{scene.matrixWorldAutoUpdate=moves;for(const layer of skyLayers)layer.restoreVisibility();}}},
         dispose(){if(disposed)return;disposed=true;pipeline.dispose();for(const layer of skyLayers)layer.dispose();localProbe.dispose();mirrors.dispose();bodies?.dispose();capture.dispose();geometry.dispose();history.dispose();scenePass.dispose();ambientOcclusion.dispose();glow.dispose();
             display._quadMesh?.material?.dispose();display.renderTarget?.dispose();display.dispose();
             for(const [material,state]of installed){state.release();material.needsUpdate=true;}

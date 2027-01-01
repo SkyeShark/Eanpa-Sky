@@ -106,7 +106,7 @@ export async function makeVegetationScene(T, { terrain, plants, snowOf = () => g
         collision.refresh(camera.position, t, force);
         // Snow: caps with body on the near ones, made once for each individual, and white in the far pictures. (Another sky brings another snow.)
         const snow = snowOf();
-        if (snow !== dressedBy) { dressedBy = snow; for (const plant of individuals) { plant.snow?.dispose(); plant.snow = snow?.dressPlant(plant.model, { copies: plant.places.length, into: group }) ?? null; plant.signature = ''; } force = true; }
+        if (snow !== dressedBy) { dressedBy = snow; for (const plant of individuals) { plant.snow?.dispose(); plant.snow = snow?.dressPlant(plant.model, { copies: plant.places.length, into: group, standing: 'plants' }) ?? null; plant.signature = ''; } force = true; }
         impostorSnow.value = Math.min(1, (snow?.depth ?? 0) / 0.15);
         for (const plant of individuals) plant.snow?.update(Math.max(1e-3, t - before), camera);
         before = t;

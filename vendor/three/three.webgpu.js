@@ -31537,6 +31537,8 @@ class RenderObject {
 	 */
 	dispose() {
 
+		if ( this.record !== undefined ) this.record.ready = false; // EANPA: a recording that uses it is over (StandingSets)
+
 		this.object.removeEventListener( 'dispose', this.onObjectDispose );
 		this.material.removeEventListener( 'dispose', this.onMaterialDispose );
 		this.geometry.removeEventListener( 'dispose', this.onGeometryDispose );
@@ -34273,6 +34275,13 @@ class RenderList {
 		this.transparentDoublePass = [];
 
 		/**
+		 * EANPA: meshes that stand still, by the name of their set (see `StandingSets`).
+		 *
+		 * @type {Map<string,Array<Mesh>>}
+		 */
+		this.standing = new Map();
+
+		/**
 		 * A list with transparent render items.
 		 *
 		 * @type {Array<Object>}
@@ -34369,6 +34378,8 @@ class RenderList {
 		this.transparentDoublePass.length = 0;
 		this.transparent.length = 0;
 		this.bundles.length = 0;
+
+		for ( const set of this.standing.values() ) set.length = 0;
 
 		this.lightsArray.length = 0;
 
@@ -34506,6 +34517,21 @@ class RenderList {
 			this.opaque.unshift( renderItem );
 
 		}
+
+	}
+
+	/**
+	 * EANPA: puts a mesh that stands still into its set.
+	 *
+	 * @param {Mesh} object - The mesh.
+	 */
+	pushStanding( object ) {
+
+		let set = this.standing.get( object.standing );
+
+		if ( set === undefined ) this.standing.set( object.standing, set = [] );
+
+		set.push( object );
 
 	}
 
@@ -41759,7 +41785,7 @@ class VelocityNode extends TempNode {
 		 * @type {UniformNode<mat4>}
 		 * @default null
 		 */
-		this.previousCameraViewMatrix = uniform( new Matrix4() );
+		this.previousCameraViewMatrix = uniform( new Matrix4() ).setGroup( renderGroup ); // EANPA: the same for all objects, like the projection
 
 	}
 
@@ -61888,6 +61914,556 @@ function finishCompiled( renderer, item ) {
 }
 
 /**
+ * EANPA: draws of what stands still, recorded once and then replayed.
+ *
+ * A mesh with `object.standing = 'camp'` belongs to a set of that name. In every pass (viewer, shadows, reflections ..) the draws of a set
+ * are recorded into a render bundle, and from then on one call replays all of them: the processor no longer prepares each object anew
+ * in every frame to find that nothing of it has changed. The picture is the same.
+ *
+ * Before every replay everything a recording depends on is compared: which objects are shown, with which matrix, material, geometry and
+ * number of instances; the properties of their materials, the versions of their geometries, lists of instances and pictures, and the
+ * values of their own that a host sets (`uniform( 1 )`). If one has changed, the set is drawn as always, and recorded anew once it has
+ * been still for two frames. So a set that changes in every frame costs what it always did: what moves together belongs into one set, and
+ * what never moves into another. Values that all objects share (groups `frameGroup`, `renderGroup`) are brought up to date in every pass.
+ *
+ * What a node works out for each object (`onObjectUpdate()`) cannot be seen from outside. Whoever changes it gives the object another
+ * `object.standingVersion`; it is looked at again every few seconds all the same.
+ *
+ * @private
+ */
+class StandingSets {
+
+	constructor( renderer ) {
+
+		this.renderer = renderer;
+		this.records = new WeakMap();
+		this.listened = new WeakSet();
+		this.gone = 0; // counts geometries and pictures that were thrown away
+		this.nodesPerObject = new WeakMap();
+		this.open = null; // the recording that is being made
+		this.enabled = true;
+		this.stats = { recorded: 0, replayed: 0, drawn: 0 };
+
+	}
+
+	/**
+	 * Whether a mesh of a set can be recorded as it is now.
+	 *
+	 * @param {Mesh} object - The mesh.
+	 * @param {Camera} camera - The camera.
+	 * @param {ClippingContext} clippingContext - The clipping context.
+	 * @return {boolean} Whether it can.
+	 */
+	takes( object, camera, clippingContext ) {
+
+		const { renderer } = this, { material, geometry } = object;
+
+		if ( this.enabled === false || renderer.backend.executeBundle === undefined || renderer._handleObjectFunction !== renderer._renderObjectDirect ) return false;
+		if ( object.isMesh !== true || object.isSkinnedMesh === true || object.isBatchedMesh === true || object.occlusionTest === true || object.renderOrder !== 0 ) return false;
+		if ( camera.isArrayCamera === true || clippingContext !== renderer._currentRenderContext.clippingContext || Array.isArray( material ) || object.morphTargetInfluences !== undefined && object.morphTargetInfluences.length > 0 ) return false;
+		if ( material.transparent === true || material.transmission > 0 || material.transmissionNode || material.backdropNode || material.stencilWrite === true || material.blending === CustomBlending ) return false;
+
+		return geometry.indirect === null || geometry.indirect === undefined;
+
+	}
+
+	/**
+	 * Draws the sets of a pass.
+	 *
+	 * @param {Map<string,Array<Mesh>>} sets - Their meshes by name.
+	 * @param {Camera} camera - The camera.
+	 * @param {Scene} scene - The scene.
+	 * @param {LightsNode} lightsNode - The lights.
+	 */
+	render( sets, camera, scene, lightsNode ) {
+
+		for ( const [ name, objects ] of sets ) {
+
+			if ( objects.length === 0 ) continue;
+
+			const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
+
+			if ( this.hasChanged( record, objects, scene, lightsNode ) ) {
+
+				record.ready = false;
+				record.settle = 2; // (two frames: a picture of motion holds where things were before)
+
+			}
+
+			if ( record.settle > 0 ) {
+
+				record.settle --;
+				this.stats.drawn ++;
+				this.draw( objects, camera, scene, lightsNode );
+
+			} else if ( record.ready === false || frameId >= record.until ) {
+
+				this.make( record, objects, camera, scene, lightsNode );
+				record.until = frameId + 240 + ( record.id * 37 ) % 120; // (not all of them in one frame)
+
+			} else {
+
+				this.replay( record );
+
+			}
+
+		}
+
+	}
+
+	getRecord( name, camera ) {
+
+		const context = this.renderer._currentRenderContext;
+
+		let byCamera = this.records.get( context );
+		if ( byCamera === undefined ) this.records.set( context, byCamera = new WeakMap() );
+
+		let byName = byCamera.get( camera );
+		if ( byName === undefined ) byCamera.set( camera, byName = new Map() );
+
+		let record = byName.get( name );
+
+		if ( record === undefined ) {
+
+			record = { id: _standingId ++, ready: false, settle: 2, until: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
+			byName.set( name, record );
+
+		}
+
+		return record;
+
+	}
+
+	/** Compares a set, and all its recording depends on, with what was recorded (and takes note of what it is now). */
+	hasChanged( record, objects, scene, lightsNode ) {
+
+		const { items } = record;
+
+		let changed = items.length !== objects.length || record.scene !== scene || record.override !== scene.overrideMaterial || record.lightsNode !== lightsNode;
+
+		record.scene = scene; record.override = scene.overrideMaterial; record.lightsNode = lightsNode;
+		items.length = objects.length;
+
+		for ( let i = 0; i < objects.length; i ++ ) {
+
+			const object = objects[ i ], item = items[ i ] || ( items[ i ] = { object: null, material: null, geometry: null, count: 0, list: 0, tint: 0, version: undefined, casts: false, receives: false, matrix: new Matrix4() } );
+			const many = object.isInstancedMesh === true, count = many ? object.count : 1, list = many ? object.instanceMatrix.version : 0, tint = many && object.instanceColor !== null ? object.instanceColor.version : 0;
+
+			if ( item.object !== object || item.material !== object.material || item.geometry !== object.geometry || item.count !== count || item.list !== list || item.tint !== tint || item.version !== object.standingVersion || item.casts !== object.castShadow || item.receives !== object.receiveShadow || item.matrix.equals( object.matrixWorld ) === false ) {
+
+				item.object = object; item.material = object.material; item.geometry = object.geometry; item.count = count; item.list = list; item.tint = tint; item.version = object.standingVersion; item.casts = object.castShadow; item.receives = object.receiveShadow; item.matrix.copy( object.matrixWorld );
+
+				changed = true;
+
+			}
+
+		}
+
+		if ( changed || record.ready === false ) return changed;
+
+		if ( record.renderObjects.length === 0 ) return false;
+
+		// What is worked out once a frame or once a render comes first: it may bring another picture (a shadow map of another size, say).
+
+		const nodes = this.renderer._nodes, first = record.renderObjects[ 0 ];
+
+		if ( first.getDynamicCacheKey() !== record.key ) return true;
+
+		for ( const node of record.before ) nodes.getNodeFrameForRender( first ).updateBeforeNode( node );
+		for ( const node of record.update ) nodes.getNodeFrameForRender( first ).updateNode( node );
+
+		if ( record.gone !== this.gone || this.isOther( record ) ) return true;
+
+		return record.ready === false; // (one of them may have been disposed just now)
+
+	}
+
+	/** Whether something that a recording depends on is not what it was. (Plain loops: this is done in every pass of every frame.) */
+	isOther( record ) {
+
+		const { materials, geometries, numbers, values, pictures, lists, groups } = record;
+
+		for ( let i = 0; i < materials.length; i ++ ) if ( materials[ i ].isOther() ) return true;
+		for ( let i = 0; i < geometries.length; i ++ ) if ( geometries[ i ].isOther() ) return true;
+		for ( let i = 0; i < numbers.length; i ++ ) if ( numbers[ i ].node.value !== numbers[ i ].last ) return true;
+		for ( let i = 0; i < values.length; i ++ ) if ( isSame( values[ i ].last, values[ i ].node.value ) === false ) return true;
+
+		for ( let i = 0; i < pictures.length; i ++ ) {
+
+			const { node, picture, version } = pictures[ i ];
+
+			if ( picture.version !== version || ( node !== null && node.value !== picture ) ) return true;
+
+		}
+
+		for ( let i = 0; i < lists.length; i ++ ) if ( lists[ i ].attribute.version !== lists[ i ].version ) return true;
+		for ( let i = 0; i < groups.length; i ++ ) if ( groups[ i ].data.group !== groups[ i ].group ) return true;
+
+		return false;
+
+	}
+
+	/** Draws a set as always, what is near first. */
+	draw( objects, camera, scene, lightsNode ) {
+
+		const { renderer } = this, { clippingContext } = renderer._currentRenderContext, order = [];
+
+		_standingMatrix.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
+
+		for ( const object of objects ) {
+
+			if ( object.geometry.boundingSphere === null ) object.geometry.computeBoundingSphere();
+
+			const { z } = _standingVector.copy( object.geometry.boundingSphere.center ).applyMatrix4( object.matrixWorld ).applyMatrix4( _standingMatrix );
+
+			order.push( { object, z: camera.reversedDepth === true ? - z : z } );
+
+		}
+
+		order.sort( ( a, b ) => a.z - b.z || a.object.id - b.object.id );
+
+		for ( const { object } of order ) renderer._currentRenderObjectFunction( object, scene, camera, object.geometry, object.material, null, lightsNode, clippingContext, null );
+
+	}
+
+	/** Records a set, and draws it with the recording. */
+	make( record, objects, camera, scene, lightsNode ) {
+
+		const { renderer } = this, { backend, info } = renderer, context = renderer._currentRenderContext, { drawCalls, triangles, points, lines } = info.render;
+
+		record.renderObjects.length = 0;
+
+		backend.beginBundle( context );
+		this.open = record;
+
+		try {
+
+			this.draw( objects, camera, scene, lightsNode );
+
+		} finally {
+
+			this.open = null;
+			backend.finishBundle( context, record );
+
+		}
+
+		backend.executeBundle( context, record );
+
+		record.counts.drawCalls = info.render.drawCalls - drawCalls; record.counts.triangles = info.render.triangles - triangles; record.counts.points = info.render.points - points; record.counts.lines = info.render.lines - lines;
+		record.ready = this.gather( record );
+		this.stats.recorded ++;
+
+	}
+
+	/** Draws a set with its recording. */
+	replay( record ) {
+
+		const { renderer } = this, { backend, info, _nodes: nodes } = renderer, { counts } = record;
+
+		if ( record.renderObjects.length === 0 ) return; // (none of them throws a shadow, say)
+
+		for ( const binding of record.shared ) {
+
+			if ( nodes.updateGroup( binding ) === false ) continue;
+
+			if ( binding.update() ) backend.updateBinding( binding );
+
+			if ( binding.updateRanges.length > 0 ) binding.clearUpdateRanges();
+
+		}
+
+		backend.executeBundle( renderer._currentRenderContext, record );
+
+		for ( const node of record.after ) nodes.getNodeFrameForRender( record.renderObjects[ 0 ] ).updateAfterNode( node );
+
+		info.render.drawCalls += counts.drawCalls; info.render.triangles += counts.triangles; info.render.points += counts.points; info.render.lines += counts.lines;
+		this.stats.replayed ++;
+
+	}
+
+	/** Takes note of all that a new recording depends on. Returns whether it is complete. */
+	gather( record ) {
+
+		const { renderer } = this, { backend } = renderer, states = new Set(), groups = new Set(), before = new Set(), update = new Set(), after = new Set(), shared = new Set();
+		const materials = new Set(), geometries = new Set(), nodes = new Set(), pictures = new Map(), lists = new Set();
+
+		let complete = true;
+
+		// (What a pass puts in the place of a material, for shadows say, follows that material: it is enough to look at the one.)
+
+		for ( const { material } of record.items ) materials.add( material );
+		if ( record.override !== null ) materials.add( record.override );
+
+		for ( const renderObject of record.renderObjects ) {
+
+			if ( renderer._pipelines.isReady( renderObject ) === false ) complete = false;
+
+			renderObject.record = record; // (see RenderObject.dispose())
+
+			geometries.add( renderObject.geometry );
+
+			const state = renderObject.getNodeBuilderState(), perObject = this.getNodesPerObject( state );
+
+			if ( states.has( state ) === false ) {
+
+				states.add( state );
+
+				for ( const node of state.updateBeforeNodes ) if ( node.getUpdateBeforeType() !== NodeUpdateType.OBJECT ) before.add( node );
+				for ( const node of state.updateAfterNodes ) if ( node.getUpdateAfterType() !== NodeUpdateType.OBJECT ) after.add( node );
+
+				// (one that works for every object may also bring what all of them share: the view of the frame before)
+				for ( const node of state.updateNodes ) if ( node.getUpdateType() !== NodeUpdateType.OBJECT || Object.values( node ).some( ( part ) => part && part.isUniformNode === true && part.groupNode && part.groupNode.shared === true ) ) update.add( node );
+
+			}
+
+			// (a picture that the material brings is asked for by a node that serves all materials with this shader: what it names now may be another one's)
+			const comesWithObject = ( node ) => { for ( ; node; node = node.referenceNode ) if ( perObject.has( node ) ) return true; return false; };
+
+			for ( const bindGroup of renderObject.getBindings() ) {
+
+				if ( groups.has( bindGroup ) ) continue;
+				groups.add( bindGroup );
+
+				for ( const binding of bindGroup.bindings ) {
+
+					const isShared = binding.groupNode !== undefined && binding.groupNode !== null && binding.groupNode.shared === true;
+
+					if ( binding.isNodeUniformsGroup === true ) {
+
+						if ( isShared ) shared.add( binding );
+						else for ( const { nodeUniform } of binding.uniforms ) if ( perObject.has( nodeUniform.node ) === false ) nodes.add( nodeUniform.node );
+
+					} else if ( binding.isNodeUniformBuffer === true ) {
+
+						if ( isShared ) shared.add( binding );
+						else nodes.add( binding.nodeUniform );
+
+					} else if ( binding.isSampledTexture === true ) {
+
+						const { texture } = binding;
+
+						if ( texture === null || texture.isVideoTexture === true || texture.isExternalTexture === true ) complete = false;
+						else if ( binding.textureNode && comesWithObject( binding.textureNode ) === false ) { const node = namedBy( binding.textureNode ); pictures.set( node, { node, picture: texture, version: texture.version } ); }
+						else pictures.set( texture, { node: null, picture: texture, version: texture.version } );
+
+					} else if ( binding.isStorageBuffer === true ) {
+
+						lists.add( binding.attribute );
+
+					}
+
+				}
+
+			}
+
+		}
+
+		for ( const { picture } of pictures.values() ) this.listen( picture );
+		for ( const geometry of geometries ) this.listen( geometry );
+
+		const simple = ( node ) => node.value === null || typeof node.value !== 'object';
+
+		record.before = [ ...before ]; record.update = [ ...update ]; record.after = [ ...after ]; record.shared = [ ...shared ];
+		record.materials = Array.from( materials, ( material ) => new MaterialAsItWas( material ) );
+		record.geometries = Array.from( geometries, ( geometry ) => new GeometryAsItWas( geometry ) );
+		record.numbers = [ ...nodes ].filter( simple ).map( ( node ) => ( { node, last: node.value } ) );
+		record.values = [ ...nodes ].filter( ( node ) => simple( node ) === false ).map( ( node ) => ( { node, last: copyOf( node.value ) } ) );
+		record.pictures = [ ...pictures.values() ];
+		record.lists = Array.from( lists, ( attribute ) => ( { attribute, version: attribute.version } ) );
+		record.groups = Array.from( groups, ( bindGroup ) => { const data = backend.get( bindGroup ); return { data, group: data.group }; } );
+		record.key = record.renderObjects.length > 0 ? record.renderObjects[ 0 ].getDynamicCacheKey() : 0;
+		record.gone = this.gone;
+
+		return complete;
+
+	}
+
+	/** Hears when something is thrown away whose buffers or pictures a recording uses. */
+	listen( thing ) {
+
+		if ( this.listened.has( thing ) ) return;
+
+		this.listened.add( thing );
+		thing.addEventListener( 'dispose', () => { this.gone ++; } );
+
+	}
+
+	/** The nodes of a shader that are given another value for every object. */
+	getNodesPerObject( state ) {
+
+		let nodes = this.nodesPerObject.get( state );
+
+		if ( nodes === undefined ) {
+
+			nodes = new Set();
+
+			for ( const node of state.updateNodes ) {
+
+				if ( node.getUpdateType() !== NodeUpdateType.OBJECT ) continue;
+
+				nodes.add( node );
+
+				for ( const part of Object.values( node ) ) if ( part && part.isNode === true ) nodes.add( part );
+
+			}
+
+			this.nodesPerObject.set( state, nodes );
+
+		}
+
+		return nodes;
+
+	}
+
+}
+
+let _standingId = 0;
+
+const _standingMatrix = /*@__PURE__*/ new Matrix4();
+const _standingVector = /*@__PURE__*/ new Vector3();
+
+/** The node that names the picture: all that sample it in one way or another ask that one. */
+const namedBy = ( node ) => { while ( node.referenceNode ) node = node.referenceNode; return node; };
+
+/** A copy of a value, and whether another one is the same. */
+const copyOf = ( value ) => {
+
+	if ( value === null || value === undefined || typeof value !== 'object' || value.isNode === true ) return value;
+	if ( Array.isArray( value ) || ArrayBuffer.isView( value ) ) return value.slice();
+
+	return value.clone !== undefined ? value.clone() : value;
+
+};
+
+const isSame = ( last, value ) => {
+
+	if ( last === value ) return value === null || value === undefined || typeof value !== 'object' || value.isNode === true || ( value.clone === undefined && value.slice === undefined );
+	if ( last === null || last === undefined || value === null || value === undefined || typeof value !== 'object' ) return false;
+	if ( value.equals !== undefined && last.equals !== undefined ) return last.equals( value );
+	if ( value.length === undefined || last.length !== value.length ) return false;
+
+	for ( let i = 0; i < value.length; i ++ ) if ( last[ i ] !== value[ i ] ) return false;
+
+	return true;
+
+};
+
+const isSamePicture = ( last, version, picture ) => last === picture && ( picture === null || picture === undefined || picture.version === version );
+
+/**
+ * EANPA: all properties of a material that change its picture. They stand here by name, one after the other: looked up by a list of
+ * names they would take twenty times as long, and this is asked of every material in every pass.
+ */
+class MaterialAsItWas {
+
+	constructor( material ) {
+
+		const m = this.material = material;
+
+		this.version = m.version; this.visible = m.visible; this.side = m.side; this.shadowSide = m.shadowSide; this.transparent = m.transparent; this.blending = m.blending;
+		this.blendSrc = m.blendSrc; this.blendDst = m.blendDst; this.blendEquation = m.blendEquation; this.blendSrcAlpha = m.blendSrcAlpha; this.blendDstAlpha = m.blendDstAlpha; this.blendEquationAlpha = m.blendEquationAlpha;
+		this.blendAlpha = m.blendAlpha; this.colorWrite = m.colorWrite; this.depthTest = m.depthTest; this.depthWrite = m.depthWrite; this.depthFunc = m.depthFunc; this.premultipliedAlpha = m.premultipliedAlpha;
+		this.polygonOffset = m.polygonOffset; this.polygonOffsetFactor = m.polygonOffsetFactor; this.polygonOffsetUnits = m.polygonOffsetUnits; this.alphaToCoverage = m.alphaToCoverage; this.alphaHash = m.alphaHash; this.alphaTest = m.alphaTest;
+		this.wireframe = m.wireframe; this.flatShading = m.flatShading; this.fog = m.fog; this.toneMapped = m.toneMapped; this.forceSinglePass = m.forceSinglePass; this.opacity = m.opacity;
+		this.roughness = m.roughness; this.metalness = m.metalness; this.emissiveIntensity = m.emissiveIntensity; this.envMapIntensity = m.envMapIntensity; this.aoMapIntensity = m.aoMapIntensity; this.lightMapIntensity = m.lightMapIntensity;
+		this.bumpScale = m.bumpScale; this.normalMapType = m.normalMapType; this.displacementScale = m.displacementScale; this.displacementBias = m.displacementBias; this.clearcoat = m.clearcoat; this.clearcoatRoughness = m.clearcoatRoughness;
+		this.ior = m.ior; this.reflectivity = m.reflectivity; this.iridescence = m.iridescence; this.iridescenceIOR = m.iridescenceIOR; this.sheen = m.sheen; this.sheenRoughness = m.sheenRoughness;
+		this.specularIntensity = m.specularIntensity; this.thickness = m.thickness; this.attenuationDistance = m.attenuationDistance; this.anisotropy = m.anisotropy; this.anisotropyRotation = m.anisotropyRotation; this.dispersion = m.dispersion;
+		this.retroreflectivity = m.retroreflectivity; this.shininess = m.shininess; this.combine = m.combine; this.refractionRatio = m.refractionRatio; this.steps = m.steps; this.rotation = m.rotation;
+		this.size = m.size; this.scale = m.scale; this.dashSize = m.dashSize; this.gapSize = m.gapSize; this.dashOffset = m.dashOffset; this.linewidth = m.linewidth;
+		this.sizeAttenuation = m.sizeAttenuation; this.transmission = m.transmission; this.castShadowNode = m.castShadowNode;
+		this.color = copyOf( m.color ); this.emissive = copyOf( m.emissive ); this.specular = copyOf( m.specular ); this.sheenColor = copyOf( m.sheenColor );
+		this.specularColor = copyOf( m.specularColor ); this.attenuationColor = copyOf( m.attenuationColor ); this.normalScale = copyOf( m.normalScale ); this.clearcoatNormalScale = copyOf( m.clearcoatNormalScale );
+		this.envMapRotation = copyOf( m.envMapRotation ); this.blendColor = copyOf( m.blendColor );
+		this.map = m.map; this.mapVersion = m.map?.version; this.alphaMap = m.alphaMap; this.alphaMapVersion = m.alphaMap?.version; this.aoMap = m.aoMap; this.aoMapVersion = m.aoMap?.version;
+		this.bumpMap = m.bumpMap; this.bumpMapVersion = m.bumpMap?.version; this.displacementMap = m.displacementMap; this.displacementMapVersion = m.displacementMap?.version; this.emissiveMap = m.emissiveMap; this.emissiveMapVersion = m.emissiveMap?.version;
+		this.envMap = m.envMap; this.envMapVersion = m.envMap?.version; this.lightMap = m.lightMap; this.lightMapVersion = m.lightMap?.version; this.normalMap = m.normalMap; this.normalMapVersion = m.normalMap?.version;
+		this.roughnessMap = m.roughnessMap; this.roughnessMapVersion = m.roughnessMap?.version; this.metalnessMap = m.metalnessMap; this.metalnessMapVersion = m.metalnessMap?.version; this.specularMap = m.specularMap; this.specularMapVersion = m.specularMap?.version;
+		this.gradientMap = m.gradientMap; this.gradientMapVersion = m.gradientMap?.version; this.matcap = m.matcap; this.matcapVersion = m.matcap?.version; this.clearcoatMap = m.clearcoatMap; this.clearcoatMapVersion = m.clearcoatMap?.version;
+		this.clearcoatNormalMap = m.clearcoatNormalMap; this.clearcoatNormalMapVersion = m.clearcoatNormalMap?.version; this.clearcoatRoughnessMap = m.clearcoatRoughnessMap; this.clearcoatRoughnessMapVersion = m.clearcoatRoughnessMap?.version; this.iridescenceMap = m.iridescenceMap; this.iridescenceMapVersion = m.iridescenceMap?.version;
+		this.iridescenceThicknessMap = m.iridescenceThicknessMap; this.iridescenceThicknessMapVersion = m.iridescenceThicknessMap?.version; this.sheenColorMap = m.sheenColorMap; this.sheenColorMapVersion = m.sheenColorMap?.version; this.sheenRoughnessMap = m.sheenRoughnessMap; this.sheenRoughnessMapVersion = m.sheenRoughnessMap?.version;
+		this.specularIntensityMap = m.specularIntensityMap; this.specularIntensityMapVersion = m.specularIntensityMap?.version; this.specularColorMap = m.specularColorMap; this.specularColorMapVersion = m.specularColorMap?.version; this.thicknessMap = m.thicknessMap; this.thicknessMapVersion = m.thicknessMap?.version;
+		this.transmissionMap = m.transmissionMap; this.transmissionMapVersion = m.transmissionMap?.version; this.anisotropyMap = m.anisotropyMap; this.anisotropyMapVersion = m.anisotropyMap?.version;
+
+	}
+
+	isOther() {
+
+		const m = this.material;
+
+		return ( this.version !== m.version || this.visible !== m.visible || this.side !== m.side || this.shadowSide !== m.shadowSide || this.transparent !== m.transparent
+			|| this.blending !== m.blending || this.blendSrc !== m.blendSrc || this.blendDst !== m.blendDst || this.blendEquation !== m.blendEquation || this.blendSrcAlpha !== m.blendSrcAlpha
+			|| this.blendDstAlpha !== m.blendDstAlpha || this.blendEquationAlpha !== m.blendEquationAlpha || this.blendAlpha !== m.blendAlpha || this.colorWrite !== m.colorWrite || this.depthTest !== m.depthTest
+			|| this.depthWrite !== m.depthWrite || this.depthFunc !== m.depthFunc || this.premultipliedAlpha !== m.premultipliedAlpha || this.polygonOffset !== m.polygonOffset || this.polygonOffsetFactor !== m.polygonOffsetFactor
+			|| this.polygonOffsetUnits !== m.polygonOffsetUnits || this.alphaToCoverage !== m.alphaToCoverage || this.alphaHash !== m.alphaHash || this.alphaTest !== m.alphaTest || this.wireframe !== m.wireframe
+			|| this.flatShading !== m.flatShading || this.fog !== m.fog || this.toneMapped !== m.toneMapped || this.forceSinglePass !== m.forceSinglePass || this.opacity !== m.opacity
+			|| this.roughness !== m.roughness || this.metalness !== m.metalness || this.emissiveIntensity !== m.emissiveIntensity || this.envMapIntensity !== m.envMapIntensity || this.aoMapIntensity !== m.aoMapIntensity
+			|| this.lightMapIntensity !== m.lightMapIntensity || this.bumpScale !== m.bumpScale || this.normalMapType !== m.normalMapType || this.displacementScale !== m.displacementScale || this.displacementBias !== m.displacementBias
+			|| this.clearcoat !== m.clearcoat || this.clearcoatRoughness !== m.clearcoatRoughness || this.ior !== m.ior || this.reflectivity !== m.reflectivity || this.iridescence !== m.iridescence
+			|| this.iridescenceIOR !== m.iridescenceIOR || this.sheen !== m.sheen || this.sheenRoughness !== m.sheenRoughness || this.specularIntensity !== m.specularIntensity || this.thickness !== m.thickness
+			|| this.attenuationDistance !== m.attenuationDistance || this.anisotropy !== m.anisotropy || this.anisotropyRotation !== m.anisotropyRotation || this.dispersion !== m.dispersion || this.retroreflectivity !== m.retroreflectivity
+			|| this.shininess !== m.shininess || this.combine !== m.combine || this.refractionRatio !== m.refractionRatio || this.steps !== m.steps || this.rotation !== m.rotation
+			|| this.size !== m.size || this.scale !== m.scale || this.dashSize !== m.dashSize || this.gapSize !== m.gapSize || this.dashOffset !== m.dashOffset
+			|| this.linewidth !== m.linewidth || this.sizeAttenuation !== m.sizeAttenuation || this.transmission !== m.transmission || this.castShadowNode !== m.castShadowNode
+			|| isSame( this.color, m.color ) === false || isSame( this.emissive, m.emissive ) === false || isSame( this.specular, m.specular ) === false
+			|| isSame( this.sheenColor, m.sheenColor ) === false || isSame( this.specularColor, m.specularColor ) === false || isSame( this.attenuationColor, m.attenuationColor ) === false
+			|| isSame( this.normalScale, m.normalScale ) === false || isSame( this.clearcoatNormalScale, m.clearcoatNormalScale ) === false || isSame( this.envMapRotation, m.envMapRotation ) === false
+			|| isSame( this.blendColor, m.blendColor ) === false
+			|| isSamePicture( this.map, this.mapVersion, m.map ) === false || isSamePicture( this.alphaMap, this.alphaMapVersion, m.alphaMap ) === false
+			|| isSamePicture( this.aoMap, this.aoMapVersion, m.aoMap ) === false || isSamePicture( this.bumpMap, this.bumpMapVersion, m.bumpMap ) === false
+			|| isSamePicture( this.displacementMap, this.displacementMapVersion, m.displacementMap ) === false || isSamePicture( this.emissiveMap, this.emissiveMapVersion, m.emissiveMap ) === false
+			|| isSamePicture( this.envMap, this.envMapVersion, m.envMap ) === false || isSamePicture( this.lightMap, this.lightMapVersion, m.lightMap ) === false
+			|| isSamePicture( this.normalMap, this.normalMapVersion, m.normalMap ) === false || isSamePicture( this.roughnessMap, this.roughnessMapVersion, m.roughnessMap ) === false
+			|| isSamePicture( this.metalnessMap, this.metalnessMapVersion, m.metalnessMap ) === false || isSamePicture( this.specularMap, this.specularMapVersion, m.specularMap ) === false
+			|| isSamePicture( this.gradientMap, this.gradientMapVersion, m.gradientMap ) === false || isSamePicture( this.matcap, this.matcapVersion, m.matcap ) === false
+			|| isSamePicture( this.clearcoatMap, this.clearcoatMapVersion, m.clearcoatMap ) === false || isSamePicture( this.clearcoatNormalMap, this.clearcoatNormalMapVersion, m.clearcoatNormalMap ) === false
+			|| isSamePicture( this.clearcoatRoughnessMap, this.clearcoatRoughnessMapVersion, m.clearcoatRoughnessMap ) === false || isSamePicture( this.iridescenceMap, this.iridescenceMapVersion, m.iridescenceMap ) === false
+			|| isSamePicture( this.iridescenceThicknessMap, this.iridescenceThicknessMapVersion, m.iridescenceThicknessMap ) === false || isSamePicture( this.sheenColorMap, this.sheenColorMapVersion, m.sheenColorMap ) === false
+			|| isSamePicture( this.sheenRoughnessMap, this.sheenRoughnessMapVersion, m.sheenRoughnessMap ) === false || isSamePicture( this.specularIntensityMap, this.specularIntensityMapVersion, m.specularIntensityMap ) === false
+			|| isSamePicture( this.specularColorMap, this.specularColorMapVersion, m.specularColorMap ) === false || isSamePicture( this.thicknessMap, this.thicknessMapVersion, m.thicknessMap ) === false
+			|| isSamePicture( this.transmissionMap, this.transmissionMapVersion, m.transmissionMap ) === false || isSamePicture( this.anisotropyMap, this.anisotropyMapVersion, m.anisotropyMap ) === false );
+
+	}
+
+}
+
+/** EANPA: what of a geometry reaches the card. */
+class GeometryAsItWas {
+
+	constructor( geometry ) {
+
+		this.geometry = geometry;
+		this.index = geometry.index;
+		this.indexVersion = geometry.index !== null ? geometry.index.version : 0;
+		this.start = geometry.drawRange.start;
+		this.count = geometry.drawRange.count;
+		this.names = Object.keys( geometry.attributes );
+		this.attributes = this.names.map( ( name ) => geometry.attributes[ name ] );
+		this.versions = this.attributes.map( ( attribute ) => ( attribute.isInterleavedBufferAttribute === true ? attribute.data : attribute ).version );
+
+	}
+
+	isOther() {
+
+		const { geometry, names, attributes, versions } = this, { index, drawRange } = geometry;
+
+		if ( this.index !== index || ( index !== null && this.indexVersion !== index.version ) || this.start !== drawRange.start || this.count !== drawRange.count ) return true;
+
+		for ( let i = 0; i < names.length; i ++ ) {
+
+			const attribute = geometry.attributes[ names[ i ] ];
+
+			if ( attribute !== attributes[ i ] || ( attribute.isInterleavedBufferAttribute === true ? attribute.data : attribute ).version !== versions[ i ] ) return true;
+
+		}
+
+		return false;
+
+	}
+
+}
+
+/**
  * Base class for renderers.
  */
 class Renderer {
@@ -62218,6 +62794,13 @@ class Renderer {
 		 * @default null
 		 */
 		this._bundles = null;
+
+		/**
+		 * EANPA: recorded draws of what stands still (`object.standing`).
+		 *
+		 * @type {StandingSets}
+		 */
+		this._standing = new StandingSets( this );
 
 		/**
 		 * A reference to a renderer module for managing render lists.
@@ -63175,6 +63758,18 @@ class Renderer {
 	}
 
 	/**
+	 * EANPA: what stands still is drawn from recordings. `standing.enabled = false` draws all of it as always, `standing.stats` counts.
+	 *
+	 * @type {StandingSets}
+	 * @readonly
+	 */
+	get standing() {
+
+		return this._standing;
+
+	}
+
+	/**
 	 * Enables or disables high precision for model-view and normal-view matrices.
 	 * When enabled, will use CPU 64-bit precision for higher precision instead of GPU 32-bit for higher performance.
 	 *
@@ -63601,6 +64196,9 @@ class Renderer {
 		const previousRenderContext = this._currentRenderContext;
 		const previousRenderObjectFunction = this._currentRenderObjectFunction;
 		const previousHandleObjectFunction = this._handleObjectFunction;
+		const previousRecording = this._standing.open;
+
+		this._standing.open = null;
 
 		this.lighting.beginRender( scene );
 
@@ -63823,7 +64421,22 @@ class Renderer {
 		} = renderList;
 
 		if ( bundles.length > 0 ) this._renderBundles( bundles, sceneRef, lightsNode );
-		if ( this.opaque === true && opaqueObjects.length > 0 ) this._renderObjects( opaqueObjects, camera, sceneRef, lightsNode );
+
+		// EANPA: what stands still comes after what has a lower order than all else (a sky), and before the rest
+
+		let below = 0;
+
+		if ( this.opaque === true && renderList.standing.size > 0 ) {
+
+			while ( below < opaqueObjects.length && ( opaqueObjects[ below ].groupOrder < 0 || ( opaqueObjects[ below ].groupOrder === 0 && opaqueObjects[ below ].renderOrder < 0 ) ) ) below ++;
+
+			if ( below > 0 ) this._renderObjects( opaqueObjects.slice( 0, below ), camera, sceneRef, lightsNode );
+
+			this._standing.render( renderList.standing, camera, sceneRef, lightsNode );
+
+		}
+
+		if ( this.opaque === true && opaqueObjects.length > below ) this._renderObjects( below > 0 ? opaqueObjects.slice( below ) : opaqueObjects, camera, sceneRef, lightsNode );
 		if ( this.transparent === true && transparentObjects.length > 0 ) this._renderTransparents( transparentObjects, transparentDoublePassObjects, camera, sceneRef, lightsNode );
 
 		// finish render pass
@@ -63836,6 +64449,7 @@ class Renderer {
 		this._currentRenderContext = previousRenderContext;
 		this._currentRenderObjectFunction = previousRenderObjectFunction;
 		this._handleObjectFunction = previousHandleObjectFunction;
+		this._standing.open = previousRecording;
 
 		this.lighting.finishRender( scene );
 
@@ -65217,7 +65831,13 @@ class Renderer {
 
 				const frustum = camera.isArrayCamera ? _frustumArray : _frustum;
 
-				if ( this._handleObjectFunction === this._createObjectPipeline || ! object.frustumCulled || object.intersectsFrustum( frustum ) ) {
+				if ( object.standing !== undefined && groupOrder === 0 && this._standing.takes( object, camera, clippingContext ) ) {
+
+					// EANPA: whether it is in view or not, or a turn of the camera would change its set
+
+					if ( object.material.visible === true && ( object.isInstancedMesh !== true || object.count > 0 ) ) renderList.pushStanding( object );
+
+				} else if ( this._handleObjectFunction === this._createObjectPipeline || ! object.frustumCulled || object.intersectsFrustum( frustum ) ) {
 
 					const { geometry, material } = object;
 
@@ -65781,6 +66401,8 @@ class Renderer {
 		const renderObject = this._objects.get( object, material, scene, camera, lightsNode, this._currentRenderContext, clippingContext, passId );
 		renderObject.drawRange = object.geometry.drawRange;
 		renderObject.group = group;
+
+		if ( this._standing.open !== null ) this._standing.open.renderObjects.push( renderObject ); // EANPA
 
 		if ( this._currentRenderBundle !== null ) {
 
@@ -66544,6 +67166,22 @@ class UniformsGroup extends UniformBuffer {
 	 * @return {boolean} Whether the uniform has been updated or not.
 	 */
 	updateByType( uniform ) {
+
+		// EANPA: asked once, and kept
+
+		switch ( uniform.kind ) {
+
+			case 1: return this.updateNumber( uniform );
+			case 2: return this.updateVector2( uniform );
+			case 3: return this.updateVector3( uniform );
+			case 4: return this.updateVector4( uniform );
+			case 5: return this.updateColor( uniform );
+			case 6: return this.updateMatrix3( uniform );
+			case 7: return this.updateMatrix4( uniform );
+
+		}
+
+		uniform.kind = uniform.isNumberUniform ? 1 : uniform.isVector2Uniform ? 2 : uniform.isVector3Uniform ? 3 : uniform.isVector4Uniform ? 4 : uniform.isColorUniform ? 5 : uniform.isMatrix3Uniform ? 6 : uniform.isMatrix4Uniform ? 7 : 0;
 
 		if ( uniform.isNumberUniform ) return this.updateNumber( uniform );
 		if ( uniform.isVector2Uniform ) return this.updateVector2( uniform );
@@ -89924,6 +90562,24 @@ class WebGPUBackend extends Backend {
 		const renderContextData = this.get( renderContext );
 
 		renderContextData.renderBundles.push( this.get( bundle ).bundleGPU );
+
+	}
+
+	/**
+	 * EANPA: draws a render bundle now, where `addBundle()` leaves it to the end of the pass.
+	 *
+	 * @param {RenderContext} renderContext - The render context.
+	 * @param {Object} bundle - What `finishBundle()` was given.
+	 */
+	executeBundle( renderContext, bundle ) {
+
+		const renderContextData = this.get( renderContext );
+
+		renderContextData.currentPass.executeBundles( [ this.get( bundle ).bundleGPU ] );
+
+		// (after that a pass has forgotten its pipeline and all that was bound)
+
+		renderContextData.currentSets = { attributes: {}, bindingGroups: [], pipeline: null, index: null };
 
 	}
 

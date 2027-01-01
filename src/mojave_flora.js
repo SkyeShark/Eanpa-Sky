@@ -32,7 +32,7 @@ import { leavesMirrorEveryWay } from './low_sun_glare.js';
 
 const T3 = globalThis.THREE;
 const {
-    positionLocal, attribute, uniform, uniformArray, texture: texNode,
+    positionLocal, attribute, uniform, uniformArray, renderGroup, texture: texNode,
     float, vec2, vec3, sin, cos, dot, mix, normalize, smoothstep, max: tmax,
     pow, saturate, step, positionWorld, cameraPosition, Fn, tanh, luminance,
     normalLocal, transformNormalToView,
@@ -1187,6 +1187,8 @@ export async function createFloraField(opts = {}) {
     const uSunDir = uniform(new T3.Vector3(...sunDir).normalize());
     const pushArr = uniformArray([new T3.Vector4(0, 0, 0, 0), new T3.Vector4(0, 0, 0, 0),
         new T3.Vector4(0, 0, 0, 0), new T3.Vector4(0, 0, 0, 0)]);
+    // (what changes from frame to frame is handed to the card once a pass and not with every mesh: so the draws of a meadow can be recorded, see `standing` in vendor/three/EANPA_PATCHES.md)
+    for (const node of [uT, uWindDir, uRun, uBase, uGust, uLean, uBend, uSunDir, pushArr]) node.setGroup(renderGroup);
 
     const aPR = attribute('aPosRot', 'vec4'), aSV = attribute('aScaleVar', 'vec4'),
         aPh = attribute('aPhase', 'vec3'), aHgt = attribute('aH', 'float');

@@ -20,6 +20,7 @@ import { FrameMetrics } from './frame_metrics.js';
 import { installShadowMaterialCache } from './shadow_material_cache.js';
 import { makeShadowRefreshPolicy } from './shadow_refresh.js';
 import { shadowWindow } from './shadow_window.js';
+import { standingScene } from './standing.js';
 import { makeReflectionEnvironment } from './reflection_environment.js';
 import { installRebuildResourceCache } from './rebuild_resource_cache.js';
 import { compileFirst } from './first_shader.js';
@@ -1084,6 +1085,8 @@ const vegetation = await makeVegetationScene(THREE, { terrain, plants: desertPla
 scene.add(vegetation.group);
 vegetation.update(camera, 0, true);
 globalThis._vegetation = vegetation;
+// (Nearly all of this stands still: then the processor need not prepare some two hundred draws anew for every pass of every frame.)
+standingScene({ terrain, temple, dressing, vegetation });
 // Rocks resolve through the same collision streamer as the vegetation, so
 // the player pushes off the SAME CoACD hull shapes the renderer draws. The
 // hull library must land before registration matters; awaiting it here keeps

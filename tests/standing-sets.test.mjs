@@ -1,0 +1,96 @@
+// What stands still (`object.standing`, vendor/three/EANPA_PATCHES.md) is drawn from recordings. The card must be told exactly what it
+// would be told without them: the same draws into the same pictures, with the same values, pictures, corners and instances.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as WebGPU from '../vendor/three/three.webgpu.js';
+import {pretendGPU} from './fixtures/pretend-gpu.mjs';
+
+const T = {...WebGPU, ...WebGPU.TSL};
+globalThis.self ??= globalThis; globalThis.requestAnimationFrame ??= f => setTimeout(f, 0).unref(); globalThis.cancelAnimationFrame ??= () => {};
+
+const picture = (name, grey = 120) => Object.assign(new T.DataTexture(new Uint8Array(4 * 4 * 4).fill(grey), 4, 4), {name, needsUpdate:true});
+
+/** A yard with walls, trees in one instanced mesh, a ball that moves, sun and shadow. `standing`: whether walls, land and trees are recorded. */
+async function yard(standing) {
+    const gpu = pretendGPU(), renderer = await gpu.renderer(T), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), seen = {};
+    renderer.shadowMap.enabled = true; camera.position.set(0, 2, 12); camera.updateMatrixWorld(true);
+    const sun = new T.DirectionalLight(0xffffff, 2); sun.position.set(20, 30, 10); sun.castShadow = true; sun.shadow.mapSize.set(64, 64); scene.add(sun, sun.target, new T.HemisphereLight(0xffffff, 0x444444, 1));
+    const wind = T.uniform(0).setGroup(T.renderGroup), tint = T.uniform(new T.Color(1, 1, 1)), own = T.uniform(0).onObjectUpdate(({object}) => object.userData.age ?? 0);
+    const bark = picture('bark'), stone = new T.MeshStandardNodeMaterial({name:'stone', color:0x887766, map:picture('stone')}), leaf = new T.MeshStandardNodeMaterial({name:'leaf', color:0x338833});
+    leaf.colorNode = T.texture(bark).rgb.mul(tint).add(own.mul(0.01)); leaf.positionNode = T.positionLocal.add(T.vec3(wind, 0, 0));
+    const add = (mesh, set, ...at) => { mesh.position.set(...at); mesh.castShadow = mesh.receiveShadow = true; if (standing && set) mesh.standing = set; scene.add(mesh); return mesh; };
+    const land = add(new T.Mesh(new T.PlaneGeometry(40, 40), stone), 'yard', 0, 0, 0), walls = [-6, 0, 6].map(x => add(new T.Mesh(new T.BoxGeometry(4, 3, 1), stone), 'yard', x, 1.5, -5));
+    const trees = add(new T.InstancedMesh(new T.ConeGeometry(1, 3, 5), leaf, 6), 'trees', 0, 0, 0); for (let i = 0; i < 6; i++) trees.setMatrixAt(i, new T.Matrix4().makeTranslation(i * 2 - 6, 1.5, -12)); trees.count = 4; trees.frustumCulled = false;
+    const ball = add(new T.Mesh(new T.SphereGeometry(1, 8, 6), new T.MeshStandardNodeMaterial({name:'ball', color:0xff0000})), null, 0, 1, 0);
+    const target = new T.RenderTarget(64, 64, {type:T.HalfFloatType, depthBuffer:true}); target.texture.name = 'view';
+    let prepared = 0; const direct = renderer._renderObjectDirect; renderer._renderObjectDirect = function (...a) { prepared++; return direct.apply(this, a); };
+    return Object.assign(seen, {gpu, renderer, scene, camera, sun, wind, tint, bark, stone, leaf, land, walls, trees, ball, target,
+        /** one picture: what the card was told */
+        frame() {
+            renderer._nodes.nodeFrame.update(); gpu.draws.length = 0; prepared = 0;
+            renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(null);
+            seen.prepared = prepared; return gpu.draws.map(d => ({pipeline:d.pipeline.replace(/_\d+$/, ''), target:d.target, width:d.width, count:d.count, instances:d.instances, textures:d.textures, numbers:[...d.buffers, ...d.vertices].map(b => Array.from(b).join(' ')).sort()})).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
+        }});
+}
+
+/** Two yards side by side, one of them recorded: whatever happens to both, the card is told the same. */
+async function pair() {
+    const [plain, kept] = [await yard(false), await yard(true)];
+    return {plain, kept, both(change) { for (const y of [plain, kept]) change(y); },
+        same(why, frames = 1) { for (let i = 0; i < frames; i++) { const a = plain.frame(), b = kept.frame(); assert.equal(b.length, a.length, `${why}: as many draws`); b.forEach((d, k) => assert.deepEqual(d, a[k], `${why}, frame ${i}: draw ${k} (${a[k].pipeline} into ${a[k].target})`)); } }};
+}
+
+test('a recorded yard is told to the card draw by draw as an unrecorded one, and prepares only what moves', async () => {
+    const {plain, kept, both, same} = await pair();
+    same('at first', 4);
+    assert.ok(kept.renderer.standing.stats.recorded >= 4, 'two sets, for the viewer and for the sun, are recorded');
+    both(y => { y.ball.position.x += 0.5; y.wind.value = 0.25; y.camera.position.x += 0.3; y.camera.updateMatrixWorld(true); });
+    same('the ball rolls, the wind blows, the viewer steps aside');
+    assert.equal(plain.prepared, 12, 'without recordings: six meshes, for the viewer and for the sun');
+    assert.equal(kept.prepared, 2, 'with them: the ball alone');
+    assert.ok(kept.gpu.draws.some(d => d.replayed), 'and the rest was replayed');
+});
+
+test('whatever changes about what stands still is seen in the very next picture', async () => {
+    const {both, kept, same} = await pair(), then = (why, change) => { same(`before ${why}`, 4); both(change); same(why, 4); };
+    same('at first', 4);
+    then('a wall is moved', y => { y.walls[1].position.y = 4; });
+    then('a wall is hidden', y => { y.walls[0].visible = false; });
+    then('and shown again', y => { y.walls[0].visible = true; });
+    then('the stone gets another colour', y => { y.stone.color.set(0x112233); });
+    then('the stone gets rougher', y => { y.stone.roughness = 0.2; });
+    then('the stone gets another picture', y => { y.stone.map = picture('slate', 40); });
+    then('the picture of the bark is painted over', y => { y.bark.image.data.fill(7); y.bark.needsUpdate = true; });
+    then('a value that the host sets for one material', y => { y.tint.value.set(0.2, 0.4, 0.6); });
+    then('a tree is planted', y => { y.trees.count = 5; });
+    then('the trees stand elsewhere', y => { y.trees.setMatrixAt(0, new T.Matrix4().makeTranslation(9, 1, -9)); y.trees.instanceMatrix.needsUpdate = true; });
+    then('all trees are felled', y => { y.trees.count = 0; });
+    then('and planted again', y => { y.trees.count = 6; });
+    then('the land is dug up', y => { const p = y.land.geometry.attributes.position; p.setZ(0, 3); p.needsUpdate = true; });
+    then('only a part of the land is drawn', y => { y.land.geometry.setDrawRange(0, 3); });
+    then('a wall throws no shadow', y => { y.walls[2].castShadow = false; });
+    then('the stone is seen from both sides', y => { y.stone.side = T.DoubleSide; y.stone.needsUpdate = true; });
+    then('the picture gets another size', y => { y.target.setSize(32, 32); });
+    then('the sun goes round', y => { y.sun.position.set(-20, 15, 3); });
+    then('a new wall', y => { const w = y.walls[0].clone(); w.position.x = 12; y.scene.add(w); y.walls.push(w); });
+    then('and it is taken away', y => { const w = y.walls.pop(); w.removeFromParent(); });
+    then('the walls get a geometry of their own, and the old one goes', y => { const old = y.walls[0].geometry; y.walls[0].geometry = new T.BoxGeometry(2, 2, 2); old.dispose(); });
+    then('the material is thrown away and drawn all the same', y => { y.stone.dispose(); });
+    assert.ok(kept.renderer.standing.stats.replayed > 60, 'and in between it was replayed');
+});
+
+test('a set that changes in every frame is drawn as always, and recorded once it is still', async () => {
+    const {both, kept, same} = await pair(); same('at first', 4);
+    const before = kept.renderer.standing.stats.recorded;
+    for (let i = 0; i < 8; i++) { both(y => { y.trees.count = 3 + i % 3; }); same(`tree lists that change, ${i}`); }
+    assert.equal(kept.renderer.standing.stats.recorded, before, 'no recording for one picture each');
+    same('still again', 4); assert.ok(kept.renderer.standing.stats.recorded > before);
+});
+
+test('recordings can be switched off, and what cannot be recorded is drawn as always', async () => {
+    const {both, kept, same} = await pair(); same('at first', 4);
+    kept.renderer.standing.enabled = false; same('switched off', 2); assert.equal(kept.prepared, 12);
+    kept.renderer.standing.enabled = true; same('and on', 4); assert.equal(kept.prepared, 2);
+    both(y => { y.stone.transparent = true; y.stone.opacity = 0.5; y.stone.needsUpdate = true; }); same('glass walls', 4);
+    both(y => { y.walls[1].renderOrder = -1; }); same('one of them before all others', 4);
+});
