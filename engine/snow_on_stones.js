@@ -133,6 +133,10 @@ export function capOf(stone, stride = 1) {
     return { place, shape, slope, index };
 }
 
+/** Who has something to measure: one of them at a time, the nearest first, or ten kinds of stones would each take their milliseconds from the same frame. */
+const waiting = new Set();
+const nextOne = () => { const now = performance.now(); let best = null; for (const w of waiting) if (now - w.seen > 1000) waiting.delete(w); else if (!best || w.far < best.far) best = w; return best; };
+
 const nothing = { noRainOcclusion: true, noSupportCheck: true, noWet: true, noStrike: true, snowSoft: true, snowOnPlant: true };
 
 /** What all caps of a snow wear. */
@@ -223,17 +227,21 @@ export function dressStone(T, object, { snow = {}, copies = 0, into = object, ne
             if (performance.now() >= until) return false;
         }
     };
+    const me = { far: 0, seen: 0 }, myTurn = (distance) => { me.far = distance; me.seen = performance.now(); waiting.add(me); return nextOne() === me; };
     const mark = () => { if (!copies) object.traverse((o) => { if (o.isMesh && !o.userData.snowCapped && !o.userData.snowOnPlant) { o.userData.snowCapped = true; marked.push(o); } }); };
     const handle = {
         stats, get meshes() { return [...made, ...[...mine.values()].map((cap) => cap.mesh).filter(Boolean)]; }, get built() { return built; }, get early() { return early; },
-        /** Without snow nothing is drawn. Called without arguments everything is built now, and when snow lies all at once the shared caps; with the first flakes, and for stones that come near, a few milliseconds a frame. */
+        /** Without snow nothing is drawn. Called without arguments everything is built now; else a few milliseconds a frame, some more when snow lies all at once. */
         update(dt, camera) {
             const lies = depth.value > 0.002; clock++; if (camera) eye.setFromMatrixPosition(camera.matrixWorld);
             if (lies && !built) {
-                const began = performance.now(), until = dt === undefined || (!work && depth.value > 0.02) ? Infinity : began + 4; work ??= build();
-                do built = work.next().done; while (!built && performance.now() < until);
-                stats.milliseconds += Math.round(performance.now() - began);
-            } else if (lies && copies && (dt === undefined || camera)) { const began = performance.now(); if (dt === undefined) eye.set(...(laid[0]?.[0] ?? e.identity()).elements.slice(12, 15)); goNear(dt === undefined ? Infinity : began + 3); stats.milliseconds += performance.now() - began; }
+                // (the shared caps come before any stone's own)
+                const began = performance.now(), until = dt === undefined ? Infinity : began + (depth.value > 0.05 ? 16 : 4);
+                if (dt === undefined || myTurn(-1)) { work ??= build(); do built = work.next().done; while (!built && performance.now() < until); if (built) waiting.delete(me); stats.milliseconds += performance.now() - began; }
+            } else if (lies && copies && (dt === undefined || camera)) {
+                const began = performance.now(); if (dt === undefined) eye.set(...(laid[0]?.[0] ?? e.identity()).elements.slice(12, 15)); const next = now?.m ?? wanted();
+                if (next && (dt === undefined || myTurn(far(next)))) { if (goNear(dt === undefined ? Infinity : began + 3)) waiting.delete(me); stats.milliseconds += performance.now() - began; }
+            }
             for (const mesh of made) mesh.visible = lies && mesh.count > 0;
             const shown = mine.size ? new Set(laid[0]) : null; for (const [m, cap] of mine) if (cap.mesh) { cap.mesh.visible = lies && shown.has(m); if (cap.mesh.visible) cap.used = clock; }
             // (Whoever gave the snow on the ground the light of the sky may not have met this one.)
@@ -243,7 +251,7 @@ export function dressStone(T, object, { snow = {}, copies = 0, into = object, ne
         lay(level, matrices) { if (!copies) return; laid[level] = matrices.slice(); if (built) show(level); },
         shake() {}, settle() {},
         dispose() {
-            built = true; work = now = null; for (const m of [...mine.keys()]) release(m);
+            waiting.delete(me); built = true; work = now = null; for (const m of [...mine.keys()]) release(m);
             for (const mesh of [...made.splice(0), ...early.splice(0)]) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.dispose(); }
             if (--skin.plants === 0) { skin.material.dispose(); skins.delete('stone'); } for (const o of marked.splice(0)) delete o.userData.snowCapped;
         },
