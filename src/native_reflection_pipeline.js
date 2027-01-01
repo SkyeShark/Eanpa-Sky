@@ -108,6 +108,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                             ? T.bentNormalView : T.normalView;
                         // A ray that could not change one of the 255 steps in which the picture is kept is not sent. (Dry ground mirrors three or four hundredths and is so rough
                         // that a tenth of that is believed. Two thirds of all rays were of that kind, and where one pixel in a few sends one, all of its neighbours wait for it.)
+                        // What is a little above that limit counts by degrees: in the dark, beside a bright lamp, one would see where it ends.
                         const applyLobe = (radiance, normal, roughness, f0) => {
                             const worth = worthOf(f0, roughness, normal.dot(T.positionViewDirection).clamp());
                             const reflected = T.positionViewDirection.negate().reflect(normal);
@@ -123,7 +124,7 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                                     const origin = T.positionView;
                                     const ray = direction;
                                     const plane = T.normalViewGeometry;
-                                    const hit = trace(origin, ray, plane, receiverId, roughness).toVar();
+                                    const hit = trace(origin, ray, plane, receiverId, roughness).mul(worth.smoothstep(raysFrom, raysFrom.mul(2).add(1e-6))).toVar();
                                     const confidence = hit.a.mul(ssrWeight);
                                     result.assign(fallback.mul(confidence.oneMinus())
                                         .add(hit.rgb.mul(ssrWeight)));
@@ -132,8 +133,9 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
                             })(radiance);
                             radiance.assign(resolved);
                         };
-                        const f0 = T.specularColorBlended;
-                        applyLobe(nativeRadiance, baseNormal, T.roughness, T.max(f0.r, f0.g, f0.b));
+                        // (a thin film throws back more than what is under it)
+                        const f0 = T.specularColorBlended, film = material.useIridescence ? T.iridescence : 0;
+                        applyLobe(nativeRadiance, baseNormal, T.roughness, T.max(f0.r, f0.g, f0.b, film));
                         if(coatRadiance) applyLobe(coatRadiance, T.clearcoatNormalView, T.clearcoatRoughness, T.float(0.04));
                         return T.vec3(0);
                     }
