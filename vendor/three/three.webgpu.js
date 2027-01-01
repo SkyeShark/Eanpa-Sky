@@ -62124,7 +62124,7 @@ class StandingSets {
 			material._standsAt = this.pass;
 			material._stands = Array.isArray( material ) === false && material.visible === true && material.transparent !== true && ! ( material.transmission > 0 ) && ! material.transmissionNode && ! material.backdropNode &&
 				material.stencilWrite !== true && ( material.blending === NormalBlending || material.blending === NoBlending ) && looksTheSameInAnyOrder( material ) &&
-				( this.decides === null || this.decides( material ) );
+				( this.decides === null || Boolean( this.decides( material ) ) );
 
 		}
 

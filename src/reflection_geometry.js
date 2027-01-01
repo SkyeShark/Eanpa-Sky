@@ -65,7 +65,7 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     // does a thing with holes that are not cut here. (A decal has soft edges too, but it lies on a surface, for which it is pulled nearer, and that one hides what is behind.)
     const hides=material=>!(material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))
         &&!(material.transmission>0)&&!material.transmissionNode&&!material.backdropNode
-        &&(cuts(material)||material.maskNode||renderer.leavesOutPixels(material)===false);
+        &&Boolean(cuts(material)||material.maskNode||renderer.leavesOutPixels(material)===false);
     // (three records what is in a bundle group by itself, and does not ask for it again)
     const bundled=new Map(),groupOf=object=>{for(let o=object.parent;o;o=o.parent)if(o.isBundleGroup)return o;return null;};
     const isShown=object=>{let o=object;for(;o.parent;o=o.parent)if(!o.visible)return false;return o===scene;};

@@ -130,5 +130,5 @@ test('a function of the host that draws a pass is asked whether it goes by the m
     const w = await world(true, w => { for (const x of [-4, 0, 4]) w.put(new T.Mesh(box(), plain(`wall ${x}`)), 'yard', x); w.seen = []; w.by = (object, ...rest) => { w.seen.push(object.material.name); w.renderer.renderObject(object, ...rest); }; w.draw = () => { w.renderer.setRenderObjectFunction(w.by); w.look(); w.renderer.setRenderObjectFunction(null); }; });
     const last = () => { w.seen.length = 0; assert.equal(w.frame().length, 3); return [...w.seen].sort().join(); }, all = 'wall -4,wall 0,wall 4';
     for (let i = 0; i < 6; i++) assert.equal(last(), all, 'it says nothing: it is called for each, every time'); w.by.standing = true; for (let i = 0; i < 6; i++) last(); assert.equal(last(), '');
-    w.by.standing = material => material.name !== 'wall 0'; for (let i = 0; i < 6; i++) last(); assert.equal(last(), 'wall 0');
+    w.by.standing = material => material.name !== 'wall 0' && {says:'yes'}; for (let i = 0; i < 6; i++) last(); assert.equal(last(), 'wall 0');
 });
