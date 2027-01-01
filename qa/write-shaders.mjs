@@ -39,7 +39,8 @@ if (kind === 'earth') {
     await show('rock', () => {
         const map = Object.assign(new T.DataTexture(new Uint8Array(16 * 16 * 4).fill(120), 16, 16), {needsUpdate:true}), material = new T.MeshStandardNodeMaterial({name:'rock', map, normalMap:map, roughnessMap:map, aoMap:map, side:T.DoubleSide});
         const rock = new T.InstancedMesh(new T.IcosahedronGeometry(0.6, 2), material, 3); for (let i = 0; i < 3; i++) rock.setMatrixAt(i, new T.Matrix4().makeTranslation(i * 2 - 2, 0.5, 4));
-        rock.frustumCulled = false; rock.castShadow = rock.receiveShadow = true; scene.add(rock); weather.wrapMaterial(material, rock); sky.wrapCloudShadows(rock);
+        rock.frustumCulled = false; rock.castShadow = rock.receiveShadow = true; scene.add(rock); weather.wrapMaterial(material, rock); sky.wrapCloudShadows(rock); rock.userData.snowCapped = true;
+        const cap = weather.snow.dressPlant(new T.Mesh(rock.geometry, material), {copies:3, into:scene, rock:true}); cap?.lay(0, [0, 1, 2].map(i => new T.Matrix4().makeTranslation(i * 2 - 2, 0.5, 4))); for (const mesh of cap?.meshes ?? []) sky.wrapCloudShadows(mesh);
     });
     await show('Joshua tree', async () => {
         const {diskLoader} = await import('../tests/fixtures/real-plants.mjs'), tree = (await diskLoader().loadAsync('assets/vegetation/joshua_tree.glb')).scene;

@@ -196,7 +196,8 @@ scene the box "Dust devils (hot, dry days)" is the switch, or `&dust-devils=1` i
 Snow is painted first: projected from above, like the puddles, on everything the sky can see,
 also on narrow and small things (a sill, a rail, the flank of a stone). The first flakes lie apart
 as fine as salt, gather into clumps and close within half a minute. From a face steeper than some fifty
-degrees it slides as a whole: up to there it is closed, from there on it is bare. A thin thing whose material shows
+degrees it slides as a whole: up to there it is closed, from there on it is bare. (Around the viewer single faces of up to 66 degrees are
+white where the ground as a whole holds snow.) A thin thing whose material shows
 both its sides (a tin roof, a blade) is white above and stays bare below. Out of that
 paint grows a sheet with real depth wherever there is room for
 it: ground, roofs, walls, cars. No surface has to be named. At eaves, on wall tops and along a
@@ -238,8 +239,9 @@ should take no part in it. `dressPlant` is for single trees (a trunk and instanc
 those of [SeedThree](https://github.com/SkyeShark/SeedThree). A planting of instanced copies has bodies
 of snow too: `const wood = snow.dressPlant(model, { copies: 500, into: group })` for a model that nobody
 draws, then `wood.lay(level, matrices)` whenever other copies show that level. Far ones get the paint. Rocks go the same way with
-`rock: true`: a cushion lies on the upper side of each, as thick on a large copy as on a small one, and gives way to the snow on the ground around the viewer (`src/laid_snow.js` does it for
-the sample scene's rocks and bushes). A crown of leaf cards from anywhere wears closed, rounded bodies of snow on top of its boughs, with gaps between them; its
+`rock: true`: each wears one closed cap with a round rim, made from its own shape (`engine/snow_on_stones.js`), as thick on a large copy as on a small one; those close by are measured one by one, as they
+really lie. It works for a single stone in the scene as well. Whoever draws copies marks his meshes with `userData.snowCapped = true`: then they are no ground for the sheet, and their paint goes as the cap comes
+(`src/laid_snow.js` and `src/terrain_real.js` do it for the sample scene's rocks). A crown of leaf cards from anywhere wears closed, rounded bodies of snow on top of its boughs, with gaps between them; its
 leaves are white above and keep their colour from below. Leaves whose own shape says little about where snow rests (a head of single
 spikes) can name the places: `leaves.userData.snowSeats`, x y z after x y z in the mesh's space, or a
 function that gives them; one to three centimetres apart is right. Such a plant wears closed bodies of snow there and nothing anywhere else, so name

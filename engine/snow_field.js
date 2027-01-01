@@ -157,7 +157,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
             const over = all.w.add(below).add(u.floorY).sub(world.y).toVar(), inside = smoothstep(-0.02, 0.02, all.z).toVar(), open = max(smoothstep(slack, slack.add(0.10), over).oneMinus(), inside.oneMinus());
             out.w.assign(mix(beyond, open, close));
             // (Not for what stands above the ground there, a leaf or a rail: x is what the ground holds. And not beyond the outline: below a rim the stone would be white once more.)
-            out.z.assign(smoothstep(0.25, 0.45, all.x).negate().mul(min(close.mul(4), 1)).mul(step(-0.06, over.add(u.depth))).mul(inside));
+            out.z.assign(smoothstep(0.25, 0.45, all.x).negate().mul(smoothstep(0.12, 0.4, close)).mul(step(-0.06, over.add(u.depth))).mul(inside));
         }).Else(() => {
             // (z: how deep, in metres, w: trodden down to the ground)
             const sinks = all.xyz.mul(smoothstep(0.16, 0.55, foot).oneMinus()).toVar();
@@ -737,7 +737,7 @@ export function makeSnowField(T, { scene, radius = 24, resolution = 1536, getMat
     };
     const excluded = object => {
         for (let p = object; p && p !== scene; p = p.parent)
-            if (p.isCamera || p.userData.noSnow || p.userData.snowOnPlant || p.userData.noRainOcclusion || p.userData.firstPersonViewmodel || p.userData.noSupportCheck || p.renderOrder < -90 || pressers.has(p)) return true;
+            if (p.isCamera || p.userData.noSnow || p.userData.snowOnPlant || p.userData.snowCapped || p.userData.noRainOcclusion || p.userData.firstPersonViewmodel || p.userData.noSupportCheck || p.renderOrder < -90 || pressers.has(p)) return true;
         return false;
     };
     const rendererState = {}, sceneState = {}, context = T.context({});

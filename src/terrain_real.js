@@ -2932,6 +2932,8 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             batch.userData.capacity = rockCapacities[piece];
             batch.userData.allocatedCapacity = Math.max(1, rockCapacities[piece]);
             batch.userData.sharedGeometry = true;
+            // (Snow lies on it as a cap of its own. Not on the two pieces that make up the faces of cliffs: those stand upright and lie askew.)
+            batch.userData.snowCapped = rockPlacements.some((placement) => placement.piece === piece && placement.placementKind !== 'cliffFaceCluster');
             rockBatches.set(`${piece}:LOD${lod}`, batch);
             rockGroup.add(batch);
         }
@@ -3019,8 +3021,7 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             distance: Infinity,
             projectedDiameterPixels: 0,
             visible: true,
-            // (Those of the cliffs lie askew and half buried, and what stands hardly higher than the snow vanishes in it.)
-            wearsSnow: !isCliffCluster && dimensions.height * uniformScale - burialDepth > 0.35,
+            wearsSnow: !isCliffCluster,
         };
     });
     const rocksShade = rockShade(T3, rockInstanceStates.map(({ placement, matrix }) => ({ geometry: desertRockLibrary.levels[placement.piece].at(-1), matrix })));
