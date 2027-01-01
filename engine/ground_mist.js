@@ -112,7 +112,7 @@ export function makeGroundMist(T) {
      * A surge that passes over the viewer must do so for all directions alike. Its edge is looked up where a ray comes to it, and far to the side that is
      * another lobe every few degrees: some directions said "in the dust" and their neighbours "before it", and the haze stood in upright stripes.
      */
-    const SURGES = 5, SOFT = 0.14, TOP = 0.66, HEAD = 150;
+    const SURGES = 5, SOFT = 0.14, TOP = 0.66, HEAD = 150, HAZY = 0.34;
     const met = Fn(([here, there, long_, sun, driven, moment]) => {
         const a = here.xy, b = there.xy, change = a.y.sub(b.y).toVar(), distance = long_, surge = moment.x, thicker = moment.y, pixel = moment.z;
         const along = abs(b.x.sub(a.x)).toVar(), even = select(abs(change).lessThan(0.01), float(0.01), change).toVar(), crossing = clamp(a.y.div(even), 0, 1).toVar(), out = a.y.greaterThan(0).toVar(), ends = b.y.greaterThan(0).toVar();
@@ -143,15 +143,19 @@ export function makeGroundMist(T) {
                     // Seen from low down a pixel holds many metres of its back: lumps that it holds more than half of fade to their mean,
                     // and so do those of a back that the ray runs along instead of through.
                     const held = distance.mul(share).mul(pixel).mul(abs(change)).div(max(abs(here.z.sub(there.z)), distance.mul(0.002))).toVar(), seen = (metres) => smoothstep(0.14, 0.45, held.div(metres)).oneMinus();
-                    const pierced = dives.mul(dives).div(dives.mul(dives).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
+                    const pierced = dives.mul(dives).div(dives.mul(dives).add(full.mul(full).mul(0.25))).toVar(), folds = mix(float(45).div(to.sub(from).mul(distance).add(45)), float(1), pierced).toVar();
+                    // (Nor does a ray that runs along in it for hundreds of metres show one lump: it is thin, and they blur. The row along the edge was left standing alone for such a ray, in upright
+                    // folds like a curtain. That is how everybody sees it who stands on the land before it.)
+                    const shown = vec4(folds, seen(113).mul(pierced), folds, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
                     // It is low over its nose: how far behind that the ray runs, on the whole, as long as it is in the dust. (One that rises is soon above it.)
                     const half = min(to.sub(from), full.div(max(there.z.sub(here.z), 1e-3))).mul(0.5), middle = mix(a.y, b.y, from.add(half)).toVar(), behindNose = edge.sub(middle).max(0).toVar(), filled = mix(middle.sub(clefts).div(deep).clamp(0, 1).oneMinus(), 1, shows.x);
                     const high = max(full.mul(lump.add(0.35)).mul(exp(behindNose.div(-38)).mul(-0.62).add(1)).mul(smoothstep(-4.5, 30, behindNose)), 0.05).toVar();
-                    // its mean between two heights: whole below, nothing above, with a soft step between
-                    const under = (y) => { const x = y.div(high).sub(TOP).div(SOFT); return y.sub(high.mul(SOFT).mul(T.log(exp(min(x, 30)).add(1)).add(max(x.sub(30), 0)))); };
-                    const flat = abs(fall).lessThan(high.mul(0.03)).toVar(), mean = clamp(select(flat, exp(min(y1.add(y2).mul(0.5).div(high).sub(TOP).div(SOFT), 40)).add(1).reciprocal(), under(y1).sub(under(y2)).div(select(flat, float(1), fall))), 0, 1);
+                    // its mean between two heights: whole below, nothing above, with a soft step between. (From the side the step is no rim of a lump but all of them one behind the
+                    // other: it thins out upward. With a narrow step it stood before the rocks like a pane of glass.)
+                    const soft = mix(float(HAZY), float(SOFT), pierced).toVar(), under = (y) => { const x = y.div(high).sub(TOP).div(soft); return y.sub(high.mul(soft).mul(T.log(exp(min(x, 30)).add(1)).add(max(x.sub(30), 0)))); };
+                    const flat = abs(fall).lessThan(high.mul(0.03)).toVar(), mean = clamp(select(flat, exp(min(y1.add(y2).mul(0.5).div(high).sub(TOP).div(soft), 40)).add(1).reciprocal(), under(y1).sub(under(y2)).div(select(flat, float(1), fall))), 0, 1);
                     const long = to.sub(from).mul(distance).toVar();
                     const left = exp(driven.x.mul(long).mul(long.div(long.add(45))).mul(mean).mul(filled).mul(smoothstep(0, 0.22, age)).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
                     // light from the sun's side on its lumps, less in the creases between them and at their feet

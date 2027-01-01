@@ -73,6 +73,17 @@ test('before the face of a mesa it stands as on the plain, and not in spikes tha
     let kink = 0; for (let i = 1; i < covers.length - 1; i++) kink = Math.max(kink, Math.abs(covers[i - 1] - 2 * covers[i] + covers[i + 1]));
     assert.ok(Math.max(...covers) > .2, covers.map(v => v.toFixed(2)).join(' ')); assert.ok(kink < .12, `from one fold to the next ${kink.toFixed(2)}: ${covers.map(v => v.toFixed(2)).join(' ')}`); w.end();
 });
+test('whoever stands on the land before it sees a soft haze: no upright folds in it, and no rim', async () => {
+    let fold = 0, rim = 0; for (const metres of [560, 500, 440]) {
+        const w = await storm(), s = w.until(metres), eye = [0, 1.7, 0], look = (side, up) => { const at = s.place(620, side, up), d = at.map((v, i) => v - eye[i]), far = Math.hypot(...d); return s.mist.driven(new Vec(eye), new Vec(d.map(v => v / far)), new Num(far)).d; }, cover = (side, up) => 1 - look(side, up)[0];
+        // along rows at several heights, place by place: how its light goes up and down within a few metres
+        for (const up of [8, 20, 35]) { const row = []; for (let side = -150; side <= 150; side += 3) row.push(look(side, up)[1]); for (let i = 2; i < row.length - 2; i++) fold = Math.max(fold, Math.abs(row[i] - (row[i - 2] + row[i + 2]) / 2)); }
+        // and upward: over how many metres it ends
+        for (const side of [-90, -20, 40, 110]) { const up = []; for (let y = 0; y <= 130; y += 5) up.push(cover(side, y)); const most = Math.max(...up); if (most > .3) for (let i = 1; i < up.length; i++) rim = Math.max(rim, (up[i - 1] - up[i]) / most); } w.end();
+    }
+    if (process.env.SHOW) console.info(`fold ${fold.toFixed(3)}, rim ${rim.toFixed(3)}`);
+    assert.ok(fold < 0.006, `within six metres to each side ${fold.toFixed(3)}`); assert.ok(rim < 0.15, `${(100 * rim).toFixed(0)} % of it ends within five metres`);
+});
 test('the haze before the wall is brown like the wall, and blue as ever on the other side', async () => {
     const w = await storm(), s = w.until(1000), {x, z} = w.real.front.value, blue = new Vec([.30, .38, .50]);
     const tint = d => { screen.eye.d = [0, 1.7, 0]; screen.at.d = [-x * d, 12, -z * d]; const {c, a} = s.mist.fogNode({color:blue, density:new Num(.00105)}); return [...c.d, num(a)]; };

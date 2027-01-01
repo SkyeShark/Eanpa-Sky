@@ -24,9 +24,10 @@ blocks in which nothing stands as near as it runs. In Full HD about 40 looks are
 before, to the last digit.
 
 **No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
-moment its haze stood before the sky in upright stripes. And before a mesa it rises from the foot of the rock: it was
-measured from a height between the plain and the plateau, another one in each fold of the face, and stood there in
-spikes up to the rim.
+moment its haze stood before the sky in upright stripes. Seen from the land before it, as nearly everybody sees it, it is a
+soft haze that thins out upward: it hung there in upright folds like a curtain, with a rim as of glass. And before a
+mesa it rises from the foot of the rock. It was measured from a height between the plain and the plateau, another one
+in each fold of the face.
 
 ## 0.3.0 clouds and weather — 2027-01-01
 
