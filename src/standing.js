@@ -4,6 +4,7 @@
 //   standStill(temple.group, 'camp', (object) => object.name === 'gate');      // everything below it, except for what moves
 //
 // set: a name, or a function that gives a mesh its name (null: in no set). moves: what moves stays out, with all that hangs on it.
+// `renderer.standing.last` names the sets that are drawn after the others: the land, which all the rest stands on and covers.
 // (Where a thing stands is worked out now and never again: whoever moves one all the same calls its updateMatrix().)
 export function standStill(object, set, moves = null) {
     if (moves?.(object)) return 0;

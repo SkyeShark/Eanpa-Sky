@@ -87,6 +87,15 @@ test('a set that changes in every frame is drawn as always, and recorded once it
     same('still again', 4); assert.ok(kept.renderer.standing.stats.recorded > before);
 });
 
+// (The card shades every surface as it comes: land that is drawn first is shaded below the walls and trees that cover it a moment later.)
+test('what all the rest stands on is drawn after it, recorded or not', async () => {
+    const {kept} = await pair(), {standing} = kept.renderer, view = () => { kept.frame(); const {draws} = kept.gpu, at = (is) => draws.findLastIndex(is); return {land:at(d => d.count === 6), trees:at(d => d.instances === 4), all:draws.length}; };
+    const before = view(); assert.ok(before.land >= 0 && before.land < before.trees, 'as the sets come');
+    standing.last = ['yard', 'a set that there is none of'];
+    for (let i = 0; i < 6; i++) { const {land, trees, all} = view(); assert.equal(all, before.all); assert.ok(land > trees, `frame ${i}`); }
+    assert.ok(kept.gpu.draws.some(d => d.replayed), 'also from the recordings');
+});
+
 test('recordings can be switched off, and what cannot be recorded is drawn as always', async () => {
     const {both, kept, same} = await pair(); same('at first', 4);
     kept.renderer.standing.enabled = false; same('switched off', 2); assert.equal(kept.prepared, 12);

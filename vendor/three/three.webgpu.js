@@ -61942,6 +61942,7 @@ class StandingSets {
 		this.nodesPerObject = new WeakMap();
 		this.open = null; // the recording that is being made
 		this.enabled = true;
+		this.last = []; // names of the sets that are drawn after the others: what all the rest stands on (the card shades no ground then that is covered a moment later)
 		this.renders = 0; // another number whenever a picture is begun or finished, by this renderer or another one
 		this.stats = { recorded: 0, replayed: 0, drawn: 0 };
 
@@ -61985,41 +61986,46 @@ class StandingSets {
 	 */
 	render( sets, camera, scene, lightsNode ) {
 
-		for ( const [ name, objects ] of sets ) {
+		const { last } = this;
 
-			if ( objects.length === 0 ) continue;
+		for ( const [ name, objects ] of sets ) if ( last.includes( name ) === false ) this.renderSet( name, objects, camera, scene, lightsNode );
+		for ( let i = 0; i < last.length; i ++ ) if ( sets.has( last[ i ] ) ) this.renderSet( last[ i ], sets.get( last[ i ] ), camera, scene, lightsNode );
 
-			const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
+	}
 
-			const change = this.hasChanged( record, objects, scene, lightsNode );
+	renderSet( name, objects, camera, scene, lightsNode ) {
 
-			if ( change > 0 ) {
+		if ( objects.length === 0 ) return;
 
-				// Another colour or picture is recorded at once. Two frames later if something has moved (a picture of motion holds where
-				// it was before), or if the frame before brought a change as well: who knows how many more will come.
+		const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
 
-				record.ready = false;
-				record.settle = change === 2 || frameId - record.changedAt < 3 ? 2 : 0;
-				record.changedAt = frameId;
+		const change = this.hasChanged( record, objects, scene, lightsNode );
 
-			}
+		if ( change > 0 ) {
 
-			if ( record.settle > 0 ) {
+			// Another colour or picture is recorded at once. Two frames later if something has moved (a picture of motion holds where
+			// it was before), or if the frame before brought a change as well: who knows how many more will come.
 
-				record.settle --;
-				this.stats.drawn ++;
-				this.draw( objects, camera, scene, lightsNode );
+			record.ready = false;
+			record.settle = change === 2 || frameId - record.changedAt < 3 ? 2 : 0;
+			record.changedAt = frameId;
 
-			} else if ( record.ready === false || frameId >= record.until ) {
+		}
 
-				this.make( record, objects, camera, scene, lightsNode );
-				record.until = frameId + 240 + ( record.id * 37 ) % 120; // (not all of them in one frame)
+		if ( record.settle > 0 ) {
 
-			} else {
+			record.settle --;
+			this.stats.drawn ++;
+			this.draw( objects, camera, scene, lightsNode );
 
-				this.replay( record );
+		} else if ( record.ready === false || frameId >= record.until ) {
 
-			}
+			this.make( record, objects, camera, scene, lightsNode );
+			record.until = frameId + 240 + ( record.id * 37 ) % 120; // (not all of them in one frame)
+
+		} else {
+
+			this.replay( record );
 
 		}
 
