@@ -1,4 +1,5 @@
 import { N8AONode } from './vendor/n8ao/N8AONode.js';
+import { makeNearestBlocks } from './nearest_blocks.js';
 
 // Occlusion is worked out as if everything around a place were black. In a hollow of something bright the walls throw light at each
 // other: snow in shade stays bright. The polynomial is fitted to hollows of every brightness, traced ray by ray. It counts for what is as
@@ -34,6 +35,11 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
     const target = node.outputTarget;
     target.texture.minFilter = target.texture.magFilter = T.NearestFilter;
     target.texture.name = 'Current normal, ambient visibility and receiver';
+    // A smaller level of it tells rays how near the nearest thing stands around them (nearest_blocks.js).
+    const eyeNear = T.uniform(camera.near).setGroup(T.renderGroup), eyeFar = T.uniform(camera.far).setGroup(T.renderGroup);
+    const depthToZ = renderer.logarithmicDepthBuffer ? T.logarithmicDepthToViewZ : camera.isPerspectiveCamera ? T.perspectiveDepthToViewZ : T.orthographicDepthToViewZ;
+    const nearest = renderer.reversedDepthBuffer ? null : makeNearestBlocks(T, renderer, { depthNode: depth, distanceOf: d => depthToZ(d, eyeNear, eyeFar).negate(), into: target });
+    const setSize = (width, height) => { node.setSize(width, height); nearest?.resize(width, height); };
     const data = T.texture(target.texture, T.screenUV).setSampler(false);
     data.updateMatrix = false;
     const signNotZero = v => T.select(v.greaterThanEqual(0), T.float(1), T.float(-1));
@@ -59,7 +65,7 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
     const quad = new T.QuadMesh(material);
     let rendererState;
     return {
-        node, target, textureNode:data, unpackNormal,
+        node, target, textureNode:data, unpackNormal, nearest,
         getAO(authored, builder) {
             const seen = data.load(T.screenCoordinate).b.toVar();
             // (three has worked out the surface's own colour just before it asks; that of a metal is no diffuse light)
@@ -73,7 +79,7 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
         onScreen(value) { enabled.value = value && node.enabled ? 1 : 0; },
         render() {
             if (node.width !== geometry.target.width || node.height !== geometry.target.height)
-                node.setSize(geometry.target.width, geometry.target.height);
+                setSize(geometry.target.width, geometry.target.height);
             rendererState = T.RendererUtils.saveRendererState(renderer, rendererState);
             const background = scene.background, xrEnabled = renderer.xr.enabled;
             try {
@@ -82,12 +88,14 @@ export function makeAmbientOcclusion(T, renderer, scene, camera, geometry) {
                 renderer.setRenderObjectFunction(null);
                 renderer.setRenderTarget(target);
                 quad.render(renderer);
+                eyeNear.value = camera.near; eyeFar.value = camera.far;
+                nearest?.render();
             } finally {
                 scene.background = background; renderer.xr.enabled = xrEnabled;
                 T.RendererUtils.restoreRendererState(renderer, rendererState);
             }
         },
-        resize(width, height) { node.setSize(width, height); },
-        dispose() { material.dispose(); node.dispose(); },
+        resize: setSize,
+        dispose() { material.dispose(); nearest?.dispose(); node.dispose(); },
     };
 }

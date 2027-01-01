@@ -1,0 +1,59 @@
+// How near the nearest thing stands, for every block of 8 x 8 pixels and for wider surroundings of it. A ray that is followed over the
+// screen (screen_space_trace.js) looks at up to 128 points, one after the other, and over open land nearly all of them hang in empty air.
+// As long as it runs in front of everything in a block it cannot meet anything there. So it leaps over the block, or over all around it,
+// and finds the very same as with every single look.
+//
+// The numbers stand in a smaller level of a picture that every material has bound already: a picture of their own would be one too many
+// where sixteen are allowed.
+export const BLOCK = 8, LEVEL = Math.log2(BLOCK);
+export const AROUND = [4, 1, 0];          // so many blocks on each side: what red, green and blue hold, 72, 24 and 8 pixels wide
+
+/**
+ * depthNode: the depth of what is on the screen; distanceOf(depth): metres from the eye, more with more depth.
+ * into: a target of four numbers a pixel (16 bits are enough), as large as the screen.
+ */
+export function makeNearestBlocks(T, renderer, { depthNode, distanceOf, into }) {
+    const own = new T.RenderTarget(1, 1, { format: T.RedFormat, type: T.FloatType, depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+    own.texture.name = 'nearest thing in each block'; own.texture.generateMipmaps = false;
+    const count = T.uniform(new T.Vector2(1, 1)).setGroup(T.renderGroup), trust = T.uniform(1), block = T.screenCoordinate.xy.floor();
+    const quadOf = (name, fragment) => { const material = new T.NodeMaterial(); Object.assign(material, { name, depthTest: false, depthWrite: false, toneMapped: false, fragmentNode: fragment }); return new T.QuadMesh(material); };
+    // (one pixel more on every side: where a ray leaves a block is rounded)
+    const nearest = quadOf('nearest thing in each block', T.Fn(() => {
+        const size = T.vec2(T.textureSize(depthNode, 0)).toVar(), share = size.div(count), lowest = T.float(1).toVar();
+        const from = block.mul(share).floor().sub(1).max(0).toVar(), to = block.add(1).mul(share).ceil().add(1).min(size).toVar();
+        T.Loop({ start: T.int(from.y), end: T.int(to.y), type: 'int', name: 'row' }, ({ row }) => {
+            T.Loop({ start: T.int(from.x), end: T.int(to.x), type: 'int', name: 'column' }, ({ column }) => { lowest.assign(T.min(lowest, T.textureLoad(depthNode, T.ivec2(column, row)).r)); });
+        });
+        return T.vec4(distanceOf(lowest), 0, 0, 1);
+    })());
+    // (a thousandth nearer: numbers of 16 bits are rounded, and never to the wrong side)
+    const source = T.texture(own.texture), [far] = AROUND, around = quadOf('nearest thing around each block', T.Fn(() => {
+        const found = T.vec3(1e9).toVar(), last = count.sub(1);
+        T.Loop({ start: -far, end: far, type: 'int', condition: '<=', name: 'row' }, ({ row }) => {
+            T.Loop({ start: -far, end: far, type: 'int', condition: '<=', name: 'column' }, ({ column }) => {
+                const away = T.max(T.abs(T.float(row)), T.abs(T.float(column))).toVar(), here = T.textureLoad(source, T.ivec2(block.add(T.vec2(column, row)).clamp(T.vec2(0), last))).r.toVar();
+                AROUND.forEach((reach, k) => { const part = 'xyz'[k]; T.If(away.lessThan(reach + 0.5), () => { found[part].assign(T.min(found[part], here)); }); });
+            });
+        });
+        return T.vec4(found.min(65000).mul(0.999).mul(trust), 1);
+    })());
+    let ready = false;
+    return {
+        count, own, around: AROUND,
+        /** 0: every ray looks everywhere (to compare: it finds the same) */
+        trust,
+        /** Call whenever `into` has got its size, before anything is drawn into it: it takes the levels along then. */
+        resize(width, height) {
+            ready = width >= 2 * BLOCK && height >= 2 * BLOCK;
+            into.texture.mipmaps = ready ? Array.from({ length: LEVEL + 1 }, () => ({})) : [];
+            const size = [width, height].map((n) => Math.max(1, n >> LEVEL)); own.setSize(...size); count.value.set(...size);
+        },
+        /** In a picture's own order: after the depth, before the first ray. (Whoever calls keeps the renderer's state.) */
+        render() {
+            if (!ready) return;
+            renderer.setRenderTarget(own); nearest.render(renderer);
+            renderer.setRenderTarget(into, 0, LEVEL); around.render(renderer);
+        },
+        dispose() { own.dispose(); nearest.material.dispose(); around.material.dispose(); },
+    };
+}

@@ -2,6 +2,7 @@ import { makeAmbientOcclusion } from './ambient_occlusion.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { createConvexReceiverIds } from './reflection_receiver_id.js';
 import { makeScreenSpaceTrace } from './screen_space_trace.js';
+import { LEVEL } from './nearest_blocks.js';
 import { makeLocalReflectionProbe } from './local_reflection_probe.js';
 import { makeMirrorProbes } from './mirror_probes.js';
 import { makeSceneCapture } from './scene_capture.js';
@@ -59,7 +60,9 @@ export function makeNativeReflectionPipeline(T, renderer, scene, camera, sky, qu
     const historyValid = shared(0);
     const historySize=shared(new T.Vector2(1,1));
     const params = {maxDistance: shared(32), thickness: shared(0.15), quality: shared(1), coarseDepthGate: shared(1)};
-    const trace = makeScreenSpaceTrace({colorNode: sourceColor, depthNode: currentDepth,
+    // (rays leap over blocks of pixels in which nothing stands as near as they run: a third of the looks, and the same hits)
+    const {nearest} = ambientOcclusion, nearestIn = nearest ? {count:nearest.count, around:nearest.around, of:block=>currentIds.load(T.ivec2(block)).level(T.int(LEVEL)).rgb} : null;
+    const trace = makeScreenSpaceTrace({colorNode: sourceColor, depthNode: currentDepth, nearestIn,
         objectIdNode: T.sample(coord => currentIds.load(coord.mul(historySize).floor()).a),
         hitNormalNode:T.sample(coord=>ambientOcclusion.unpackNormal(currentIds.load(coord.mul(historySize).floor()).rg)),
         sampleRadiance:T.Fn(([coord,lod])=>{

@@ -22,6 +22,12 @@ picture begins with that depth now and what lies behind is turned away beforehan
 leaves. Holes in leaves, cork and grilles are cut the same way in both (for cork they were not: its shade was that
 of a solid piece).
 
+**Reflections leap over empty air.** A traced reflection looked at up to 128 points along its ray, in every setting, and over
+open land nearly all of them hang in the air: that was nearly half of the card's work in the sample scene. How near
+the nearest thing stands is now known for every block of 8 x 8 pixels (`src/nearest_blocks.js`), and a ray leaps over
+blocks in which nothing stands as near as it runs. In Full HD about 40 looks are left of 120, and every ray finds the same as
+before, to the last digit.
+
 **No stripes before a dust storm.** The dust that runs ahead of its wall passes over the viewer evenly on all sides: for a
 moment its haze stood before the sky in upright stripes.
 

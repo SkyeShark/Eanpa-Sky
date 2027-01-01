@@ -33,3 +33,50 @@ test('a smooth floor shows the box whole, and ends at its outline', () => {
 test('on rough, bumpy metal the image of a thing fades over its outline instead of being torn there', () => {
     const c = confidence(0.42, 0.24), {torn:now, rows} = torn(c); let whole = 0; for (let y = 80; y < 130; y++) whole = Math.max(whole, c.at(W / 2, y)); assert.ok(whole > 0.8, `in its middle the box is still there: ${whole}`); assert.ok(rows > 20); assert.ok(now < 0.4, `it goes ${now.toFixed(2)} times as often up and down as it should`);
 });
+
+// A ray leaps over blocks of pixels in which nothing stands as near as it runs (src/nearest_blocks.js). What it finds must be the same as
+// with every single look, to the last digit, whatever stands there.
+const {makeNearestBlocks, AROUND, BLOCK} = await import('../src/nearest_blocks.js');
+const yard = (seed, {w = W, h = H} = {}) => {
+    const camera = new T.PerspectiveCamera(55, w / h, 0.18, 60000); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.updateProjectionMatrix(); const back = camera.projectionMatrix.clone().invert(), v = new T.Vector3(), depth = new Float32Array(w * h), ids = new Float32Array(w * h * 4);
+    let n = seed; const chance = () => (n = (n * 16807) % 2147483647) / 2147483647, boxes = Array.from({length:14}, (_, i) => { const z = 2 + chance() * 40; return {z, x:(chance() - 0.5) * z * 1.6, wide:0.1 + chance() * z * 0.12, high:-1.6 + chance() * z * 0.3, id:i % 3 ? 1 : 5 + i}; });
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x; v.set((x + 0.5) / w * 2 - 1, 1 - (y + 0.5) / h * 2, 0.5).applyMatrix4(back); const dx = v.x / -v.z, dy = v.y / -v.z; let z = Infinity, id = 1;
+        // rolling ground 1.6 m below the eye, and posts and walls on it
+        if (dy < 0) { const far = 1.6 / -dy; if (far < 900) { z = far * (1 + 0.03 * Math.sin(far * 1.7 + dx * 9)); id = 1; } }
+        for (const b of boxes) if (b.z < z && Math.abs(dx * b.z - b.x) < b.wide && dy * b.z > -1.6 && dy * b.z < b.high) { z = b.z; id = b.id; }
+        depth[i] = z === Infinity ? 1 : v.set(0, 0, -z).applyMatrix4(camera.projectionMatrix).z; ids[i * 4 + 3] = z === Infinity ? 0 : id;
+    }
+    const map = (data, format) => Object.assign(new T.DataTexture(data, w, h, format, T.FloatType), {minFilter:T.NearestFilter, magFilter:T.NearestFilter, needsUpdate:true}), cpu = new Cpu({width:w, height:h}), D = T.texture(map(depth, T.RedFormat), T.screenUV), I = T.texture(map(ids, T.RGBAFormat), T.screenUV);
+    const near = T.uniform(camera.near), far = T.uniform(camera.far), count = [w, h].map(k => k >> 3), into = new T.RenderTarget(...count, {type:T.HalfFloatType, depthBuffer:false}), blocks = makeNearestBlocks(T, cpu, {depthNode:D, distanceOf:d => T.perspectiveDepthToViewZ(d, near, far).negate(), into});
+    blocks.resize(w, h); blocks.render(); const level = T.texture(into.texture), nearestIn = {count:blocks.count, around:blocks.around, of:b => T.textureLoad(level, T.ivec2(b)).rgb};
+    const rays = (leaps, rough, rows = null) => {
+        const looks = T.float(0).toVar(), projection = T.uniform(camera.projectionMatrix), inverse = T.uniform(back), one = k => T.uniform(k), counted = T.property('float', 'looksOfThisRay');
+        const trace = makeScreenSpaceTrace({depthNode:D, objectIdNode:T.sample(uv => I.sample(uv).a), sampleRadiance:T.Fn(([uv, lod]) => T.vec4(uv, lod, 1)), camera, projection, projectionInverse:inverse, near, far, maxDistance:one(32), thickness:one(0.15), quality:one(1), nearestIn:leaps ? nearestIn : null, counted});
+        const at = T.getViewPosition(T.screenUV, D.r, inverse), up = T.vec3(0, 1, 0), material = new T.NodeMaterial();
+        material.fragmentNode = T.Fn(() => { counted.assign(0); const hit = T.vec4(0).toVar(); T.If(D.r.lessThan(0.99999), () => { const p = at.toVar(), id = I.a.toVar(), side = T.select(id.greaterThan(4.5), T.vec3(0.2, 0.1, 1), up).normalize(); hit.assign(trace(p, p.normalize().reflect(side), side, id, T.float(rough))); }); return T.vec4(hit.xy, hit.a, counted); })();
+        const target = new T.RenderTarget(w, h, {type:T.FloatType, depthBuffer:false}), quad = new T.QuadMesh(material); if (rows) target.viewport.set(0, rows[0], w, rows[1]); cpu.setRenderTarget(target); quad.render(cpu); return cpu.picture(target.texture).d;
+    };
+    return {rays, depth, blocks, cpu, near:camera.near, far:camera.far, near3:cpu.picture(into.texture).d, count, w, h};
+};
+
+test('the nearest thing of a block and of what lies around it is never farther than any pixel there, and hardly nearer', () => {
+    const {depth, near3, count, w, h, near, far} = yard(77), z = d => near * far / (far - d * (far - near));
+    for (let by = 0; by < count[1]; by++) for (let bx = 0; bx < count[0]; bx++) AROUND.forEach((reach, k) => {
+        let least = Infinity, wide = Infinity; const px = [w / count[0], h / count[1]];
+        for (let y = Math.max(0, Math.floor((by - reach) * px[1]) - 2); y < Math.min(h, Math.ceil((by + reach + 1) * px[1]) + 2); y++) for (let x = Math.max(0, Math.floor((bx - reach) * px[0]) - 2); x < Math.min(w, Math.ceil((bx + reach + 1) * px[0]) + 2); x++) { const m = z(depth[y * w + x]); wide = Math.min(wide, m); if (x + 1 > (bx - reach) * px[0] && x < (bx + reach + 1) * px[0] && y + 1 > (by - reach) * px[1] && y < (by + reach + 1) * px[1]) least = Math.min(least, m); }
+        const says = near3[(by * count[0] + bx) * 4 + k]; assert.ok(says <= least, `block ${bx} ${by}, ${reach} around: ${says} of ${least} m`); assert.ok(says >= Math.min(65000, wide) * 0.998, `block ${bx} ${by}, ${reach} around: ${says}, and the nearest is ${wide} m`);
+    });
+});
+
+test('a ray that leaps over empty air finds the same as one that looks everywhere, in a fraction of the looks', () => {
+    const count = (seed, size, rough, rows = null) => {
+        const {rays, w, h} = yard(seed, size), a = rays(false, rough, rows), b = rays(true, rough, rows), sum = {every:0, leapt:0, hits:0}, [top, tall] = rows ?? [0, h];
+        for (let i = top * w; i < (top + tall) * w; i++) { for (let k = 0; k < 3; k++) if (a[i * 4 + k] !== b[i * 4 + k]) assert.fail(`yard ${seed}, roughness ${rough}, pixel ${i % w} ${Math.floor(i / w)}: ${b.slice(i * 4, i * 4 + 3)} and not ${a.slice(i * 4, i * 4 + 3)}`); sum.every += a[i * 4 + 3]; sum.leapt += b[i * 4 + 3]; if (a[i * 4 + 2] > 0) sum.hits++; }
+        return sum;
+    };
+    let hits = 0, share = 0; for (const [seed, size] of [[3, {}], [1234, {}], [99, {w:200, h:117}]]) for (const rough of [0.02, 0.5]) { const c = count(seed, size, rough); hits += c.hits; share = Math.max(share, c.leapt / c.every); }
+    assert.ok(hits > 3000, `${hits} rays met something`); assert.ok(share < 0.65, `a small picture: ${(100 * share).toFixed(0)} % of the looks`);
+    // (the larger the picture, the more a ray has to leap over)
+    for (const row of [620, 860]) { const {every, leapt} = count(3, {w:1920, h:1080}, 0.5, [row, 1]); assert.ok(leapt < every * 0.42, `row ${row} of a large one: ${(100 * leapt / every).toFixed(0)} % of the looks`); }
+});

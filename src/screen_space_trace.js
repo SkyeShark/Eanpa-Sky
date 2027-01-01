@@ -5,11 +5,14 @@
 import { textureSize, perspectiveDepthToViewZ, orthographicDepthToViewZ,
     viewZToPerspectiveDepth, logarithmicDepthToViewZ, getScreenPosition, getViewPosition,
     float, bool, int, vec2, vec3, vec4, Fn, If, Loop, Continue, Break, min, max, mix,
-    abs, sub, dot, cross, normalize } from 'three/tsl';
+    abs, sub, dot, cross, normalize, step, sqrt, select } from 'three/tsl';
 
+// nearestIn: how near the nearest thing stands in every block of pixels (nearest_blocks.js): { count: how many blocks across and down,
+//   around: [blocks on each side ...], of(block): the distances for these surroundings, metres }. With it a ray leaps over empty air; what it finds is the same.
+// counted: a variable that counts the looks of a ray, for tests.
 export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampleRadiance, hitNormalNode,
     camera, projection, projectionInverse, near, far, maxDistance, thickness, quality,
-    coarseDepthGate = float(1),
+    coarseDepthGate = float(1), nearestIn = null, counted = null,
     logarithmicDepthBuffer = false }) {
     // textureSize is uvec2. Ray/viewport arithmetic must stay floating point;
     // integer division would reduce every clipped ray's extent to zero.
@@ -123,13 +126,35 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 				return self;
 			});
 
-			Loop( { start: int( 1 ), end: totalStep.add( 1 ), type: 'int', condition: '<' }, ( { i } ) => {
-				// Quadratic spacing preserves nearby detail with a fixed cost.
-				const fraction = float( i ).div( totalStep );
-				const s = fraction.mul( fraction ).mul( endS ).toVar();
+			// Quadratic spacing preserves nearby detail with a fixed cost.
+			const sAt = look => { const fraction = float( look ).div( totalStep ); return fraction.mul( fraction ).mul( endS ); };
+			const i = int( 1 ).toVar();
+			const known = float( - 1 ).toVar(); // up to there something in this block may stand in the way: every look counts
+			const blockPixels = nearestIn ? resolution.div( nearestIn.count ).toVar() : null;
+			const onward = step( vec2( 0 ), delta ).toVar(); // 1 where it goes to the right, or down
+
+			Loop( i.lessThanEqual( totalStep ), () => {
+				counted?.addAssign( 1 );
+				const s = sAt( i ).toVar();
 				const coord = uvAt( s ).toVar();
-				If( isSelf( coord ), () => { previousS.assign( s ); Continue(); } );
 				const rayDepth = rayZAt(s).toVar();
+				if ( nearestIn ) If( s.greaterThan( known ), () => {
+					const block = coord.mul( nearestIn.count ).floor().toVar(), distances = nearestIn.of( block ).toVar(), leap = float( - 1 ).toVar();
+					nearestIn.around.forEach( ( reach, k ) => If( leap.lessThan( 0 ), () => {
+						// where it leaves these surroundings, and how far it has come from the eye by then: nowhere in between is it farther away
+						const edge = block.add( onward.mul( 2 * reach + 1 ) ).sub( reach ).mul( blockPixels ).sub( d0 );
+						const leaves = axis => select( abs( delta[ axis ] ).greaterThan( 0.0001 ), edge[ axis ].div( delta[ axis ] ), 1e9 );
+						const out = min( leaves( 'x' ), leaves( 'y' ) ).clamp( s, endS ).toVar();
+						If( max( rayDepth, rayZAt( out ) ).lessThan( distances[ 'xyz'[ k ] ] ), () => { leap.assign( out ); } ).Else( () => { known.assign( out ); } );
+					} ) );
+					If( leap.greaterThanEqual( 0 ), () => {
+						// the last look in there goes by as if it had been taken
+						const last = int( sqrt( leap.div( endS.max( 1e-9 ) ) ).mul( float( totalStep ) ).floor() ).clamp( i, totalStep ).toVar();
+						previousS.assign( sAt( last ) ); i.assign( last.add( 1 ) ); known.assign( leap );
+						Continue();
+					} );
+				} );
+				If( isSelf( coord ), () => { previousS.assign( s ); i.addAssign( 1 ); Continue(); } );
 				const nearest = getViewZ(sampleDepth(coord)).negate().toVar();
 				// A crossing requires ray >= max(nearest, bilinear) + bias.
 				// ray < nearest + bias therefore cannot cross. Avoid the four
@@ -141,7 +166,7 @@ export function makeScreenSpaceTrace({ colorNode, depthNode, objectIdNode, sampl
 						lo.assign(previousS); hi.assign(s); found.assign(true); Break();
 					});
 				} );
-				previousS.assign( s );
+				previousS.assign( s ); i.addAssign( 1 );
 			} );
 
 			If( found, () => {
