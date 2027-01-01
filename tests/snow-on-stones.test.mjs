@@ -70,14 +70,16 @@ test('copies share a cap by kind and level, a near one wears its own; without sn
     laid.dispose(); assert.equal(into.children.length, 0); assert.equal(snow.skins.size, 0);
 });
 
-test('a stone with a cap is no ground for the sheet, its paint goes as the cap comes, and its foot stands in the snow', async () => {
+test('a stone with a cap is no ground for the sheet, and its paint goes as the cap comes', async () => {
     const levels = (await stones())[1], scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 500), cpu = new Cpu(), land = new T.Mesh(new T.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), new T.MeshStandardNodeMaterial()), stone = new T.Mesh(levels[0], new T.MeshStandardNodeMaterial()); placed(levels, 3).decompose(stone.position, stone.quaternion, stone.scale); scene.add(land, stone); camera.position.set(0, 1.8, 6); scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
     const snow = makeSnow(T, {scene, quality:{field:{radius:12, resolution:384, nearResolution:64}}}), {field, shading} = snow; cpu.floorY = () => field.uniforms.floorY.value; snow.set(0.25); const handle = snow.dressPlant(stone, {rock:true, into:scene}); assert.equal(stone.userData.snowCapped, true); for (const t of [0, 0.02]) { await field.prepare(cpu, camera, t); await field.traced; }
     const p = cpu.picture(field.pictures.heights.texture), {center, span} = field.uniforms, high = (x, z) => p.d[(Math.floor(((z - center.value.y) / span.value + 0.5) * p.w) * p.w + Math.floor(((x - center.value.x) / span.value + 0.5) * p.w)) * p.c]; assert.ok(Math.abs(high(0, 0) - high(8, 0)) < 0.02, 'the sheet lies on the land below it');
     handle.dispose(); assert.equal(stone.userData.snowCapped, undefined);
-    // a level face: white under a dusting, bare beside the cap; a wall's foot in the snow stays white. And a stone without a cap is painted as ever
+    // a level face: white under a dusting, bare beside the cap. And a stone without a cap is painted as ever
     const deep = T.uniform(0.015), capped = T.uniform(1), above = T.uniform(1000), up = T.uniform(1), material = new T.MeshBasicNodeMaterial({toneMapped:false, fog:false}), quad = new T.QuadMesh(material), target = new T.RenderTarget(1, 1, {type:T.FloatType, depthBuffer:false}), face = T.vec3(T.sqrt(up.mul(up).oneMinus()), up, 0);
     const paint = makeSnowPaint({...T, normalWorldGeometry:face, positionWorld:T.vec3(0.3, 0, 0.2), cameraPosition:T.vec3(0, 2, 3)}, {shading, cover:T.uniform(1), deep, pixelWorldScale:T.uniform(0.001)}); material.fragmentNode = T.Fn(() => T.vec4(paint.lies({capped, above, beyond:T.float(1)}).w, 0, 0, 1))();
     const white = (values) => { Object.assign(deep, {value:values.deep}); capped.value = values.capped; above.value = values.above ?? 1000; up.value = values.up ?? 1; cpu.setRenderTarget(target); cpu.render(quad, camera); return cpu.picture(target.texture).d[0]; };
-    assert.ok(white({deep:0.015, capped:1}) > 0.99); assert.ok(white({deep:0.2, capped:1}) < 0.01); assert.ok(white({deep:0.2, capped:0}) > 0.99); assert.ok(white({deep:0.2, capped:1, up:0.1, above:0.05}) > 0.9); snow.field.clear();
+    assert.ok(white({deep:0.015, capped:1}) > 0.99); assert.ok(white({deep:0.2, capped:1}) < 0.01); assert.ok(white({deep:0.2, capped:0}) > 0.99); for (const up of [0.1, 0.62]) { assert.ok(white({deep:0.2, capped:0, up, above:0.05}) > 0.6); assert.ok(white({deep:0.2, capped:1, up, above:0.05}) < 0.01, 'the stone before it is no snow'); }
+    // what looks down is not buried, though the snow reaches up to it: folds of a coarse stone that one sees from behind were white bars
+    for (const on of [0, 1]) assert.ok(white({deep:0.2, capped:on, up:-0.85, above:0}) < 0.01); snow.field.clear();
 });
