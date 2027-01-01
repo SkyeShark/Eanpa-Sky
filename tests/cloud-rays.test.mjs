@@ -110,7 +110,7 @@ test('from below a storm no ray leaps over a hanging fold of its deck into the h
 });
 
 test('the ragged rims of a tornado\'s storm have no crumbs: no ray strides over the thin fringes that stand before the bright sky', async () => {
-    // (as the sample scene draws them: 960 x 540 rays over 62 degrees)
+    // (as the sample scene draws them: 960 x 540 rays; over 62 degrees, a little wider than it opens its eye)
     const sky = await skyOf('tornado', () => {}, {at:60}), wide = 2 * Math.tan(31 * Math.PI / 180) / 540, rim = missed(sky, 40, [12, 20], {around:[0, 30], wide}), rest = missed(sky, 40, [12, 32], {around:[210, 330], wide}), say = r => `${(r.mean * 100).toFixed(2)} % on the mean, worst ${(r.worst * 100).toFixed(0)} %, ${r.steps.toFixed(1)} steps`;
     assert.ok(sky.cloudVolume.funnel.uniforms.storm.value.w > 0.9); assert.ok(rim.mean < 0.004 && rim.worst < 0.06, say(rim)); assert.ok(rest.mean < 0.004, say(rest)); assert.ok(rim.steps < 27 && rest.steps < 27, `${say(rim)}; ${say(rest)}`);
 });

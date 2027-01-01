@@ -9,7 +9,7 @@ const HALF = 190, TEXELS = 4096;
 /** the sample scene's sun and a viewer; high, from: where the sun stands, in degrees */
 const stage = (high, from) => {
     const scene = new T.Scene(), sun = new T.DirectionalLight(), camera = new T.PerspectiveCamera(62, 16 / 9, 0.1, 4000), e = high * Math.PI / 180, a = from * Math.PI / 180, way = new T.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
-    sun.shadow.mapSize.set(TEXELS, TEXELS); Object.assign(sun.shadow.camera, {near:1, far:420, left:-HALF, right:HALF, top:HALF, bottom:-HALF}); sun.shadow.camera.updateProjectionMatrix(); sun.position.copy(way).multiplyScalar(120);
+    sun.shadow.mapSize.set(TEXELS, TEXELS); Object.assign(sun.shadow.camera, {near:-200, far:420, left:-HALF, right:HALF, top:HALF, bottom:-HALF}); sun.shadow.camera.updateProjectionMatrix(); sun.position.copy(way).multiplyScalar(120);
     const around = shadowWindow(T, sun, {half:HALF}); scene.add(around.carrier);
     /** stands at x, z and looks so many degrees to the left of north, as the page does it every frame */
     const stand = (x, z, yaw, pitch = 0) => { camera.position.set(x, 1.8, z); camera.rotation.set(pitch, yaw * Math.PI / 180, 0, 'YXZ'); camera.updateMatrixWorld(true); const moved = around.update(camera); scene.updateMatrixWorld(true); sun.shadow.updateMatrices(sun); return moved; };
@@ -27,6 +27,17 @@ test('wherever one walks, the land around and ahead lies in the sun\'s shadow ma
             const now = marks.map(([mx, mz]) => where(mx, mz)); if (last && moved) now.forEach((m, i) => [0, 1].forEach(c => { const by = m[c] - last[i][c]; assert.ok(Math.abs(by - Math.round(by)) < 2e-3, `the map slides by ${by} texels`); })); last = now;
         }
         assert.ok(around.stats.moves > 10 && around.stats.moves < 120, `${around.stats.moves} moves on 1.5 km`); const s = sun.getWorldPosition(new T.Vector3()).sub(sun.target.getWorldPosition(new T.Vector3())).normalize(); assert.ok(s.distanceTo(way) < 1e-6, 'the light still comes from the sun');
+    }
+});
+
+test('whatever throws a shadow into the window lies in the map as well, however low the sun stands and wherever one looks', () => {
+    for (const high of [8, 14, 38]) for (const from of [90, 200]) {
+        const {sun, way, stand} = stage(high, from), v = new T.Vector3(); for (let yaw = 0; yaw < 360; yaw += 15) {
+            stand(62, -76, yaw); const {position} = sun.parent; for (const [x, z] of [[62, -76], [position.x, position.z], [position.x + 60, position.z - 50]]) for (const tall of [3, 12, 24]) {
+                // the top of something that tall, whose shadow falls just there
+                const k = tall / way.y; v.set(x + way.x * k, tall, z + way.z * k).applyMatrix4(sun.shadow.matrix); assert.ok(v.z > 0 && v.z < 1, `sun at ${high} degrees, looking ${yaw}: what stands ${tall} m high is cut off (${v.z.toFixed(3)})`);
+            }
+        }
     }
 });
 

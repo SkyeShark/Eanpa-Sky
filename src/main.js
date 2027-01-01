@@ -918,17 +918,19 @@ const controls = {
 const sun = new THREE.DirectionalLight(0xffffff, 2.5);
 const hemi = new THREE.HemisphereLight(0xbfd6e6, 0x54452e, 0.5);
 sun.castShadow = true;
-// How fine: drawing it costs the card next to nothing, for there is no colour in it; four times the texels are 50 MB, which the cheapest setting saves.
-const sunShadowSize = (quality) => (quality === 'performance' ? 2048 : 4096);
-sun.shadow.mapSize.setScalar(sunShadowSize(document.getElementById('quality').value));
-sun.shadow.camera.near = 1;
+// How fine: drawing it costs the card a tenth of a millisecond. Four times the texels are 100 MB more, which the cheapest setting saves.
+// So that nothing throws its shadow on itself, a shadow begins a little behind what throws it: by so many texels, or there is a strip of light between a boulder and its shadow.
+const sizeSunShadow = (quality) => {
+    const size = quality === 'performance' ? 2048 : 4096, { shadow } = sun; if (shadow.mapSize.x === size) return;
+    shadow.mapSize.setScalar(size); shadow.bias = -0.0002 * 2048 / size; shadow.normalBias = 0.06 * 2048 / size; shadow.needsUpdate = true;          // (12 cm of the 620 m the map is deep, and 6 cm, at the coarser one)
+};
+sizeSunShadow(document.getElementById('quality').value);
+sun.shadow.camera.near = -200;          // (behind the lamp too: whatever is tall and stands between it and the map throws its shadow as well, or a temple would lose its own as one looks away from a low sun)
 sun.shadow.camera.far = 420;
 sun.shadow.camera.left = -190;
 sun.shadow.camera.right = 190;
 sun.shadow.camera.top = 190;
 sun.shadow.camera.bottom = -190;
-sun.shadow.bias = -0.0003;
-sun.shadow.normalBias = 0.06;
 sun.shadow.filterNode = softShadow(THREE, sun.shadow);          // (borders without a grid of dots)
 // Main/SSR cameras remain on their normal layers. Only the directional-light
 // shadow camera sees the authored LOD3-card proxies that preserve a cheap
@@ -1462,7 +1464,7 @@ async function buildSkybox() {
         const wx = selection.weather;
         setWeatherStatus(weatherLabel(wx));
         const qualityName = document.getElementById('quality').value;
-        if (sun.shadow.mapSize.x !== sunShadowSize(qualityName)) { sun.shadow.mapSize.setScalar(sunShadowSize(qualityName)); sun.shadow.needsUpdate = true; }
+        sizeSunShadow(qualityName);
         const q = QUALITY[qualityName] ?? QUALITY.balanced;
         globalThis._skyQualityStats = {
             name: q.name,

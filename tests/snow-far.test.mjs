@@ -19,6 +19,7 @@ const land = (x, z) => {
     if (x > 12 && x < 18 && Math.abs(z - 62) < 0.09) return 4;                        // a bough
     if (x > 52 && x < 60 && z > 47.4 && z < (rib(x) ? 48.47 : 48.12)) return 4.5;       // a wall with ribs that stand out by 35 cm (its face lies within a texel, as nearly every wall's does)
     if (x > 62 && x < 70 && z > 47.4 && z < 49.1) { const foot = rib(x - 10) ? 49.05 : 48.7; return z < foot - 0.65 ? 4.5 : z < foot ? Math.max(0.64, GROUND + 0.84 + (foot - z) * 1.49) : GROUND; }          // ribs with a knee: a foot of 84 cm, then a metre of 56 degrees, then the wall
+    if (x > -66 && x < -58 && z > 47.4 && z < 48.45) return z < (rib(x + 120) ? 48.35 : 48.12) ? 9 : 4.5;          // ribs over a ledge of 33 cm, and below that the land
     if (x > 44 && x < 50 && z > 60 && z < 62.2) return GROUND + Math.min(0.75, (62.2 - z) * LEAN);      // a plinth whose front leans back
     return GROUND;
 };
@@ -69,6 +70,10 @@ test('whichever way the wind drives the snow, no wall turns white higher up than
         const at = above({wind}), high = faces.flatMap(([x, z, n]) => range(0.4, 4.3, 0.23).map(h => [x, GROUND + h, z, n])).filter(([x, y]) => x < 62 || y < GROUND + 0.8), white = list => `${(share(list, p => at(...p).buried) * 100).toFixed(1)} %`;
         assert.equal(share(high, p => at(...p).buried), 0, `wind ${wind}: ${white(high)} of the walls`); assert.equal(share(knee, ([x, y, z]) => at(x, y, z, lean).buried), 0, `wind ${wind}: ${white(knee.map(p => [...p, lean]))} of the knees`);
     }
+});
+
+test('over a narrow ledge high up a wall stays as it is, beside ribs as well', () => {
+    const at = above(), walls = range(-65.9, -58.1, 0.041).filter(x => !rib(x + 120)).flatMap(x => [0.05, 0.12, 0.2].map(h => [x, 4.5 + h, 48.1205, OUT])); const white = share(walls, p => at(...p).buried); assert.ok(white < 0.005, `${(white * 100).toFixed(1)} % of it is white`);
 });
 
 test('nothing turns white below eaves, or at a window over a narrow ledge', () => {
