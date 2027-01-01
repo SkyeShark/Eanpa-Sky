@@ -137,8 +137,9 @@ standStill(rocks, 'rocks');                                            // a set 
 
 The draws of a set are then recorded once for each pass and replayed with one call. Nothing has to be said when
 something does change, a colour, a picture, the number of instances, a place: it is noticed, drawn as always and recorded
-anew. Put into one set what changes together. Your own values that change in every frame belong into a shared group,
-`uniform(0).setGroup(THREE.renderGroup)`, or their set is never recorded. The rules are in
+anew. What cannot be recorded, glass or a mesh with an `onBeforeRender()`, is drawn as always without a word. Put into one
+set what changes together. Your own values that change in every frame belong into a shared group,
+`uniform(0).setGroup(THREE.renderGroup)`, or their set is hardly ever recorded. The rules are in
 [vendor/three/EANPA_PATCHES.md](../vendor/three/EANPA_PATCHES.md) under `object.standing`. Snow that lies on copies joins
 their set: `snow.dressPlant(model, { copies, into, standing: 'rocks' })`.
 
@@ -225,9 +226,12 @@ from the same camera, with one texel for a block of pixels (RG, 32-bit floats): 
 above zero where anything of the sky shows in that block. Clouds behind the others are
 not worked out, and what is seen of the sky stays the same to the last digit. The
 pipeline in `src/` draws where everything stands before all else and hands such a picture
-out with `look()`, or null while something that can be seen through stands in view (a
-`transparent` material that writes depth; a decal, pulled nearer by its `polygonOffset`,
-lies on something and does not count).
+out with `look()`, or null while something that can be seen through stands in view: a
+`transparent` material that writes depth, glass with `transmission` or a `backdropNode`, or
+one whose shader leaves out pixels by itself (a `Discard()`; `alphaTest`, `alphaHash` and
+`maskNode` are cut there as well). A decal, pulled nearer by its `polygonOffset`, lies on
+something and does not count. What is farther away than 12 km counts as sky: the clouds
+stand in the picture on a shell of 30 km, and a planet behind them lies behind them.
 Nothing may be moved between `look()` and `render()`.
 
 Custom hosts can instead import `makeCachedCloudDisplay` from

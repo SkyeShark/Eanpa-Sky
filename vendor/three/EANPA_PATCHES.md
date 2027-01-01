@@ -64,24 +64,35 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
 - `object.standing` is new (`StandingSets`, `renderer.standing`): meshes that carry the same name there are a set
   that stands still. The draws of a set are recorded once per pass, in a render bundle, and replayed with one call;
   before, three prepared each of them anew in every pass of every frame. Before a replay all that a recording depends
-  on is compared: which meshes are shown, with which matrix, geometry, number and list of instances, every property of
-  their materials, their pictures, the values that a host sets itself, and what is bound. A set of which something has
-  changed is drawn as always, in the same frame, and recorded anew once it has been still for two. So what changes
-  together belongs into one set. Values that change from frame to frame belong into `renderGroup` or `frameGroup`
-  (`uniform( 0 ).setGroup( renderGroup )`): a set that owns one is never recorded. What `onObjectUpdate()` works out
-  for a mesh cannot be seen from outside: whoever changes it raises the mesh's `standingVersion`. Meshes of a set are
-  not culled. Transparent, skinned, morphing and batched ones, those with several materials, a `renderOrder` or a
-  stencil are drawn as always. Who looks is no part of a recording: the six sides of a cube have one together, and a
-  host that draws several cubes with one camera names the one it draws in `camera.standingView`. After some hundred
-  pictures a set is recorded anew, since something else may be near by then. `standing.last` names sets that are drawn
-  after the others; the scene's background comes before all of them. `standing.enabled = false` switches all of it off, `standing.stats` counts. Covered by
-  `tests/standing-sets.test.mjs`, which compares every draw with and without it.
+  on is looked at. What is known is compared: which meshes are shown, with which matrix, geometry, number and list of
+  instances, every property of their materials, their pictures and how they lie, the light around the scene, the values
+  that a host sets itself, what is bound, and what another view has written there since. What a node works out for each
+  mesh (`onObjectUpdate()`, `reference()`) is asked as three asks it, and compared as well. Another `standingVersion` of a
+  mesh has its set recorded anew, for whatever reason. A set of which something has changed is drawn as always, in the
+  same frame, and recorded anew once it has been still for two; the longer it does not come to rest, the longer it is left
+  alone. So what changes together belongs into one set, and values that change from frame to frame into `renderGroup` or
+  `frameGroup` (`uniform( 0 ).setGroup( renderGroup )`).
+  What cannot be known beforehand is never recorded, but drawn as always: meshes that are transparent, skinned, morphing
+  or batched, have several materials, a `renderOrder`, a stencil or a callback of their own (`onBeforeRender()` ..),
+  materials that read what is drawn already or whose look depends on the order of drawing, and passes with a function of
+  the host's (`setRenderObjectFunction()`), unless that says with `standing = true` (or a function that answers for a mesh)
+  that it goes by the mesh and its material alone. If anything else in a pass depends on the order, a sky that asks for no
+  depth, say, all of it is sorted and drawn as three does.
+  Meshes of a set are not culled. Who looks is no part of a recording: the six sides of a cube have one together, and a
+  host that draws several cubes with one camera names the one it draws in `camera.standingView`. A view that nobody has
+  looked through for a minute is forgotten. After some hundred pictures a set is recorded anew, since something else may be
+  near by then. `standing.last` names sets that are drawn after the others; the scene's background comes before all of
+  them. `standing.enabled = false` switches all of it off, `standing.stats` counts. Covered by
+  `tests/standing-sets.test.mjs`, which compares every draw with and without it, and `tests/standing-hosts.test.mjs`,
+  which does so for some thirty habits of hosts.
+- `Renderer.leavesOutPixels( material )` is new: whether the finished shader of a material leaves out pixels, wherever that
+  comes from (`alphaTest`, a mask, a `Discard()` in one of its nodes), or `undefined` as long as nothing was drawn with it.
 - `VelocityNode` keeps the camera's view of the frame before in the render group, like the projection beside it. It
   was written into the buffer of every object, in every frame.
-- Values that all objects share (`renderGroup`, `frameGroup`) stand in the group of every material. Each is compared
-  once a render, and the groups ask only for its version (`UniformsGroup.updateShared()`); before, a scene of fifty
-  materials compared the same sun, wind and fog fifty times in every pass. And a value is asked once what kind it is,
-  not in every update (`uniform.kind`).
+- Values that all objects share (`renderGroup`, `frameGroup`) stand in the group of every material. What was seen of one
+  last is kept with the value itself, and a group only asks whether it has that (`UniformsGroup.updateShared()`); before,
+  a scene of fifty materials asked what kind each is, and compared it part by part with its own list, fifty times in every
+  pass. And a value is asked once what kind it is, not in every update (`uniform.kind`).
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.

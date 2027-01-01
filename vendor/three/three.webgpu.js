@@ -18277,6 +18277,22 @@ const OnBeforeObjectUpdate = ( callback ) => createEvent( EventNode.BEFORE_OBJEC
 const OnBeforeMaterialUpdate = ( callback ) => createEvent( EventNode.BEFORE_MATERIAL, callback );
 
 /**
+ * EANPA: says of a callback that it goes by nothing but the lists of instances of an object. What stands still can be recorded then: a
+ * recording looks at the versions of these lists itself (see StandingSets).
+ *
+ * @private
+ * @param {Function} callback - The callback.
+ * @return {Function} The callback.
+ */
+const fromInstances = ( callback ) => {
+
+	callback.standing = true;
+
+	return callback;
+
+};
+
+/**
  * Creates an event that triggers a function before every frame.
  *
  * The event will be bound to the declared TSL function `Fn()`; it must be declared within a `Fn()` or the JS function call must be inherited from one.
@@ -19112,7 +19128,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 	// frame (camera, reflection, shadow); once a frame, all views after the first would draw the first one's.
 	if ( interleavedMatrix !== null || interleavedColor !== null ) {
 
-		OnBeforeObjectUpdate( ( { object } ) => {
+		OnBeforeObjectUpdate( fromInstances( ( { object } ) => {
 
 			// (one shader for many: then it is the object at hand that counts, not the one it was written for)
 			const ownMatrices = shared ? object.instanceMatrix : matrices, ownColors = shared ? object.instanceColor : colors;
@@ -19120,7 +19136,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 			if ( interleavedMatrix !== null ) syncInstances( ownMatrices, _matrixBuffers.get( ownMatrices ) );
 			if ( ownColors && interleavedColor !== null ) syncInstances( ownColors, _colorBuffers.get( ownColors ) );
 
-		} );
+		} ) );
 
 	}
 
@@ -19133,7 +19149,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 
 		const instancedMesh = builder.object;
 
-		OnAfterObjectUpdate( ( { object } ) => {
+		OnAfterObjectUpdate( fromInstances( ( { object } ) => {
 
 			const { previousInstanceMatrix } = _previousInstanceMatrices.get( object );
 
@@ -19146,7 +19162,7 @@ const instance = /*@__PURE__*/ Fn( ( [ matrices, colors = null ], builder ) => {
 
 			if ( previousInterleavedMatrix !== undefined ) previousInterleavedMatrix.version = matrices.version;
 
-		} );
+		} ) );
 
 		const previousInstanceMatrixNode = getPreviousInstance( instancedMesh, matrices, builder );
 		positionPrevious.assign( previousInstanceMatrixNode.mul( positionPrevious ).xyz );
@@ -33969,6 +33985,25 @@ class Bindings extends DataMap {
 	}
 
 	/**
+	 * EANPA: makes the smaller levels of a picture anew if a compute shader has painted it since.
+	 *
+	 * @param {StorageTexture} texture - The picture.
+	 */
+	updateMipmaps( texture ) {
+
+		const textureData = this.get( texture );
+
+		if ( textureData.needsMipmap === true && this.textures.needsMipmaps( texture ) ) {
+
+			this.backend.generateMipmaps( texture );
+
+			textureData.needsMipmap = false;
+
+		}
+
+	}
+
+	/**
 	 * Updates the given array of bindings.
 	 *
 	 * @param {Array<BindGroup>} bindings - The bind groups.
@@ -34039,6 +34074,8 @@ class Bindings extends DataMap {
 				if ( updated ) {
 
 					backend.updateBinding( binding );
+
+					if ( ! binding.groupNode || binding.groupNode.shared !== true ) bindGroup.written = ( bindGroup.written || 0 ) + 1; // EANPA: (a recording of another view may rest on it)
 
 				}
 
@@ -34280,6 +34317,8 @@ class RenderList {
 		 * @type {Map<string,Array<Mesh>>}
 		 */
 		this.standing = new Map();
+		this.standingName = this.standingSet = null; // (the set of the last one)
+		this.holdsBundle = false; // (the list of a bundle group: that is a recording by itself)
 
 		/**
 		 * A list with transparent render items.
@@ -34527,11 +34566,22 @@ class RenderList {
 	 */
 	pushStanding( object ) {
 
-		let set = this.standing.get( object.standing );
+		const { standing } = object;
 
-		if ( set === undefined ) this.standing.set( object.standing, set = [] );
+		// (the things of a set come one after the other)
 
-		set.push( object );
+		if ( standing !== this.standingName ) {
+
+			let set = this.standing.get( standing );
+
+			if ( set === undefined ) this.standing.set( standing, set = [] );
+
+			this.standingName = standing;
+			this.standingSet = set;
+
+		}
+
+		this.standingSet.push( object );
 
 	}
 
@@ -34619,6 +34669,8 @@ class RenderList {
 		this.transparentDoublePass.length = 0;
 		this.transparent.length = 0;
 		this.bundles.length = 0;
+		this.standing.clear();
+		this.standingName = this.standingSet = null;
 
 	}
 
@@ -46665,6 +46717,7 @@ const _getShadowRenderObjectFunction = ( renderer, shadow, shadowType, useVeloci
 
 		renderObjectFunction.shadowType = shadowType;
 		renderObjectFunction.useVelocity = useVelocity;
+		renderObjectFunction.standing = true; // EANPA: it goes by the object alone, so what it draws can be recorded (see StandingSets)
 
 		_shadowRenderObjectLibrary.set( _shadowRenderObjectKeys, renderObjectFunction );
 
@@ -57708,6 +57761,13 @@ class NodeManager extends DataMap {
 		this.nodeFrame = new NodeFrame();
 
 		/**
+		 * EANPA: whether the shaders of materials leave out pixels, by material.
+		 *
+		 * @type {WeakMap<Material,Object>}
+		 */
+		this.leavesOutPixels = new WeakMap();
+
+		/**
 		 * A cache for managing node builder states.
 		 *
 		 * @type {Map<number,NodeBuilderState>}
@@ -57906,6 +57966,7 @@ class NodeManager extends DataMap {
 						nodeBuilderCache.set( cacheKey, nodeBuilderState );
 						nodeBuilderState.usedTimes ++;
 						renderObjectData.nodeBuilderState = nodeBuilderState;
+				this._noteShader( renderObject.material, nodeBuilderState ); // EANPA
 
 						return nodeBuilderState;
 
@@ -57950,6 +58011,7 @@ class NodeManager extends DataMap {
 			nodeBuilderState.usedTimes ++;
 
 			renderObjectData.nodeBuilderState = nodeBuilderState;
+				this._noteShader( renderObject.material, nodeBuilderState ); // EANPA
 
 		}
 
@@ -58007,6 +58069,7 @@ class NodeManager extends DataMap {
 			// Cache hit - use it
 			nodeBuilderState.usedTimes ++;
 			renderObjectData.nodeBuilderState = nodeBuilderState;
+				this._noteShader( renderObject.material, nodeBuilderState ); // EANPA
 			return nodeBuilderState;
 
 		}
@@ -58163,6 +58226,23 @@ class NodeManager extends DataMap {
 		}
 
 		return Promise.resolve( result );
+
+	}
+
+	/**
+	 * EANPA: takes note of whether the shader of a material leaves out pixels (see `Renderer.leavesOutPixels()`).
+	 *
+	 * @param {Material} material - The material.
+	 * @param {NodeBuilderState} nodeBuilderState - What its shader is made of.
+	 */
+	_noteShader( material, nodeBuilderState ) {
+
+		if ( nodeBuilderState.leavesOutPixels === undefined ) nodeBuilderState.leavesOutPixels = /\bdiscard\b/.test( nodeBuilderState.fragmentShader );
+
+		const { version } = material, known = this.leavesOutPixels.get( material );
+
+		if ( known === undefined || known.version !== version ) this.leavesOutPixels.set( material, { version, does: nodeBuilderState.leavesOutPixels } );
+		else if ( nodeBuilderState.leavesOutPixels ) known.does = true;
 
 	}
 
@@ -61921,14 +62001,18 @@ function finishCompiled( renderer, item ) {
  * are recorded into a render bundle, and from then on one call replays all of them: the processor no longer prepares each object anew
  * in every frame to find that nothing of it has changed. The picture is the same.
  *
- * Before every replay everything a recording depends on is compared: which objects are shown, with which matrix, material, geometry and
- * number of instances; the properties of their materials, the versions of their geometries, lists of instances and pictures, and the
- * values of their own that a host sets (`uniform( 1 )`). If one has changed, the set is drawn as always, and recorded anew once it has
- * been still for two frames. So a set that changes in every frame costs what it always did: what moves together belongs into one set, and
- * what never moves into another. Values that all objects share (groups `frameGroup`, `renderGroup`) are brought up to date in every pass.
+ * Before every replay everything a recording depends on is looked at. What is known is compared: which objects are shown, with which matrix,
+ * material, geometry and number of instances; the properties of their materials, the versions of their geometries, lists and pictures, and
+ * the values of their own that a host sets (`uniform( 1 )`). What a node works out for each object (`onObjectUpdate()`, `reference()`) is
+ * asked as three asks it, and compared as well. What cannot be known beforehand is never recorded, but drawn as always: a mesh with an
+ * `onBeforeRender()` of its own, a material that reads what is drawn already or that depends on the order of drawing, a pass with a
+ * function of the host's that decides what is drawn (unless it says with `standing` that it goes by the object and its material alone: `true`, or
+ * a function that says so of an object).
  *
- * What a node works out for each object (`onObjectUpdate()`) cannot be seen from outside. Whoever changes it gives the object another
- * `object.standingVersion`; it is looked at again every few seconds all the same.
+ * If something has changed, the set is drawn as always, and recorded anew once it has been still for two frames; the longer a set does not
+ * come to rest, the longer it is left alone. So a set that changes in every frame costs what it always did: what moves together belongs into
+ * one set, and what never moves into another. Values that all objects share (groups `frameGroup`, `renderGroup`) are brought up to date in
+ * every pass. Another `object.standingVersion` has a set recorded anew, whatever the reason.
  *
  * @private
  */
@@ -61938,21 +62022,69 @@ class StandingSets {
 
 		this.renderer = renderer;
 		this.records = new WeakMap();
-		this.listened = new WeakSet();
-		this.gone = 0; // counts geometries and pictures that were thrown away
-		this.nodesPerObject = new WeakMap();
+		this.all = new Set();
+		this.sweptAt = 0;
+		this.users = new WeakMap(); // the recordings that use a geometry or a picture
+		this.ways = new WeakMap(); // how the values of a shader are followed
 		this.open = null; // the recording that is being made
 		this.enabled = true;
 		this.last = []; // names of the sets that are drawn after the others: what all the rest stands on (the card shades no ground then that is covered a moment later)
 		this.renders = 0; // another number whenever a picture is begun or finished, by this renderer or another one
+		this.pass = 0;
+		this.frame = 0;
+		this.takesAny = false;
+		this.decides = null; // what a function of the host's says of an object
+		this.clippingContext = null;
 		this.stats = { recorded: 0, replayed: 0, drawn: 0 };
 
 	}
 
-	/** A picture is begun or finished: what was worked out for the one before is asked anew. */
-	turn() {
+	/** A picture is begun: what was worked out for the one before is asked anew, and a recording that asked for this picture waits. */
+	pause() {
 
 		this.renders = ++ _standingRenders;
+
+		const { open } = this;
+
+		if ( open === null ) return null;
+
+		const { drawCalls, triangles, points, lines } = this.renderer.info.render;
+
+		this.open = null;
+
+		return { open, drawCalls, triangles, points, lines };
+
+	}
+
+	/** It is finished. */
+	resume( paused ) {
+
+		this.renders = ++ _standingRenders;
+		this.open = null;
+
+		if ( paused === null ) return;
+
+		// (what was drawn meanwhile is no part of the recording)
+
+		const { open } = paused, { render } = this.renderer.info;
+
+		for ( const name of _standingCounts ) open.meanwhile[ name ] += render[ name ] - paused[ name ];
+
+		this.open = open;
+
+	}
+
+	/** The scene is about to be gone through for a pass. */
+	begin( camera, clippingContext ) {
+
+		const { renderer } = this, decides = renderer._currentRenderObjectFunction;
+
+		this.pass = ++ _standingPasses;
+		this.frame = renderer._nodes.nodeFrame.frameId;
+		this.decides = typeof decides.standing === 'function' ? decides.standing : null;
+		this.clippingContext = clippingContext;
+		this.takesAny = this.enabled === true && renderer.backend.executeBundle !== undefined && renderer._handleObjectFunction === renderer._renderObjectDirect &&
+			( decides === renderer.renderObject || decides.standing === true || typeof decides.standing === 'function' ) && camera.isArrayCamera !== true && renderer.highPrecision !== true;
 
 	}
 
@@ -61960,20 +62092,65 @@ class StandingSets {
 	 * Whether a mesh of a set can be recorded as it is now.
 	 *
 	 * @param {Mesh} object - The mesh.
-	 * @param {Camera} camera - The camera.
 	 * @param {ClippingContext} clippingContext - The clipping context.
 	 * @return {boolean} Whether it can.
 	 */
-	takes( object, camera, clippingContext ) {
+	takes( object, clippingContext ) {
 
-		const { renderer } = this, { material, geometry } = object;
+		if ( this.takesAny === false || clippingContext !== this.clippingContext || object.renderOrder !== 0 ) return false;
 
-		if ( this.enabled === false || renderer.backend.executeBundle === undefined || renderer._handleObjectFunction !== renderer._renderObjectDirect ) return false;
-		if ( object.isMesh !== true || object.isSkinnedMesh === true || object.isBatchedMesh === true || object.occlusionTest === true || object.renderOrder !== 0 ) return false;
-		if ( camera.isArrayCamera === true || clippingContext !== renderer._currentRenderContext.clippingContext || Array.isArray( material ) || object.morphTargetInfluences !== undefined && object.morphTargetInfluences.length > 0 ) return false;
-		if ( material.transparent === true || material.transmission > 0 || material.transmissionNode || material.backdropNode || material.stencilWrite === true || material.blending === CustomBlending ) return false;
+		// (asked once a frame for each object, and once a pass for each material)
 
-		return geometry.indirect === null || geometry.indirect === undefined;
+		if ( object._standsAt !== this.frame ) {
+
+			const { indirect } = object.geometry;
+
+			object._standsAt = this.frame;
+			object._stands = object.isMesh === true && object.isSkinnedMesh !== true && object.isBatchedMesh !== true && ( object.morphTargetInfluences === undefined || object.morphTargetInfluences.length === 0 ) &&
+				object.occlusionTest !== true && ( indirect === null || indirect === undefined ) && object.onBeforeRender === Object3D.prototype.onBeforeRender && object.onAfterRender === Object3D.prototype.onAfterRender &&
+				object.onBeforeShadow === Object3D.prototype.onBeforeShadow && object.onAfterShadow === Object3D.prototype.onAfterShadow;
+
+		}
+
+		if ( object._stands === false ) return false;
+
+		const { material } = object;
+
+		if ( material._standsAt !== this.pass ) {
+
+			material._standsAt = this.pass;
+			material._stands = Array.isArray( material ) === false && material.visible === true && material.transparent !== true && ! ( material.transmission > 0 ) && ! material.transmissionNode && ! material.backdropNode &&
+				material.stencilWrite !== true && ( material.blending === NormalBlending || material.blending === NoBlending ) && looksTheSameInAnyOrder( material );
+
+		}
+
+		return material._stands === true && ( this.decides === null || this.decides( object ) );
+
+	}
+
+	/**
+	 * The scene was gone through. If anything else in it depends on the order of drawing (it does not ask for depth, say, and so covers all
+	 * that was drawn before), what stands still is sorted in among the rest, and all is drawn as always.
+	 */
+	end( renderList ) {
+
+		this.takesAny = false;
+
+		if ( renderList.standing.size === 0 || renderList.opaque.every( ( { groupOrder, renderOrder, material } ) => groupOrder !== 0 || renderOrder !== 0 || looksTheSameInAnyOrder( material ) ) ) return;
+
+		for ( const objects of renderList.standing.values() ) {
+
+			for ( const object of objects ) {
+
+				if ( object.frustumCulled && object.intersectsFrustum( _frustum ) === false ) continue;
+
+				renderList.push( object, object.geometry, object.material, 0, depthOf( object, _projScreenMatrix ), null, this.clippingContext );
+
+			}
+
+			objects.length = 0;
+
+		}
 
 	}
 
@@ -61987,30 +62164,44 @@ class StandingSets {
 	 */
 	render( sets, camera, scene, lightsNode ) {
 
-		const { last } = this;
+		const { last } = this, { frameId } = this.renderer._nodes.nodeFrame, records = this.getRecords( camera );
 
-		for ( const [ name, objects ] of sets ) if ( last.includes( name ) === false ) this.renderSet( name, objects, camera, scene, lightsNode );
-		for ( let i = 0; i < last.length; i ++ ) if ( sets.has( last[ i ] ) ) this.renderSet( last[ i ], sets.get( last[ i ] ), camera, scene, lightsNode );
+		for ( const [ name, objects ] of sets ) if ( last.includes( name ) === false ) this.renderSet( records, name, objects, camera, scene, lightsNode );
+		for ( let i = 0; i < last.length; i ++ ) if ( sets.has( last[ i ] ) ) this.renderSet( records, last[ i ], sets.get( last[ i ] ), camera, scene, lightsNode );
+
+		if ( frameId - this.sweptAt > 600 || frameId < this.sweptAt ) {
+
+			// (views that nobody has looked through for a minute; a mirror may well be drawn only now and then)
+
+			this.sweptAt = frameId;
+
+			for ( const record of this.all ) if ( frameId - record.usedAt > 3600 ) this.forget( record );
+
+		}
 
 	}
 
-	renderSet( name, objects, camera, scene, lightsNode ) {
+	renderSet( records, name, objects, camera, scene, lightsNode ) {
 
 		if ( objects.length === 0 ) return;
 
-		const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
+		const record = this.getRecord( records, name ), { frameId } = this.renderer._nodes.nodeFrame;
 
-		if ( record.renderObjects.length > 0 ) record.renderObjects[ 0 ].camera = camera; // (who looks: one recording serves all sides of a cube)
+		record.usedAt = frameId;
 
-		const change = this.hasChanged( record, objects, scene, lightsNode );
+		const change = this.hasChanged( record, objects, camera, scene, lightsNode );
 
 		if ( change > 0 ) {
 
 			// Another colour or picture is recorded at once. Two frames later if something has moved (a picture of motion holds where
 			// it was before), or if the frame before brought a change as well: who knows how many more will come.
 
+			const settle = change === 2 || frameId - record.changedAt < 3 ? 2 : 0;
+
+			if ( record.ready && record.replays < 3 ) this.fail( record ); // (it was not worth it)
+
 			record.ready = false;
-			record.settle = change === 2 || frameId - record.changedAt < 3 ? 2 : 0;
+			record.settle = Math.max( record.settle, settle );
 			record.changedAt = frameId;
 
 		}
@@ -62029,18 +62220,36 @@ class StandingSets {
 		} else {
 
 			record.left --;
+			if ( ++ record.replays === 30 ) record.fails = 0;
+
 			this.replay( record );
 
 		}
 
 	}
 
-	getRecord( name, camera ) {
+	/** A recording was for nothing: the next one is made after a while, each time a longer one. */
+	fail( record ) {
 
-		const context = this.renderer._currentRenderContext;
+		record.settle = Math.min( 60, 2 << record.fails );
+		if ( record.fails < 5 ) record.fails ++;
 
-		let byCamera = this.records.get( context );
-		if ( byCamera === undefined ) this.records.set( context, byCamera = new WeakMap() );
+	}
+
+	/** The recordings of a pass by the name of their set. */
+	getRecords( camera ) {
+
+		const { renderer } = this, context = renderer._currentRenderContext, { backend } = renderer;
+
+		let byForm = this.records.get( context );
+		if ( byForm === undefined ) this.records.set( context, byForm = new Map() );
+
+		// (one context serves pictures of several forms; a recording can only be replayed into the one it was made for)
+
+		const form = backend.getBundleForm( context );
+
+		let byCamera = byForm.get( form );
+		if ( byCamera === undefined ) byForm.set( form, byCamera = new WeakMap() );
 
 		// (Who looks is no part of a recording: the viewer moves as well. So the six sides of a cube have one together, and a host that draws
 		// several cubes with one camera says with `standingView`, any object, which of them it is drawing.)
@@ -62050,12 +62259,25 @@ class StandingSets {
 		let byName = byCamera.get( view );
 		if ( byName === undefined ) byCamera.set( view, byName = new Map() );
 
-		let record = byName.get( name );
+		return byName;
+
+	}
+
+	getRecord( records, name ) {
+
+		let record = records.get( name );
 
 		if ( record === undefined ) {
 
-			record = { id: _standingId ++, ready: false, settle: 2, changedAt: - 10, left: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
-			byName.set( name, record );
+			record = {
+				id: _standingId ++, name, home: records, usedAt: 0, ready: false, settle: 2, changedAt: - 10, left: 0, replays: 0, fails: 0, refused: false,
+				items: [], scene: null, override: null, lightsNode: null, light: 0, turned: undefined, key: 0, clipping: null,
+				renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], painted: [], lists: [], groups: [], before: [], update: [], asked: [], after: [], shared: [], uses: [],
+				counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 }, meanwhile: { drawCalls: 0, triangles: 0, points: 0, lines: 0 }
+			};
+
+			records.set( name, record );
+			this.all.add( record );
 
 		}
 
@@ -62064,7 +62286,7 @@ class StandingSets {
 	}
 
 	/** Compares a set, and all its recording depends on, with what was recorded (and takes note of what it is now). 0: nothing has changed, 1: something that it depends on, 2: what is shown, or where it stands. */
-	hasChanged( record, objects, scene, lightsNode ) {
+	hasChanged( record, objects, camera, scene, lightsNode ) {
 
 		const { items } = record;
 
@@ -62101,28 +62323,86 @@ class StandingSets {
 
 		const nodes = this.renderer._nodes, first = record.renderObjects[ 0 ];
 
-		if ( first.getDynamicCacheKey() !== record.key ) return 1;
+		first.camera = camera; // (who looks: one recording serves all sides of a cube)
 
-		for ( const node of record.before ) nodes.getNodeFrameForRender( first ).updateBeforeNode( node );
+		if ( first.getDynamicCacheKey() !== record.key || first.clippingContextCacheKey !== record.clipping ) return 1;
+		if ( scene.environmentIntensity !== record.light || isSame( record.turned, scene.environmentRotation ) === false ) return 1;
+
+		for ( let i = 0; i < record.before.length; i ++ ) {
+
+			const { node, asker } = record.before[ i ];
+
+			asker.camera = camera;
+			nodes.getNodeFrameForRender( asker ).updateBeforeNode( node );
+
+		}
 
 		// (the sets of a pass have most of them in common: each is asked once, unless another picture was drawn in between)
 
-		const { renders } = this, frame = nodes.getNodeFrameForRender( first );
+		const { renders } = this, { update } = record;
 
-		for ( let i = 0; i < record.update.length; i ++ ) {
+		let frame = null, now = null;
 
-			const node = record.update[ i ];
+		for ( let i = 0; i < update.length; i ++ ) {
 
-			if ( node.askedAt === renders ) continue;
+			const { node, asker, once } = update[ i ];
 
-			node.askedAt = renders;
+			if ( once ) {
+
+				if ( node.askedAt === renders ) continue;
+
+				node.askedAt = renders;
+
+			}
+
+			if ( asker !== now ) {
+
+				now = asker;
+				asker.camera = camera;
+				frame = nodes.getNodeFrameForRender( asker );
+
+			}
+
 			frame.updateNode( node );
 
 		}
 
-		if ( record.gone !== this.gone || this.isOther( record ) ) return 1;
+		if ( this.isOther( record ) ) return 1;
 
-		return record.ready === false ? 1 : 0; // (one of them may have been disposed just now)
+		if ( this.asks( record, camera ) ) return 1;
+
+		return record.ready === false ? 1 : 0; // (something it uses may have been thrown away just now)
+
+	}
+
+	/** Has the nodes of a recording that work for each object do so, as three would. Returns whether one of them says something else now. */
+	asks( record, camera ) {
+
+		const { asked } = record, nodes = this.renderer._nodes;
+
+		for ( let i = 0; i < asked.length; i ++ ) {
+
+			const { asker, plain, last, others } = asked[ i ];
+
+			asker.camera = camera;
+
+			const frame = nodes.getNodeFrameForRender( asker );
+
+			for ( let k = 0; k < plain.length; k ++ ) {
+
+				const node = plain[ k ];
+
+				node.update( frame );
+
+				if ( node.value !== last[ k ] ) return true;
+
+			}
+
+			for ( let k = 0; k < others.length; k ++ ) if ( isAnotherAnswer( others[ k ], frame ) ) return true;
+
+		}
+
+		return false;
 
 	}
 
@@ -62138,14 +62418,23 @@ class StandingSets {
 
 		for ( let i = 0; i < pictures.length; i ++ ) {
 
-			const { node, picture, version } = pictures[ i ];
+			const { node, picture, version, data, generation, place } = pictures[ i ];
 
-			if ( picture.version !== version || ( node !== null && node.value !== picture ) ) return true;
+			if ( picture.version !== version || data.generation !== generation || ( node !== null && node.value !== picture ) || ( place !== null && isElsewhere( picture, place ) ) ) return true;
 
 		}
 
-		for ( let i = 0; i < lists.length; i ++ ) if ( lists[ i ].attribute.version !== lists[ i ].version ) return true;
-		for ( let i = 0; i < groups.length; i ++ ) if ( groups[ i ].data.group !== groups[ i ].group ) return true;
+		for ( let i = 0; i < lists.length; i ++ ) {
+
+			const { binding, attribute, version } = lists[ i ];
+
+			if ( versionOf( attribute ) !== version || ( binding !== null && binding.attribute !== attribute ) ) return true;
+
+		}
+
+		// (what is drawn for two viewers has its values in one place: the other one may have written there since)
+
+		for ( let i = 0; i < groups.length; i ++ ) if ( groups[ i ].data.group !== groups[ i ].group || groups[ i ].bindGroup.written !== groups[ i ].written ) return true;
 
 		return false;
 
@@ -62160,9 +62449,7 @@ class StandingSets {
 
 		for ( const object of objects ) {
 
-			if ( object.geometry.boundingSphere === null ) object.geometry.computeBoundingSphere();
-
-			const { z } = _standingVector.copy( object.geometry.boundingSphere.center ).applyMatrix4( object.matrixWorld ).applyMatrix4( _standingMatrix );
+			const z = depthOf( object, _standingMatrix );
 
 			order.push( { object, z: camera.reversedDepth === true ? - z : z } );
 
@@ -62177,9 +62464,12 @@ class StandingSets {
 	/** Records a set, and draws it with the recording. */
 	make( record, objects, camera, scene, lightsNode ) {
 
-		const { renderer } = this, { backend, info } = renderer, context = renderer._currentRenderContext, { drawCalls, triangles, points, lines } = info.render;
+		const { renderer } = this, { backend, info } = renderer, context = renderer._currentRenderContext, { drawCalls, triangles, points, lines } = info.render, before = { drawCalls, triangles, points, lines };
 
-		record.renderObjects.length = 0;
+		this.letGo( record );
+
+		record.refused = false;
+		for ( const name of _standingCounts ) record.meanwhile[ name ] = 0;
 
 		backend.beginBundle( context );
 		this.open = record;
@@ -62195,11 +62485,49 @@ class StandingSets {
 
 		}
 
+		for ( const name of _standingCounts ) record.counts[ name ] = info.render[ name ] - before[ name ] - record.meanwhile[ name ];
+
+		if ( record.refused === true ) {
+
+			// (something of it cannot be recorded)
+
+			for ( const name of _standingCounts ) info.render[ name ] -= record.counts[ name ];
+
+			this.letGo( record );
+			this.fail( record );
+			this.stats.drawn ++;
+			this.draw( objects, camera, scene, lightsNode );
+
+			return;
+
+		}
+
 		backend.executeBundle( context, record );
 
-		record.counts.drawCalls = info.render.drawCalls - drawCalls; record.counts.triangles = info.render.triangles - triangles; record.counts.points = info.render.points - points; record.counts.lines = info.render.lines - lines;
-		record.ready = this.gather( record );
+		record.replays = 0;
+		record.ready = this.gather( record, camera );
+		if ( record.ready === false ) this.fail( record );
+
 		this.stats.recorded ++;
+
+	}
+
+	/** Whether a draw can be part of the recording that is being made (and if so, it is). */
+	takesIn( renderObject ) {
+
+		const { open } = this, { material } = renderObject;
+
+		if ( open.refused === false && material.stencilWrite !== true && material.blending !== CustomBlending && this.getWays( renderObject.getNodeBuilderState() ).recordable ) {
+
+			open.renderObjects.push( renderObject );
+
+			return true;
+
+		}
+
+		open.refused = true;
+
+		return false;
 
 	}
 
@@ -62220,22 +62548,52 @@ class StandingSets {
 
 		}
 
+		for ( const picture of record.painted ) renderer._bindings.updateMipmaps( picture );
+
 		backend.executeBundle( renderer._currentRenderContext, record );
 
-		for ( const node of record.after ) nodes.getNodeFrameForRender( record.renderObjects[ 0 ] ).updateAfterNode( node );
+		for ( const { node, asker } of record.after ) nodes.getNodeFrameForRender( asker ).updateAfterNode( node );
 
-		info.render.drawCalls += counts.drawCalls; info.render.triangles += counts.triangles; info.render.points += counts.points; info.render.lines += counts.lines;
+		for ( const name of _standingCounts ) info.render[ name ] += counts[ name ];
+
 		this.stats.replayed ++;
 
 	}
 
 	/** Takes note of all that a new recording depends on. Returns whether it is complete. */
-	gather( record ) {
+	gather( record, camera ) {
 
-		const { renderer } = this, { backend } = renderer, states = new Set(), groups = new Set(), before = new Set(), update = new Set(), after = new Set(), shared = new Set();
-		const materials = new Set(), geometries = new Set(), nodes = new Set(), pictures = new Map(), lists = new Set();
+		const { renderer } = this, { backend, _textures: textures } = renderer, states = new Set(), groups = new Set(), shared = new Set();
+		const materials = new Set(), geometries = new Set(), nodes = new Set(), pictures = new Map(), lists = new Map(), painted = new Set();
+		const before = new Map(), update = new Map(), after = new Map(), once = new Set(), asked = [];
 
 		let complete = true;
+
+		const take = ( node, picture, place ) => pictures.set( node !== null ? node : picture, { node, picture, version: picture.version, data: textures.get( picture ), generation: textures.get( picture ).generation, place: place ? placeOf( picture ) : null } );
+		const note = ( asker, ways ) => {
+
+			if ( ways.length === 0 ) return;
+
+			// (most of them are numbers)
+
+			asker.camera = camera;
+
+			const frame = renderer._nodes.getNodeFrameForRender( asker ), entry = { asker, plain: [], last: [], others: [] };
+
+			for ( const { node, parts } of ways ) {
+
+				const other = { node, parts, last: null };
+
+				isAnotherAnswer( other, frame );
+
+				if ( parts.length === 1 && parts[ 0 ] === node && typeof node.value === 'number' && node.updateReference === Node.prototype.updateReference ) { entry.plain.push( node ); entry.last.push( node.value ); }
+				else entry.others.push( other );
+
+			}
+
+			asked.push( entry );
+
+		};
 
 		// (What a pass puts in the place of a material, for shadows say, follows that material: it is enough to look at the one.)
 
@@ -62253,22 +62611,27 @@ class StandingSets {
 
 			geometries.add( renderObject.geometry );
 
-			const state = renderObject.getNodeBuilderState(), perObject = this.getNodesPerObject( state );
+			const state = renderObject.getNodeBuilderState(), ways = this.getWays( state );
 
 			if ( states.has( state ) === false ) {
 
 				states.add( state );
 
-				for ( const node of state.updateBeforeNodes ) if ( node.getUpdateBeforeType() !== NodeUpdateType.OBJECT ) before.add( node );
-				for ( const node of state.updateAfterNodes ) if ( node.getUpdateAfterType() !== NodeUpdateType.OBJECT ) after.add( node );
+				// (each is asked with the first object that has it, as three does)
 
-				// (one that works for every object may also bring what all of them share: the view of the frame before)
-				for ( const node of state.updateNodes ) if ( node.getUpdateType() !== NodeUpdateType.OBJECT || Object.values( node ).some( ( part ) => part && part.isUniformNode === true && part.groupNode && part.groupNode.shared === true ) ) update.add( node );
+				for ( const node of ways.before ) if ( before.has( node ) === false ) before.set( node, { node, asker: renderObject } );
+				for ( const node of ways.after ) if ( after.has( node ) === false ) after.set( node, { node, asker: renderObject } );
+				for ( const { node, once } of ways.update ) if ( update.has( node ) === false ) update.set( node, { node, asker: renderObject, once } );
+
+				note( renderObject, ways.once.filter( ( { node } ) => once.has( node ) === false && once.add( node ) ) );
 
 			}
 
-			// (a picture that the material brings is asked for by a node that serves all materials with this shader: what it names now may be another one's)
-			const comesWithObject = ( node ) => { for ( ; node; node = node.referenceNode ) if ( perObject.has( node ) ) return true; return false; };
+			note( renderObject, ways.each );
+
+			// (lists that a node brings, beside those of the geometry, which are looked at there)
+
+			for ( const attribute of renderObject.getAttributes() ) if ( renderObject.geometry.attributes[ attribute.name ] !== attribute && Object.values( renderObject.geometry.attributes ).includes( attribute ) === false ) lists.set( attribute, { binding: null, attribute, version: versionOf( attribute ) } );
 
 			for ( const bindGroup of renderObject.getBindings() ) {
 
@@ -62282,24 +62645,26 @@ class StandingSets {
 					if ( binding.isNodeUniformsGroup === true ) {
 
 						if ( isShared ) shared.add( binding );
-						else for ( const { nodeUniform } of binding.uniforms ) if ( perObject.has( nodeUniform.node ) === false ) nodes.add( nodeUniform.node );
+						else for ( const { nodeUniform } of binding.uniforms ) if ( ways.own.has( nodeUniform.node ) === false ) nodes.add( nodeUniform.node );
 
 					} else if ( binding.isNodeUniformBuffer === true ) {
 
 						if ( isShared ) shared.add( binding );
-						else nodes.add( binding.nodeUniform );
+						else if ( ways.own.has( binding.nodeUniform ) === false ) nodes.add( binding.nodeUniform );
 
 					} else if ( binding.isSampledTexture === true ) {
 
-						const { texture } = binding;
+						const { texture, textureNode } = binding;
 
 						if ( texture === null || texture.isVideoTexture === true || texture.isExternalTexture === true ) complete = false;
-						else if ( binding.textureNode && comesWithObject( binding.textureNode ) === false ) { const node = namedBy( binding.textureNode ); pictures.set( node, { node, picture: texture, version: texture.version } ); }
-						else pictures.set( texture, { node: null, picture: texture, version: texture.version } );
+						else if ( textureNode && ways.isBrought( textureNode ) === false ) take( namedBy( textureNode ), texture, textureNode._matrixUniform );
+						else take( null, texture, false ); // (a picture that the material brings is asked for by a node that serves all materials with this shader: what it names now may be another one's)
+
+						if ( texture !== null && texture.isStorageTexture === true && texture.mipmapsAutoUpdate === true && binding.store !== true ) painted.add( texture );
 
 					} else if ( binding.isStorageBuffer === true ) {
 
-						lists.add( binding.attribute );
+						lists.set( binding, { binding, attribute: binding.attribute, version: versionOf( binding.attribute ) } );
 
 					}
 
@@ -62309,77 +62674,227 @@ class StandingSets {
 
 		}
 
-		for ( const { picture } of pictures.values() ) this.listen( picture );
-		for ( const geometry of geometries ) this.listen( geometry );
+		for ( const { picture } of pictures.values() ) this.listen( picture, record );
+		for ( const geometry of geometries ) this.listen( geometry, record );
 
-		const simple = ( node ) => node.value === null || typeof node.value !== 'object';
+		const simple = ( node ) => node.value === null || typeof node.value !== 'object', { scene } = record;
 
-		record.before = [ ...before ]; record.update = [ ...update ]; record.after = [ ...after ]; record.shared = [ ...shared ];
+		record.before = [ ...before.values() ]; record.update = [ ...update.values() ]; record.after = [ ...after.values() ]; record.shared = [ ...shared ]; record.painted = [ ...painted ];
 		record.materials = Array.from( materials, ( material ) => new MaterialAsItWas( material ) );
 		record.geometries = Array.from( geometries, ( geometry ) => new GeometryAsItWas( geometry ) );
 		record.numbers = [ ...nodes ].filter( simple ).map( ( node ) => ( { node, last: node.value } ) );
 		record.values = [ ...nodes ].filter( ( node ) => simple( node ) === false ).map( ( node ) => ( { node, last: copyOf( node.value ) } ) );
 		record.pictures = [ ...pictures.values() ];
-		record.lists = Array.from( lists, ( attribute ) => ( { attribute, version: attribute.version } ) );
-		record.groups = Array.from( groups, ( bindGroup ) => { const data = backend.get( bindGroup ); return { data, group: data.group }; } );
+		record.lists = [ ...lists.values() ];
+		record.groups = Array.from( groups, ( bindGroup ) => { const data = backend.get( bindGroup ); return { data, group: data.group, bindGroup, written: bindGroup.written }; } );
+		record.asked = asked;
+		record.light = scene.environmentIntensity;
+		record.turned = copyOf( scene.environmentRotation );
 		record.key = record.renderObjects.length > 0 ? record.renderObjects[ 0 ].getDynamicCacheKey() : 0;
-		record.gone = this.gone;
+		record.clipping = record.renderObjects.length > 0 ? record.renderObjects[ 0 ].clippingContextCacheKey : null;
 
 		return complete;
 
 	}
 
-	/** Hears when something is thrown away whose buffers or pictures a recording uses. */
-	listen( thing ) {
+	/**
+	 * How the values of a shader are followed that three works out for each object, or once a render.
+	 *
+	 * `own`: values that are not simply compared, since a node sets them for each object. Where they come from is known (the place of the object,
+	 * a property of its material) and looked at there, or the node is asked: `once` if it answers the same for all objects, else `each`.
+	 * `update`, `before`, `after`: what is worked out once a render or a frame, or for all objects together.
+	 */
+	getWays( state ) {
 
-		if ( this.listened.has( thing ) ) return;
+		let ways = this.ways.get( state );
 
-		this.listened.add( thing );
-		thing.addEventListener( 'dispose', () => { this.gone ++; } );
+		if ( ways !== undefined ) return ways;
 
-	}
+		const own = new Set(), brought = new Set();
 
-	/** The nodes of a shader that are given another value for every object. */
-	getNodesPerObject( state ) {
+		ways = {
+			recordable: true, own, before: [], update: [], once: [], each: [], after: [],
+			isBrought: ( node ) => { for ( ; node; node = node.referenceNode ) if ( brought.has( node ) ) return true; return false; }
+		};
 
-		let nodes = this.nodesPerObject.get( state );
+		this.ways.set( state, ways );
 
-		if ( nodes === undefined ) {
+		const isShared = ( node ) => node.groupNode !== undefined && node.groupNode !== null && node.groupNode.shared === true;
 
-			nodes = new Set();
+		for ( const node of state.updateBeforeNodes ) {
 
-			for ( const node of state.updateNodes ) {
+			// (what is drawn already cannot be read within a recording)
 
-				if ( node.getUpdateType() !== NodeUpdateType.OBJECT ) continue;
-
-				nodes.add( node );
-
-				for ( const part of Object.values( node ) ) if ( part && part.isNode === true ) nodes.add( part );
-
-			}
-
-			this.nodesPerObject.set( state, nodes );
+			if ( node instanceof ViewportTextureNode ) ways.recordable = false;
+			else if ( node.getUpdateBeforeType() !== NodeUpdateType.OBJECT ) ways.before.push( node );
+			else if ( isKnown( node ) === false ) ways.recordable = false;
 
 		}
 
-		return nodes;
+		for ( const node of state.updateAfterNodes ) {
+
+			if ( node.getUpdateAfterType() !== NodeUpdateType.OBJECT ) ways.after.push( node );
+			else if ( isKnown( node ) === false ) ways.recordable = false;
+
+		}
+
+		for ( const node of state.updateNodes ) {
+
+			if ( node.isUniformGroup === true && node.getUpdateType() === NodeUpdateType.OBJECT ) continue; // (the group in which objects have values of their own)
+
+			const isForEach = node.getUpdateType() === NodeUpdateType.OBJECT, hasReference = node.updateReference !== Node.prototype.updateReference && node.updateReference !== TextureNode.prototype.updateReference;
+
+			if ( isForEach === false && ( hasReference === false || node.isUniformNode !== true || isShared( node ) ) ) {
+
+				ways.update.push( { node, once: hasReference === false } );
+
+			} else if ( node.isTextureNode === true ) {
+
+				// (how the picture lies: looked at there)
+
+				if ( node._matrixUniform ) own.add( node._matrixUniform );
+				if ( node._flipYUniform ) own.add( node._flipYUniform );
+
+			} else {
+
+				const all = node.isUniformNode === true ? [ node ] : Object.values( node ).filter( ( part ) => part && part.isUniformNode === true ), parts = all.filter( ( part ) => isShared( part ) === false );
+
+				if ( all.length === 0 && isKnown( node ) === false ) ways.recordable = false; // (who knows what it changes)
+
+				// (one that works for every object may also bring what all of them share: the view of the frame before)
+
+				if ( parts.length < all.length ) ways.update.push( { node, once: false } );
+
+				const isFixed = ( node instanceof Object3DNode && ( node instanceof ModelNode ) === false && node.scope !== Object3DNode.RADIUS ) || ( ( node instanceof ReferenceNode || node instanceof ReferenceBaseNode ) && node.object !== null );
+
+				for ( const part of parts ) {
+
+					own.add( part );
+					if ( part.isTextureNode === true && isFixed === false ) brought.add( part );
+
+				}
+
+				if ( parts.length > 0 && isKnown( node ) === false ) ( isFixed ? ways.once : ways.each ).push( { node, parts } );
+
+			}
+
+		}
+
+		return ways;
+
+	}
+
+	/** Hears when something is thrown away whose buffers or pictures a recording uses. */
+	listen( thing, record ) {
+
+		let users = this.users.get( thing );
+
+		if ( users === undefined ) {
+
+			this.users.set( thing, users = new Set() );
+
+			const isOver = () => { for ( const record of users ) record.ready = false; };
+
+			thing.addEventListener( 'dispose', isOver );
+			if ( thing.renderTarget ) thing.renderTarget.addEventListener( 'dispose', isOver ); // (that is where it is said of a picture that is drawn into)
+
+		}
+
+		users.add( record );
+		record.uses.push( users );
+
+	}
+
+	/** What a recording was made of is no longer its concern. */
+	letGo( record ) {
+
+		for ( const renderObject of record.renderObjects ) if ( renderObject.records !== undefined ) renderObject.records.delete( record );
+		for ( const users of record.uses ) users.delete( record );
+
+		record.renderObjects.length = record.uses.length = 0;
+
+	}
+
+	forget( record ) {
+
+		this.letGo( record );
+		this.all.delete( record );
+
+		if ( record.home.get( record.name ) === record ) record.home.delete( record.name );
 
 	}
 
 }
 
-let _standingId = 0, _standingRenders = 0;
+let _standingId = 0, _standingRenders = 0, _standingPasses = 0;
 
 const _standingMatrix = /*@__PURE__*/ new Matrix4();
-const _standingVector = /*@__PURE__*/ new Vector3();
+const _standingVector = /*@__PURE__*/ new Vector4();
+const _standingCounts = [ 'drawCalls', 'triangles', 'points', 'lines' ];
+
+/** Whether it makes no difference if a material is drawn before others or after them: whatever is nearest wins. */
+const looksTheSameInAnyOrder = ( material ) => material.depthTest === true && material.depthWrite === true && material.colorWrite === true && ( material.depthFunc === LessEqualDepth || material.depthFunc === LessDepth );
+
+/** How far away an object is, as three sorts by it. */
+const depthOf = ( object, projectionViewMatrix ) => {
+
+	if ( object.geometry.boundingSphere === null ) object.geometry.computeBoundingSphere();
+
+	return _standingVector.copy( object.geometry.boundingSphere.center ).applyMatrix4( object.matrixWorld ).applyMatrix4( projectionViewMatrix ).z;
+
+};
+
+/** Nodes of three that work for each object, from nothing but what is compared anyway: its place, its instances, its material, the light around the scene. */
+const isKnown = ( node ) => node instanceof VelocityNode || node === modelNormalMatrix || node === modelWorldMatrixInverse || node === materialEnvIntensity || node === materialEnvRotation || node === materialRefractionRatio ||
+	( node instanceof ModelNode && ( node.scope === Object3DNode.WORLD_MATRIX || node.scope === Object3DNode.POSITION || node.scope === Object3DNode.SCALE || node.scope === Object3DNode.DIRECTION ) ) ||
+	( node.isMaterialReferenceNode === true && node.material === null && _materialNames.has( node.property ) ) || ( node instanceof EventNode && node.callback.standing === true );
+
+/** Asks a node that works for each object, and takes note of what it says. Returns whether that is something else than before. */
+const isAnotherAnswer = ( entry, frame ) => {
+
+	const { node, parts, last } = entry;
+
+	node.updateReference( frame );
+	node.update( frame );
+
+	if ( last !== null && parts.every( ( part, i ) => isSame( last[ i ], part.value ) ) ) return false;
+
+	entry.last = parts.map( ( part ) => copyOf( part.value ) );
+
+	return true;
+
+};
+
+/** How a picture lies on a surface: what its matrix is worked out from, or the matrix if the host sets it. */
+const placeOf = ( { matrixAutoUpdate, offset, repeat, rotation, center, matrix } ) => matrixAutoUpdate === true ? [ offset.x, offset.y, repeat.x, repeat.y, rotation, center.x, center.y ] : matrix.elements.slice();
+
+const isElsewhere = ( picture, place ) => {
+
+	if ( picture.matrixAutoUpdate === true ) {
+
+		const { offset, repeat, center } = picture;
+
+		return place[ 0 ] !== offset.x || place[ 1 ] !== offset.y || place[ 2 ] !== repeat.x || place[ 3 ] !== repeat.y || place[ 4 ] !== picture.rotation || place[ 5 ] !== center.x || place[ 6 ] !== center.y;
+
+	}
+
+	const { elements } = picture.matrix;
+
+	for ( let i = 0; i < 9; i ++ ) if ( place[ i ] !== elements[ i ] ) return true;
+
+	return false;
+
+};
+
+const versionOf = ( attribute ) => attribute.isInterleavedBufferAttribute === true ? attribute.data.version : attribute.version;
 
 /** The node that names the picture: all that sample it in one way or another ask that one. */
 const namedBy = ( node ) => { while ( node.referenceNode ) node = node.referenceNode; return node; };
 
-/** A copy of a value, and whether another one is the same. */
+/** A copy of a value, and whether another one is the same. (A picture or a node is that one and no other; what is in it is looked at elsewhere.) */
 const copyOf = ( value ) => {
 
-	if ( value === null || value === undefined || typeof value !== 'object' || value.isNode === true ) return value;
+	if ( value === null || value === undefined || typeof value !== 'object' || value.isNode === true || value.isTexture === true ) return value;
 	if ( Array.isArray( value ) || ArrayBuffer.isView( value ) ) return value.slice();
 
 	return value.clone !== undefined ? value.clone() : value;
@@ -62388,8 +62903,8 @@ const copyOf = ( value ) => {
 
 const isSame = ( last, value ) => {
 
-	if ( last === value ) return value === null || value === undefined || typeof value !== 'object' || value.isNode === true || ( value.clone === undefined && value.slice === undefined );
-	if ( last === null || last === undefined || value === null || value === undefined || typeof value !== 'object' ) return false;
+	if ( last === value ) return value === null || value === undefined || typeof value !== 'object' || value.isNode === true || value.isTexture === true || ( value.clone === undefined && value.slice === undefined );
+	if ( last === null || last === undefined || value === null || value === undefined || typeof value !== 'object' || value.isTexture === true ) return false;
 	if ( value.equals !== undefined && last.equals !== undefined ) return last.equals( value );
 	if ( value.length === undefined || last.length !== value.length ) return false;
 
@@ -62416,6 +62931,7 @@ const _materialPictures = [
 	'clearcoatRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'sheenColorMap', 'sheenRoughnessMap', 'specularIntensityMap', 'specularColorMap', 'thicknessMap',
 	'transmissionMap', 'anisotropyMap'
 ];
+const _materialNames = /*@__PURE__*/ new Set( [ ..._materialNumbers, ..._materialValues, ..._materialPictures ] );
 
 /**
  * EANPA: what a material was when its set was recorded. Only the properties that it has are looked at, in every pass, and what they
@@ -62432,15 +62948,16 @@ class MaterialAsItWas {
 		this.numbers = this.numberNames.map( ( name ) => material[ name ] );
 		this.valueNames = _materialValues.filter( has );
 		this.values = this.valueNames.map( ( name ) => copyOf( material[ name ] ) );
-		this.pictureNames = _materialPictures.filter( has );
+		this.pictureNames = _materialPictures.filter( ( name ) => has( name ) && material[ name ] !== null ); // (one that it does not have yet comes with another `version`, as three asks for it)
 		this.pictures = this.pictureNames.map( ( name ) => material[ name ] );
-		this.versions = this.pictures.map( ( picture ) => picture !== null ? picture.version : 0 );
+		this.versions = this.pictures.map( ( picture ) => picture.version );
+		this.places = this.pictures.map( ( picture ) => picture.offset !== undefined ? placeOf( picture ) : null );
 
 	}
 
 	isOther() {
 
-		const { material, numberNames, numbers, valueNames, values, pictureNames, pictures, versions } = this;
+		const { material, numberNames, numbers, valueNames, values, pictureNames, pictures, versions, places } = this;
 
 		for ( let i = 0; i < numbers.length; i ++ ) if ( material[ numberNames[ i ] ] !== numbers[ i ] ) return true;
 		for ( let i = 0; i < values.length; i ++ ) if ( isSame( values[ i ], material[ valueNames[ i ] ] ) === false ) return true;
@@ -62449,7 +62966,8 @@ class MaterialAsItWas {
 
 			const picture = material[ pictureNames[ i ] ];
 
-			if ( picture !== pictures[ i ] || ( picture !== null && picture !== undefined && picture.version !== versions[ i ] ) ) return true;
+			if ( picture !== pictures[ i ] ) return true;
+			if ( picture.version !== versions[ i ] || ( places[ i ] !== null && isElsewhere( picture, places[ i ] ) ) ) return true;
 
 		}
 
@@ -62480,11 +62998,11 @@ class ThingAsItWas {
 		this.casts = object.castShadow;
 		this.receives = object.receiveShadow;
 		this.version = object.standingVersion;
+		this.count = object.count;
 		this.place.set( object.matrixWorld.elements );
 
 		if ( this.isMany ) {
 
-			this.count = object.count;
 			this.list = object.instanceMatrix.version;
 			this.tint = object.instanceColor !== null ? object.instanceColor.version : 0;
 
@@ -62496,8 +63014,8 @@ class ThingAsItWas {
 
 		const { object, place } = this;
 
-		if ( this.material !== object.material || this.geometry !== object.geometry || this.casts !== object.castShadow || this.receives !== object.receiveShadow || this.version !== object.standingVersion ) return true;
-		if ( this.isMany && ( this.count !== object.count || this.list !== object.instanceMatrix.version || this.tint !== ( object.instanceColor !== null ? object.instanceColor.version : 0 ) ) ) return true;
+		if ( this.material !== object.material || this.geometry !== object.geometry || this.casts !== object.castShadow || this.receives !== object.receiveShadow || this.version !== object.standingVersion || this.count !== object.count ) return true;
+		if ( this.isMany && ( this.list !== object.instanceMatrix.version || this.tint !== ( object.instanceColor !== null ? object.instanceColor.version : 0 ) ) ) return true;
 
 		const { elements } = object.matrixWorld;
 
@@ -62519,6 +63037,7 @@ class GeometryAsItWas {
 		this.indexVersion = geometry.index !== null ? geometry.index.version : 0;
 		this.start = geometry.drawRange.start;
 		this.count = geometry.drawRange.count;
+		this.instances = geometry.instanceCount;
 		this.names = Object.keys( geometry.attributes );
 		this.attributes = this.names.map( ( name ) => geometry.attributes[ name ] );
 		this.versions = this.attributes.map( ( attribute ) => ( attribute.isInterleavedBufferAttribute === true ? attribute.data : attribute ).version );
@@ -62529,7 +63048,7 @@ class GeometryAsItWas {
 
 		const { geometry, names, attributes, versions } = this, { index, drawRange } = geometry;
 
-		if ( this.index !== index || ( index !== null && this.indexVersion !== index.version ) || this.start !== drawRange.start || this.count !== drawRange.count ) return true;
+		if ( this.index !== index || ( index !== null && this.indexVersion !== index.version ) || this.start !== drawRange.start || this.count !== drawRange.count || this.instances !== geometry.instanceCount ) return true;
 
 		for ( let i = 0; i < names.length; i ++ ) {
 
@@ -63840,6 +64359,21 @@ class Renderer {
 	}
 
 	/**
+	 * EANPA: whether the shader of a material leaves out pixels of what it draws, wherever that comes from: `alphaTest`, a mask, a `Discard()`
+	 * in one of its nodes.
+	 *
+	 * @param {Material} material - The material.
+	 * @return {boolean|undefined} Whether it does. `undefined` as long as nothing was drawn with it as it is now.
+	 */
+	leavesOutPixels( material ) {
+
+		const known = this._nodes !== null ? this._nodes.leavesOutPixels.get( material ) : undefined;
+
+		return known !== undefined && known.version === material.version ? known.does : undefined;
+
+	}
+
+	/**
 	 * EANPA: what stands still is drawn from recordings. `standing.enabled = false` draws all of it as always, `standing.stats` counts.
 	 *
 	 * @type {StandingSets}
@@ -64278,10 +64812,7 @@ class Renderer {
 		const previousRenderContext = this._currentRenderContext;
 		const previousRenderObjectFunction = this._currentRenderObjectFunction;
 		const previousHandleObjectFunction = this._handleObjectFunction;
-		const previousRecording = this._standing.open;
-
-		this._standing.open = null;
-		this._standing.turn();
+		const pausedRecording = this._standing.pause(); // EANPA
 
 		this.lighting.beginRender( scene );
 
@@ -64424,7 +64955,11 @@ class Renderer {
 		const renderList = this._renderLists.get( scene, camera, this.lighting );
 		renderList.begin();
 
+		this._standing.begin( camera, renderContext.clippingContext ); // EANPA: what stands still is told from the rest
+
 		this._projectObject( scene, camera, 0, renderList, renderContext.clippingContext );
+
+		this._standing.end( renderList );
 
 		renderList.finish();
 
@@ -64533,8 +65068,7 @@ class Renderer {
 		this._currentRenderContext = previousRenderContext;
 		this._currentRenderObjectFunction = previousRenderObjectFunction;
 		this._handleObjectFunction = previousHandleObjectFunction;
-		this._standing.open = previousRecording;
-		this._standing.turn();
+		this._standing.resume( pausedRecording ); // EANPA
 
 		this.lighting.finishRender( scene );
 
@@ -65916,11 +66450,11 @@ class Renderer {
 
 				const frustum = camera.isArrayCamera ? _frustumArray : _frustum;
 
-				if ( object.standing !== undefined && groupOrder === 0 && this._standing.takes( object, camera, clippingContext ) ) {
+				if ( object.standing !== undefined && groupOrder === 0 && renderList.holdsBundle === false && this._standing.takes( object, clippingContext ) ) {
 
 					// EANPA: whether it is in view or not, or a turn of the camera would change its set
 
-					if ( object.material.visible === true && ( object.isInstancedMesh !== true || object.count > 0 ) ) renderList.pushStanding( object );
+					if ( object.count !== 0 ) renderList.pushStanding( object ); // (a host may pack its instances anew for each view)
 
 				} else if ( this._handleObjectFunction === this._createObjectPipeline || ! object.frustumCulled || object.intersectsFrustum( frustum ) ) {
 
@@ -65973,6 +66507,7 @@ class Renderer {
 			// replace render list
 
 			renderList = this._renderLists.get( object, camera, this.lighting );
+			renderList.holdsBundle = true; // EANPA
 
 			const renderBundle = this._bundles.get( object, camera, this._currentRenderContext );
 			const renderBundleData = this.backend.get( renderBundle );
@@ -66487,7 +67022,7 @@ class Renderer {
 		renderObject.drawRange = object.geometry.drawRange;
 		renderObject.group = group;
 
-		if ( this._standing.open !== null ) this._standing.open.renderObjects.push( renderObject ); // EANPA
+		if ( this._standing.open !== null && this._standing.takesIn( renderObject ) === false ) return; // EANPA: (the set is drawn as always then)
 
 		if ( this._currentRenderBundle !== null ) {
 
@@ -67216,8 +67751,8 @@ class UniformsGroup extends UniformBuffer {
 	 */
 	update() {
 
-		// EANPA: a value that all objects share stands in the group of every material. It is compared once, and then the groups ask
-		// only for its version: in a scene of fifty materials that is most of what there is to compare.
+		// EANPA: a value that all objects share stands in the group of every material. What was seen of it last is kept with the value
+		// itself, and each group only asks whether it has that one: in a scene of fifty materials that is most of what there is to compare.
 
 		if ( this.groupNode !== undefined && this.groupNode !== null && this.groupNode.shared === true ) return this.updateShared();
 
@@ -67244,7 +67779,7 @@ class UniformsGroup extends UniformBuffer {
 	 */
 	updateShared() {
 
-		const { uniforms } = this, stamp = this.groupNode.version;
+		const { uniforms } = this;
 
 		// (a flat list beside the values, and what this group has of each: most of this work is to find that nothing is to be done)
 
@@ -67255,7 +67790,7 @@ class UniformsGroup extends UniformBuffer {
 			// (the underscore: whoever looks for the nodes below a node goes through all of its properties but these)
 
 			this.sharedNodes = sharedNodes = uniforms.map( ( uniform ) => uniform.nodeUniform.node );
-			this.sharedValues = sharedValues = sharedNodes.map( ( node ) => node._shared || ( node._shared = { stamp: - 1, version: 0, last: undefined } ) );
+			this.sharedValues = sharedValues = sharedNodes.map( ( node ) => node._shared || ( node._shared = { version: 0, last: undefined } ) );
 			this.sharedVersions = sharedVersions = new Int32Array( uniforms.length ).fill( - 1 );
 
 		}
@@ -67264,22 +67799,16 @@ class UniformsGroup extends UniformBuffer {
 
 		for ( let i = 0; i < sharedValues.length; i ++ ) {
 
-			const shared = sharedValues[ i ];
+			const shared = sharedValues[ i ], { value } = sharedNodes[ i ];
 
-			if ( shared.stamp !== stamp ) {
+			// (looked at by every group: it may be set anew between two draws of one picture)
 
-				shared.stamp = stamp;
+			if ( ( value !== shared.last || typeof value === 'object' ) && isSame( shared.last, value ) === false ) {
 
-				const { value } = sharedNodes[ i ];
+				if ( shared.last && value && typeof value === 'object' && shared.last.copy !== undefined && shared.last.constructor === value.constructor ) shared.last.copy( value );
+				else shared.last = copyOf( value );
 
-				if ( isSame( shared.last, value ) === false ) {
-
-					if ( shared.last && value && typeof value === 'object' && shared.last.copy !== undefined && shared.last.constructor === value.constructor ) shared.last.copy( value );
-					else shared.last = copyOf( value );
-
-					shared.version ++;
-
-				}
+				shared.version ++;
 
 			}
 
@@ -90712,6 +91241,20 @@ class WebGPUBackend extends Backend {
 		const renderContextData = this.get( renderContext );
 
 		renderContextData.renderBundles.push( this.get( bundle ).bundleGPU );
+
+	}
+
+	/**
+	 * EANPA: what the pictures of a pass are made of. A render bundle can only be drawn into those that it was made for.
+	 *
+	 * @param {RenderContext} renderContext - The render context.
+	 * @return {string} Their formats, and the number of samples.
+	 */
+	getBundleForm( renderContext ) {
+
+		const { utils } = this;
+
+		return utils.getCurrentColorFormats( renderContext ).join() + '|' + utils.getCurrentDepthStencilFormat( renderContext ) + '|' + utils.getSampleCountRenderContext( renderContext );
 
 	}
 
