@@ -4,7 +4,10 @@
  // The production graph does not need the shaded-normal MRT attachment.
  // Request it explicitly for this diagnostic before rendering a frame.
  const normalTexture=p.scenePass.getTexture('normal');
- const wallIds=new Set();scene.traverseVisible(o=>{if(o.isMesh&&o.material?.name==='Eidoverse_perimeter_shared_2K_PBR')wallIds.add(p.geometry.objectId(o));});
+ const wallIds=new Set(),needed=new Set(),hidden=[];scene.traverseVisible(o=>{if(o.isMesh&&o.material?.name==='Eidoverse_perimeter_shared_2K_PBR'){wallIds.add(p.geometry.objectId(o));for(let q=o;q;q=q.parent)needed.add(q);}});
+ // For that picture every material that is drawn has to be built anew, which takes minutes for a whole scene: the walls alone will do.
+ scene.traverseVisible(o=>{if((o.isMesh||o.isLine||o.isPoints||o.isSprite)&&!needed.has(o))hidden.push(o);});for(const o of hidden)o.visible=false;
+ try{
  const t=_sky.uniforms.time.value,weather=__eanpaWeatherByScene.get(scene),rows=[];
  for(const phase of [0,.5*Math.PI,Math.PI,1.5*Math.PI,2*Math.PI]){
   _c.position.set(24,1.82,-19.5);_c.lookAt(22,4,-24);
@@ -26,4 +29,5 @@
   rows.push({phase,samples,nonFinite,maxLengthError,pass:samples>10000&&nonFinite===0&&maxLengthError<.01});
  }
  return globalThis.__fenceNormalContract={pass:rows.every(r=>r.pass),date:new Date().toISOString(),revision:T.REVISION,weather:weather.state.name,rows};
+ }finally{for(const o of hidden)o.visible=true;}
 })()
