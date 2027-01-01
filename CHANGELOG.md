@@ -7,9 +7,9 @@ sky: for the shadows, the reflections and the picture itself three.js prepared s
 frame, and nearly none of them had changed. Now land, camp, plants, bushes, rocks and the snow on them are recorded once for each pass
 and replayed with one call (`object.standing`, `src/standing.js`; how a host does the same is in
 [docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#what-stands-still)). Whatever changes is noticed in the same
-frame, and the picture is the same, draw by draw. Values that all materials share are compared once and not in each
-of them, the places of all things are worked out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew
-four times a second.
+frame, and the picture is the same, draw by draw; what cannot be recorded, glass or a mesh with a callback of its own, is drawn as
+always. Values that all materials share are no longer compared part by part in each of them, the places of all things are worked
+out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew four times a second.
 
 **No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
 everything stands is drawn first and handed to the cloud pass (`reflectionPipeline.look()`, `behind` in
@@ -29,7 +29,7 @@ Two thirds of all rays were of that kind. A little above that limit a ray counts
 moment its haze stood before the sky in upright stripes. Seen from the land before it, as nearly everybody sees it, it is a
 soft haze that thins out upward: it hung there in upright folds like a curtain, with a rim as of glass. And before a
 mesa it rises from the foot of the rock. It was measured from a height between the plain and the plateau, another one
-in each fold of the face.
+in each fold of the face. It runs on over a canyon, and past the end of a land whose height function gives nothing there.
 
 ## 0.3.0 clouds and weather — 2027-01-01
 
