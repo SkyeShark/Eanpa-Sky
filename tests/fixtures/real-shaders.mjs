@@ -104,8 +104,10 @@ export const strangers = shaders => Object.entries(shaders).flatMap(([name, {ver
     const missing = [...code.matchAll(/(\w+)\.(nodeUniform\d+)/g)].filter(([, group, member]) => !groups.get(group)?.has(member)).map(([text]) => text), alone = [...code.matchAll(/(?<![\w.])(nodeUniform\d+(?:_sampler)?)\b(?! *:)/g)].map(m => m[1]).filter(n => !known.has(n));
     return [...new Set([...missing, ...alone])].map(text => `${name}: ${text}`);
 }));
-/** a smoothstep of nothing but plain numbers: Chrome works it out, Firefox refuses the whole shader (work it out in the script) */
-export const plainSteps = code => [...code.matchAll(/smoothstep\( *-?[\d.e-]+, *-?[\d.e-]+, *-?[\d.e-]+ *\)/g)].map(([text]) => text);
+/** a smoothstep of nothing but plain numbers: Chrome works it out, Firefox refuses the whole shader (work it out in the script). And one whose first edge is not the smaller one:
+ *  some browsers refuse that as well (turn the edges round and take it from one) */
+export const plainSteps = code => [...code.matchAll(/smoothstep\( *-?[\d.e-]+, *-?[\d.e-]+, *-?[\d.e-]+ *\)/g)].map(([text]) => text)
+    .concat([...code.matchAll(/smoothstep\( *(-?[\d.]+(?:e-?\d+)?), *(-?[\d.]+(?:e-?\d+)?),/g)].filter(([, from, to]) => +from >= +to).map(([text]) => text));
 /** every read of a value that was not written before, with its line, and every plain smoothstep */
 export const faults = shaders => Object.entries(shaders).flatMap(([name, {vertex, fragment}]) =>
     [...[...readsBeforeWrites(vertex), ...readsBeforeWrites(fragment)].map(f => `${name}, ${f.name}: ${f.text}`), ...plainSteps(vertex + fragment).map(text => `${name}: ${text}`)]);
