@@ -32,9 +32,10 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 
 ## Still to fix
 
-**Snow and clouds**
+**Snow, clouds and dust**
 - [ ] The rocks at the foot of the distant cliffs, some 660 m from the start, still wear the older snow: from close by its triangles show.
 - [ ] The ragged rims of a tornado's storm still show a little grain from close by.
+- [ ] For about a second before a dust storm reaches the viewer, its haze can stand in upright stripes before the sky (seen on Ringworld).
 
 **Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.
@@ -46,6 +47,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [ ] The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere. Another quality, or a change between Earth and Shieldworld, compiles only the shaders of the sky and the weather again, no longer those of the land. (Ringworld's own shadow falls on the land, so there the land is compiled too.)
 
 **Repaired** (the playable page above shows this state)
+- [x] In a browser on Linux that has only just started, the land no longer stays black.
 - [x] Clouds drift with the wind at the pace of a fresh day, and there is one setting for where the wind comes from: clouds, rain, snow, dust, storms and grass follow it.
 - [x] No straight lines run together overhead any more, in any weather.
 - [x] In the Performance setting the clouds no longer tear into slivers and hooks at soft edges as they drift.
