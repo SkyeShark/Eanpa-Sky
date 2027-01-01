@@ -57,10 +57,25 @@ const plan = () => {
 /**
  * The ground that driven dust runs over, from the heights of the strip of land. It climbs a gentle slope and flows round a cliff, so
  * this ground rises no more steeply than it can climb: `climb`, metres a metre. (Measured from the bare heights it stood on a mesa as high
- * as each fold of the rock said, somewhere between the plain below and the plateau above, in spikes.)
+ * as each fold of the rock said, somewhere between the plain below and the plateau above, in spikes.) It runs on over a gap that is
+ * narrower than `bridge` metres: a canyon takes nothing from the plain beside it. Where a height is NaN the host has no land: there the
+ * nearest goes on.
  */
-export function dustFloor(heights, climb = 0.2) {
+export function dustFloor(heights, climb = 0.2, bridge = 250) {
     const { across, along, wide, long } = FRONT_LAND, x = wide / across * climb, z = long / along * climb, both = Math.hypot(x, z), floor = Float32Array.from(heights);
+    const nextTo = (k, other) => { if (Number.isNaN(floor[k])) floor[k] = floor[other]; };
+    for (let k = 0; k < floor.length; k++) { if (k % across) nextTo(k, k - 1); if (k >= across) nextTo(k, k - across); }
+    for (let k = floor.length - 1; k >= 0; k--) { if ((k + 1) % across) nextTo(k, k + 1); if (k < floor.length - across) nextTo(k, k + across); if (Number.isNaN(floor[k])) floor[k] = 0; }
+    // (level from rim to rim, along the strip or across it; beside a mesa there is always a way that leads away from it, and nothing is raised)
+    const ground = Float32Array.from(floor), over = (count, lines, step, next, far) => {
+        const line = new Float32Array(count), rims = new Float32Array(count);
+        for (let n = 0; n < lines; n++) {
+            for (let i = 0; i < count; i++) line[i] = ground[n * next + i * step];
+            for (let i = 0; i < count; i++) { let high = -Infinity; for (let d = Math.max(0, i - far); d <= Math.min(count - 1, i + far); d++) if (line[d] > high) high = line[d]; rims[i] = high; }
+            for (let i = 0; i < count; i++) { let low = Infinity; for (let d = Math.max(0, i - far); d <= Math.min(count - 1, i + far); d++) if (rims[d] < low) low = rims[d]; const k = n * next + i * step; if (low > floor[k]) floor[k] = low; }
+        }
+    };
+    over(across, along, 1, across, Math.round(bridge / 2 * across / wide)); over(along, across, across, 1, Math.round(bridge / 2 * along / long));
     const reach = (i, j, di, dj, rise) => { if (i + di >= 0 && i + di < across && j + dj >= 0 && j + dj < along) { const k = j * across + i, other = floor[(j + dj) * across + i + di] + rise; if (other < floor[k]) floor[k] = other; } };
     for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) { reach(i, j, -1, 0, x); reach(i, j, 0, -1, z); reach(i, j, -1, -1, both); reach(i, j, 1, -1, both); }
     for (let j = along - 1; j >= 0; j--) for (let i = across - 1; i >= 0; i--) { reach(i, j, 1, 0, x); reach(i, j, 0, 1, z); reach(i, j, 1, 1, both); reach(i, j, -1, 1, both); }
@@ -347,7 +362,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
     mesh.frustumCulled = mesh.visible = false;
     mesh.renderOrder = -11;
     let known = 0;
-    const heights = new Float32Array(FRONT_LAND.across * FRONT_LAND.along);      // (the land as it was felt so far)
+    const heights = new Float32Array(FRONT_LAND.across * FRONT_LAND.along); let felt = 0;      // (the land as it was felt so far)
     Object.assign(mesh.userData, { noWet: true, noSupportCheck: true, noCloudShadow: true, noSSR: true, noSSRSource: true });
     return {
         uniforms: u, mesh, material,
@@ -357,7 +372,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             // The wall is a thing of the world: its middle is where the viewer stood when it appeared.
             // (Once it has passed it is not drawn any more, but it is the same wall still.)
             if (!mesh.visible && ahead > -20) {
-                const side = camera.position.z * way.x - camera.position.x * way.z; u.middle.value.set(side, bends(side)); known = 0;
+                const side = camera.position.z * way.x - camera.position.x * way.z; u.middle.value.set(side, bends(side)); known = felt = 0;
                 mist.uniforms.landFrame.value.set(way.x, way.z, side, camera.position.x * way.x + camera.position.z * way.z); mist.uniforms.landHere.value = ground;
             }
             mist.uniforms.line.value.copy(u.middle.value);
@@ -373,10 +388,11 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
         /**
          * Learns how high the land lies over which it comes, for the dust that is driven ahead of it: a little in every frame
          * while the wall grows, first broadly and then finely, for a height may cost its host a ray. `share`: milliseconds a frame.
+         * groundAt(x, z): metres, NaN where there is no land.
          */
         feel(groundAt, camera, share = 0.25) {
             const m = mist.uniforms, { across, along, wide, behind, long } = FRONT_LAND, { image } = mist.land, f = m.landFrame.value;
-            m.landHere.value += (groundAt(camera.position.x, camera.position.z) - m.landHere.value) * 0.2;
+            const here = groundAt(camera.position.x, camera.position.z); if (!Number.isNaN(here)) m.landHere.value += (here - m.landHere.value) * 0.2;
             const all = plan();
             if (known >= all.length) return;
             const until = performance.now() + share;
@@ -385,6 +401,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
                 const high = Math.max(-6e4, Math.min(6e4, groundAt(f.x * p - f.y * side, f.y * p + f.x * side)));
                 for (let y = j; y < j + block; y++) heights.fill(high, y * across + i, y * across + i + block);
             } while (known < all.length && performance.now() < until);
+            if (felt++ % 6 && known < all.length) return;          // (the whole strip is gone through for it)
             dustFloor(heights).forEach((high, k) => { image.data[k] = T.DataUtils.toHalfFloat(high); });
             mist.land.needsUpdate = true;
         },

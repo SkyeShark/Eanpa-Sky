@@ -63,6 +63,13 @@ test('dust climbs a gentle slope and flows round a cliff', () => {
     // (from one place to the next it may rise by a fifth)
     for (let j = 0; j < along; j++) for (let i = 1; i < across; i++) assert.ok(Math.abs(mesa[j * across + i] - mesa[j * across + i - 1]) <= .2 * wide / across + 1e-3);
 });
+test('a canyon takes nothing from the plain beside it, and where the land ends the nearest goes on', () => {
+    const {across, along, wide, long} = FRONT_LAND, at = f => Float32Array.from({length:across * along}, (_, k) => f((k % across + .5) / across * wide - wide / 2, (Math.floor(k / across) + .5) / along * long)), rim = 1400;
+    for (const turned of [false, true]) { const gap = (x, z) => turned ? Math.abs(x) < 90 : Math.abs(z - rim) < 70, floor = dustFloor(at((x, z) => gap(x, z) ? -80 : 0)); floor.forEach((v, k) => { const x = (k % across + .5) / across * wide - wide / 2, z = (Math.floor(k / across) + .5) / along * long; if (!gap(x, z)) assert.ok(Math.abs(v) < .01, `${v} m at ${x} ${z}`); else assert.ok(v > -30, `over the canyon it lies ${v} m deep`); }); }
+    const island = dustFloor(at((x, z) => Math.hypot(x, z - rim) < 700 ? 300 : NaN)); assert.ok(island.every(v => Math.abs(v - 300) < .01), `${Math.min(...island)} .. ${Math.max(...island)}`);
+    assert.ok(dustFloor(at(() => NaN)).every(v => v === 0), 'no land at all');
+});
+
 test('before the face of a mesa it stands as on the plain, and not in spikes that follow the folds of the rock', async () => {
     const way = [-Math.sin(.3), -Math.cos(.3)], mesa = (x, z) => { const out = x * way[0] + z * way[1], side = x * -way[1] + z * way[0]; return out > 560 && out < 860 && Math.abs(side) < 130 ? 62 : 0; };
     const w = await storm({land:mesa}), s = w.until(640), eye = [0, 1.7, 0], covers = [];

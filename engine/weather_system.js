@@ -1758,7 +1758,7 @@ import { makeSnowPaint } from './snow_paint.js';
             return out;
         };
         const mist = sky?.mist ?? sharedGroundMist(T3);
-        const groundAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? 0) || 0;
+        const landAt = (x, z) => Number(opts.strikeHeightAt?.(x, z) ?? NaN), groundAt = (x, z) => landAt(x, z) || 0;          // (landAt: NaN where the host has no land)
         const tornado = sky ? makeTornadoPass(T3, { sky, mist }) : null;
         if (tornado) scene.add(tornado.mesh);
         const vortices = tornado ? makeTornadoKeeper(T3, { pass: tornado, sky, groundAt, dustColor: opts.groundColor ?? opts.dustColor }) : null;
@@ -2619,7 +2619,7 @@ import { makeSnowPaint } from './snow_paint.js';
                         m.surge.value = wall.fallen / 112; m.head.value = 1.2 * on; m.dusk.value.set(0.92 * on, dustFront.uniforms.height.value * (0.35 + 0.65 * wall.strength));
                         dustFront.uniforms.roll.value = blown * 0.8 % 1e5;
                         dustFront.place(camera, way, wall.ahead, foot);
-                        dustFront.feel(groundAt, camera);
+                        dustFront.feel(landAt, camera);
                         dustFront.mesh.visible = wall.ahead > -20;
                         // Rain from before leaves with the old air. Grains reach the viewer
                         // with the wall, not before it.
