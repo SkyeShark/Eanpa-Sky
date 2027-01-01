@@ -103,7 +103,8 @@ export function makeSnow(T, { scene, quality = {}, getMaterialRoots, echo = null
         },
         /** For wrapped materials: does the sky see this place, and does snow still lie there (w)? Around the viewer the snow's own
          *  picture from above knows it to a hand's breadth, in one look; `beyond` is the answer for the rest of the world. There
-         *  the same look finds tracks and prints: x y how they slope the snow, z how deep in one the place lies (0..1).
+         *  the same look finds tracks and prints: x y how they slope the snow, z how deep in one the place lies (0..1). Close by z says something else, from 0 to
+         *  -1: how surely the ground as a whole holds snow there, though the place itself may be steep. Who wants tracks alone takes max(z, 0).
          *  foot: metres that a pixel covers. */
         seen(world, normal, beyond = T.float(1), foot = T.float(0)) {
             if (!field?.seen) return T.vec4(0, 0, 0, beyond);

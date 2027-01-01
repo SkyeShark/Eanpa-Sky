@@ -50,7 +50,7 @@ in photographs, and `sky.exposure` closes by two thirds of a stop over snow in f
 `snow.capBuilding()` gives wall tops, terraces and roofs a lid with a round rim that is seen from any distance: from below,
 paint on a level top cannot be. It follows a pitched or hipped roof and thins out where the roof sheds it, lies as one even cover on walls and
 floors made of pieces, leaves rooms, halls and porches bare, and goes down with a gate that sinks. A model in centimetres, or one that lies on
-its side, will do as well; light, glass and leaves carry none. On a boulder the white ends in one clean line. The first snow comes as crisp crumbs, down to a centimetre. The desert's loose rocks wear a cushion each, at every distance, and its bushes carry clumps, which sway with them and begin as narrow backs while
+its side, will do as well; light, glass and leaves carry none. A stone wears one closed cap with a round rim, made from its own shape and lit in every pixel, so no triangle shows (`engine/snow_on_stones.js`). The first snow comes as crisp crumbs, down to a centimetre. The desert's loose rocks wear theirs at every distance, and its bushes carry clumps, which sway with them and begin as narrow backs while
 the snow is thin. `snow.dressPlant()` lays cushions along the twigs of a fir, soft loaves along the boughs of a Joshua tree and lumps between the blades of its
 heads, and ridges on what is built narrow: a fence, a railing, a bench. A leafy tree from anywhere wears soft, closed snow on its boughs, and leaves, cut out of a picture or not, are white above, in flecks, and keep their colour from below. They are in the light of the sky like all else, and the first flake
 builds no shader for them. Around a stem lies a shallow well. A plant can say itself where snow rests on it
@@ -63,7 +63,9 @@ bloom and a young one of each, with three levels of detail and a far picture tak
 triangles. They wear loaves, lumps and caps of snow. SeedThree is pinned to one commit (`vendor/seedthree/UPSTREAM.json`), and
 `node qa/update-seedthree.mjs` takes a newer one. Against a low sun light comes through the leaves of the bushes in the leaves' own colour,
 as much as was measured on such leaves, and burns no white into them; in a dark storm they do not glow; and dry ground no longer
-shines toward the sun like wet mud (`src/low_sun_glare.js`). Each bush throws a shadow in the shape of its crown (`src/bush_shade.js`).
+shines toward the sun like wet mud (`src/low_sun_glare.js`). Each bush throws a shadow in the shape of its crown (`src/bush_shade.js`), and so
+do all rocks (`src/rock_shade.js`). The sun's shadow map goes along with the viewer (`src/shadow_window.js`) and is twice as fine, except in the
+Performance setting: before, nothing farther than 190 m from the camp threw a shadow.
 
 **All three skies.** Ringworld's low, bent deck has clouds and storms to its own
 scale. Shieldworld keeps its order of shield, clouds and planet; the clouds' sun

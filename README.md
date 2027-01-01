@@ -33,8 +33,8 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 ## Still to fix
 
 **Snow and clouds**
-- [ ] On large boulders the snow has small folds and holes where the stone is steep.
-- [ ] The ragged rims of a tornado's storm show some grain from close by.
+- [ ] The rocks at the foot of the distant cliffs, some 660 m from the start, still wear the older snow: from close by its triangles show.
+- [ ] The ragged rims of a tornado's storm still show a little grain from close by.
 
 **Ringworld**
 - [ ] Weather on the far side of the ring shows only from about 17° above the horizon.
@@ -52,6 +52,8 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - [x] The storm that rolls in brings its rain, and seen from afar its towers are round and softly lit. The tornado keeps its cloud as long as it can be seen.
 - [x] Dust runs ahead of the dust storm's wall over the land. Dust devils rise only where they are switched on, and show no level stripes.
 - [x] Snow no longer stands on walls in spikes, and no ring surrounds the player. On stairs it becomes one slope, which melts into the terraces beside it without a gap; under a cornice it lies up to the wall; on boughs it lies in closed loaves, its first patches are as fine as salt, and in full sun it is no blank sheet. Walls, terraces, roofs of any pitch and rocks wear their snow from afar too, and bushes carry clumps of it.
+- [x] Snow on a boulder is one closed cap with a round rim: no triangles, folds, seams or holes. At the foot of a ribbed wall the black slits are gone but for a few hairlines.
+- [x] Rocks throw shadows, every shadow is twice as sharp, and far from the camp there are shadows too.
 - [x] Against a low sun the desert's bushes and grass no longer burn white, and dry ground no longer shines as if it were wet.
 - [x] The pieces of the broken moon orbit, tumble and wobble as the night goes on. Their pictures are equally sharp on every piece and every side of it, and as sharp as the body beside them, whose broken face is solid rock now, with its layers, slabs and rubble.
 
