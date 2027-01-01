@@ -1087,6 +1087,7 @@ vegetation.update(camera, 0, true);
 globalThis._vegetation = vegetation;
 // (Nearly all of this stands still: then the processor need not prepare some two hundred draws anew for every pass of every frame.)
 standingScene({ terrain, temple, dressing, vegetation });
+if (launchSettings.get('recordings') === 'off') renderer.standing.enabled = false;          // (to compare: everything is drawn anew in every frame)
 // Rocks resolve through the same collision streamer as the vegetation, so
 // the player pushes off the SAME CoACD hull shapes the renderer draws. The
 // hull library must land before registration matters; awaiting it here keeps
