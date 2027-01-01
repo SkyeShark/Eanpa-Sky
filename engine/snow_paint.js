@@ -22,7 +22,7 @@
 // some leaves white and others not, never as an even veil.
 // slopes: how the land slopes there by x and by z, steps that lie in the snow as the slope they make: treads and risers are
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
-// capped: 1 on a stone that wears a body of snow of its own (snow_on_stones.js): as soon as that is there, no paint lies beside it. (On a coarse stone single faces were white
+// capped: 1 on a stone that wears a body of snow of its own (snow_on_stones.js), from the first flakes on: no paint lies on it. (On a coarse stone single faces were white
 // bars with straight ends. What lies before a face of it is mostly the stone itself: nothing of it counts as the foot of a wall that stands in the snow.)
 // steps: { rise, run, toward: [x, z] } for a thing that is a flight of steps wherever `above` is known (toward: where it goes down to). From so far off that a pixel
 // is taller than half a step, treads and risers show the same: how much of both is white on the mean. Pixel by pixel it would be chance, and one saw white curves.
@@ -62,7 +62,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
         If(cover.greaterThan(0.002).and(rises ? n.y.greaterThan(0.08).or(rises.lessThan(1.12)) : n.y.greaterThan(0.08)), () => {
             const wide = foot ?? footprint().toVar();
             const s = seen?.(rest, wide).toVar(), up = s ? n.y.sub(min(s.z, 0).mul(0.23)) : n.y;
-            out.assign(laid(positionWorld, capped && deep ? up.sub(float(capped).mul(smoothstep(0.02, 0.06, deep))) : up, wide, cover, windy, turns));
+            out.assign(laid(positionWorld, capped ? up.sub(capped) : up, wide, cover, windy, turns));
             if (s) out.assign(vec4(out.xy.add(s.xy), max(s.z, 0), out.w.mul(s.w))); else if (open) If(out.w.greaterThan(0.002), () => { out.w.mulAssign(open(rest)); });
             if (rises) {
                 // (not where the land before it, taken as a whole, is too steep for snow: a slanted plinth is no flight of steps. And nothing that looks down)

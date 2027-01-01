@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {THREE as T} from './fixtures/real-shaders.mjs';
 import {shadowWindow} from '../src/shadow_window.js';
 import {rockShade} from '../src/rock_shade.js';
+import {Cpu} from './fixtures/real-passes.mjs';
 import {SHADE_LAYER} from '../src/bush_shade.js';
 
 const HALF = 190, TEXELS = 4096;
@@ -52,5 +53,11 @@ test('all rocks together are one still body for the sun\'s camera alone; pebbles
     const stone = new T.BoxGeometry(1, 1, 1), at = (x, size) => ({geometry:stone, matrix:new T.Matrix4().compose(new T.Vector3(x, size / 2, 0), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), x), new T.Vector3(size, size, size))});
     const mesh = rockShade(T, [at(0, 2), at(9, 0.2), at(20, 5)]), p = mesh.geometry.attributes.position, box = new T.Box3().setFromBufferAttribute(p); assert.equal(mesh.userData.rocks, 2); assert.equal(mesh.geometry.index.count, 2 * stone.index.count); assert.equal(p.count, 2 * stone.attributes.position.count);
     assert.ok(Math.abs(box.max.y - 5) < 1e-5 && box.min.x < -0.9 && box.max.x > 22); assert.ok(Math.max(...mesh.geometry.index.array) < p.count); const second = new T.Vector3().fromBufferAttribute(p, mesh.geometry.index.getX(stone.index.count)); assert.ok(second.x > 15, 'the second rock\'s faces are its own');
+    // seen along the sun's rays its outline is that of the rocks, and it lies a hand behind their faces; the side toward the sun is drawn
+    const {sun, stand} = stage(38, 130); stand(0, 20, 0); const camera = sun.shadow.camera, c = Object.assign(new Cpu(), {camera}).corners(mesh, camera), o = c.at.builtinClipSpace[0], v = new T.Vector3(), depth = 620; for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).project(camera); const [x, y, , w] = [0, 1, 2, 3].map(k => c.all[i * c.width + o + k]), at = new T.Vector3(x / w, y / w, 0); assert.ok(Math.abs(at.x - v.x) < 1e-5 && Math.abs(at.y - v.y) < 1e-5, 'its outline stays');
+        const shifted = new T.Vector3().fromBufferAttribute(p, i).addScaledVector(camera.getWorldDirection(new T.Vector3()), 0.16).project(camera).z, z = c.all[i * c.width + o + 2] / w; assert.ok(Math.abs(z - shifted) < 2e-5 || Math.abs(z - (shifted + 1) / 2) < 2e-5, `${z}, ${shifted}, ${depth}`);
+    }
+    assert.equal(mesh.material.shadowSide, T.FrontSide);
     assert.ok(mesh.castShadow && !mesh.receiveShadow && mesh.layers.mask === 1 << SHADE_LAYER && mesh.userData.noWet && mesh.userData.noSnow && mesh.userData.noRainOcclusion); assert.equal(rockShade(T, []).visible, false);
 });

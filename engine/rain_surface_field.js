@@ -137,8 +137,9 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
             above.addAssign(T3.step(0.72, world.y.sub(away.y).sub(heightAt(farther))).mul(1000));
             // The narrow side of a rib looks along its wall, and a step before it the wall itself stands: then the ground beside that counts. (Left out, every rib had a
             // black slit in the white at its foot.)
-            // (Not on a ledge with the land far below just beyond it: that is no ground either.)
-            T3.If(away.y.lessThan(-0.06).and(foot.greaterThan(-1e4)).and(foot.sub(heightAt(farther)).lessThan(0.72)), () => { above.assign(world.y.sub(foot)); tilt.assign(vec2(0)); });
+            // (Not on a ledge with the land far below just beyond it: that is no ground either. And only where the picture was taken from straight above: in rain it leans with
+            // the wind, shows whole walls, and what lies beside a place in it does not lie beside it in the world.)
+            T3.If(u.sourceDirection.y.greaterThan(0.9999).and(away.y.lessThan(-0.06)).and(foot.greaterThan(-1e4)).and(foot.sub(heightAt(farther)).lessThan(0.72)), () => { above.assign(world.y.sub(foot)); tilt.assign(vec2(0)); });
         });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();

@@ -29,7 +29,7 @@ const above = ({wind = [0, 0], falls = 1.5} = {}) => {
     camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.position.set(3, 0, 60).addScaledVector(way, 256); camera.lookAt(3, 0, 60);
     camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     u.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    u.inverseViewProjection.value.copy(u.viewProjection.value).invert(); u.enabled.value = 1;
+    u.inverseViewProjection.value.copy(u.viewProjection.value).invert(); u.enabled.value = 1; u.sourceDirection.value.copy(way);
     const texel = v => (Math.floor(v * TEXELS) + 0.5) / TEXELS, seen = new Map(), HIGH = 18.2;
     /** what the middle of a texel shows: the place, and how it faces */
     const look = (s, t) => {

@@ -8,7 +8,7 @@
 //   handle.lay(level, matrices);  handle.update(dt, camera);  handle.dispose();    // as dressPlant has it
 //
 // A stone in the scene that wears a cap is no ground for the sheet any more: its meshes get userData.snowCapped = true. Whoever draws copies marks his own meshes.
-// Then the paint on them goes as soon as the cap is there (snow_paint.js, `capped`).
+// Then no paint lies on them (snow_paint.js, `capped`): the cap comes with the first flakes, in crumbs that grow together.
 //
 // Copies lean with the land they lie on. One cap for all of a kind is right for those that are far away; each one that is shown at the finest level and close gets
 // its own, measured as it really lies, a few milliseconds a frame, the nearest first.
@@ -142,13 +142,13 @@ const nothing = { noRainOcclusion: true, noSupportCheck: true, noWet: true, noSt
 /** What all caps of a snow wear. */
 function capMaterial(T, snow, depth) {
     const { float, vec2, vec3, vec4, attribute, varying, mix, min, sin, cos, exp, select, smoothstep, normalize } = T, shade = snow.shading ?? null;
-    const material = new T.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.92 }); material.name = 'snow on stones';
+    const material = new T.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.92, side: T.DoubleSide }); material.name = 'snow on stones';          // (where the rim bends sharply a tiny face may lie the wrong way round: it is lit like the rest, and no slit)
     const shape = attribute('snowShape', 'vec4'), lies = attribute('snowSlope', 'vec4'), x = attribute('snowStandX', 'vec4'), z = attribute('snowStandZ', 'vec4'), size = x.w, wide = z.w, y = T.cross(z.xyz, x.xyz);
     // As thick as on the ground, only that a small stone cannot carry a tower. The rim is as round as it is high, and on a small stone narrower.
     const most = wide.mul(0.35), deep = most.mul(exp(depth.div(most).negate()).oneMinus()).mul(shape.y), round = min(depth.mul(0.85).add(0.01), wide.mul(0.10)).mul(shape.y), reach = round.mul(1 - TUCK), d = shape.x.mul(size), below = shape.z.lessThan(-0.01);
     const angle = select(below, shape.z, min(d.div(reach), 1).mul(Math.PI / 2)), last = shape.z.lessThan(-1.2), to = select(last, T.max(round, min(wide.mul(0.05), ROOT)), round.mul(float(1 - TUCK).sub(cos(angle))));          // (so many metres inside of the line a corner belongs)
     material.positionNode = T.Fn(() => {
-        const move = select(below, to, select(d.lessThan(reach), to.sub(d), 0)).toVar(), rises = select(last, float(-0.01), deep.mul(sin(angle).mul(0.6).add(0.4))).sub(select(below, shape.w.mul(size).mul(shape.z.div(-0.8).clamp()), 0));
+        const move = select(below, to, select(d.lessThan(reach), to.sub(d), 0)).toVar(), rises = select(last, float(-0.01), deep.mul(sin(angle).mul(0.6).add(0.4))).sub(select(below, shape.w.mul(size).mul(shape.z.div(-0.8).clamp()).mul(smoothstep(0.004, 0.014, depth)), 0));
         return T.positionLocal.add(x.xyz.mul(lies.z).add(z.xyz.mul(lies.w)).add(y.mul(select(last, 0, lies.x.mul(lies.z).add(lies.y.mul(lies.w))))).mul(move)).add(T.modelWorldMatrixInverse.mul(vec4(0, rises, 0, 0)).xyz);
     })();
     const inWorld = (v) => T.modelWorldMatrix.mul(vec4(v, 0)).xyz, bed = varying(vec4(inWorld(y.sub(x.xyz.mul(lies.x)).sub(z.xyz.mul(lies.y))), angle)), out = varying(vec4(inWorld(x.xyz.mul(lies.z).add(z.xyz.mul(lies.w))).negate(), deep.mul(0.6).div(round))), thick = varying(deep);
@@ -160,9 +160,10 @@ function capMaterial(T, snow, depth) {
     const fresh = shade ? shade.colour({ hollow, footprint: grain }) : vec3(0.90, 0.92, 0.95);
     // (below its rim less light comes in, and that through snow: bluer, but never a black line)
     material.colorNode = vec4((snow.echo ? fresh.mul(snow.echo) : fresh).mul(mix(vec3(0.70, 0.75, 0.82), vec3(1), smoothstep(-0.9, 0.05, rise))), 1);
-    // The first snow is paint. The cap comes out of it in crumbs.
-    const crumbs = shade ? shade.noise(T.positionWorld.xz.div(0.045), float(21)).x.mul(0.6).add(shade.noise(T.positionWorld.xz.div(0.014), float(23)).x.mul(0.4)) : float(0.5);
-    material.maskNode = thick.greaterThan(mix(float(0.004), float(0.016), crumbs));
+    // The first snow comes in crumbs that grow together; from so far off that none of them can be seen, in patches. At eight millimetres it is closed.
+    // (The rim comes last and grows down from there: in crumbs it would hang on the stone in dashes.)
+    const speck = (metres, seed) => shade.noise(T.positionWorld.xz.div(metres), float(seed)).x, crumbs = shade ? mix(speck(0.31, 22), speck(0.045, 21).mul(0.6).add(speck(0.014, 23).mul(0.4)), shade.seen(0.045, shade.pixel())) : float(0.5);
+    material.maskNode = depth.greaterThan(mix(float(0.0006), float(0.008), T.max(crumbs, smoothstep(-0.1, 0.75, rise).oneMinus().mul(0.8))));
     shade?.light(material, { dip, footprint: grain });
     return material;
 }
