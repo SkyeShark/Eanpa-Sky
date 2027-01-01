@@ -1,4 +1,5 @@
 import { makeCachedCloudDisplay } from '../engine/cached_cloud_display.js';
+import { CLOUD_SHELL } from './nearest_blocks.js';
 
 // Current-frame spatial sky downsampling, or Performance's world panorama.
 //
@@ -138,7 +139,7 @@ export function makeSpatialCloudPass(THREE, renderer, camera, { div = 2 } = {}) 
     proxyMaterial.colorNode = current.rgb;
     proxyMaterial.opacityNode = current.a;
 
-    const proxyGeometry = new T3.SphereGeometry(30000, 24, 12);
+    const proxyGeometry = new T3.SphereGeometry(CLOUD_SHELL, 24, 12);
     const backgroundProxy = new T3.Mesh(proxyGeometry, backgroundMaterial);
     backgroundProxy.name = 'current_frame_background_proxy';
     // This is a screen-space sky reconstruction shell, never local geometry.

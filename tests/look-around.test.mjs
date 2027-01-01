@@ -34,6 +34,24 @@ test('behind glass all clouds are worked out', async () => {
     assert.ok((await picture()).skyIn, 'a decal lies on something that hides the sky'); scene.remove(decal);
 });
 
+test('whatever lets one see what is behind it takes no clouds away', async () => {
+    const pane = (name, material, geometry = new T.PlaneGeometry(1, 1)) => { const m = new T.Mesh(geometry, Object.assign(material, {name})); m.name = name; m.position.set(0, 1.6, 9); return m; }, basic = () => new T.MeshBasicNodeMaterial();
+    const line = new T.InstancedBufferGeometry(); line.setAttribute('position', new T.BufferAttribute(new Float32Array([-1, 2, 0, 1, 2, 0, -1, 1, 0, 1, 1, 0, -1, 0, 0, 1, 0, 0]), 3)); line.setAttribute('uv', new T.BufferAttribute(new Float32Array(12), 2)); line.setIndex([0, 2, 1, 2, 3, 1]); line.instanceCount = 1;
+    for (const k of ['instanceStart', 'instanceEnd']) line.setAttribute(k, new T.InstancedBufferAttribute(new Float32Array(k === 'instanceStart' ? [0, 0, 0] : [1, 1, 0]), 3));
+    const hole = () => T.Fn(() => { T.Discard(T.uv().x.greaterThan(0.5)); return T.vec4(1, 0, 0, 1); })();
+    const see = {transmission:pane('transmission', new T.MeshPhysicalNodeMaterial({transmission:1})), backdrop:pane('backdrop', Object.assign(basic(), {backdropNode:T.vec3(0.5)})), 'a hole in the colour':pane('hole', Object.assign(basic(), {colorNode:hole()})), 'a hole in the output':pane('output', Object.assign(basic(), {outputNode:hole()}))};
+    const hide = {wall:pane('wall', basic()), 'a wall with a node':pane('painted', Object.assign(basic(), {colorNode:T.vec3(T.uv(), 0)})), 'a fence, cut here as well':pane('fence', Object.assign(basic(), {alphaTest:0.5, colorNode:T.vec4(1, 1, 1, T.uv().x)}))};
+    const shows = async mesh => { scene.add(mesh); camera.updateMatrixWorld(true); await picture(); await picture(); const {skyIn} = await picture(); scene.remove(mesh); return skyIn === null; };
+    for (const [why, mesh] of Object.entries(see)) assert.ok(await shows(mesh), why); for (const [why, mesh] of Object.entries(hide)) assert.equal(await shows(mesh), false, why);
+    // in a bundle group it is drawn once and then replayed by three, without a word
+    const group = new T.BundleGroup(); group.add(pane('glass in a bundle', new T.MeshStandardNodeMaterial({transparent:true, opacity:0.4}))); assert.ok(await shows(group), 'glass in a bundle group'); assert.ok((await picture()).skyIn, 'and not once it is gone');
+    // wires are wires here as well, and a line with corners of its own making is no wall
+    const looked = mesh => [...renderer._objects._renderObjects].filter(r => r.object === mesh && r.context.renderTarget?.name === 'reflection-current-geometry');
+    const wires = pane('wires', new T.MeshBasicNodeMaterial({wireframe:true})); await shows(wires); assert.equal(looked(wires)[0].material.wireframe, true); const fat = pane('a fat line', new T.Line2NodeMaterial({linewidth:3}), line); await shows(fat); assert.equal(looked(fat).length, 0);
+    // another picture needs no word either
+    const dots = grey => Object.assign(new T.DataTexture(new Uint8Array(16).fill(grey), 2, 2), {needsUpdate:true}), sign = pane('sign', new T.MeshStandardNodeMaterial({alphaTest:0.5, map:dots(255)})); scene.add(sign); await picture(); const next = sign.material.map = dots(9); await picture(); assert.equal(looked(sign)[0].material.map, next); scene.remove(sign);
+});
+
 test('it cuts the same holes as the picture, wherever the cut comes from', async () => {
     const grid = (channels, f) => { const d = new Uint8Array(8 * 8 * 4).fill(255); for (let i = 0; i < 64; i++) for (const c of channels) d[i * 4 + c] = f(i % 8, i >> 3); return Object.assign(new T.DataTexture(d, 8, 8), {needsUpdate:true}); };
     const checks = grid([3], (x, y) => (x + y) % 2 ? 255 : 20), green = grid([0, 1, 2], (x, y) => x % 3 ? 255 : 20), cut = own => new T.MeshStandardNodeMaterial({alphaTest:0.5, side:T.DoubleSide, ...own}), plane = () => new T.PlaneGeometry(2, 2, 6, 6);

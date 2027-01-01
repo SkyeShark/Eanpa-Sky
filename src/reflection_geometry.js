@@ -4,7 +4,8 @@
 // The alpha of its second picture names the object, 2 and more: 1 is what a renderer
 // empties all pictures but the first with, and no object may be called like the sky.
 // A material must cut the same holes here as in the main picture, or things cast soft
-// shade where there is nothing, and clouds are missing where there is a hole.
+// shade where there is nothing, and clouds are missing where there is a hole. If it
+// cannot be told whether it does, it counts as something that one can see through.
 export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     const target=new T.RenderTarget(1,1,{count:2,type:T.HalfFloatType,samples:0,
         minFilter:T.NearestFilter,magFilter:T.NearestFilter});
@@ -26,25 +27,29 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     // IDs are exact through 2048 in half float; use float for arbitrary host
     // object counts and previous depth at the kilometre scale.
     target.textures[1].type=T.FloatType;
-    const materials=new Map(),versions=new Map(),releases=new Map(),hidden=[],swapped=[];
+    const materials=new Map(),versions=new Map(),releases=new Map(),taken=new WeakMap(),hidden=[],swapped=[];
     const context=T.context({eanpaReflectionSurfacePass:false});
     const size=new T.Vector2();let disposed=false;
     const skipMaterial=new T.MeshBasicNodeMaterial({visible:false});
     let seenThrough=0;
+    // (what is cut away follows from the alpha of picture, colour and corners together)
+    const cuts=source=>source.alphaTest>0||source.alphaTestNode||source.alphaHash;
+    // A material that builds its corners in a way of its own (a fat line) cannot be drawn by another one.
+    const plain=T.NodeMaterial.prototype,own=['setupPosition','setupPositionView','setupModelViewProjection','setupVertex'].filter(k=>plain[k]);
+    const isOfItsOwnShape=source=>source.isNodeMaterial===true&&own.some(k=>source[k]!==plain[k]);
     const captureMaterial=source=>{
-        if(!source||!source.visible||!source.depthWrite)return skipMaterial;
+        if(!source||!source.visible||!source.depthWrite||isOfItsOwnShape(source))return skipMaterial;
         let material=materials.get(source);
         if(material && versions.get(source)!==source.version){releases.get(source)();material=null;}
-        if(material){
-            for(const k of ['displacementScale','displacementBias','alphaTest','opacity'])if(source[k]!==undefined)material[k]=source[k];
-            return material;
-        }
+        // (a host may put another picture into a material without a word)
+        if(material){for(const k of taken.get(source))if(material[k]!==source[k])material[k]=source[k];return material;}
         material=new T.MeshBasicNodeMaterial({side:source.side,fog:false,toneMapped:false});
         material.name='reflection-geometry:'+source.name;
-        for(const k of ['positionNode','vertexNode','displacementMap','displacementScale','displacementBias',
-            'alphaTest','alphaTestNode','alphaMap','alphaHash','maskNode','clippingPlanes','clipIntersection'])if(source[k]!==undefined)material[k]=source[k];
-        // (what is cut away follows from the alpha of picture, colour and corners together)
-        if(source.alphaTest>0||source.alphaTestNode||source.alphaHash)for(const k of ['map','colorNode','opacityNode','vertexColors'])if(source[k]!==undefined)material[k]=source[k];
+        const names=['positionNode','vertexNode','displacementMap','displacementScale','displacementBias','wireframe','opacity',
+            'alphaTest','alphaTestNode','alphaMap','alphaHash','maskNode','clippingPlanes','clipIntersection',
+            ...(cuts(source)?['map','colorNode','opacityNode','vertexColors']:[])].filter(k=>source[k]!==undefined);
+        for(const k of names)material[k]=source[k];
+        taken.set(source,names);
         material.mrtNode=mrt;
         const release=()=>{material.dispose();materials.delete(source);versions.delete(source);releases.delete(source);source.removeEventListener('dispose',release);};
         source.addEventListener('dispose',release);releases.set(source,release);
@@ -55,14 +60,23 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     // A picture asks for every thing as it is drawn, and for what stands still once, as its draws are recorded. Only a compiler, which visits
     // everything at once, is handed the scene with other materials on it.
     const isSource=object=>{for(let o=object;o;o=o.parent)if(o.userData?.noSSRSource||o.userData?.farPicture)return false;return true;};
+    // Whether a thing hides all that lies behind it where it is drawn here. Glass does not (three draws it after the clouds, with what is behind it), and neither
+    // does a thing with holes that are not cut here. (A decal has soft edges too, but it lies on a surface, for which it is pulled nearer, and that one hides what is behind.)
+    const hides=(object,material)=>object.isMesh===true&&!(material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))
+        &&!(material.transmission>0)&&!material.transmissionNode&&!material.backdropNode
+        &&(cuts(material)||material.maskNode||renderer.leavesOutPixels(material)===false);
+    // (three records what is in a bundle group by itself, and does not ask for it again)
+    const bundled=new Map(),groupOf=object=>{for(let o=object.parent;o;o=o.parent)if(o.isBundleGroup)return o;return null;};
+    const isShown=object=>{let o=object;for(;o.parent;o=o.parent)if(!o.visible)return false;return o===scene;};
     const draw=(object,inScene,view,geometry,material,...rest)=>{
         if(!isSource(object))return;
         const own=object.isMesh?captureMaterial(material):material;
         if(own===skipMaterial)return;
-        // (A decal has soft edges too, but it lies on a surface, for which it is pulled nearer, and that one hides what is behind. None of these is replayed without being asked for.)
-        if((material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))||!object.isMesh)seenThrough++;
+        if(!hides(object,material)){seenThrough++;if(groupOf(object))bundled.set(object,material);}
         renderer.renderObject(object,inScene,view,geometry,own,...rest);
     };
+    // (what it does with a thing that hides what is behind it follows from the thing and its material alone, so the draws of such things may be recorded)
+    draw.standing=object=>hides(object,object.material);
     const capture=async(callback,compiles=false)=>{
         const state=T.RendererUtils.saveRendererState(renderer),oldContext=renderer.contextNode;
         const background=scene.background,override=scene.overrideMaterial,shadows=renderer.shadowMap.enabled;
@@ -87,7 +101,11 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
     return {target,objectId,
         /** Whether all that the last picture holds hides what lies behind it. (Glass does not.) */
         get hidesAll(){return seenThrough===0;},
-        render:()=>{if(disposed)return undefined;seenThrough=0;return capture(()=>renderer.render(scene,camera));},
+        render:()=>{
+            if(disposed)return undefined;
+            seenThrough=0;for(const [object,material]of bundled)if(!isShown(object)||hides(object,material))bundled.delete(object);else seenThrough++;
+            return capture(()=>renderer.render(scene,camera));
+        },
         compileAsync:()=>capture(()=>renderer.compileAsync(scene,camera),true),
         dispose(){if(disposed)return;disposed=true;target.dispose();skipMaterial.dispose();for(const release of [...releases.values()])release();},
     };

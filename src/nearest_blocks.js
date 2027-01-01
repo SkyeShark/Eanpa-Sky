@@ -6,9 +6,12 @@
 // The numbers stand in a smaller level of a picture that every material has bound already: a picture of their own would be one too many
 // where sixteen are allowed.
 //
-// The same looks tell which blocks show some of the sky: clouds behind the others need not be worked out (cloudspatial.js).
+// The same looks tell which blocks show some of the sky: clouds behind the others need not be worked out (cloudspatial.js). The clouds stand
+// in the picture on a shell of their own, and what is farther away than that, a planet say, lies behind them: that is sky as well.
 export const BLOCK = 8, LEVEL = Math.log2(BLOCK);
 export const AROUND = [4, 1, 0];          // so many blocks on each side: what red, green and blue hold, 72, 24 and 8 pixels wide
+export const CLOUD_SHELL = 30000;          // metres from the eye
+const BEYOND = CLOUD_SHELL * 0.4;          // (and toward the corners of a wide view that is as far away as this one looks straight ahead)
 
 /**
  * depthNode: the depth of what is on the screen; distanceOf(depth): metres from the eye, more with more depth.
@@ -26,7 +29,7 @@ export function makeNearestBlocks(T, renderer, { depthNode, distanceOf, into }) 
         T.Loop({ start: T.int(from.y), end: T.int(to.y), type: 'int', name: 'row' }, ({ row }) => {
             T.Loop({ start: T.int(from.x), end: T.int(to.x), type: 'int', name: 'column' }, ({ column }) => { const here = T.textureLoad(depthNode, T.ivec2(column, row)).r.toVar(); lowest.assign(T.min(lowest, here)); highest.assign(T.max(highest, here)); });
         });
-        return T.vec4(distanceOf(lowest), T.select(highest.greaterThanEqual(1), 1, 0), 0, 1);          // (1: nothing is drawn there)
+        return T.vec4(distanceOf(lowest), T.select(highest.greaterThanEqual(1).or(distanceOf(highest).greaterThan(BEYOND)), 1, 0), 0, 1);          // (1: nothing is drawn there)
     })());
     // (a thousandth nearer: numbers of 16 bits are rounded, and never to the wrong side)
     const source = T.texture(own.texture), [far] = AROUND, around = quadOf('nearest thing around each block', T.Fn(() => {
