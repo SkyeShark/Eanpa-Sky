@@ -66,16 +66,20 @@ export function dustFloor(heights, climb = 0.2, bridge = 250) {
     const nextTo = (k, other) => { if (Number.isNaN(floor[k])) floor[k] = floor[other]; };
     for (let k = 0; k < floor.length; k++) { if (k % across) nextTo(k, k - 1); if (k >= across) nextTo(k, k - across); }
     for (let k = floor.length - 1; k >= 0; k--) { if ((k + 1) % across) nextTo(k, k + 1); if (k < floor.length - across) nextTo(k, k + across); if (Number.isNaN(floor[k])) floor[k] = 0; }
-    // (level from rim to rim, along the strip or across it; beside a mesa there is always a way that leads away from it, and nothing is raised)
-    const ground = Float32Array.from(floor), over = (count, lines, step, next, far) => {
+    // (level from rim to rim, along the strip or across it, if the gap is steeper than it could climb out of; beside a mesa there is always a way that
+    // leads away from it, and nothing is raised)
+    const ground = Float32Array.from(floor), over = (count, lines, step, next, rise, far) => {
         const line = new Float32Array(count), rims = new Float32Array(count);
         for (let n = 0; n < lines; n++) {
             for (let i = 0; i < count; i++) line[i] = ground[n * next + i * step];
             for (let i = 0; i < count; i++) { let high = -Infinity; for (let d = Math.max(0, i - far); d <= Math.min(count - 1, i + far); d++) if (line[d] > high) high = line[d]; rims[i] = high; }
-            for (let i = 0; i < count; i++) { let low = Infinity; for (let d = Math.max(0, i - far); d <= Math.min(count - 1, i + far); d++) if (rims[d] < low) low = rims[d]; const k = n * next + i * step; if (low > floor[k]) floor[k] = low; }
+            for (let i = 0; i < count; i++) { let low = Infinity; for (let d = Math.max(0, i - far); d <= Math.min(count - 1, i + far); d++) if (rims[d] < low) low = rims[d];
+                if (low <= line[i]) continue; let d = 1; while (!(line[i - d] >= low || line[i + d] >= low)) d++;          // (so many places to the nearer rim)
+                const k = n * next + i * step; if (low - line[i] > rise * d && low > floor[k]) floor[k] = low;
+            }
         }
     };
-    over(across, along, 1, across, Math.round(bridge / 2 * across / wide)); over(along, across, across, 1, Math.round(bridge / 2 * along / long));
+    over(across, along, 1, across, x, Math.round(bridge / 2 * across / wide)); over(along, across, across, 1, z, Math.round(bridge / 2 * along / long));
     const reach = (i, j, di, dj, rise) => { if (i + di >= 0 && i + di < across && j + dj >= 0 && j + dj < along) { const k = j * across + i, other = floor[(j + dj) * across + i + di] + rise; if (other < floor[k]) floor[k] = other; } };
     for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) { reach(i, j, -1, 0, x); reach(i, j, 0, -1, z); reach(i, j, -1, -1, both); reach(i, j, 1, -1, both); }
     for (let j = along - 1; j >= 0; j--) for (let i = across - 1; i >= 0; i--) { reach(i, j, 1, 0, x); reach(i, j, 0, 1, z); reach(i, j, 1, 1, both); reach(i, j, -1, 1, both); }
