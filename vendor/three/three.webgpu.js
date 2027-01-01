@@ -61942,7 +61942,15 @@ class StandingSets {
 		this.nodesPerObject = new WeakMap();
 		this.open = null; // the recording that is being made
 		this.enabled = true;
+		this.renders = 0; // another number whenever a picture is begun or finished, by this renderer or another one
 		this.stats = { recorded: 0, replayed: 0, drawn: 0 };
+
+	}
+
+	/** A picture is begun or finished: what was worked out for the one before is asked anew. */
+	turn() {
+
+		this.renders = ++ _standingRenders;
 
 	}
 
@@ -62052,13 +62060,18 @@ class StandingSets {
 
 		for ( let i = 0; i < objects.length; i ++ ) {
 
-			const object = objects[ i ], item = items[ i ] || ( items[ i ] = { object: null, material: null, geometry: null, count: 0, list: 0, tint: 0, version: undefined, casts: false, receives: false, matrix: new Matrix4() } );
-			const many = object.isInstancedMesh === true, count = many ? object.count : 1, list = many ? object.instanceMatrix.version : 0, tint = many && object.instanceColor !== null ? object.instanceColor.version : 0;
+			const object = objects[ i ];
 
-			if ( item.object !== object || item.material !== object.material || item.geometry !== object.geometry || item.count !== count || item.list !== list || item.tint !== tint || item.version !== object.standingVersion || item.casts !== object.castShadow || item.receives !== object.receiveShadow || item.matrix.equals( object.matrixWorld ) === false ) {
+			let item = items[ i ];
 
-				item.object = object; item.material = object.material; item.geometry = object.geometry; item.count = count; item.list = list; item.tint = tint; item.version = object.standingVersion; item.casts = object.castShadow; item.receives = object.receiveShadow; item.matrix.copy( object.matrixWorld );
+			if ( item === undefined || item.object !== object ) {
 
+				items[ i ] = item = new ThingAsItWas( object );
+				changed = true;
+
+			} else if ( item.isOther() ) {
+
+				item.take();
 				changed = true;
 
 			}
@@ -62076,7 +62089,21 @@ class StandingSets {
 		if ( first.getDynamicCacheKey() !== record.key ) return 1;
 
 		for ( const node of record.before ) nodes.getNodeFrameForRender( first ).updateBeforeNode( node );
-		for ( const node of record.update ) nodes.getNodeFrameForRender( first ).updateNode( node );
+
+		// (the sets of a pass have most of them in common: each is asked once, unless another picture was drawn in between)
+
+		const { renders } = this, frame = nodes.getNodeFrameForRender( first );
+
+		for ( let i = 0; i < record.update.length; i ++ ) {
+
+			const node = record.update[ i ];
+
+			if ( node.askedAt === renders ) continue;
+
+			node.askedAt = renders;
+			frame.updateNode( node );
+
+		}
 
 		if ( record.gone !== this.gone || this.isOther( record ) ) return 1;
 
@@ -62323,7 +62350,7 @@ class StandingSets {
 
 }
 
-let _standingId = 0;
+let _standingId = 0, _standingRenders = 0;
 
 const _standingMatrix = /*@__PURE__*/ new Matrix4();
 const _standingVector = /*@__PURE__*/ new Vector3();
@@ -62354,80 +62381,111 @@ const isSame = ( last, value ) => {
 
 };
 
-const isSamePicture = ( last, version, picture ) => last === picture && ( picture === null || picture === undefined || picture.version === version );
+// all properties of a mesh's material that change its picture: numbers and the like, values that are objects, and pictures. (Not those of
+// lines, points and sprites, nor those of a custom blending or a stencil: such materials are in no set.)
+const _materialNumbers = [
+	'version', 'visible', 'side', 'shadowSide', 'transparent', 'blending', 'colorWrite', 'depthTest', 'depthWrite', 'depthFunc',
+	'premultipliedAlpha', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'alphaToCoverage', 'alphaHash', 'alphaTest', 'wireframe', 'flatShading', 'fog',
+	'toneMapped', 'opacity', 'roughness', 'metalness', 'emissiveIntensity', 'envMapIntensity', 'aoMapIntensity', 'lightMapIntensity', 'bumpScale', 'normalMapType',
+	'displacementScale', 'displacementBias', 'clearcoat', 'clearcoatRoughness', 'ior', 'reflectivity', 'iridescence', 'iridescenceIOR', 'sheen', 'sheenRoughness',
+	'specularIntensity', 'thickness', 'attenuationDistance', 'anisotropy', 'anisotropyRotation', 'dispersion', 'retroreflectivity', 'shininess', 'refractionRatio', 'steps',
+	'transmission', 'castShadowNode'
+];
+const _materialValues = [ 'color', 'emissive', 'specular', 'sheenColor', 'specularColor', 'attenuationColor', 'normalScale', 'clearcoatNormalScale', 'envMapRotation' ];
+const _materialPictures = [
+	'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap', 'envMap', 'lightMap',
+	'normalMap', 'roughnessMap', 'metalnessMap', 'specularMap', 'gradientMap', 'matcap', 'clearcoatMap', 'clearcoatNormalMap',
+	'clearcoatRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'sheenColorMap', 'sheenRoughnessMap', 'specularIntensityMap', 'specularColorMap', 'thicknessMap',
+	'transmissionMap', 'anisotropyMap'
+];
 
 /**
- * EANPA: all properties of a material that change its picture. They stand here by name, one after the other: looked up by a list of
- * names they would take twenty times as long, and this is asked of every material in every pass.
+ * EANPA: what a material was when its set was recorded. Only the properties that it has are looked at, in every pass, and what they
+ * were is kept in lists: that takes a tenth of the time that it takes to compare it with another object, field by field.
  */
 class MaterialAsItWas {
 
 	constructor( material ) {
 
-		const m = this.material = material;
+		const has = ( name ) => material[ name ] !== undefined;
 
-		this.version = m.version; this.visible = m.visible; this.side = m.side; this.shadowSide = m.shadowSide; this.transparent = m.transparent; this.blending = m.blending;
-		this.blendSrc = m.blendSrc; this.blendDst = m.blendDst; this.blendEquation = m.blendEquation; this.blendSrcAlpha = m.blendSrcAlpha; this.blendDstAlpha = m.blendDstAlpha; this.blendEquationAlpha = m.blendEquationAlpha;
-		this.blendAlpha = m.blendAlpha; this.colorWrite = m.colorWrite; this.depthTest = m.depthTest; this.depthWrite = m.depthWrite; this.depthFunc = m.depthFunc; this.premultipliedAlpha = m.premultipliedAlpha;
-		this.polygonOffset = m.polygonOffset; this.polygonOffsetFactor = m.polygonOffsetFactor; this.polygonOffsetUnits = m.polygonOffsetUnits; this.alphaToCoverage = m.alphaToCoverage; this.alphaHash = m.alphaHash; this.alphaTest = m.alphaTest;
-		this.wireframe = m.wireframe; this.flatShading = m.flatShading; this.fog = m.fog; this.toneMapped = m.toneMapped; this.forceSinglePass = m.forceSinglePass; this.opacity = m.opacity;
-		this.roughness = m.roughness; this.metalness = m.metalness; this.emissiveIntensity = m.emissiveIntensity; this.envMapIntensity = m.envMapIntensity; this.aoMapIntensity = m.aoMapIntensity; this.lightMapIntensity = m.lightMapIntensity;
-		this.bumpScale = m.bumpScale; this.normalMapType = m.normalMapType; this.displacementScale = m.displacementScale; this.displacementBias = m.displacementBias; this.clearcoat = m.clearcoat; this.clearcoatRoughness = m.clearcoatRoughness;
-		this.ior = m.ior; this.reflectivity = m.reflectivity; this.iridescence = m.iridescence; this.iridescenceIOR = m.iridescenceIOR; this.sheen = m.sheen; this.sheenRoughness = m.sheenRoughness;
-		this.specularIntensity = m.specularIntensity; this.thickness = m.thickness; this.attenuationDistance = m.attenuationDistance; this.anisotropy = m.anisotropy; this.anisotropyRotation = m.anisotropyRotation; this.dispersion = m.dispersion;
-		this.retroreflectivity = m.retroreflectivity; this.shininess = m.shininess; this.combine = m.combine; this.refractionRatio = m.refractionRatio; this.steps = m.steps; this.rotation = m.rotation;
-		this.size = m.size; this.scale = m.scale; this.dashSize = m.dashSize; this.gapSize = m.gapSize; this.dashOffset = m.dashOffset; this.linewidth = m.linewidth;
-		this.sizeAttenuation = m.sizeAttenuation; this.transmission = m.transmission; this.castShadowNode = m.castShadowNode;
-		this.color = copyOf( m.color ); this.emissive = copyOf( m.emissive ); this.specular = copyOf( m.specular ); this.sheenColor = copyOf( m.sheenColor );
-		this.specularColor = copyOf( m.specularColor ); this.attenuationColor = copyOf( m.attenuationColor ); this.normalScale = copyOf( m.normalScale ); this.clearcoatNormalScale = copyOf( m.clearcoatNormalScale );
-		this.envMapRotation = copyOf( m.envMapRotation ); this.blendColor = copyOf( m.blendColor );
-		this.map = m.map; this.mapVersion = m.map?.version; this.alphaMap = m.alphaMap; this.alphaMapVersion = m.alphaMap?.version; this.aoMap = m.aoMap; this.aoMapVersion = m.aoMap?.version;
-		this.bumpMap = m.bumpMap; this.bumpMapVersion = m.bumpMap?.version; this.displacementMap = m.displacementMap; this.displacementMapVersion = m.displacementMap?.version; this.emissiveMap = m.emissiveMap; this.emissiveMapVersion = m.emissiveMap?.version;
-		this.envMap = m.envMap; this.envMapVersion = m.envMap?.version; this.lightMap = m.lightMap; this.lightMapVersion = m.lightMap?.version; this.normalMap = m.normalMap; this.normalMapVersion = m.normalMap?.version;
-		this.roughnessMap = m.roughnessMap; this.roughnessMapVersion = m.roughnessMap?.version; this.metalnessMap = m.metalnessMap; this.metalnessMapVersion = m.metalnessMap?.version; this.specularMap = m.specularMap; this.specularMapVersion = m.specularMap?.version;
-		this.gradientMap = m.gradientMap; this.gradientMapVersion = m.gradientMap?.version; this.matcap = m.matcap; this.matcapVersion = m.matcap?.version; this.clearcoatMap = m.clearcoatMap; this.clearcoatMapVersion = m.clearcoatMap?.version;
-		this.clearcoatNormalMap = m.clearcoatNormalMap; this.clearcoatNormalMapVersion = m.clearcoatNormalMap?.version; this.clearcoatRoughnessMap = m.clearcoatRoughnessMap; this.clearcoatRoughnessMapVersion = m.clearcoatRoughnessMap?.version; this.iridescenceMap = m.iridescenceMap; this.iridescenceMapVersion = m.iridescenceMap?.version;
-		this.iridescenceThicknessMap = m.iridescenceThicknessMap; this.iridescenceThicknessMapVersion = m.iridescenceThicknessMap?.version; this.sheenColorMap = m.sheenColorMap; this.sheenColorMapVersion = m.sheenColorMap?.version; this.sheenRoughnessMap = m.sheenRoughnessMap; this.sheenRoughnessMapVersion = m.sheenRoughnessMap?.version;
-		this.specularIntensityMap = m.specularIntensityMap; this.specularIntensityMapVersion = m.specularIntensityMap?.version; this.specularColorMap = m.specularColorMap; this.specularColorMapVersion = m.specularColorMap?.version; this.thicknessMap = m.thicknessMap; this.thicknessMapVersion = m.thicknessMap?.version;
-		this.transmissionMap = m.transmissionMap; this.transmissionMapVersion = m.transmissionMap?.version; this.anisotropyMap = m.anisotropyMap; this.anisotropyMapVersion = m.anisotropyMap?.version;
+		this.material = material;
+		this.numberNames = _materialNumbers.filter( has );
+		this.numbers = this.numberNames.map( ( name ) => material[ name ] );
+		this.valueNames = _materialValues.filter( has );
+		this.values = this.valueNames.map( ( name ) => copyOf( material[ name ] ) );
+		this.pictureNames = _materialPictures.filter( has );
+		this.pictures = this.pictureNames.map( ( name ) => material[ name ] );
+		this.versions = this.pictures.map( ( picture ) => picture !== null ? picture.version : 0 );
 
 	}
 
 	isOther() {
 
-		const m = this.material;
+		const { material, numberNames, numbers, valueNames, values, pictureNames, pictures, versions } = this;
 
-		return ( this.version !== m.version || this.visible !== m.visible || this.side !== m.side || this.shadowSide !== m.shadowSide || this.transparent !== m.transparent
-			|| this.blending !== m.blending || this.blendSrc !== m.blendSrc || this.blendDst !== m.blendDst || this.blendEquation !== m.blendEquation || this.blendSrcAlpha !== m.blendSrcAlpha
-			|| this.blendDstAlpha !== m.blendDstAlpha || this.blendEquationAlpha !== m.blendEquationAlpha || this.blendAlpha !== m.blendAlpha || this.colorWrite !== m.colorWrite || this.depthTest !== m.depthTest
-			|| this.depthWrite !== m.depthWrite || this.depthFunc !== m.depthFunc || this.premultipliedAlpha !== m.premultipliedAlpha || this.polygonOffset !== m.polygonOffset || this.polygonOffsetFactor !== m.polygonOffsetFactor
-			|| this.polygonOffsetUnits !== m.polygonOffsetUnits || this.alphaToCoverage !== m.alphaToCoverage || this.alphaHash !== m.alphaHash || this.alphaTest !== m.alphaTest || this.wireframe !== m.wireframe
-			|| this.flatShading !== m.flatShading || this.fog !== m.fog || this.toneMapped !== m.toneMapped || this.forceSinglePass !== m.forceSinglePass || this.opacity !== m.opacity
-			|| this.roughness !== m.roughness || this.metalness !== m.metalness || this.emissiveIntensity !== m.emissiveIntensity || this.envMapIntensity !== m.envMapIntensity || this.aoMapIntensity !== m.aoMapIntensity
-			|| this.lightMapIntensity !== m.lightMapIntensity || this.bumpScale !== m.bumpScale || this.normalMapType !== m.normalMapType || this.displacementScale !== m.displacementScale || this.displacementBias !== m.displacementBias
-			|| this.clearcoat !== m.clearcoat || this.clearcoatRoughness !== m.clearcoatRoughness || this.ior !== m.ior || this.reflectivity !== m.reflectivity || this.iridescence !== m.iridescence
-			|| this.iridescenceIOR !== m.iridescenceIOR || this.sheen !== m.sheen || this.sheenRoughness !== m.sheenRoughness || this.specularIntensity !== m.specularIntensity || this.thickness !== m.thickness
-			|| this.attenuationDistance !== m.attenuationDistance || this.anisotropy !== m.anisotropy || this.anisotropyRotation !== m.anisotropyRotation || this.dispersion !== m.dispersion || this.retroreflectivity !== m.retroreflectivity
-			|| this.shininess !== m.shininess || this.combine !== m.combine || this.refractionRatio !== m.refractionRatio || this.steps !== m.steps || this.rotation !== m.rotation
-			|| this.size !== m.size || this.scale !== m.scale || this.dashSize !== m.dashSize || this.gapSize !== m.gapSize || this.dashOffset !== m.dashOffset
-			|| this.linewidth !== m.linewidth || this.sizeAttenuation !== m.sizeAttenuation || this.transmission !== m.transmission || this.castShadowNode !== m.castShadowNode
-			|| isSame( this.color, m.color ) === false || isSame( this.emissive, m.emissive ) === false || isSame( this.specular, m.specular ) === false
-			|| isSame( this.sheenColor, m.sheenColor ) === false || isSame( this.specularColor, m.specularColor ) === false || isSame( this.attenuationColor, m.attenuationColor ) === false
-			|| isSame( this.normalScale, m.normalScale ) === false || isSame( this.clearcoatNormalScale, m.clearcoatNormalScale ) === false || isSame( this.envMapRotation, m.envMapRotation ) === false
-			|| isSame( this.blendColor, m.blendColor ) === false
-			|| isSamePicture( this.map, this.mapVersion, m.map ) === false || isSamePicture( this.alphaMap, this.alphaMapVersion, m.alphaMap ) === false
-			|| isSamePicture( this.aoMap, this.aoMapVersion, m.aoMap ) === false || isSamePicture( this.bumpMap, this.bumpMapVersion, m.bumpMap ) === false
-			|| isSamePicture( this.displacementMap, this.displacementMapVersion, m.displacementMap ) === false || isSamePicture( this.emissiveMap, this.emissiveMapVersion, m.emissiveMap ) === false
-			|| isSamePicture( this.envMap, this.envMapVersion, m.envMap ) === false || isSamePicture( this.lightMap, this.lightMapVersion, m.lightMap ) === false
-			|| isSamePicture( this.normalMap, this.normalMapVersion, m.normalMap ) === false || isSamePicture( this.roughnessMap, this.roughnessMapVersion, m.roughnessMap ) === false
-			|| isSamePicture( this.metalnessMap, this.metalnessMapVersion, m.metalnessMap ) === false || isSamePicture( this.specularMap, this.specularMapVersion, m.specularMap ) === false
-			|| isSamePicture( this.gradientMap, this.gradientMapVersion, m.gradientMap ) === false || isSamePicture( this.matcap, this.matcapVersion, m.matcap ) === false
-			|| isSamePicture( this.clearcoatMap, this.clearcoatMapVersion, m.clearcoatMap ) === false || isSamePicture( this.clearcoatNormalMap, this.clearcoatNormalMapVersion, m.clearcoatNormalMap ) === false
-			|| isSamePicture( this.clearcoatRoughnessMap, this.clearcoatRoughnessMapVersion, m.clearcoatRoughnessMap ) === false || isSamePicture( this.iridescenceMap, this.iridescenceMapVersion, m.iridescenceMap ) === false
-			|| isSamePicture( this.iridescenceThicknessMap, this.iridescenceThicknessMapVersion, m.iridescenceThicknessMap ) === false || isSamePicture( this.sheenColorMap, this.sheenColorMapVersion, m.sheenColorMap ) === false
-			|| isSamePicture( this.sheenRoughnessMap, this.sheenRoughnessMapVersion, m.sheenRoughnessMap ) === false || isSamePicture( this.specularIntensityMap, this.specularIntensityMapVersion, m.specularIntensityMap ) === false
-			|| isSamePicture( this.specularColorMap, this.specularColorMapVersion, m.specularColorMap ) === false || isSamePicture( this.thicknessMap, this.thicknessMapVersion, m.thicknessMap ) === false
-			|| isSamePicture( this.transmissionMap, this.transmissionMapVersion, m.transmissionMap ) === false || isSamePicture( this.anisotropyMap, this.anisotropyMapVersion, m.anisotropyMap ) === false );
+		for ( let i = 0; i < numbers.length; i ++ ) if ( material[ numberNames[ i ] ] !== numbers[ i ] ) return true;
+		for ( let i = 0; i < values.length; i ++ ) if ( isSame( values[ i ], material[ valueNames[ i ] ] ) === false ) return true;
+
+		for ( let i = 0; i < pictures.length; i ++ ) {
+
+			const picture = material[ pictureNames[ i ] ];
+
+			if ( picture !== pictures[ i ] || ( picture !== null && picture !== undefined && picture.version !== versions[ i ] ) ) return true;
+
+		}
+
+		return false;
+
+	}
+
+}
+
+/** EANPA: a mesh of a set, as it was when it was drawn last. */
+class ThingAsItWas {
+
+	constructor( object ) {
+
+		this.object = object;
+		this.isMany = object.isInstancedMesh === true;
+		this.place = new Float64Array( 16 );
+		this.take();
+
+	}
+
+	take() {
+
+		const { object } = this;
+
+		this.material = object.material;
+		this.geometry = object.geometry;
+		this.casts = object.castShadow;
+		this.receives = object.receiveShadow;
+		this.version = object.standingVersion;
+		this.place.set( object.matrixWorld.elements );
+
+		if ( this.isMany ) {
+
+			this.count = object.count;
+			this.list = object.instanceMatrix.version;
+			this.tint = object.instanceColor !== null ? object.instanceColor.version : 0;
+
+		}
+
+	}
+
+	isOther() {
+
+		const { object, place } = this;
+
+		if ( this.material !== object.material || this.geometry !== object.geometry || this.casts !== object.castShadow || this.receives !== object.receiveShadow || this.version !== object.standingVersion ) return true;
+		if ( this.isMany && ( this.count !== object.count || this.list !== object.instanceMatrix.version || this.tint !== ( object.instanceColor !== null ? object.instanceColor.version : 0 ) ) ) return true;
+
+		const { elements } = object.matrixWorld;
+
+		for ( let i = 0; i < 16; i ++ ) if ( elements[ i ] !== place[ i ] ) return true;
+
+		return false;
 
 	}
 
@@ -64205,6 +64263,7 @@ class Renderer {
 		const previousRecording = this._standing.open;
 
 		this._standing.open = null;
+		this._standing.turn();
 
 		this.lighting.beginRender( scene );
 
@@ -64456,6 +64515,7 @@ class Renderer {
 		this._currentRenderObjectFunction = previousRenderObjectFunction;
 		this._handleObjectFunction = previousHandleObjectFunction;
 		this._standing.open = previousRecording;
+		this._standing.turn();
 
 		this.lighting.finishRender( scene );
 
@@ -67137,6 +67197,11 @@ class UniformsGroup extends UniformBuffer {
 	 */
 	update() {
 
+		// EANPA: a value that all objects share stands in the group of every material. It is compared once, and then the groups ask
+		// only for its version: in a scene of fifty materials that is most of what there is to compare.
+
+		if ( this.groupNode !== undefined && this.groupNode !== null && this.groupNode.shared === true ) return this.updateShared();
+
 		let updated = false;
 
 		for ( const uniform of this.uniforms ) {
@@ -67154,6 +67219,53 @@ class UniformsGroup extends UniformBuffer {
 	}
 
 	/**
+	 * EANPA: as `update()`, for values that are shared (see there).
+	 *
+	 * @return {boolean} Whether one has changed.
+	 */
+	updateShared() {
+
+		const stamp = this.groupNode.version;
+
+		let updated = false;
+
+		for ( const uniform of this.uniforms ) {
+
+			const { node } = uniform.nodeUniform;
+
+			let shared = node.sharedValue;
+			if ( shared === undefined ) shared = node.sharedValue = { stamp: - 1, version: 0, last: undefined };
+
+			if ( shared.stamp !== stamp ) {
+
+				shared.stamp = stamp;
+
+				const { value } = node;
+
+				if ( isSame( shared.last, value ) === false ) {
+
+					if ( shared.last && value && typeof value === 'object' && shared.last.copy !== undefined && shared.last.constructor === value.constructor ) shared.last.copy( value );
+					else shared.last = copyOf( value );
+
+					shared.version ++;
+
+				}
+
+			}
+
+			if ( uniform.sharedVersion === shared.version ) continue;
+
+			uniform.sharedVersion = shared.version;
+
+			if ( this.updateByType( uniform ) === true ) updated = true;
+
+		}
+
+		return updated;
+
+	}
+
+	/**
 	 * Releases the buffer.
 	 */
 	release() {
@@ -67161,6 +67273,8 @@ class UniformsGroup extends UniformBuffer {
 		super.release();
 
 		this._values = null;
+
+		for ( const uniform of this.uniforms ) uniform.sharedVersion = undefined; // EANPA: (a new buffer holds nothing yet)
 
 	}
 

@@ -75,7 +75,10 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   `tests/standing-sets.test.mjs`, which compares every draw with and without it.
 - `VelocityNode` keeps the camera's view of the frame before in the render group, like the projection beside it. It
   was written into the buffer of every object, in every frame.
-- A value of a uniform group is asked once what kind it is, not in every update (`uniform.kind`).
+- Values that all objects share (`renderGroup`, `frameGroup`) stand in the group of every material. Each is compared
+  once a render, and the groups ask only for its version (`UniformsGroup.updateShared()`); before, a scene of fifty
+  materials compared the same sun, wind and fog fifty times in every pass. And a value is asked once what kind it is,
+  not in every update (`uniform.kind`).
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.
