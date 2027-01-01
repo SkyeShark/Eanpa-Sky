@@ -55,6 +55,19 @@ const plan = () => {
 };
 
 /**
+ * The ground that driven dust runs over, from the heights of the strip of land. It climbs a gentle slope and flows round a cliff, so
+ * this ground rises no more steeply than it can climb: `climb`, metres a metre. (Measured from the bare heights it stood on a mesa as high
+ * as each fold of the rock said, somewhere between the plain below and the plateau above, in spikes.)
+ */
+export function dustFloor(heights, climb = 0.2) {
+    const { across, along, wide, long } = FRONT_LAND, x = wide / across * climb, z = long / along * climb, both = Math.hypot(x, z), floor = Float32Array.from(heights);
+    const reach = (i, j, di, dj, rise) => { if (i + di >= 0 && i + di < across && j + dj >= 0 && j + dj < along) { const k = j * across + i, other = floor[(j + dj) * across + i + di] + rise; if (other < floor[k]) floor[k] = other; } };
+    for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) { reach(i, j, -1, 0, x); reach(i, j, 0, -1, z); reach(i, j, -1, -1, both); reach(i, j, 1, -1, both); }
+    for (let j = along - 1; j >= 0; j--) for (let i = across - 1; i >= 0; i--) { reach(i, j, 1, 0, x); reach(i, j, 0, 1, z); reach(i, j, 1, 1, both); reach(i, j, -1, 1, both); }
+    return floor;
+}
+
+/**
  * `steps`: how many looks into the lump volumes a ray may spend on its way to and into the dust.
  * Up to 25 more go into its light.
  */
@@ -334,6 +347,7 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
     mesh.frustumCulled = mesh.visible = false;
     mesh.renderOrder = -11;
     let known = 0;
+    const heights = new Float32Array(FRONT_LAND.across * FRONT_LAND.along);      // (the land as it was felt so far)
     Object.assign(mesh.userData, { noWet: true, noSupportCheck: true, noCloudShadow: true, noSSR: true, noSSRSource: true });
     return {
         uniforms: u, mesh, material,
@@ -368,9 +382,10 @@ export function makeDustFront(T, { sky, mist, name = 'dust front', steps = 65 })
             const until = performance.now() + share;
             do {
                 const [i, j, block] = all[known++], side = f.z + ((i + block / 2) / across - 0.5) * wide, p = f.w + behind - (j + block / 2) / along * long;
-                const high = T.DataUtils.toHalfFloat(Math.max(-6e4, Math.min(6e4, groundAt(f.x * p - f.y * side, f.y * p + f.x * side))));
-                for (let y = j; y < j + block; y++) image.data.fill(high, y * across + i, y * across + i + block);
+                const high = Math.max(-6e4, Math.min(6e4, groundAt(f.x * p - f.y * side, f.y * p + f.x * side)));
+                for (let y = j; y < j + block; y++) heights.fill(high, y * across + i, y * across + i + block);
             } while (known < all.length && performance.now() < until);
+            dustFloor(heights).forEach((high, k) => { image.data[k] = T.DataUtils.toHalfFloat(high); });
             mist.land.needsUpdate = true;
         },
         dispose() { mesh.parent?.remove(mesh); mesh.geometry.dispose(); material.dispose(); },

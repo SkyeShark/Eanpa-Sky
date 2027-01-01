@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as WebGPU from '../vendor/three/three.webgpu.js';
 import {T as Numbers, Vec, Num, num, screen} from './fixtures/shader-numbers.mjs';
-import {makeGroundMist} from '../engine/ground_mist.js';
+import {FRONT_LAND, makeGroundMist} from '../engine/ground_mist.js';
+import {dustFloor} from '../engine/dust_front.js';
 
 // The foot of a dust storm: what lies between the viewer and its wall. The real weather brings the wall, then the engine's
 // own shader code says, on plain numbers, how much dust hides a place.
@@ -54,6 +55,23 @@ test('it takes in what stands in it: the foot before the top, the near before th
     const w = await storm({land:hill}), s = w.until(800), {x, z} = w.real.front.value; assert.ok(hill(-x * 640, -z * 640) > 50, 'the hill stands before the wall');
     const post = up => mean(sides.map(side => s.cover(s.place(560, side, up)))); assert.ok(post(0) > post(15) + .1 && post(15) > post(40) + .1, [0, 15, 40].map(u => post(u).toFixed(2)).join(' '));
     const near = mean(sides.map(side => s.cover(s.place(420, side)))), far = mean(sides.map(side => s.cover(s.place(640, side)))); assert.ok(far > near + .3 && far > .8, `${near} ${far} (the crest of the hill)`); w.end();
+});
+test('dust climbs a gentle slope and flows round a cliff', () => {
+    const {across, along, wide, long} = FRONT_LAND, at = f => Float32Array.from({length:across * along}, (_, k) => f((k % across - across / 2) * wide / across, (Math.floor(k / across) - along / 2) * long / along)), middle = along / 2 * across + across / 2;
+    const gentle = at((x, z) => 5 + 50 * Math.exp(-(x * x + z * z) / 420 ** 2)); dustFloor(gentle).forEach((v, k) => assert.ok(Math.abs(v - gentle[k]) < .01, `${v} of ${gentle[k]} m`));
+    const mesa = dustFloor(at((x, z) => Math.abs(x) < 160 && Math.abs(z) < 120 ? 90 : 0)); assert.ok(mesa[middle] > 15 && mesa[middle] < 45, `the middle of the plateau counts for ${mesa[middle].toFixed(0)} m of 90`);
+    // (from one place to the next it may rise by a fifth)
+    for (let j = 0; j < along; j++) for (let i = 1; i < across; i++) assert.ok(Math.abs(mesa[j * across + i] - mesa[j * across + i - 1]) <= .2 * wide / across + 1e-3);
+});
+test('before the face of a mesa it stands as on the plain, and not in spikes that follow the folds of the rock', async () => {
+    const way = [-Math.sin(.3), -Math.cos(.3)], mesa = (x, z) => { const out = x * way[0] + z * way[1], side = x * -way[1] + z * way[0]; return out > 560 && out < 860 && Math.abs(side) < 130 ? 62 : 0; };
+    const w = await storm({land:mesa}), s = w.until(640), eye = [0, 1.7, 0], covers = [];
+    for (let side = -110; side <= 110; side += 4) {
+        const out = 560 + 5 * Math.sin(side / 6) + 3 * Math.sin(side / 2.4 + 1), at = [way[0] * out - way[1] * side, 24, way[1] * out + way[0] * side], d = at.map((v, i) => v - eye[i]), far = Math.hypot(...d);
+        covers.push(1 - s.mist.driven(new Vec(eye), new Vec(d.map(v => v / far)), new Num(far)).d[0]);
+    }
+    let kink = 0; for (let i = 1; i < covers.length - 1; i++) kink = Math.max(kink, Math.abs(covers[i - 1] - 2 * covers[i] + covers[i + 1]));
+    assert.ok(Math.max(...covers) > .2, covers.map(v => v.toFixed(2)).join(' ')); assert.ok(kink < .12, `from one fold to the next ${kink.toFixed(2)}: ${covers.map(v => v.toFixed(2)).join(' ')}`); w.end();
 });
 test('the haze before the wall is brown like the wall, and blue as ever on the other side', async () => {
     const w = await storm(), s = w.until(1000), {x, z} = w.real.front.value, blue = new Vec([.30, .38, .50]);
