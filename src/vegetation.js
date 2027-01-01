@@ -21,6 +21,7 @@ export async function loadPlants(loader) {
 }
 
 export async function makeVegetationScene(T, { terrain, plants, snowOf = () => globalThis._weather?.system?.snow ?? null } = {}) {
+    impostorSnow.setGroup(T.renderGroup);      // (one for all far pictures: while snow falls it changes in every frame, and would end their recordings)
     const response = await fetch(LAYOUT, { cache: 'force-cache' });
     if (!response.ok) throw new Error(`Unable to load the places of the plants (${response.status})`);
     const layout = await response.json(), group = new T.Group(), individuals = [];

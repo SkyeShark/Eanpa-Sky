@@ -953,8 +953,9 @@ scene.fog = new THREE.FogExp2(0xb2a18d, 0.00105);
 // brightness snap when pitching). Override the fog factor with true radial
 // distance so haze depends only on where a fragment is, never where the
 // camera points. Color/density still follow scene.fog (palette-driven).
-const fogColorUniform = THREE.uniform(scene.fog.color);
-const fogDensityUniform = THREE.uniform(scene.fog.density);
+// (Both change in every frame while the weather or the hour does: in the group that all share, or every recording of the land would be over, see src/standing.js.)
+const fogColorUniform = THREE.uniform(scene.fog.color).setGroup(THREE.renderGroup);
+const fogDensityUniform = THREE.uniform(scene.fog.density).setGroup(THREE.renderGroup);
 // The weather's own mist (rain haze, fog, snow, dust) joins in, the same one the
 // sky draws, so land and horizon fade into one grey.
 scene.fogNode = sharedGroundMist(THREE).fogNode({ color: fogColorUniform, density: fogDensityUniform });

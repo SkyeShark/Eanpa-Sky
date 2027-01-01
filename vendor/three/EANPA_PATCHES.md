@@ -71,7 +71,10 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   (`uniform( 0 ).setGroup( renderGroup )`): a set that owns one is never recorded. What `onObjectUpdate()` works out
   for a mesh cannot be seen from outside: whoever changes it raises the mesh's `standingVersion`. Meshes of a set are
   not culled. Transparent, skinned, morphing and batched ones, those with several materials, a `renderOrder` or a
-  stencil are drawn as always. `standing.enabled = false` switches all of it off, `standing.stats` counts. Covered by
+  stencil are drawn as always. Who looks is no part of a recording: the six sides of a cube have one together, and a
+  host that draws several cubes with one camera names the one it draws in `camera.standingView`. After some hundred
+  pictures a set is recorded anew, since something else may be near by then. `standing.last` names sets that are drawn
+  after the others. `standing.enabled = false` switches all of it off, `standing.stats` counts. Covered by
   `tests/standing-sets.test.mjs`, which compares every draw with and without it.
 - `VelocityNode` keeps the camera's view of the frame before in the render group, like the projection beside it. It
   was written into the buffer of every object, in every frame.

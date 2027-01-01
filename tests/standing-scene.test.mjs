@@ -25,3 +25,8 @@ test('the sample scene has a set for what never changes, for plants, for bushes 
     assert.deepEqual([temple.group.children[0].standing, orb.children[0].standing, door.standing], ['camp', undefined, undefined], 'the orb turns and the gate sinks');
     assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /\nstandingScene\(\{ terrain, temple, dressing, vegetation \}\);/);
 });
+
+test('the page keeps the values of its haze in the group that all share', () => {
+    const page = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+    for (const name of ['color', 'density']) assert.match(page, new RegExp(`THREE\\.uniform\\(scene\\.fog\\.${name}\\)\\.setGroup\\(THREE\\.renderGroup\\)`), name);
+});

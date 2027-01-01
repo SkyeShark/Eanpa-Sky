@@ -61999,6 +61999,8 @@ class StandingSets {
 
 		const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
 
+		if ( record.renderObjects.length > 0 ) record.renderObjects[ 0 ].camera = camera; // (who looks: one recording serves all sides of a cube)
+
 		const change = this.hasChanged( record, objects, scene, lightsNode );
 
 		if ( change > 0 ) {
@@ -62018,13 +62020,14 @@ class StandingSets {
 			this.stats.drawn ++;
 			this.draw( objects, camera, scene, lightsNode );
 
-		} else if ( record.ready === false || frameId >= record.until ) {
+		} else if ( record.ready === false || record.left <= 0 ) {
 
 			this.make( record, objects, camera, scene, lightsNode );
-			record.until = frameId + 240 + ( record.id * 37 ) % 120; // (not all of them in one frame)
+			record.left = 240 + ( record.id * 37 ) % 120; // (after that many pictures what is near first may be another; not all of them in one frame)
 
 		} else {
 
+			record.left --;
 			this.replay( record );
 
 		}
@@ -62038,14 +62041,19 @@ class StandingSets {
 		let byCamera = this.records.get( context );
 		if ( byCamera === undefined ) this.records.set( context, byCamera = new WeakMap() );
 
-		let byName = byCamera.get( camera );
-		if ( byName === undefined ) byCamera.set( camera, byName = new Map() );
+		// (Who looks is no part of a recording: the viewer moves as well. So the six sides of a cube have one together, and a host that draws
+		// several cubes with one camera says with `standingView`, any object, which of them it is drawing.)
+
+		const view = camera.standingView !== undefined ? camera.standingView : camera.parent !== null && camera.parent.type === 'CubeCamera' ? camera.parent : camera;
+
+		let byName = byCamera.get( view );
+		if ( byName === undefined ) byCamera.set( view, byName = new Map() );
 
 		let record = byName.get( name );
 
 		if ( record === undefined ) {
 
-			record = { id: _standingId ++, ready: false, settle: 2, changedAt: - 10, until: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
+			record = { id: _standingId ++, ready: false, settle: 2, changedAt: - 10, left: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
 			byName.set( name, record );
 
 		}

@@ -76,7 +76,8 @@ your objects need the same one, or hills stand out against the grey behind them.
 ```js
 import { sharedGroundMist } from './engine/ground_mist.js';
 
-const color = THREE.uniform(scene.fog.color), density = THREE.uniform(scene.fog.density);
+const shared = (value) => THREE.uniform(value).setGroup(THREE.renderGroup);      // (one for all objects, not one for each)
+const color = shared(scene.fog.color), density = shared(scene.fog.density);
 scene.fogNode = sharedGroundMist(THREE).fogNode({ color, density });
 ```
 

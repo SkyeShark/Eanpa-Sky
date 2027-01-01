@@ -26,9 +26,9 @@ async function yard(standing) {
     let prepared = 0; const direct = renderer._renderObjectDirect; renderer._renderObjectDirect = function (...a) { prepared++; return direct.apply(this, a); };
     return Object.assign(seen, {gpu, renderer, scene, camera, sun, wind, tint, bark, stone, leaf, land, walls, trees, ball, target,
         /** one picture: what the card was told */
-        frame() {
+        frame(draw = null) {
             renderer._nodes.nodeFrame.update(); gpu.draws.length = 0; prepared = 0;
-            renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(null);
+            if (draw) draw(seen); else { renderer.setRenderTarget(target); renderer.render(scene, camera); renderer.setRenderTarget(null); }
             seen.prepared = prepared; return gpu.draws.map(d => ({pipeline:d.pipeline.replace(/_\d+$/, ''), target:d.target, width:d.width, count:d.count, instances:d.instances, textures:d.textures, numbers:[...d.buffers, ...d.vertices].map(b => Array.from(b).join(' ')).sort()})).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
         }});
 }
@@ -85,6 +85,31 @@ test('a set that changes in every frame is drawn as always, and recorded once it
     for (let i = 0; i < 8; i++) { both(y => { y.trees.count = 3 + i % 3; }); same(`tree lists that change, ${i}`); }
     assert.equal(kept.renderer.standing.stats.recorded, before, 'no recording for one picture each');
     same('still again', 4); assert.ok(kept.renderer.standing.stats.recorded > before);
+});
+
+// (A change of weather or of the hour moves the haze in every frame, for minutes: as a value of each object's own it would end every recording.)
+test('haze that changes in every frame ends no recording, as long as all share its values', async () => {
+    const {both, kept, same} = await pair();
+    both(y => { const shared = v => T.uniform(v).setGroup(T.renderGroup); y.haze = {color:shared(new T.Color(0.5, 0.6, 0.7)), density:shared(0.01)}; y.scene.fogNode = T.fog(y.haze.color, T.densityFogFactor(y.haze.density)); });
+    same('at first', 5); const {recorded, drawn} = kept.renderer.standing.stats;
+    for (let i = 0; i < 12; i++) { both(y => { y.haze.density.value += 0.002; y.haze.color.value.r += 0.01; }); same(`haze, ${i}`); }
+    assert.deepEqual([kept.renderer.standing.stats.recorded, kept.renderer.standing.stats.drawn], [recorded, drawn]); assert.equal(kept.prepared, 2, 'the ball alone');
+});
+
+// (A mirror ball gets a new picture every few seconds, one side a frame. With a recording for each side there would be a new one every time.)
+test('the six sides of a cube have one recording together, and each is drawn as it would be without', async () => {
+    const {plain, kept, both} = await pair(), {stats} = kept.renderer.standing;
+    both(y => { y.rig = new T.CubeCamera(0.1, 200, new T.CubeRenderTarget(32, {type:T.HalfFloatType})); y.rig.position.set(1, 2, 3); y.rig.coordinateSystem = y.renderer.coordinateSystem; y.rig.updateCoordinateSystem(); y.rig.updateMatrixWorld(true); y.scene.traverse(o => { o.frustumCulled = false; }); });          // (a set is not culled: to compare, nothing is)
+    const side = i => y => { y.renderer.setRenderTarget(y.rig.renderTarget, i); y.renderer.render(y.scene, y.rig.children[i]); y.renderer.setRenderTarget(null); }, same = (i, why) => { const [a, b] = [plain.frame(side(i)), kept.frame(side(i))]; assert.equal(b.length, a.length, why); b.forEach((d, k) => assert.deepEqual(d, a[k], `${why}: draw ${k}`)); };
+    for (let i = 0; i < 6; i++) same(i, `first round, side ${i}`);
+    const {recorded, drawn} = stats, sets = 2; assert.equal(recorded % sets, 0);
+    for (let round = 2; round < 5; round++) { for (let i = 0; i < 400; i++) kept.renderer._nodes.nodeFrame.update(); both(y => { y.rig.position.x += 2; y.rig.updateMatrixWorld(true); }); for (let i = 0; i < 6; i++) same(i, `round ${round}, side ${i}`); }
+    assert.deepEqual([stats.recorded, stats.drawn], [recorded, drawn], 'nothing has changed about what stands there');
+    // another mirror with the same camera leaves other things out (the shadows lie as they are, as in a capture)
+    both(y => { y.sun.shadow.autoUpdate = false; });
+    both(y => { for (const s of y.rig.children) s.standingView = y.walls; y.walls[0].visible = false; }); for (let i = 0; i < 6; i++) same(i, `another mirror, side ${i}`);
+    const after = stats.recorded; both(y => { for (const s of y.rig.children) delete s.standingView; y.walls[0].visible = true; }); for (let i = 0; i < 6; i++) same(i, `the first again, side ${i}`);
+    assert.equal(stats.recorded, after, 'and the first one goes on with what it has');
 });
 
 // (The card shades every surface as it comes: land that is drawn first is shaded below the walls and trees that cover it a moment later.)

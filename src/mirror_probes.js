@@ -84,6 +84,7 @@ export function makeMirrorProbes(T, renderer, scene, viewCamera, capture, { size
         const here = looks?.() ?? null; if (changed(mirror, here) > 0.4) hurried = true;          // (it has jumped: no slow flowing in)
         current = mirror; face = 0; mirror.taken = now(); mirror.due = false; mirror.looks = here && [...here];
         rig.position.copy(mirror.at); rig.updateMatrixWorld(true);
+        for (const side of rig.children) side.standingView = mirror;          // (each mirror leaves itself out: its recordings are not those of another one)
     };
     const drawFace = () => {
         const camera = rig.children[face], behind = paintSky?.(tile, camera) === true;

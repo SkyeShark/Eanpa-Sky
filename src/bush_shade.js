@@ -32,7 +32,7 @@ export function shadeBody(T, crown, { open = 0.22, inner = 0.85, lift = LIFT } =
 }
 
 export function bushShades(T, plants) {
-    const material = new T.MeshBasicNodeMaterial({ color: 0x000000 }), snow = T.uniform(0), at = T.positionLocal, stands = T.attribute('standsOn', 'vec3'); material.name = 'shadow of a bush';
+    const material = new T.MeshBasicNodeMaterial({ color: 0x000000 }), snow = T.uniform(0).setGroup(T.renderGroup), at = T.positionLocal, stands = T.attribute('standsOn', 'vec3'); material.name = 'shadow of a bush';
     // Snow buries the foot of a bush. Its body then ends as far above the snow as it does above bare ground (within the snow's surface it would throw stripes), and one that is
     // buried whole stays below. standsOn: the ground it stands on, the height of its top, how far above what lies there it ends at most.
     const free = stands.y.sub(stands.x).sub(snow).max(0), ends = stands.x.add(snow).add(free.mul(0.85).min(stands.z)); material.positionNode = T.vec3(at.x, at.y.max(ends).min(stands.y), at.z);
