@@ -225,7 +225,9 @@ from the same camera, with one texel for a block of pixels (RG, 32-bit floats): 
 above zero where anything of the sky shows in that block. Clouds behind the others are
 not worked out, and what is seen of the sky stays the same to the last digit. The
 pipeline in `src/` draws where everything stands before all else and hands such a picture
-out with `look()`, or null while something that can be seen through stands in view.
+out with `look()`, or null while something that can be seen through stands in view (a
+`transparent` material that writes depth; a decal, pulled nearer by its `polygonOffset`,
+lies on something and does not count).
 Nothing may be moved between `look()` and `render()`.
 
 Custom hosts can instead import `makeCachedCloudDisplay` from

@@ -59,7 +59,8 @@ export function makeReflectionGeometry(T,renderer,scene,camera,receiverIds){
         if(!isSource(object))return;
         const own=object.isMesh?captureMaterial(material):material;
         if(own===skipMaterial)return;
-        if(material.transparent||!object.isMesh)seenThrough++;          // (never one of those that are replayed without being asked for)
+        // (A decal has soft edges too, but it lies on a surface, for which it is pulled nearer, and that one hides what is behind. None of these is replayed without being asked for.)
+        if((material.transparent&&!(material.polygonOffset&&material.polygonOffsetFactor<0))||!object.isMesh)seenThrough++;
         renderer.renderObject(object,inScene,view,geometry,own,...rest);
     };
     const capture=async(callback,compiles=false)=>{

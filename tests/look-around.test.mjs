@@ -30,6 +30,8 @@ test('what it says of an empty sky is not the name of any thing', async () => {
 test('behind glass all clouds are worked out', async () => {
     const glass = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardNodeMaterial({name:'glass', transparent:true, opacity:0.4})); glass.position.set(0, 1.6, 9); scene.add(glass);
     camera.updateMatrixWorld(true); assert.equal((await picture()).skyIn, null, 'a pane that writes its depth looks like a wall'); glass.position.z = 400; assert.ok((await picture()).skyIn, 'one that is out of view hides nothing'); scene.remove(glass);
+    const decal = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshStandardNodeMaterial({name:'decal', transparent:true, alphaTest:0.1, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1})); decal.position.set(0, 1.6, 9); scene.add(decal);
+    assert.ok((await picture()).skyIn, 'a decal lies on something that hides the sky'); scene.remove(decal);
 });
 
 test('it cuts the same holes as the picture, wherever the cut comes from', async () => {
