@@ -108,20 +108,31 @@ export function makeGroundMist(T) {
      * known exactly (its height over the land runs evenly along the ray, and the dust ends softly at a height), so there are no
      * steps to see; the lumps are looked up where the ray comes through its back. So it lies in front of and behind things as it
      * should, whatever they are, and it costs a material no picture.
+     *
+     * A surge that passes over the viewer must do so for all directions alike. Its edge is looked up where a ray comes to it, and far to the side that is
+     * another lobe every few degrees: some directions said "in the dust" and their neighbours "before it", and the haze stood in upright stripes.
      */
     const SURGES = 5, SOFT = 0.14, TOP = 0.66, HEAD = 150;
     const met = Fn(([here, there, long_, sun, driven, moment]) => {
         const a = here.xy, b = there.xy, change = a.y.sub(b.y).toVar(), distance = long_, surge = moment.x, thicker = moment.y, pixel = moment.z;
-        const even = select(abs(change).lessThan(0.01), float(0.01), change).toVar(), crossing = clamp(a.y.div(even), 0, 1).toVar(), out = a.y.greaterThan(0).toVar(), ends = b.y.greaterThan(0).toVar();
+        const along = abs(b.x.sub(a.x)).toVar(), even = select(abs(change).lessThan(0.01), float(0.01), change).toVar(), crossing = clamp(a.y.div(even), 0, 1).toVar(), out = a.y.greaterThan(0).toVar(), ends = b.y.greaterThan(0).toVar();
         const behind = select(out, select(ends, float(0), crossing.oneMinus()), select(ends, crossing, float(1))).toVar(), through = float(1).toVar(), glow = float(0).toVar();
         If(behind.lessThan(0.999).and(min(a.y, b.y).lessThan(driven.y.mul(1.3))).and(driven.x.greaterThan(1e-6)), () => {
             const gone = surge.floor().toVar(), step = surge.sub(gone).toVar();
             T.Loop({ start: 0, end: SURGES, type: 'int' }, ({ i }) => {
                 const age = float(i).add(step).div(SURGES).toVar(), own = float(i).sub(gone).toVar(), lead = pow(age.oneMinus(), 1.4).mul(driven.y).toVar();
-                // its edge bulges forward in lobes, with clefts between them
-                const side = mix(here.x, there.x, clamp(a.y.sub(lead).div(even), 0, 1)).toVar();
-                const bulge = cos(vec2(side.div(61), side.div(23)).add(own.mul(vec2(1.9, 0.7))).add(sin(vec2(side.div(143), side.div(37)).add(own.mul(vec2(2.6, 1)))).mul(vec2(1.1, 0.9)))).toVar(), lobes = dot(sqrt(bulge.mul(bulge).add(0.05)), vec2(0.65, 0.35));
-                const edge = lead.mul(lobes.mul(0.62).add(0.60)).toVar();
+                // Its edge bulges forward in lobes, with clefts between them: how far ahead of the front it lies at a place. (seen: how much shows of the large ones and of the small)
+                const edgeAt = (side, seen) => {
+                    const bulge = cos(vec2(side.div(61), side.div(23)).add(own.mul(vec2(1.9, 0.7))).add(sin(vec2(side.div(143), side.div(37)).add(own.mul(vec2(2.6, 1)))).mul(vec2(1.1, 0.9)))).toVar();
+                    return lead.mul(dot(mix(vec2(0.67), sqrt(bulge.mul(bulge).add(0.05)), seen), vec2(0.65, 0.35)).mul(0.62).add(0.60)).toVar();
+                };
+                // Where a ray comes to it. (turn: metres that this place moves as one turns by a radian. One that runs along it passes many lobes within a few degrees, and no single one counts.)
+                const side = mix(here.x, there.x, clamp(a.y.sub(lead).div(even), 0, 1)).toVar(), turn = along.mul(along).add(even.mul(even)).div(max(even.mul(even), 1)).mul(abs(a.y.sub(lead))).toVar();
+                const shows = smoothstep(2, 14, turn.div(vec2(191, 72))).oneMinus().toVar(), comes = edgeAt(side, shows);
+                // Whether the viewer stands in it is told by its edge where the viewer stands: then it lies at least a little behind in all directions, or a little before.
+                const before = a.y.sub(edgeAt(here.x, vec2(1))).toVar(), one = mix(max(comes, a.y.sub(before.clamp(-15, 0))), min(comes, a.y.sub(before.clamp(0, 15))), smoothstep(-20, 20, before));
+                // Along it a ray meets tips and clefts in turn: the dust begins at the tips, and is as thin there as few of them reach so far out.
+                const clefts = lead.mul(0.78).toVar(), deep = lead.mul(0.46).add(1e-3).toVar(), edge = mix(clefts.add(deep), one, shows.x).toVar();
                 const first = a.y.sub(edge).div(even), last = a.y.div(even), from = clamp(min(first, last), 0, 1).toVar(), to = clamp(max(first, last), 0, 1).toVar();
                 If(to.greaterThan(from), () => {
                     const y1 = mix(here.z, there.z, from).toVar(), y2 = mix(here.z, there.z, to).toVar(), full = pow(age, 1.5).mul(driven.w).add(driven.z).toVar();
@@ -135,13 +146,14 @@ export function makeGroundMist(T) {
                     const pierced = dives.mul(dives).div(dives.mul(dives).add(full.mul(full).mul(0.25))).toVar(), shown = vec4(1, seen(113).mul(pierced), 1, seen(41).mul(pierced)).toVar(), bent = vec4(shown.y, 1, shown.w, 1);
                     const way = vec4(at.x.div(47), back.div(36), at.x.div(17), back.div(13)).add(sin(vec4(back.div(58), at.x.div(66), back.div(21), at.x.div(25)).add(own.mul(vec4(1.3, 2.2, 0.6, 1.7)))).mul(bent).mul(1.1)).toVar();
                     const wave = cos(way).toVar(), round = sqrt(wave.mul(wave).add(0.06)).toVar(), sizes = vec4(0.32, 0.28, 0.22, 0.18), lump = dot(mix(vec4(0.67), round, shown), sizes).toVar();
-                    // (it is low over its nose: how far behind that the ray runs, on the whole)
-                    const high = full.mul(lump.add(0.35)).mul(exp(edge.sub(mix(a.y, b.y, from.add(to).mul(0.5))).max(0).div(-38)).mul(-0.62).add(1)).toVar();
+                    // It is low over its nose: how far behind that the ray runs, on the whole, as long as it is in the dust. (One that rises is soon above it.)
+                    const half = min(to.sub(from), full.div(max(there.z.sub(here.z), 1e-3))).mul(0.5), middle = mix(a.y, b.y, from.add(half)).toVar(), behindNose = edge.sub(middle).max(0).toVar(), filled = mix(middle.sub(clefts).div(deep).clamp(0, 1).oneMinus(), 1, shows.x);
+                    const high = max(full.mul(lump.add(0.35)).mul(exp(behindNose.div(-38)).mul(-0.62).add(1)).mul(smoothstep(-4.5, 30, behindNose)), 0.05).toVar();
                     // its mean between two heights: whole below, nothing above, with a soft step between
                     const under = (y) => { const x = y.div(high).sub(TOP).div(SOFT); return y.sub(high.mul(SOFT).mul(T.log(exp(min(x, 30)).add(1)).add(max(x.sub(30), 0)))); };
                     const flat = abs(fall).lessThan(high.mul(0.03)).toVar(), mean = clamp(select(flat, exp(min(y1.add(y2).mul(0.5).div(high).sub(TOP).div(SOFT), 40)).add(1).reciprocal(), under(y1).sub(under(y2)).div(select(flat, float(1), fall))), 0, 1);
                     const long = to.sub(from).mul(distance).toVar();
-                    const left = exp(driven.x.mul(long).mul(long.div(long.add(45))).mul(mean).mul(smoothstep(0, 0.22, age)).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
+                    const left = exp(driven.x.mul(long).mul(long.div(long.add(45))).mul(mean).mul(filled).mul(smoothstep(0, 0.22, age)).negate()).toVar(), gain = through.mul(left.oneMinus()).toVar();
                     // light from the sun's side on its lumps, less in the creases between them and at their feet
                     const slope = sin(way).mul(wave).div(round).mul(shown).mul(sizes).toVar(), lit = slope.x.add(slope.z).mul(sun.x).sub(slope.y.add(slope.w).mul(sun.y));
                     glow.addAssign(gain.mul(lump.mul(0.42).add(0.66).add(lit.mul(0.6)).add(clamp(mix(y1, y2, into).div(high), 0, 1).mul(0.10))));
