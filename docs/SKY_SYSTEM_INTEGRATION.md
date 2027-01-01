@@ -122,6 +122,25 @@ around it. `sky.bakeView(renderer, target, camera)` puts the sky into one side o
 a square target of half floats without depth; copy that into the cube and draw the scene over it. `bakeEnv` must have run
 once, its pipeline is used again. `src/mirror_probes.js` does all of this for a scene.
 
+## What stands still
+
+With a sky, shadows and reflections a scene is drawn several times a frame, and three.js prepares every mesh anew each
+time. In the sample scene that was most of the processor's work, whatever the quality of the sky, for some two hundred
+draws of which nearly none had changed. With the vendored three, tell it what stands still:
+
+```js
+import { standStill } from './src/standing.js';
+standStill(temple, 'temple', (object) => object.name === 'gate');      // everything below it, except for what moves
+standStill(rocks, 'rocks');                                            // a set of its own: this one changes as the viewer walks
+```
+
+The draws of a set are then recorded once for each pass and replayed with one call. Nothing has to be said when
+something does change, a colour, a picture, the number of instances, a place: it is noticed, drawn as always and recorded
+anew. Put into one set what changes together. Your own values that change in every frame belong into a shared group,
+`uniform(0).setGroup(THREE.renderGroup)`, or their set is never recorded. The rules are in
+[vendor/three/EANPA_PATCHES.md](../vendor/three/EANPA_PATCHES.md) under `object.standing`. Snow that lies on copies joins
+their set: `snow.dressPlant(model, { copies, into, standing: 'rocks' })`.
+
 ## Performance cloud display
 
 The existing three presets remain. Performance uses a periodically captured

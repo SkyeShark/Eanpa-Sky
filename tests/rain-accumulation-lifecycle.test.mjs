@@ -4,9 +4,9 @@ import * as WebGPU from '../vendor/three/three.webgpu.js';
 import {makeRainAccumulationField} from '../engine/rain_accumulation_field.js';
 
 function fixture(){
-    const targets=[],materials=[];
+    const targets=[],materials=[],copies=[];
     const renderer={target:{host:true},mrt:{host:true},contextNode:{host:true},
-        setRenderTarget(v){this.target=v},setMRT(v){this.mrt=v}};
+        setRenderTarget(v){this.target=v},setMRT(v){this.mrt=v},initRenderTarget(){},copyTextureToTexture(from,to){copies.push([from,to])}};
     const T={...WebGPU,...WebGPU.TSL,
         RenderTarget:class extends WebGPU.RenderTarget{constructor(...args){super(...args);targets.push(this)}},
         QuadMesh:class{constructor(material){this.material=material;materials.push(material)}async renderAsync(r){r.draw?.(this.material)}},
@@ -14,7 +14,7 @@ function fixture(){
             restoreRendererState:(r,s)=>Object.assign(r,s)}};
     const field=makeRainAccumulationField(T,{cellAt:()=>T.float(1),rain:T.uniform(.7),wetTarget:T.uniform(.85)});
     const camera=new T.PerspectiveCamera();camera.updateMatrixWorld(true);
-    return {T,renderer,field,camera,targets,materials};
+    return {T,renderer,field,camera,targets,materials,copies};
 }
 
 test('rain history amortizes updates and ordinary walking does not trigger extra captures',async()=>{
@@ -52,12 +52,23 @@ test('failed rainfall capture preserves published history and restores the host 
     }finally{field.dispose()}
 });
 
-test('rain history owns a bounded pair of textures and releases them exactly once',async()=>{
+// (Did they look at the two histories in turn, everything wet in a scene would be bound anew four times a second.)
+test('wet materials look at one texture all the time, which gets a copy of the newest history',async()=>{
+    const {renderer,field,camera,copies}=fixture();
+    try{
+        for(let i=0;i<4;i++)assert.equal(await field.prepare(renderer,camera,i*.25),true);
+        assert.equal(copies.length,4);assert.equal(new Set(copies.map(([,to])=>to)).size,1,'always into the same one');
+        assert.notEqual(copies[0][0],copies[1][0],'from the two in turn');assert.equal(copies[0][0],copies[2][0]);
+        assert.ok(copies.every(([from,to])=>from!==to));
+    }finally{field.dispose()}
+});
+
+test('rain history owns a bounded set of textures and releases them exactly once',async()=>{
     const {renderer,field,camera,targets,materials}=fixture();let releasedTargets=0,releasedMaterials=0;
     targets.forEach(t=>t.addEventListener('dispose',()=>releasedTargets++));
     materials.forEach(m=>m.addEventListener('dispose',()=>releasedMaterials++));
-    assert.equal(targets.length,2);assert.equal(field.stats.historyBytes,1024*1024);
+    assert.equal(targets.length,3,'two histories and the one that is shown');assert.equal(field.stats.historyBytes,1.5*1024*1024);
     field.dispose();field.dispose();
-    assert.equal(releasedTargets,2);assert.equal(releasedMaterials,1);
+    assert.equal(releasedTargets,3);assert.equal(releasedMaterials,1);
     assert.equal(await field.prepare(renderer,camera,1,{force:true}),false);
 });

@@ -61983,10 +61983,16 @@ class StandingSets {
 
 			const record = this.getRecord( name, camera ), { frameId } = this.renderer._nodes.nodeFrame;
 
-			if ( this.hasChanged( record, objects, scene, lightsNode ) ) {
+			const change = this.hasChanged( record, objects, scene, lightsNode );
+
+			if ( change > 0 ) {
+
+				// Another colour or picture is recorded at once. Two frames later if something has moved (a picture of motion holds where
+				// it was before), or if the frame before brought a change as well: who knows how many more will come.
 
 				record.ready = false;
-				record.settle = 2; // (two frames: a picture of motion holds where things were before)
+				record.settle = change === 2 || frameId - record.changedAt < 3 ? 2 : 0;
+				record.changedAt = frameId;
 
 			}
 
@@ -62025,7 +62031,7 @@ class StandingSets {
 
 		if ( record === undefined ) {
 
-			record = { id: _standingId ++, ready: false, settle: 2, until: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
+			record = { id: _standingId ++, ready: false, settle: 2, changedAt: - 10, until: 0, items: [], scene: null, override: null, lightsNode: null, key: 0, gone: 0, renderObjects: [], materials: [], geometries: [], numbers: [], values: [], pictures: [], lists: [], groups: [], before: [], update: [], after: [], shared: [], counts: { drawCalls: 0, triangles: 0, points: 0, lines: 0 } };
 			byName.set( name, record );
 
 		}
@@ -62034,7 +62040,7 @@ class StandingSets {
 
 	}
 
-	/** Compares a set, and all its recording depends on, with what was recorded (and takes note of what it is now). */
+	/** Compares a set, and all its recording depends on, with what was recorded (and takes note of what it is now). 0: nothing has changed, 1: something that it depends on, 2: what is shown, or where it stands. */
 	hasChanged( record, objects, scene, lightsNode ) {
 
 		const { items } = record;
@@ -62059,22 +62065,22 @@ class StandingSets {
 
 		}
 
-		if ( changed || record.ready === false ) return changed;
+		if ( changed || record.ready === false ) return changed ? 2 : 0;
 
-		if ( record.renderObjects.length === 0 ) return false;
+		if ( record.renderObjects.length === 0 ) return 0;
 
 		// What is worked out once a frame or once a render comes first: it may bring another picture (a shadow map of another size, say).
 
 		const nodes = this.renderer._nodes, first = record.renderObjects[ 0 ];
 
-		if ( first.getDynamicCacheKey() !== record.key ) return true;
+		if ( first.getDynamicCacheKey() !== record.key ) return 1;
 
 		for ( const node of record.before ) nodes.getNodeFrameForRender( first ).updateBeforeNode( node );
 		for ( const node of record.update ) nodes.getNodeFrameForRender( first ).updateNode( node );
 
-		if ( record.gone !== this.gone || this.isOther( record ) ) return true;
+		if ( record.gone !== this.gone || this.isOther( record ) ) return 1;
 
-		return record.ready === false; // (one of them may have been disposed just now)
+		return record.ready === false ? 1 : 0; // (one of them may have been disposed just now)
 
 	}
 

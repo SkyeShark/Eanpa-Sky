@@ -3087,6 +3087,9 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         }
         return Math.max(1, globalThis.innerHeight ?? 1080);
     };
+    // The lists hold for a while: until the viewer has turned by so much (radians) or gone so far (metres). What could come into view by then is in them.
+    // (Made anew at every move of the head they went to the card in every frame, and what is drawn from recordings was never still.)
+    const LIST_TURN = 0.17, LIST_STEP = 1, LIST_WIDER = Math.sin(LIST_TURN * 1.1);
     const updateRockInstances = (camera) => {
         if (!camera?.position) return;
         for (const batch of rockBatches.values()) empty(batch);
@@ -3120,17 +3123,18 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
             state.distance = state.visibilityCenter.distanceTo(camera.position);
             if (useProjection) {
                 rockVisibilitySphere.center.copy(state.visibilityCenter);
-                rockVisibilitySphere.radius = state.radius;
+                rockVisibilitySphere.radius = state.radius + LIST_STEP + state.distance * LIST_WIDER;
                 rockViewCenter.copy(state.visibilityCenter)
                     .applyMatrix4(camera.matrixWorldInverse);
                 // Snow looks at the rocks around the visitor from above: they stay, and keep their level of detail,
                 // whatever he looks at. Or it would be made anew as he turns, and be gone from the rocks behind him.
                 const close = state.distance < 48;
-                if (!close && (rockViewCenter.z >= -1e-4 || !rockFrustum.intersectsSphere(rockVisibilitySphere))) {
+                if (!close && (rockViewCenter.z >= rockVisibilitySphere.radius || !rockFrustum.intersectsSphere(rockVisibilitySphere))) {
                     frustumCulled++;
                     continue;
                 }
-                const viewDepth = close ? Math.max(0.1, state.distance * corner) : -rockViewCenter.z;
+                // (As large as it could be drawn anywhere in the picture: so its level of detail does not change as one turns.)
+                const viewDepth = Math.max(0.1, state.distance * corner);
                 state.projectedDiameterPixels = state.radius
                     * projectionScaleY * viewportHeightPixels / viewDepth;
                 if (state.visible
@@ -3496,22 +3500,13 @@ export async function makeTerrain(T3, renderer = null, { progressiveTextures = t
         cliffBatches.forEach((batch) => { batch.visible = batch.count > 0; });
         rockBatches.forEach((batch) => { batch.visible = batch.count > 0; });
     };
-    const lastLodView = new Float64Array(10).fill(NaN);
-    const currentLodView = new Float64Array(10);
+    const lastLod = { place: new T3.Vector3(NaN), turn: new T3.Quaternion(), lens: [NaN, NaN, NaN] };
     terrain.updateLods = (camera) => {
         if (!camera) return;
-        const p = camera.position, q = camera.quaternion;
-        currentLodView[0]=p.x;currentLodView[1]=p.y;currentLodView[2]=p.z;
-        currentLodView[3]=q?.x??0;currentLodView[4]=q?.y??0;currentLodView[5]=q?.z??0;currentLodView[6]=q?.w??1;
-        currentLodView[7]=camera.projectionMatrix?.elements[0]??0;
-        currentLodView[8]=camera.projectionMatrix?.elements[5]??0;
-        currentLodView[9]=getRockViewportHeight();
-        let viewChanged = false;
-        for (let i = 0; i < currentLodView.length; i++) {
-            if (currentLodView[i] !== lastLodView[i]) { viewChanged = true; break; }
-        }
-        if (!viewChanged) return;
-        lastLodView.set(currentLodView);
+        const p = camera.position, q = camera.quaternion, lens = [camera.projectionMatrix?.elements[0] ?? 0, camera.projectionMatrix?.elements[5] ?? 0, getRockViewportHeight()];
+        const turned = q ? 2 * Math.acos(Math.min(1, Math.abs(q.dot(lastLod.turn)))) : 0;
+        if (lens.every((v, i) => v === lastLod.lens[i]) && turned < LIST_TURN && lastLod.place.distanceToSquared(p) < LIST_STEP * LIST_STEP) return;
+        lastLod.place.set(p.x, p.y ?? 0, p.z); if (q) lastLod.turn.copy(q); lastLod.lens = lens;
         // These rocks/cliffs are static. A stationary view needs no recull,
         // matrix repacking, GPU instance upload, or telemetry allocation.
         updateCliffInstances(camera);

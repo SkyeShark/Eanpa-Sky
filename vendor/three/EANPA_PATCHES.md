@@ -61,6 +61,21 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   pipeline, so one pass is written while the driver works on the ones before. That
   function waits for all of them and reports a failure. `compilationsOverlap` says
   whether one is open. Covered by `tests/async-compilation.test.mjs`.
+- `object.standing` is new (`StandingSets`, `renderer.standing`): meshes that carry the same name there are a set
+  that stands still. The draws of a set are recorded once per pass, in a render bundle, and replayed with one call;
+  before, three prepared each of them anew in every pass of every frame. Before a replay all that a recording depends
+  on is compared: which meshes are shown, with which matrix, geometry, number and list of instances, every property of
+  their materials, their pictures, the values that a host sets itself, and what is bound. A set of which something has
+  changed is drawn as always, in the same frame, and recorded anew once it has been still for two. So what changes
+  together belongs into one set. Values that change from frame to frame belong into `renderGroup` or `frameGroup`
+  (`uniform( 0 ).setGroup( renderGroup )`): a set that owns one is never recorded. What `onObjectUpdate()` works out
+  for a mesh cannot be seen from outside: whoever changes it raises the mesh's `standingVersion`. Meshes of a set are
+  not culled. Transparent, skinned, morphing and batched ones, those with several materials, a `renderOrder` or a
+  stencil are drawn as always. `standing.enabled = false` switches all of it off, `standing.stats` counts. Covered by
+  `tests/standing-sets.test.mjs`, which compares every draw with and without it.
+- `VelocityNode` keeps the camera's view of the frame before in the render group, like the projection beside it. It
+  was written into the buffer of every object, in every frame.
+- A value of a uniform group is asked once what kind it is, not in every update (`uniform.kind`).
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.

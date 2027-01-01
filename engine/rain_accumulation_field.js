@@ -6,15 +6,18 @@
 export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
     radius=1024, resolution=256, refreshSeconds=.25, beyond=null}={}) {
     const size=Math.max(64,Math.round(resolution)),span=radius*2,texel=span/size;
-    const targets=[0,1].map(()=>new T.RenderTarget(size,size,{
+    // Two that read each other in turn, and the one that all wet materials look at: a copy of the newest. If those looked at the two in turn,
+    // everything in the scene would have to be bound anew four times a second.
+    const [shown,...targets]=[0,1,2].map(()=>new T.RenderTarget(size,size,{
         type:T.HalfFloatType,depthBuffer:false,generateMipmaps:false,
         minFilter:T.NearestFilter,magFilter:T.NearestFilter,
     }));
     for(const target of targets)target.texture.name='rainfall-wetness-water-history';
+    shown.texture.name='rainfall-wetness-water';
     const shared=value=>T.uniform(value).setGroup(T.renderGroup);
     const center=shared(new T.Vector2()),previousCenter=shared(new T.Vector2());
     const ready=shared(0),elapsedBlend=shared(new T.Vector4());
-    const history=T.texture(targets[0].texture),published=T.texture(targets[0].texture);
+    const history=T.texture(targets[0].texture),published=T.texture(shown.texture);
     history.updateMatrix=published.updateMatrix=false;
     const advance=(state,blend)=>T.vec2(
         T.mix(state.r,state.b,T.select(state.b.greaterThan(state.r),blend.x,blend.y)),
@@ -54,7 +57,7 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
     const quad=new T.QuadMesh(material),context=T.context({});
     const cameraWorld=new T.Vector3(),nextCenter=new T.Vector2();
     const stats={captures:0,resolution:size,radiusMeters:radius,refreshSeconds,
-        historyBytes:size*size*8*2,ready:false,lastUpdateSeconds:null};
+        historyBytes:size*size*8*3,ready:false,lastUpdateSeconds:null};
     let current=0,lastTime=-Infinity,disposed=false;
     const setElapsed=time=>{
         const dt=Number.isFinite(lastTime)?Math.max(0,time-lastTime):0;
@@ -97,7 +100,9 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
                 if(rewound)ready.value=0;
                 renderer.contextNode=context;renderer.setMRT(null);renderer.setRenderTarget(targets[next]);
                 await quad.renderAsync(renderer);
-                current=next;published.value=history.value=targets[current].texture;
+                if(!stats.ready)renderer.initRenderTarget(shown);
+                renderer.copyTextureToTexture(targets[next].texture,shown.texture);
+                current=next;history.value=targets[current].texture;
                 lastTime=time;elapsedBlend.value.set(0,0,0,0);ready.value=1;
                 stats.ready=true;stats.captures++;stats.lastUpdateSeconds=time;
                 return true;
@@ -105,6 +110,6 @@ export function makeRainAccumulationField(T, {cellAt, rain, wetTarget,
             finally{renderer.contextNode=oldContext;T.RendererUtils.restoreRendererState(renderer,saved);}
         },
         reset(){lastTime=-Infinity;ready.value=0;elapsedBlend.value.set(0,0,0,0);stats.ready=false;stats.lastUpdateSeconds=null;},
-        dispose(){if(disposed)return;disposed=true;ready.value=0;stats.ready=false;for(const target of targets)target.dispose();material.dispose();},
+        dispose(){if(disposed)return;disposed=true;ready.value=0;stats.ready=false;for(const target of [shown,...targets])target.dispose();material.dispose();},
     };
 }
