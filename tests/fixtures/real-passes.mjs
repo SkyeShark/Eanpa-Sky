@@ -49,7 +49,8 @@ const half = (() => { const f = new Float32Array(1), i = new Int32Array(f.buffer
 const numbers = (v) => (typeof v === 'number' ? [v] : typeof v === 'boolean' ? [v] : v?.isColor ? [v.r, v.g, v.b] : v?.isMatrix4 || v?.isMatrix3 ? v.elements : v?.toArray ? v.toArray() : Array.isArray(v) ? v.flatMap((x) => (typeof x === 'number' ? [x] : numbers(x))) : ArrayBuffer.isView(v) ? v : null);
 
 export class Cpu {
-    constructor({ width = 960, height = 540 } = {}) {
+    constructor({ width = 960, height = 540, bits = 64 } = {}) {
+        this.bits = bits;
         this.drawn = []; this.shadowMap = { enabled: true }; this.coordinateSystem = T.WebGPUCoordinateSystem; this.contextNode = null; this.target = null; this.autoClear = true; this.toneMapping = 0; this.toneMappingExposure = 1; this.outputColorSpace = 'srgb';
         this.kept = new WeakMap(); this.programs = new Map(); this.wide = width; this.tall = height; this.clear = [0, 0, 0, 0]; this.floorY = () => 0; this.times = {}; this.late = 0;
     }
@@ -74,7 +75,7 @@ export class Cpu {
         const builder = backend.createNodeBuilder(mesh, renderer); Object.assign(builder, { scene: world?.scene ?? new T.Scene(), camera: world?.camera ?? this.camera, material, clippingContext: null, fogNode: world?.fogNode ?? null, environmentNode: null, lightsNode: world?.lit ? new T.LightsNode().setLights(world.lights) : null });
         builder.context.material = material; builder.build();
         const all = [...builder.uniforms.vertex, ...builder.uniforms.fragment], channels = {}; for (const u of all) { const v = u.node?.value; if (v?.isTexture) channels[u.name] = CH.get(v.format) ?? 4; }
-        const side = (text) => { const p = translate(text, { channels }); p.uniformOf = p.uniforms.map((n) => [n, all.find((u) => u.name === n.split('.').pop() || `${u.name}.value` === n)]); p.textureOf = p.textures.map((n) => [n, all.find((u) => u.name === n)]); p.missing = p.uniformOf.filter(([, u]) => !u).map(([n]) => n); return p; };
+        const side = (text) => { const p = translate(text, { channels, bits: this.bits }); p.uniformOf = p.uniforms.map((n) => [n, all.find((u) => u.name === n.split('.').pop() || `${u.name}.value` === n)]); p.textureOf = p.textures.map((n) => [n, all.find((u) => u.name === n)]); p.missing = p.uniformOf.filter(([, u]) => !u).map(([n]) => n); return p; };
         made = { vertex: side(builder.vertexShader), fragment: side(builder.fragmentShader), updates: [...builder.updateNodes, ...(builder.updateBeforeNodes ?? [])], text: builder };
         this.programs.set(key, made); return made;
     }

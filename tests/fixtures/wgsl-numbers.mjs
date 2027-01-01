@@ -103,7 +103,9 @@ const sizeOf = (t) => (t.startsWith('vec') ? +t[3] : t.startsWith('mat') ? +t[3]
 const vecOf = (n, s) => (n === 1 ? s : `vec${n}<${s}>`);
 const F1 = { floor: 'Math.floor', ceil: 'Math.ceil', sqrt: 'Math.sqrt', sin: 'Math.sin', cos: 'Math.cos', tan: 'Math.tan', asin: 'Math.asin', acos: 'Math.acos', atan: 'Math.atan', sinh: 'Math.sinh', cosh: 'Math.cosh', tanh: 'Math.tanh', exp: 'Math.exp', log: 'Math.log', log2: 'Math.log2', exp2: 'pow2', trunc: 'Math.trunc', sign: 'Math.sign', round: 'even', abs: 'Math.abs', inverseSqrt: 'rsqrt' };
 
-export function translate(text, { channels = {} } = {}) {
+/** bits 32: every step is rounded as on a card, and a loop without an end is an error. (64 is quicker, and near enough for most things.) */
+export function translate(text, { channels = {}, bits = 64 } = {}) {
+    const card = bits === 32, fr = card ? (x) => `fr(${x})` : (x) => `(${x})`, sum = (list) => (card ? list.map(fr).reduce((a, b) => fr(`${a}+${b}`)) : `(${list.join('+')})`);
     const file = new Parser(text).file(), { structs, globals, fns } = file;
     let count = 0, code = [], scopes = [], shifted = '', current = null;
     const uniforms = [], textures = new Map(), names = new Map();
@@ -119,7 +121,7 @@ export function translate(text, { channels = {} } = {}) {
     const same = (a, b) => { if (a.free && !b.free) a = { ...a, type: vecOf(sizeOf(a.type), inner(b.type)) }; if (b.free && !a.free) b = { ...b, type: vecOf(sizeOf(b.type), inner(a.type)) }; return [a, b]; };
     const spread = (v, n) => (v.c.length === n ? v.c : Array(n).fill(v.c[0]));
     const bin = (op, a, b, s) => {
-        if (s === 'f32') return op === '%' ? `(${a}%${b})` : `(${a}${op}${b})`;
+        if (s === 'f32') return fr(`${a}${op}${b}`);
         if (s === 'i32') return op === '*' ? `Math.imul(${a},${b})` : op === '/' ? `((${a}/${b})|0)` : op === '<<' || op === '>>' || '+-&|^%'.includes(op) ? `((${a}${op}${b})|0)` : `(${a}${op}${b})`;
         if (s === 'u32') return op === '*' ? `(Math.imul(${a},${b})>>>0)` : op === '/' ? `((${a}/${b})>>>0)` : op === '>>' ? `(${a}>>>${b})` : `((${a}${op}${b})>>>0)`;
         if (s === 'bool') return `(${a}${op === '&' ? '&&' : op === '|' ? '||' : op}${b})`;
@@ -127,7 +129,7 @@ export function translate(text, { channels = {} } = {}) {
     };
     const val = (e) => {
         switch (e.e) {
-        case 'num': { const m = /^(.*?)([uifh]?)$/.exec(e.v), hex = e.v.startsWith('0x'), v = hex ? e.v.replace(/[ui]$/, '') : m[1], end = hex ? /[ui]$/.exec(e.v)?.[0] ?? '' : m[2], type = end === 'u' ? 'u32' : end === 'i' ? 'i32' : end ? 'f32' : /[.eE]/.test(v) && !hex ? 'f32' : 'i32'; return { type, c: [v.endsWith('.') ? v + '0' : v], free: !end && type === 'i32' }; }
+        case 'num': { const m = /^(.*?)([uifh]?)$/.exec(e.v), hex = e.v.startsWith('0x'), v = hex ? e.v.replace(/[ui]$/, '') : m[1], end = hex ? /[ui]$/.exec(e.v)?.[0] ?? '' : m[2], type = end === 'u' ? 'u32' : end === 'i' ? 'i32' : end ? 'f32' : /[.eE]/.test(v) && !hex ? 'f32' : 'i32'; return { type, c: [card && type === 'f32' ? String(Math.fround(parseFloat(v))) : v.endsWith('.') ? v + '0' : v], free: !end && type === 'i32' }; }
         case 'bool': return { type: 'bool', c: [e.v] };
         case 'name': {
             const v = look(e.n); if (!v) throw new Error('nobody knows ' + e.n);
@@ -155,9 +157,9 @@ export function translate(text, { channels = {} } = {}) {
     const two = (op, a, b) => {
         [a, b] = same(a, b); const s = inner(a.type);
         if (op === '*' && (a.type.startsWith('mat') || b.type.startsWith('mat'))) {
-            if (a.type.startsWith('mat') && b.type.startsWith('mat')) { const n = +a.type[3], r = +a.type[5], m = +b.type[3], out = []; for (let j = 0; j < m; j++) for (let i = 0; i < r; i++) out.push(keep('(' + Array.from({ length: n }, (_, k) => `${a.c[k * r + i]}*${b.c[j * n + k]}`).join('+') + ')')); return { type: `mat${m}x${r}<f32>`, c: out }; }
-            if (a.type.startsWith('mat') && b.c.length > 1) { const n = +a.type[3], r = +a.type[5]; return { type: vecOf(r, 'f32'), c: Array.from({ length: r }, (_, i) => keep('(' + Array.from({ length: n }, (_, k) => `${a.c[k * r + i]}*${b.c[k]}`).join('+') + ')')) }; }
-            if (b.type.startsWith('mat') && a.c.length > 1) { const n = +b.type[3], r = +b.type[5]; return { type: vecOf(n, 'f32'), c: Array.from({ length: n }, (_, i) => keep('(' + Array.from({ length: r }, (_, k) => `${a.c[k]}*${b.c[i * r + k]}`).join('+') + ')')) }; }
+            if (a.type.startsWith('mat') && b.type.startsWith('mat')) { const n = +a.type[3], r = +a.type[5], m = +b.type[3], out = []; for (let j = 0; j < m; j++) for (let i = 0; i < r; i++) out.push(keep(sum(Array.from({ length: n }, (_, k) => `${a.c[k * r + i]}*${b.c[j * n + k]}`)))); return { type: `mat${m}x${r}<f32>`, c: out }; }
+            if (a.type.startsWith('mat') && b.c.length > 1) { const n = +a.type[3], r = +a.type[5]; return { type: vecOf(r, 'f32'), c: Array.from({ length: r }, (_, i) => keep(sum(Array.from({ length: n }, (_, k) => `${a.c[k * r + i]}*${b.c[k]}`)))) }; }
+            if (b.type.startsWith('mat') && a.c.length > 1) { const n = +b.type[3], r = +b.type[5]; return { type: vecOf(n, 'f32'), c: Array.from({ length: n }, (_, i) => keep(sum(Array.from({ length: r }, (_, k) => `${a.c[k]}*${b.c[i * r + k]}`)))) }; }
             const m = a.type.startsWith('mat') ? a : b, k = m === a ? b : a; return { type: m.type, c: m.c.map((c) => keep(`(${c}*${k.c[0]})`)) };
         }
         const n = Math.max(a.c.length, b.c.length), x = spread(a, n), y = spread(b, n);
@@ -166,7 +168,7 @@ export function translate(text, { channels = {} } = {}) {
         const t = a.type.startsWith('mat') ? a.type : vecOf(n, s); return { type: t, free: a.free && b.free, c: x.map((c, i) => keep(bin(op, c, y[i], s))) };
     };
     const cast = (v, to) => { const from = inner(v.type); if (from === to || v.free && to === 'f32') return v.c; return v.c.map((c) => (to === 'f32' ? (from === 'bool' ? keep(`(${c}?1:0)`) : c) : to === 'i32' ? (from === 'bool' ? `(${c}?1:0)` : keep(`(${c}|0)`)) : to === 'u32' ? (from === 'f32' ? keep(`(${c}>0?${c}>>>0:0)`) : keep(`(${c}>>>0)`)) : keep(`(${c}!==0)`))); };
-    const sumOf = (list) => '(' + list.join('+') + ')';
+    const sumOf = sum;
     const call = (e) => {
         const n = SHORT[e.n] ?? e.n;
         if (n.startsWith('dpdx') || n.startsWith('dpdy') || n.startsWith('fwidth')) {
@@ -189,23 +191,23 @@ export function translate(text, { channels = {} } = {}) {
         }
         const a = args[0], all = (list) => list.reduce((s, v) => same(v, s)[1], list[0]), most = Math.max(...args.map((v) => v.c.length)), s = inner(all(args).type), type = vecOf(most, s), c = args.map((v) => spread(v, most)), each = (f) => ({ type, c: Array.from({ length: most }, (_, i) => keep(f(...c.map((v) => v[i])))) });
         if (n === 'abs' && s !== 'f32') return each((x) => `Math.abs(${x})`);
-        if (F1[n]) return each((x) => `${F1[n]}(${x})`);
+        if (F1[n]) return each((x) => fr(`${F1[n]}(${x})`));
         const once = () => { for (const v of c) for (let i = 0; i < v.length; i++) v[i] = keep(v[i]); };
         switch (n) {
-        case 'fract': once(); return each((x) => `(${x}-Math.floor(${x}))`);
+        case 'fract': once(); return each((x) => fr(`${x}-Math.floor(${x})`));
         case 'max': once(); return each(maxOf); case 'min': once(); return each(minOf);
         case 'clamp': once(); return each((x, lo, hi) => minOf(keep(maxOf(x, lo)), hi)); case 'saturate': once(); return each((x) => minOf(keep(maxOf(x, '0')), '1'));
-        case 'mix': once(); return each((x, y, t) => `(${x}*(1-${t})+${y}*${t})`);
+        case 'mix': once(); return each((x, y, t) => fr(`${fr(`${x}*${fr(`1-${t}`)}`)}+${fr(`${y}*${t}`)}`));
         case 'step': once(); return each((edge, x) => `(${x}>=${edge}?1:0)`);
-        case 'smoothstep': once(); return each((lo, hi, x) => `smooth(${lo},${hi},${x})`);
-        case 'pow': return each((x, y) => `Math.pow(${x},${y})`); case 'atan2': return each((y, x) => `Math.atan2(${y},${x})`);
+        case 'smoothstep': once(); return each((lo, hi, x) => fr(`smooth(${lo},${hi},${x})`));
+        case 'pow': return each((x, y) => fr(`Math.pow(${x},${y})`)); case 'atan2': return each((y, x) => `Math.atan2(${y},${x})`);
         case 'select': { const t = vecOf(Math.max(args[0].c.length, args[1].c.length), inner(same(args[0], args[1])[0].type)); return { type: t, c: Array.from({ length: sizeOf(t) }, (_, i) => keep(`(${c[2][i]}?${c[1][i]}:${c[0][i]})`)) }; }
         case 'dot': return { type: s, c: [keep(sumOf(a.c.map((x, i) => `${x}*${args[1].c[i]}`)))] };
-        case 'length': once(); return { type: s, c: [keep(a.c.length === 1 ? `Math.abs(${c[0][0]})` : `Math.sqrt(${sumOf(c[0].map((x) => `${x}*${x}`))})`)] };
+        case 'length': once(); return { type: s, c: [keep(a.c.length === 1 ? `Math.abs(${c[0][0]})` : fr(`Math.sqrt(${sumOf(c[0].map((x) => `${x}*${x}`))})`))] };
         case 'distance': { const d = c[0].map((x, i) => keep(`(${x}-${c[1][i]})`)); return { type: s, c: [keep(`Math.sqrt(${sumOf(d.map((x) => `${x}*${x}`))})`)] }; }
-        case 'normalize': { once(); const l = keep(`(1/Math.sqrt(${sumOf(c[0].map((x) => `${x}*${x}`))}))`); return { type, c: c[0].map((x) => keep(`(${x}*${l})`)) }; }
-        case 'cross': { once(); const [p, q] = c; return { type, c: [[1, 2], [2, 0], [0, 1]].map(([i, j]) => keep(`(${p[i]}*${q[j]}-${p[j]}*${q[i]})`)) }; }
-        case 'reflect': { once(); const d = keep(`(2*${sumOf(c[0].map((x, i) => `${x}*${c[1][i]}`))})`); return { type, c: c[0].map((x, i) => keep(`(${x}-${d}*${c[1][i]})`)) }; }
+        case 'normalize': { once(); const l = keep(fr(`1/${fr(`Math.sqrt(${sumOf(c[0].map((x) => `${x}*${x}`))})`)}`)); return { type, c: c[0].map((x) => keep(fr(`${x}*${l}`))) }; }
+        case 'cross': { once(); const [p, q] = c; return { type, c: [[1, 2], [2, 0], [0, 1]].map(([i, j]) => keep(fr(`${fr(`${p[i]}*${q[j]}`)}-${fr(`${p[j]}*${q[i]}`)}`))) }; }
+        case 'reflect': { once(); const d = keep(fr(`2*${sumOf(c[0].map((x, i) => `${x}*${c[1][i]}`))}`)); return { type, c: c[0].map((x, i) => keep(fr(`${x}-${fr(`${d}*${c[1][i]}`)}`))) }; }
         case 'any': return { type: 'bool', c: [keep(`(${a.c.join('||')})`)] }; case 'all': return { type: 'bool', c: [keep(`(${a.c.join('&&')})`)] };
         case 'transpose': { const m = +a.type[3], r = +a.type[5], out = []; for (let j = 0; j < r; j++) for (let i = 0; i < m; i++) out.push(a.c[i * r + j]); return { type: `mat${r}x${m}<f32>`, c: out }; }
         }
@@ -246,7 +248,7 @@ export function translate(text, { channels = {} } = {}) {
         case 'for': {
             code.push('{'); scopes.push(new Map()); if (s.init) statement(s.init);
             // (the step stands first in the loop, passed over the first time: so `continue` needs no care)
-            const first = `f${++count}`; code.push(`let ${first}=true;for(;;){`); if (s.step) { code.push(`if(!${first}){`); statement(s.step); code.push(`}${first}=false;`); }
+            const first = `f${++count}`; code.push(`let ${first}=true;for(;;){${card ? `if(++looped>200000)throw new Error('a loop without an end');` : ''}`); if (s.step) { code.push(`if(!${first}){`); statement(s.step); code.push(`}${first}=false;`); }
             if (s.c) { const c = val(s.c).c[0]; code.push(`if(!${c})break;`); } inside(s.body); code.push('}'); scopes.pop(); code.push('}'); return;
         }
         case 'break': case 'continue': code.push(s.s + ';'); return;
@@ -278,11 +280,11 @@ export function translate(text, { channels = {} } = {}) {
         current = fn; code = []; const scope = new Map(), list = []; scopes = [scope];
         for (const a of fn.args) { const type = SHORT[a.type] ?? a.type; if (/^texture|^sampler/.test(type)) { scope.set(a.name, { type, texture: a.name }); continue; } const f = fields(type, `a_${a.name}`); f.varying = fn.name === 'main' && !a.marks.some(([m]) => m === 'builtin'); scope.set(a.name, f); list.push(...flat(f)); if (fn.name === 'main') inputs.push({ name: a.name, type, builtin: a.marks.find(([m]) => m === 'builtin')?.[1] ?? null, n: sizeOf(type) }); }
         const wants = fn.name === 'main' && /dpd[xy]|fwidth/.test(text); if (wants) for (const i of inputs) if (!i.builtin) { i.slopes = true; for (const w of ['dx', 'dy']) for (const c of scope.get(i.name).c) list.push(`${c}_${w}`); }
-        if (fn.name === 'main') { code.push('gone=false;'); for (const [f] of own) { const type = f.type; flat(f).forEach((n) => code.push(`let ${n}=${type === 'bool' ? 'false' : '0'};`)); } for (const [f] of shared) flat(f).forEach((n) => code.push(`${n}=0;`)); const r = names.get(Object.entries(globals).find(([, g]) => g.type === fn.ret)?.[0]); outputs = r?.struct ? Object.entries(r.struct).map(([m, v]) => ({ name: m, n: v.c.length })) : [{ name: 'result', n: sizeOf(SHORT[fn.ret] ?? fn.ret) }]; }
+        if (fn.name === 'main') { code.push('gone=false;looped=0;'); for (const [f] of own) { const type = f.type; flat(f).forEach((n) => code.push(`let ${n}=${type === 'bool' ? 'false' : '0'};`)); } for (const [f] of shared) flat(f).forEach((n) => code.push(`${n}=0;`)); const r = names.get(Object.entries(globals).find(([, g]) => g.type === fn.ret)?.[0]); outputs = r?.struct ? Object.entries(r.struct).map(([m, v]) => ({ name: m, n: v.c.length })) : [{ name: 'result', n: sizeOf(SHORT[fn.ret] ?? fn.ret) }]; }
         run(fn.body); body.push(`function ${fn.name}(${list.join()}){${code.join('\n')}}`);
     }
-    const names1 = uniforms.map((u) => (u.array ? `if(U[${JSON.stringify(u.name)}])${u.c[0]}=U[${JSON.stringify(u.name)}];` : `{const v=U[${JSON.stringify(u.name)}];if(v){${u.c.map((c, i) => `${c}=v[${i}];`).join('')}}}`)).join('\n');
-    const js = `"use strict";let ${Array.from({ length: 16 }, (_, i) => `r${i}=0`).join()},gone=false;const out=new Float64Array(${outputs.reduce((s, o) => s + o.n, 0)});
+    const names1 = uniforms.map((u) => (u.array ? `if(U[${JSON.stringify(u.name)}])${u.c[0]}=U[${JSON.stringify(u.name)}];` : `{const v=U[${JSON.stringify(u.name)}];if(v){${u.c.map((c, i) => (card ? `${c}=typeof v[${i}]==='number'?fr(v[${i}]):v[${i}];` : `${c}=v[${i}];`)).join('')}}}`)).join('\n');
+    const js = `"use strict";const fr=Math.fround;let looped=0;let ${Array.from({ length: 16 }, (_, i) => `r${i}=0`).join()},gone=false;const out=new Float64Array(${outputs.reduce((s, o) => s + o.n, 0)});
 const smooth=(a,b,x)=>{const t=(x-a)/(b-a),u=t>0?(t<1?t:1):0;return u*u*(3-2*u)},pow2=(x)=>Math.pow(2,x),rsqrt=(x)=>1/Math.sqrt(x),even=(x)=>{const f=Math.floor(x),d=x-f;return d<0.5?f:d>0.5?f+1:f%2===0?f:f+1};
 const F=new Float32Array(1),I=new Int32Array(F.buffer),bitsOf=(x)=>{F[0]=x;return I[0]},floatOf=(x)=>{I[0]=x;return F[0]};
 function trilinear(T,u,v,s){const w=T.w,h=T.h,n=T.n,c=T.c,d=T.d,x=u*w-0.5,y=v*h-0.5,z=s*n-0.5,xf=Math.floor(x),yf=Math.floor(y),zf=Math.floor(z),fx=x-xf,fy=y-yf,fz=z-zf,on=(i,m)=>T.repeat?((i%m)+m)%m:i<0?0:i<m?i:m-1,

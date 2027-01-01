@@ -37,25 +37,25 @@ test('on rough, bumpy metal the image of a thing fades over its outline instead 
 // A ray leaps over blocks of pixels in which nothing stands as near as it runs (src/nearest_blocks.js). What it finds must be the same as
 // with every single look, to the last digit, whatever stands there.
 const {makeNearestBlocks, AROUND, BLOCK} = await import('../src/nearest_blocks.js');
-const yard = (seed, {w = W, h = H} = {}) => {
-    const camera = new T.PerspectiveCamera(55, w / h, 0.18, 60000); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.updateProjectionMatrix(); const back = camera.projectionMatrix.clone().invert(), v = new T.Vector3(), depth = new Float32Array(w * h), ids = new Float32Array(w * h * 4);
+const yard = (seed, {w = W, h = H, bits = 64, pitch = 0} = {}) => {
+    const camera = new T.PerspectiveCamera(55, w / h, 0.18, 60000); camera.coordinateSystem = T.WebGPUCoordinateSystem; camera.updateProjectionMatrix(); const back = camera.projectionMatrix.clone().invert(), v = new T.Vector3(), depth = new Float32Array(w * h), ids = new Float32Array(w * h * 4), [tilt, lean] = [Math.cos(pitch), Math.sin(pitch)], upright = new T.Vector3(0, tilt, -lean);
     let n = seed; const chance = () => (n = (n * 16807) % 2147483647) / 2147483647, boxes = Array.from({length:14}, (_, i) => { const z = 2 + chance() * 40; return {z, x:(chance() - 0.5) * z * 1.6, wide:0.1 + chance() * z * 0.12, high:-1.6 + chance() * z * 0.3, id:i % 3 ? 1 : 5 + i}; });
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x; v.set((x + 0.5) / w * 2 - 1, 1 - (y + 0.5) / h * 2, 0.5).applyMatrix4(back); const dx = v.x / -v.z, dy = v.y / -v.z; let z = Infinity, id = 1;
-        // rolling ground 1.6 m below the eye, and posts and walls on it
-        if (dy < 0) { const far = 1.6 / -dy; if (far < 900) { z = far * (1 + 0.03 * Math.sin(far * 1.7 + dx * 9)); id = 1; } }
+        // rolling ground 1.6 m below the eye, and posts and walls on it. (Or looked at with a pitch, and then it is even: rays run straight up the picture.)
+        const down = -(dy * tilt + lean); if (down > 0) { const far = 1.6 / down; if (far < 900) { z = far * (pitch ? 1 : 1 + 0.03 * Math.sin(far * 1.7 + dx * 9)); id = 1; } }
         for (const b of boxes) if (b.z < z && Math.abs(dx * b.z - b.x) < b.wide && dy * b.z > -1.6 && dy * b.z < b.high) { z = b.z; id = b.id; }
         depth[i] = z === Infinity ? 1 : v.set(0, 0, -z).applyMatrix4(camera.projectionMatrix).z; ids[i * 4 + 3] = z === Infinity ? 0 : id;
     }
-    const map = (data, format) => Object.assign(new T.DataTexture(data, w, h, format, T.FloatType), {minFilter:T.NearestFilter, magFilter:T.NearestFilter, needsUpdate:true}), cpu = new Cpu({width:w, height:h}), D = T.texture(map(depth, T.RedFormat), T.screenUV), I = T.texture(map(ids, T.RGBAFormat), T.screenUV);
+    const map = (data, format) => Object.assign(new T.DataTexture(data, w, h, format, T.FloatType), {minFilter:T.NearestFilter, magFilter:T.NearestFilter, needsUpdate:true}), cpu = new Cpu({width:w, height:h, bits}), D = T.texture(map(depth, T.RedFormat), T.screenUV), I = T.texture(map(ids, T.RGBAFormat), T.screenUV);
     const near = T.uniform(camera.near), far = T.uniform(camera.far), count = [w, h].map(k => k >> 3), into = new T.RenderTarget(...count, {type:T.HalfFloatType, depthBuffer:false}), blocks = makeNearestBlocks(T, cpu, {depthNode:D, distanceOf:d => T.perspectiveDepthToViewZ(d, near, far).negate(), into});
     blocks.resize(w, h); blocks.render(); const level = T.texture(into.texture), nearestIn = {count:blocks.count, around:blocks.around, of:b => T.textureLoad(level, T.ivec2(b)).rgb};
-    const rays = (leaps, rough, rows = null) => {
+    const rays = (leaps, rough, rows = null, columns = [0, w]) => {
         const looks = T.float(0).toVar(), projection = T.uniform(camera.projectionMatrix), inverse = T.uniform(back), one = k => T.uniform(k), counted = T.property('float', 'looksOfThisRay');
         const trace = makeScreenSpaceTrace({depthNode:D, objectIdNode:T.sample(uv => I.sample(uv).a), sampleRadiance:T.Fn(([uv, lod]) => T.vec4(uv, lod, 1)), camera, projection, projectionInverse:inverse, near, far, maxDistance:one(32), thickness:one(0.15), quality:one(1), nearestIn:leaps ? nearestIn : null, counted});
-        const at = T.getViewPosition(T.screenUV, D.r, inverse), up = T.vec3(0, 1, 0), material = new T.NodeMaterial();
+        const at = T.getViewPosition(T.screenUV, D.r, inverse), up = T.uniform(upright), material = new T.NodeMaterial();
         material.fragmentNode = T.Fn(() => { counted.assign(0); const hit = T.vec4(0).toVar(); T.If(D.r.lessThan(0.99999), () => { const p = at.toVar(), id = I.a.toVar(), side = T.select(id.greaterThan(4.5), T.vec3(0.2, 0.1, 1), up).normalize(); hit.assign(trace(p, p.normalize().reflect(side), side, id, T.float(rough))); }); return T.vec4(hit.xy, hit.a, counted); })();
-        const target = new T.RenderTarget(w, h, {type:T.FloatType, depthBuffer:false}), quad = new T.QuadMesh(material); if (rows) target.viewport.set(0, rows[0], w, rows[1]); cpu.setRenderTarget(target); quad.render(cpu); return cpu.picture(target.texture).d;
+        const target = new T.RenderTarget(w, h, {type:T.FloatType, depthBuffer:false}), quad = new T.QuadMesh(material); if (rows) target.viewport.set(columns[0], rows[0], columns[1], rows[1]); cpu.setRenderTarget(target); quad.render(cpu); return cpu.picture(target.texture).d;
     };
     return {rays, depth, blocks, cpu, near:camera.near, far:camera.far, near3:cpu.picture(into.texture).d, count, w, h};
 };
@@ -79,6 +79,16 @@ test('a ray that leaps over empty air finds the same as one that looks everywher
     assert.ok(hits > 3000, `${hits} rays met something`); assert.ok(share < 0.65, `a small picture: ${(100 * share).toFixed(0)} % of the looks`);
     // (the larger the picture, the more a ray has to leap over)
     for (const row of [620, 860]) { const {every, leapt} = count(3, {w:1920, h:1080}, 0.5, [row, 1]); assert.ok(leapt < every * 0.5, `row ${row} of a large one: ${(100 * leapt / every).toFixed(0)} % of the looks`); }
+});
+
+// In a window whose sides are no multiple of 8 the edges of the blocks lie at fractions of a pixel. With the numbers of a card, 32 bits, a ray that runs
+// up the picture right beside such an edge once crept along it without end, and the card hung.
+test('with the numbers of a card every ray comes to its end, also beside the edge of a block, and finds the same', () => {
+    for (const [w, column] of [[1361, 668], [1121, 548]]) {
+        const {rays, h} = yard(5, {w, h:767, bits:32, pitch:-0.002}), rows = [Math.floor(h * 0.52), Math.floor(h * 0.46)], columns = [column, 10], a = rays(false, 0.05, rows, columns), b = rays(true, 0.05, rows, columns); let every = 0, most = 0, other = 0;
+        for (let y = rows[0]; y < rows[0] + rows[1]; y++) for (let x = column; x < column + 10; x++) { const i = (y * w + x) * 4; if (a[i + 3] > 0) every++; most = Math.max(most, b[i + 3]); if ([0, 1, 2].some(k => a[i + k] !== b[i + k])) other++; }
+        assert.ok(every > 3000, `${w}: ${every} rays`); assert.equal(other, 0, `${w}: as with every look`); assert.ok(most < 128, `${w}: ${most} looks at most`);
+    }
 });
 
 // A ray is sent only if what it finds can be seen in the end. (What a surface throws back of the light around it, worked out as it is defined: the mean over its small facets.)
