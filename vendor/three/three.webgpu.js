@@ -67244,22 +67244,33 @@ class UniformsGroup extends UniformBuffer {
 	 */
 	updateShared() {
 
-		const stamp = this.groupNode.version;
+		const { uniforms } = this, stamp = this.groupNode.version;
+
+		// (a flat list beside the values, and what this group has of each: most of this work is to find that nothing is to be done)
+
+		let { sharedNodes, sharedValues, sharedVersions } = this;
+
+		if ( sharedValues === undefined || sharedValues.length !== uniforms.length ) {
+
+			// (the underscore: whoever looks for the nodes below a node goes through all of its properties but these)
+
+			this.sharedNodes = sharedNodes = uniforms.map( ( uniform ) => uniform.nodeUniform.node );
+			this.sharedValues = sharedValues = sharedNodes.map( ( node ) => node._shared || ( node._shared = { stamp: - 1, version: 0, last: undefined } ) );
+			this.sharedVersions = sharedVersions = new Int32Array( uniforms.length ).fill( - 1 );
+
+		}
 
 		let updated = false;
 
-		for ( const uniform of this.uniforms ) {
+		for ( let i = 0; i < sharedValues.length; i ++ ) {
 
-			const { node } = uniform.nodeUniform;
-
-			let shared = node.sharedValue;
-			if ( shared === undefined ) shared = node.sharedValue = { stamp: - 1, version: 0, last: undefined };
+			const shared = sharedValues[ i ];
 
 			if ( shared.stamp !== stamp ) {
 
 				shared.stamp = stamp;
 
-				const { value } = node;
+				const { value } = sharedNodes[ i ];
 
 				if ( isSame( shared.last, value ) === false ) {
 
@@ -67272,11 +67283,11 @@ class UniformsGroup extends UniformBuffer {
 
 			}
 
-			if ( uniform.sharedVersion === shared.version ) continue;
+			if ( sharedVersions[ i ] === shared.version ) continue;
 
-			uniform.sharedVersion = shared.version;
+			sharedVersions[ i ] = shared.version;
 
-			if ( this.updateByType( uniform ) === true ) updated = true;
+			if ( this.updateByType( uniforms[ i ] ) === true ) updated = true;
 
 		}
 
@@ -67293,7 +67304,7 @@ class UniformsGroup extends UniformBuffer {
 
 		this._values = null;
 
-		for ( const uniform of this.uniforms ) uniform.sharedVersion = undefined; // EANPA: (a new buffer holds nothing yet)
+		this.sharedValues = undefined; // EANPA: (a new buffer holds nothing yet)
 
 	}
 
