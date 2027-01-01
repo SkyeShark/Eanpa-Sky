@@ -31537,7 +31537,7 @@ class RenderObject {
 	 */
 	dispose() {
 
-		if ( this.record !== undefined ) this.record.ready = false; // EANPA: a recording that uses it is over (StandingSets)
+		if ( this.records !== undefined ) for ( const record of this.records ) record.ready = false; // EANPA: every recording that uses it is over (StandingSets)
 
 		this.object.removeEventListener( 'dispose', this.onObjectDispose );
 		this.material.removeEventListener( 'dispose', this.onMaterialDispose );
@@ -51458,6 +51458,7 @@ class Background extends DataMap {
 				sceneData.backgroundMesh = backgroundMesh = new Mesh( new SphereGeometry( 1, 32, 32 ), nodeMaterial );
 				backgroundMesh.frustumCulled = false;
 				backgroundMesh.name = 'Background.mesh';
+				backgroundMesh.isBackgroundMesh = true; // EANPA: (it is drawn before all else, see Renderer._renderScene())
 
 				function onBackgroundDispose() {
 
@@ -51534,7 +51535,7 @@ class Background extends DataMap {
 			renderContext.stencilClearValue = renderer.getClearStencil();
 
 			renderContext.clearColor = renderer.autoClearColor === true;
-			renderContext.clearDepth = renderer.autoClearDepth === true && ( renderContext.renderTarget ? renderContext.renderTarget.keepsDepth !== true : true ); // EANPA: a target can begin with a depth that is known (`autoClearDepth` would hold for the shadow maps as well that are drawn in between)
+			renderContext.clearDepth = renderer.autoClearDepth === true;
 			renderContext.clearStencil = renderer.autoClearStencil === true;
 
 		} else {
@@ -62245,7 +62246,10 @@ class StandingSets {
 
 			if ( renderer._pipelines.isReady( renderObject ) === false ) complete = false;
 
-			renderObject.record = record; // (see RenderObject.dispose())
+			// (what is drawn for the viewer may be drawn for a mirror as well: one thing, two recordings; see RenderObject.dispose())
+
+			if ( renderObject.records === undefined ) renderObject.records = new Set();
+			renderObject.records.add( record );
 
 			geometries.add( renderObject.geometry );
 
@@ -64501,13 +64505,14 @@ class Renderer {
 
 		if ( bundles.length > 0 ) this._renderBundles( bundles, sceneRef, lightsNode );
 
-		// EANPA: what stands still comes after what has a lower order than all else (a sky), and before the rest
+		// EANPA: what stands still comes after the scene's background, which covers all that is there, and after what has a lower order than
+		// all else (a sky), and before the rest
 
 		let below = 0;
 
 		if ( this.opaque === true && renderList.standing.size > 0 ) {
 
-			while ( below < opaqueObjects.length && ( opaqueObjects[ below ].groupOrder < 0 || ( opaqueObjects[ below ].groupOrder === 0 && opaqueObjects[ below ].renderOrder < 0 ) ) ) below ++;
+			while ( below < opaqueObjects.length && ( opaqueObjects[ below ].object.isBackgroundMesh === true || opaqueObjects[ below ].groupOrder < 0 || ( opaqueObjects[ below ].groupOrder === 0 && opaqueObjects[ below ].renderOrder < 0 ) ) ) below ++;
 
 			if ( below > 0 ) this._renderObjects( opaqueObjects.slice( 0, below ), camera, sceneRef, lightsNode );
 
@@ -84180,9 +84185,7 @@ ${ flowData.code }
 
 			for ( const { name, property, type } of builtins.values() ) {
 
-				// EANPA: two passes that work out a corner with the same words put it at the very same place
-
-				snippets.push( `@builtin( ${name} )${ name === 'position' && shaderStage === 'vertex' ? ' @invariant' : '' } ${property} : ${type}` );
+				snippets.push( `@builtin( ${name} ) ${property} : ${type}` );
 
 			}
 

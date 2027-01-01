@@ -121,6 +121,19 @@ test('what all the rest stands on is drawn after it, recorded or not', async () 
     assert.ok(kept.gpu.draws.some(d => d.replayed), 'also from the recordings');
 });
 
+// (three draws a picture that is set as the scene's background first of all and without asking for depth: drawn later it would cover everything.)
+test('the background of a scene is drawn before all that stands there, recorded or not', async () => {
+    const {plain, kept, both, same} = await pair(); both(y => { y.scene.background = Object.assign(new T.DataTexture(new Uint16Array(32 * 16 * 4).fill(14000), 32, 16, T.RGBAFormat, T.HalfFloatType), {mapping:T.EquirectangularReflectionMapping, name:'sky all around', needsUpdate:true}); });
+    for (let i = 0; i < 6; i++) { same(`with a background, ${i}`); for (const y of [plain, kept]) { const view = y.gpu.draws.filter(d => d.target === 'view'); assert.ok(view.length > 4); assert.ok(/Background/.test(view[0].pipeline) && view.slice(1).every(d => !/Background/.test(d.pipeline)), `frame ${i}: ${view.map(d => d.pipeline).join(', ')}`); } }
+    assert.ok(kept.gpu.draws.some(d => d.replayed));
+});
+
+test('a thing that is thrown away ends every recording it is in', async () => {
+    const {both, kept, same} = await pair(); same('at first', 5); const {stats} = kept.renderer.standing, {recorded} = stats, objects = [...kept.renderer._objects._renderObjects ?? []].filter(r => r.object === kept.walls[0]);
+    assert.ok(objects.length >= 2 && objects.every(r => r.records?.size === 1), 'the wall is drawn for the viewer and for the sun'); objects[0].records.add(objects[1].records.values().next().value); objects[0].dispose();
+    same('after that', 3); assert.ok(stats.recorded >= recorded + 2, `${stats.recorded - recorded} recorded anew`);
+});
+
 test('recordings can be switched off, and what cannot be recorded is drawn as always', async () => {
     const {both, kept, same} = await pair(); same('at first', 4);
     kept.renderer.standing.enabled = false; same('switched off', 2); assert.equal(kept.prepared, 12);
