@@ -43,7 +43,7 @@ const above = ({wind = [0, 0], falls = 1.5} = {}) => {
     pictures.set(target.depthTexture, (s, t) => [look(s, t).p.clone().applyMatrix4(u.viewProjection.value).z, 0, 0, 1]);
     pictures.set(target.texture, (s, t) => { const {facing:n} = look(s, t); return [n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1]; });
     /** open: does the sky see the place; buried: does the snow on the ground before it reach up to it, and is that no flank too steep for snow (as snow_paint.js asks) */
-    return (x, y, z, normal) => { const [open, high, sx, sz] = field.snowAt(new Vec([x, y, z]), new Vec(normal)).d; return {open:open > 0.5, buried:open > 0.5 && high < DEEP && high > -0.3 * DEEP && Math.hypot(sx, sz) < 1.25}; };
+    return (x, y, z, normal) => { const [open, high, sx, sz] = field.snowAt(new Vec([x, y, z]), new Vec(normal)).d; return {open:open > 0.5, high, buried:open > 0.5 && high < DEEP && high > -0.3 * DEEP && Math.hypot(sx, sz) < 1.25}; };
 };
 const range = (from, to, step) => Array.from({length:Math.ceil((to - from) / step)}, (_, i) => from + i * step);
 const share = (list, of) => list.filter(of).length / list.length, OUT = [0, 0, 1], UP = [0, 1, 0];
@@ -79,6 +79,8 @@ test('over a narrow ledge high up a wall stays as it is, beside ribs as well', (
 test('nothing turns white below eaves, or at a window over a narrow ledge', () => {
     const at = above(), eaves = range(-19.5, -14.5, 0.13).flatMap(x => [2.3, 2.1, 1.9, 1.2, 0.5].map(y => [x, y, 63.7005])), window = range(-29.6, -25.2, 0.13).flatMap(x => [0.8, 0.9, 1.1].map(y => [x, y, 61.6005]));
     const wide = eaves.map(([x, y]) => [x - 30, y, 63.2005]); assert.equal(share(wide, p => at(...p, OUT).buried), 0);
+    // (and high up below them nobody claims to know the ground: a wall would count as a flight of steps, if its material has some)
+    assert.equal(share(eaves.filter(([, y]) => y > GROUND + 0.8), p => at(...p, OUT).high > 900), 1);
     assert.equal(share(eaves, p => at(...p, OUT).buried), 0); assert.equal(share(window, p => at(...p, OUT).buried), 0);
 });
 

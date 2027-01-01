@@ -24,7 +24,8 @@
 // both shaded as that. Without it a buried face is shaded as a gentle slope.
 // capped: 1 on a stone that wears a body of snow of its own (snow_on_stones.js), from the first flakes on: no paint lies on it. (On a coarse stone single faces were white
 // bars with straight ends. What lies before a face of it is mostly the stone itself: nothing of it counts as the foot of a wall that stands in the snow.)
-// steps: { rise, run, toward: [x, z] } for a thing that is a flight of steps wherever `above` is known (toward: where it goes down to). From so far off that a pixel
+// steps: { rise, run, toward: [x, z] } for a thing that is a flight of steps wherever `above` is known (toward: where it goes down to),
+// there: where its steps are, if the same material has walls as well. From so far off that a pixel
 // is taller than half a step, treads and risers show the same: how much of both is white on the mean. Pixel by pixel it would be chance, and one saw white curves.
 // lies.z: from 0 to 1 how deep in a track, from 0 to -1 how far something steep is buried.
 // Around the viewer the ground over two feet says whether a slope holds snow (seen's z below 0), as for the sheet. Where it does, single faces of up to 66 degrees
@@ -79,7 +80,7 @@ export function makeSnowPaint(T, { shading = snowShading(T), cover, deep = null,
             }
         });
         if (steps && rises) {
-            const afar = fromAfar(steps).toVar(); If(cover.greaterThan(0.002).and(afar.x.greaterThan(0.002)).and(float(above).lessThan(900)), () => {
+            const afar = fromAfar(steps).toVar(); const here = float(above).lessThan(900); If(cover.greaterThan(0.002).and(afar.x.greaterThan(0.002)).and(steps.there ? here.and(steps.there) : here), () => {
                 const risers = clamp(deep.div(steps.rise), 0, 1).mul(smoothstep(0.03, 0.08, deep)).toVar(), treads = laid(positionWorld, float(1), float(9), cover, windy, float(0)).w;
                 out.assign(mix(out, vec4(vec2(...steps.toward).mul(-steps.rise / steps.run).mul(risers), -1, mix(risers, treads, afar.y).mul(rest ?? 1).mul(gate)), afar.x));
             });
