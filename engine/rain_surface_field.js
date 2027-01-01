@@ -115,11 +115,13 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         const d = depth.sample(at).level(0).r.toVar(), seen = normals.sample(at).level(0).toVar();
         const hit = u.inverseViewProjection.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), d, 1)).toVar(), away = world.sub(hit.xyz.div(hit.w)).toVar();
         const open = T3.max(T3.smoothstep(-0.525, -0.475, T3.dot(away, normalize(seen.rgb.mul(2).sub(1).add(vec3(0, 0.00001, 0))))), seen.a.oneMinus()).toVar();
-        const foot = float(-1e5).toVar();          // (the highest ground right beside it that is no higher than the place)
+        // (The highest ground right beside it that is no higher than the place. Level ground alone: this picture is taken along the way the snow falls, so in wind it
+        // shows walls too, and a wall a little farther down is no ground that this one stands on.)
+        const foot = float(-1e5).toVar();
         T3.If(open.lessThan(0.99), () => {
             for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
                 const beside = clamp(at.add(vec2(x, y).mul(0.32 / (radius * 2))), 0, 1).toVar(), high = heightAt(beside).toVar();
-                open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, high.sub(world.y)).oneMinus())); foot.assign(T3.max(foot, high.lessThan(world.y.add(0.06)).select(high, -1e5)));
+                open.assign(T3.max(open, T3.smoothstep(0.475, 0.525, high.sub(world.y)).oneMinus())); foot.assign(T3.max(foot, high.lessThan(world.y.add(0.06)).and(normals.sample(beside).level(0).g.greaterThan(0.94)).select(high, -1e5)));
             }
         });
         const above = away.y.toVar(), n = seen.rgb.mul(2).sub(1).toVar(), tilt = n.xz.div(T3.max(n.y, 0.3)).toVar();
@@ -139,7 +141,7 @@ export function makeRainSurfaceField(T3, scene, options = {}) {
         });
         const weight = T3.smoothstep(.85, 1, T3.max(T3.abs(p.x.sub(.5)), T3.abs(p.y.sub(.5))).mul(2)).oneMinus();
         const known = inBounds(p).and(d.lessThan(.99999)).select(u.enabled.mul(weight), 0).toVar();
-        const leans = mix(normal.xz.mul(T3.step(0.6, normal.y)).div(T3.max(normal.y, 0.6)), tilt, known);
+        const leans = mix(normal.xz.mul(T3.step(0.6, normal.y)).div(T3.max(normal.y, 0.6)), tilt, T3.step(0.5, known));          // (both change at one place: a slope that fades sooner than the height would let a steep face count as buried)
         return vec4(mix(float(1), open, known), mix(float(1000), above, T3.step(0.5, known)), leans.negate());
     });
     const impactAt = Fn(([world]) => {
