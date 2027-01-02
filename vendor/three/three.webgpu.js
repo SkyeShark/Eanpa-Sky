@@ -79325,8 +79325,11 @@ class WebGPUUtils {
  * however little there is in it. So the jobs wait for each other, as long as nothing comes too early or too late by that. They go at once when
  *  - a value is written that one of those which wait still needs as it was (see `before()`),
  *  - a list or a picture is uploaded, a buffer or a picture thrown away, something read back, or a host talks to the card himself,
- *  - one of them has drawn the picture on the screen or in a headset (whoever looks at the canvas next shall find it), or uses what does not outlive this task, as a frame of a film.
+ *  - one of them has drawn the picture on the screen or in a headset (whoever looks at the canvas next shall find it), replays a bundle group (nobody noted what that
+ *    uses), or uses what three.js has not made: a host's texture, a frame of a film. Such things may be gone at any moment.
  * Whatever still waits at the end of a task goes then. The card is told the same, in the same order.
+ *
+ * The card refuses all that are handed over with a job that is faulty. So after the first fault each goes by itself: only the faulty one is missing then, as always.
  *
  * `together = false` hands over each by itself (to compare), `stats` counts.
  *
@@ -79334,14 +79337,10 @@ class WebGPUUtils {
  */
 class JobQueue {
 
-	/** The one of a device: all renderers that share it hand over their jobs in one order. */
+	/** The one of a device: all renderers that share it hand over their jobs in one order, also those of another copy of this file. */
 	static of( device ) {
 
-		let jobs = _jobQueues.get( device );
-
-		if ( jobs === undefined ) _jobQueues.set( device, jobs = new JobQueue( device ) );
-
-		return jobs;
+		return device[ _jobsOf ] || ( device[ _jobsOf ] = new JobQueue( device ) );
 
 	}
 
@@ -79349,18 +79348,18 @@ class JobQueue {
 
 		const { queue } = device;
 
+		if ( device.queue !== queue ) Object.defineProperty( device, 'queue', { value: queue } ); // (some surroundings give a new object every time)
+
+		this.queue = queue;
 		this.waiting = [];
 		this.number = 1; // that of the job which is being written now. Whatever it uses carries it (`usedBy`).
 		this.oldest = Infinity; // with which the first of those that wait began
 		this.together = true;
 		this.planned = false;
-		this.isBrief = false; // (something in use will be gone after this task)
-		this.isBlind = false; // (something waits of which nobody knows what it uses)
+		this.isHurried = false; // (something in use will be gone after this task)
+		this.isForeign = false; // (something in use may be gone at any moment)
+		this.isOwn = false; // (the call that is being made is one of its own)
 		this.stats = { jobs: 0, handedOver: 0 };
-
-		/** As those of the queue, but without handing over first: for whoever has asked `before()`. */
-		this.write = queue.writeBuffer.bind( queue );
-		this.submit = queue.submit.bind( queue );
 
 		// Whoever else uses the device need not know of this.
 
@@ -79368,20 +79367,50 @@ class JobQueue {
 
 			const own = object[ name ];
 
-			if ( typeof own === 'function' ) object[ name ] = ( ...args ) => {
+			if ( typeof own !== 'function' ) return;
 
-				this.handOver();
+			object[ name ] = ( ...args ) => {
+
+				if ( this.isOwn === false ) this.handOver();
 
 				return own.apply( object, args );
 
 			};
 
+			Object.defineProperty( object[ name ], 'length', { value: own.length } ); // (three.js tells two forms of `copyElementImageToTexture` apart by it)
+
 		};
 
-		for ( const name of [ 'submit', 'writeBuffer', 'writeTexture', 'copyExternalImageToTexture', 'onSubmittedWorkDone' ] ) first( queue, name );
+		for ( const name of [ 'submit', 'writeBuffer', 'writeTexture', 'copyExternalImageToTexture', 'copyElementImageToTexture', 'onSubmittedWorkDone' ] ) first( queue, name );
 
-		first( device, 'destroy' );
-		first( device, 'popErrorScope' ); // (a fault of a job is reported where it is handed over)
+		// A fault belongs to the scope in which its job was written. (If none was handed over in there, it is about something else: a host may try what the card can do.)
+
+		for ( const name of [ 'destroy', 'pushErrorScope', 'popErrorScope' ] ) first( device, name );
+
+		const { pushErrorScope: push, popErrorScope: pop } = device, scopes = [];
+
+		if ( typeof push === 'function' && typeof pop === 'function' ) {
+
+			device.pushErrorScope = ( filter ) => {
+
+				push( filter );
+				scopes.push( this.stats.handedOver );
+
+			};
+
+			device.popErrorScope = () => {
+
+				const said = pop(), before = scopes.pop();
+
+				if ( this.stats.handedOver !== before ) said.then( ( error ) => { if ( error ) this.goAlone(); }, () => {} );
+
+				return said;
+
+			};
+
+		}
+
+		if ( typeof device.addEventListener === 'function' ) device.addEventListener( 'uncapturederror', () => this.goAlone() );
 
 		for ( const [ maker, names ] of [ [ 'createBuffer', [ 'destroy', 'mapAsync' ] ], [ 'createTexture', [ 'destroy' ] ], [ 'createQuerySet', [ 'destroy' ] ] ] ) {
 
@@ -79403,7 +79432,7 @@ class JobQueue {
 
 		if ( typeof film === 'function' ) device.importExternalTexture = ( descriptor ) => {
 
-			this.hurry();
+			this.hurry( true );
 
 			return film.call( device, descriptor );
 
@@ -79424,7 +79453,7 @@ class JobQueue {
 		this.number ++;
 		this.stats.jobs ++;
 
-		if ( this.together === false ) {
+		if ( this.together === false || this.isForeign === true || this.waiting.length >= 64 ) { // (who draws a thousand pictures in one task shall not fill the memory with them)
 
 			this.handOver();
 
@@ -79443,26 +79472,72 @@ class JobQueue {
 
 	}
 
-	/** What is being written now uses something that is gone after this task: all go as soon as whoever is drawing has come to an end. */
-	hurry() {
+	/**
+	 * What is being written now uses something that is gone after this task: all go as soon as whoever is drawing has come to an end.
+	 *
+	 * @param {boolean} [isForeign=false] - Whether it may be gone even before: until then each goes as soon as it is written.
+	 */
+	hurry( isForeign = false ) {
 
-		if ( this.isBrief ) return;
+		if ( isForeign ) this.isForeign = true;
 
-		this.isBrief = true;
+		if ( this.isHurried ) return;
+
+		this.isHurried = true;
 
 		queueMicrotask( () => {
 
-			this.isBrief = false;
+			this.isHurried = this.isForeign = false;
 			this.handOver();
 
 		} );
 
 	}
 
+	/** One of them was faulty. */
+	goAlone() {
+
+		if ( this.together === false ) return;
+
+		this.together = false;
+
+		warn( 'JobQueue: The card has refused something. From now on every pass is handed over by itself.' );
+
+	}
+
+	/** The job which is being written now uses this group. */
+	uses( bindGroup ) {
+
+		bindGroup.usedBy = this.number;
+
+		if ( bindGroup.isForeign === true ) this.hurry( true );
+
+	}
+
 	/** Values of this group are about to be written. */
 	before( bindGroup ) {
 
-		if ( this.waiting.length > 0 && ( bindGroup === undefined || bindGroup.usedBy >= this.oldest || this.isBlind ) ) this.handOver();
+		if ( this.waiting.length > 0 && ( bindGroup === undefined || bindGroup.usedBy >= this.oldest ) ) this.handOver();
+
+	}
+
+	/**
+	 * As that of the queue, but without handing over first: for whoever has asked `before()`.
+	 * (By way of the queue, so that a host who has put something in the place of its functions, to count, sees every call.)
+	 */
+	write( buffer, bufferOffset, data, dataOffset, size ) {
+
+		this.isOwn = true;
+
+		try {
+
+			this.queue.writeBuffer( buffer, bufferOffset, data, dataOffset, size );
+
+		} finally {
+
+			this.isOwn = false;
+
+		}
 
 	}
 
@@ -79475,16 +79550,25 @@ class JobQueue {
 
 		this.waiting = [];
 		this.oldest = Infinity;
-		this.isBlind = false;
 		this.stats.handedOver ++;
 
-		this.submit( list );
+		this.isOwn = true;
+
+		try {
+
+			this.queue.submit( list );
+
+		} finally {
+
+			this.isOwn = false;
+
+		}
 
 	}
 
 }
 
-const _jobQueues = /*@__PURE__*/ new WeakMap();
+const _jobsOf = /*@__PURE__*/ Symbol.for( 'eanpa.jobs' );
 
 /**
  * Submits a single GPU command to the device queue, together with others (see JobQueue).
@@ -86612,6 +86696,7 @@ class WebGPUBindingUtils {
 		}
 
 		bindingsData.group = bindGroupGPU;
+		bindGroup.isForeign = bindGroup.bindings.some( ( binding ) => binding.isSampledTexture === true && binding.texture !== null && binding.texture.isExternalTexture === true ); // EANPA
 
 	}
 
@@ -86648,6 +86733,7 @@ class WebGPUBindingUtils {
 			// it easy to merge contiguous ranges.
 
 			let start = updateRanges[ 0 ].start; // start of the current merged range
+			const gap = binding.isUniformsGroup === true ? 64 : 0; // EANPA: (all that has changed in a group of three's own is named, so what lies between is as it was)
 
 			for ( let i = 0, l = updateRanges.length; i < l; i ++ ) {
 
@@ -86658,7 +86744,7 @@ class WebGPUBindingUtils {
 
 				// keep merging while the next range is contiguous
 
-				if ( next !== undefined && next.start - end <= 64 ) continue; // EANPA: nor if only a little lies between them (that is written as it was)
+				if ( next !== undefined && next.start >= end && next.start - end <= gap ) continue; // EANPA: nor if only a little lies between them
 
 				// write the merged range
 
@@ -90258,9 +90344,11 @@ class WebGPUBackend extends Backend {
 
 		}
 
+		if ( renderContextData.renderBundles.length > 0 ) this.jobs.handOver(); // EANPA: (should such a pass be refused, it takes none of them along)
+
 		submit( this.device, renderContextData.encoder.finish(), renderContextData.jobFrom );
 
-		if ( renderContext.textures === null || this._hasExternalTexture( renderContext ) ) this.jobs.handOver(); // EANPA: (the picture on the screen, or in a headset)
+		if ( renderContextData.renderBundles.length > 0 || this._goesAtOnce( renderContext ) ) this.jobs.handOver(); // EANPA: (what a bundle group uses is not noted)
 
 
 		//
@@ -90540,6 +90628,8 @@ class WebGPUBackend extends Backend {
 
 		submit( device, encoder.finish() );
 
+		if ( renderTargetContext === null || this._goesAtOnce( renderTargetContext ) ) this.jobs.handOver(); // EANPA
+
 	}
 
 	// compute
@@ -90611,7 +90701,7 @@ class WebGPUBackend extends Backend {
 			const bindingsData = this.get( bindGroup );
 
 			passEncoderGPU.setBindGroup( i, bindingsData.group );
-			bindGroup.usedBy = this.jobs.number; // EANPA
+			this.jobs.uses( bindGroup ); // EANPA
 
 		}
 
@@ -90752,7 +90842,7 @@ class WebGPUBackend extends Backend {
 
 				passEncoderGPU.setBindGroup( i, bindGroupGPU );
 				currentBindingGroups[ i ] = bindGroupGPU;
-				bindGroup.usedBy = this.jobs.number; // EANPA
+				this.jobs.uses( bindGroup ); // EANPA
 
 			}
 
@@ -91437,8 +91527,6 @@ class WebGPUBackend extends Backend {
 
 		renderContextData.renderBundles.push( this.get( bundle ).bundleGPU );
 
-		this.jobs.isBlind = true; // EANPA: (what a bundle group uses is not noted)
-
 	}
 
 	/**
@@ -91451,6 +91539,20 @@ class WebGPUBackend extends Backend {
 		this.jobs.hurry();
 
 		return this.context.getCurrentTexture();
+
+	}
+
+	/** EANPA: whether a texture was not made by three.js, but by a host or a headset. */
+	_isForeign( texture ) {
+
+		return texture.isExternalTexture === true || this.get( texture ).externalTexture === true;
+
+	}
+
+	/** EANPA: whether a pass is handed over as soon as it is written: it draws the picture on the screen, or into a texture that three.js has not made. */
+	_goesAtOnce( renderContext ) {
+
+		return renderContext.textures === null || renderContext.textures.some( ( texture ) => this._isForeign( texture ) );
 
 	}
 
@@ -91480,7 +91582,7 @@ class WebGPUBackend extends Backend {
 
 		renderContextData.currentPass.executeBundles( [ this.get( bundle ).bundleGPU ] );
 
-		for ( let i = 0; i < bundle.groups.length; i ++ ) bundle.groups[ i ].bindGroup.usedBy = this.jobs.number;
+		for ( let i = 0; i < bundle.groups.length; i ++ ) this.jobs.uses( bundle.groups[ i ].bindGroup );
 
 		// (after that a pass has forgotten its pipeline and all that was bound)
 
@@ -91801,6 +91903,8 @@ class WebGPUBackend extends Backend {
 		_texelCopyTextureInfoSrc.reset();
 		_texelCopyTextureInfoDst.reset();
 		_extent3D.reset();
+
+		if ( this._isForeign( srcTexture ) || this._isForeign( dstTexture ) ) this.jobs.hurry( true ); // EANPA
 
 		submit( this.device, encoder.finish() );
 

@@ -97,11 +97,14 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
 - Jobs for the card are handed over together (`JobQueue`, `renderer.backend.jobs`). Every pass is a job of its own, and each
   that is handed over by itself costs the browser and the driver a fixed amount of work, however little there is in it. They
   wait for each other until a value is written that one of them still needs, until something is uploaded, read back or thrown
-  away, the picture on the screen is drawn, or a host uses the device himself (his calls are caught), and at the latest until
-  the task ends. In the sample scene thirty-one jobs a picture go in three parts. `jobs.together = false` hands over each by
-  itself, `jobs.stats` counts. Covered by `tests/jobs-together.test.mjs`, where a pretended card checks for every job that
-  nothing it needs has changed since it was written.
-- Numbers of one buffer that lie at most 64 apart are written in one go.
+  away, the picture on the screen or in a headset is drawn, or a host uses the device himself (his calls are caught), and at
+  the latest until the task ends; never more than sixty-four. A pass that replays a `BundleGroup`, or uses what three.js has
+  not made (an `ExternalTexture`, a frame of a film), does not wait at all. The card refuses everything that is handed over
+  with a faulty job: after the first fault each goes by itself, and the console says so. In the sample scene thirty-one jobs
+  a picture go in three parts. `jobs.together = false` hands over each by itself, `jobs.stats` counts. Covered by
+  `tests/jobs-together.test.mjs`, and by `tests/jobs-hosts.test.mjs`, which runs forty programs of hosts both ways on a
+  card that takes the rules of WebGPU seriously.
+- Numbers of one buffer that lie at most 64 apart are written in one go, in the groups that three.js packs itself.
 - `BloomNode` has materials for each direction of its blur. One for both had its direction written ten times a picture.
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
