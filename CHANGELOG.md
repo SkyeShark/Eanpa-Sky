@@ -19,6 +19,10 @@ process by itself, which took nearly half of that process's time. They go in thr
 long as nothing comes too early or too late by that (`JobQueue`, described in
 [vendor/three/EANPA_PATCHES.md](vendor/three/EANPA_PATCHES.md)).
 
+**A quicker start.** Writing the shaders takes up half of the start, and much of that was housekeeping: most nodes looked
+themselves up in a list in which only they could stand, and the notes on them were a burden for whoever clears the memory. The start
+of the sample scene needs a quarter less of the processor, and every program is the same to the letter.
+
 **No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
 everything stands is drawn first and handed to the cloud pass (`reflectionPipeline.look()`, `behind` in
 [docs/SKY_SYSTEM_INTEGRATION.md](docs/SKY_SYSTEM_INTEGRATION.md#performance-cloud-display)). What is seen of the sky is the

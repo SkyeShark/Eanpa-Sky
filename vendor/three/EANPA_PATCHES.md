@@ -106,6 +106,10 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   card that takes the rules of WebGPU seriously.
 - Numbers of one buffer that lie at most 64 apart are written in one go, in the groups that three.js packs itself.
 - `BloomNode` has materials for each direction of its blur. One for both had its direction written ten times a picture.
+- The builder writes the same shaders with less housekeeping: a node that is known by nothing but its own number no longer
+  looks itself up (`Node.getShared()`), notes on nodes are kept in a `Map` that goes with the builder instead of a `WeakMap`,
+  and children are listed without a description of each (`Node._listChildren()`). The start of the sample scene needs a
+  quarter less of the processor, and its programs are the same to the letter. Covered by `tests/shader-builder.test.mjs`.
 - `PassNode.compileAsync()` uses the rendering context, target format, layers,
   override material and lighting system of its actual draw. State restores on
   failure as well as success.

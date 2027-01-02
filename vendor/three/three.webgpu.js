@@ -2020,7 +2020,7 @@ class Node extends EventDispatcher {
 
 		callback( this );
 
-		for ( const childNode of this.getChildren() ) {
+		for ( const childNode of this._listChildren() ) {
 
 			childNode.traverse( callback );
 
@@ -2091,6 +2091,56 @@ class Node extends EventDispatcher {
 		//
 
 		return children;
+
+	}
+
+	/**
+	 * EANPA: the child nodes in the same order as in `getChildren()`, without a description of each.
+	 *
+	 * @private
+	 * @return {Iterable<Node>} The child nodes.
+	 */
+	_listChildren() {
+
+		if ( this._getChildren !== _ownChildren || this.getChildren !== _ownGenerator ) return this.getChildren();
+
+		const list = [];
+
+		for ( const property of Object.getOwnPropertyNames( this ) ) {
+
+			const object = this[ property ], type = typeof object;
+
+			if ( ( type !== 'object' && type !== 'function' ) || object === null || object === this || property.charCodeAt( 0 ) === 95 ) continue; // ('_': a private one)
+
+			if ( Array.isArray( object ) === true ) {
+
+				for ( let i = 0; i < object.length; i ++ ) {
+
+					const child = object[ i ];
+
+					if ( child && child.isNode === true ) list.push( child );
+
+				}
+
+			} else if ( object.isNode === true ) {
+
+				list.push( object );
+
+			} else if ( Object.getPrototypeOf( object ) === Object.prototype ) {
+
+				for ( const subProperty in object ) {
+
+					const child = object[ subProperty ];
+
+					if ( child && child.isNode === true && subProperty.charCodeAt( 0 ) !== 95 ) list.push( child );
+
+				}
+
+			}
+
+		}
+
+		return list;
 
 	}
 
@@ -2310,8 +2360,9 @@ class Node extends EventDispatcher {
 	 */
 	getShared( builder ) {
 
-		const hash = this.getHash( builder );
-		const nodeFromHash = builder.getNodeFromHash( hash );
+		// EANPA: (most nodes are known by nothing but their own number: no other can be found under that)
+
+		const nodeFromHash = this.getHash === _ownHash ? undefined : builder.getNodeFromHash( this.getHash( builder ) );
 
 		let sharedNode = null;
 
@@ -2379,7 +2430,7 @@ class Node extends EventDispatcher {
 
 		let index = 0;
 
-		for ( const childNode of this.getChildren() ) {
+		for ( const childNode of this._listChildren() ) {
 
 			nodeProperties[ 'node' + index ++ ] = childNode;
 
@@ -2876,6 +2927,9 @@ class Node extends EventDispatcher {
 	}
 
 }
+
+// EANPA: what a node does by itself, unless its class or a host has something else in mind
+const { getHash: _ownHash, getChildren: _ownGenerator, _getChildren: _ownChildren } = Node.prototype;
 
 /**
  * Enables or disables the automatic capturing of stack traces for nodes.
@@ -36487,7 +36541,7 @@ class StackNode extends Node {
 
 		let index = 0;
 
-		for ( const childNode of this.getChildren() ) {
+		for ( const childNode of this._listChildren() ) {
 
 			if ( childNode.isVarNode && childNode.isIntent( builder ) ) {
 
@@ -52134,11 +52188,11 @@ class NodeCache {
 		this.id = _id$6 ++;
 
 		/**
-		 * A weak map for managing node data.
+		 * A map for managing node data. EANPA: (not a weak one: it goes with the builder, and a weak one is slow to fill and a burden for whoever clears the memory)
 		 *
-		 * @type {WeakMap<Node, Object>}
+		 * @type {Map<Node, Object>}
 		 */
-		this.nodesData = new WeakMap();
+		this.nodesData = new Map();
 
 		/**
 		 * Reference to a parent node cache.
@@ -53758,7 +53812,7 @@ class NodeBuilder {
 
 			this.nodes.add( node );
 
-			this.setHashNode( node, node.getHash( this ) );
+			if ( node.getHash !== _ownHash ) this.setHashNode( node, node.getHash( this ) ); // EANPA: (see Node.getShared())
 
 		}
 
