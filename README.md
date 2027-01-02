@@ -31,7 +31,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 ## Known limits
 
 **Snow, clouds and dust**
-- The rocks at the foot of the distant cliffs, some 660 m from the start, still wear the older snow: from close by its triangles show.
+- The rocks at the foot of the distant cliffs still wear the older snow. They stand 250 m beyond the edge of the area one can walk in, so they are only ever seen from afar.
 - The ragged rims of a tornado's storm still show a little grain from close by.
 
 **Ringworld**
