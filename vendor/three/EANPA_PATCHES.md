@@ -100,8 +100,9 @@ The previous reviewed Eanpa renderer is preserved at commit `c8a3571`.
   away, the picture on the screen or in a headset is drawn, or a host uses the device himself (his calls are caught), and at
   the latest until the task ends; never more than sixty-four. A pass that replays a `BundleGroup`, or uses what three.js has
   not made (an `ExternalTexture`, a frame of a film), does not wait at all. The card refuses everything that is handed over
-  with a faulty job: after the first fault each goes by itself, and the console says so. In the sample scene thirty-one jobs
-  a picture go in three parts. `jobs.together = false` hands over each by itself, `jobs.stats` counts. Covered by
+  with a faulty job: after the first fault each goes by itself, and the console says so. Only a host who kept a copy of
+  `queue.submit` from before the renderer was made has to call `jobs.handOver()` before he uses it. In the sample scene
+  thirty-one jobs a picture go in three parts. `jobs.together = false` hands over each by itself, `jobs.stats` counts. Covered by
   `tests/jobs-together.test.mjs`, and by `tests/jobs-hosts.test.mjs`, which runs forty programs of hosts both ways on a
   card that takes the rules of WebGPU seriously.
 - Numbers of one buffer that lie at most 64 apart are written in one go, in the groups that three.js packs itself.
