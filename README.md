@@ -33,7 +33,6 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 **Snow, clouds and dust**
 - The rocks at the foot of the distant cliffs, some 660 m from the start, still wear the older snow: from close by its triangles show.
 - The ragged rims of a tornado's storm still show a little grain from close by.
-- For about a second before a dust storm reaches the viewer, its haze can stand in upright stripes before the sky (seen on Ringworld).
 
 **Ringworld**
 - Weather on the far side of the ring shows only from about 17° above the horizon.
@@ -41,6 +40,7 @@ Details are in the [release notes](CHANGELOG.md) and the [weather guide](engine/
 - Rain seen from afar shows on the ring only below a storm that rolls in, and the rainbow is missing there.
 
 **Speed and compatibility**
+- The sample scene keeps up about 90 frames a second in High, 150 in Balanced and 170 in Performance on the test machine (laptop, RTX 5090, 1707 x 960); in Balanced 95 with 25 cm of snow, 125 in a storm, 133 on Ringworld and Shieldworld. In High the graphics card sets the pace, in the other two the processor. The settings change only the sky, so where the processor is slow or busy, Balanced and Performance come out alike.
 - Three closed skies cost more graphics time than in v0.2.1: overcast, cyclone and dark storm 1.6 to 2 times as much, about 2.1 ms a frame at 1080p on the test machine. Rain, storm and fair skies cost the same, a sunshower a tenth less, and the High setting up to 55 % less. The Performance setting costs 1.5 to 1.8 times as much (0.45 to 0.7 ms).
 - The first start compiles many shaders. It takes about 20 seconds on a fast desktop once the files are there, longer elsewhere. Another quality, or a change between Earth and Shieldworld, compiles only the shaders of the sky and the weather again, no longer those of the land. (Ringworld's own shadow falls on the land, so there the land is compiled too.)
 

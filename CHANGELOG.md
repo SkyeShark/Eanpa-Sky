@@ -2,6 +2,9 @@
 
 ## Unreleased: faster frames
 
+The three settings of the sample scene ran at nearly the same speed in 0.3.0: 70 frames a second in High, 72 in Balanced, 64 in
+Performance (laptop with an RTX 5090, 1707 x 960). Now they run at 92, 151 and 169, and the picture is the same.
+
 **What stands still is drawn from recordings.** In the sample scene the processor set the pace, whatever the quality of the
 sky: for the shadows, the reflections and the picture itself three.js prepared some two hundred and fifty draws anew in every
 frame, and nearly none of them had changed. Now land, camp, plants, bushes, rocks and the snow on them are recorded once for each pass
@@ -12,8 +15,8 @@ always. Values that all materials share are no longer compared part by part in e
 out once a frame and not in every pass, and wet ground no longer makes the whole scene be bound anew four times a second.
 
 **All passes of a frame go to the card together.** A frame has thirty-one passes, and each was handed to the browser's graphics
-process by itself, which cost that process more time than anything that was in them. They go in three parts now: each waits
-for the others as long as nothing comes too early or too late by that (`JobQueue`, described in
+process by itself, which took nearly half of that process's time. They go in three parts now: each waits for the others as
+long as nothing comes too early or too late by that (`JobQueue`, described in
 [vendor/three/EANPA_PATCHES.md](vendor/three/EANPA_PATCHES.md)).
 
 **No clouds behind walls.** Where land, houses and trees cover the sky, its clouds are no longer worked out: where
